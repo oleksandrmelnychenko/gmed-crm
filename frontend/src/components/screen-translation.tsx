@@ -89,19 +89,19 @@ export function ScreenTranslateButton({ translation, lang }: { translation: Scre
   return (
     <>
       {translation.active ? (
-        <StatusChip tone="info" className="max-lg:col-span-2 max-lg:w-full max-lg:justify-center" data-testid="screen-translation-mark">
+        <StatusChip tone="info" className="max-lg:col-span-full max-lg:w-full max-lg:justify-center" data-testid="screen-translation-mark">
           {de ? "Maschinelle Übersetzung" : "Машинный перевод"}
         </StatusChip>
       ) : null}
       {translation.failed ? (
-        <StatusChip tone="warning" role="status" className="max-lg:col-span-2 max-lg:w-full max-lg:justify-center" data-testid="screen-translation-failed">
+        <StatusChip tone="warning" role="status" className="max-lg:col-span-full max-lg:w-full max-lg:justify-center" data-testid="screen-translation-failed">
           {de ? "Übersetzung nicht verfügbar" : "Перевод недоступен"}
         </StatusChip>
       ) : null}
       <Button
         type="button"
         variant="outline"
-        className="min-h-11 rounded-lg sm:min-h-9"
+        className="min-h-11 rounded-lg sm:min-h-9 [@media(pointer:coarse)_and_(hover:none)]:min-h-11"
         disabled={translation.busy}
         aria-pressed={translation.active}
         data-testid="screen-translate"

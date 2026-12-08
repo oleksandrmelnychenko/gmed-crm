@@ -353,7 +353,7 @@ function PaginatedDocumentsTable({
             <NativeComboboxSelect
               value={String(pageSize)}
               onChange={(event) => setPageSize(Number(event.target.value))}
-              className="h-7 w-[76px] rounded-md bg-field text-xs"
+              className="h-9 w-[84px] rounded-md bg-field text-base lg:h-7 lg:w-[76px] lg:text-xs pointer-coarse:h-11 pointer-coarse:text-base"
               aria-label={t.pagination_per_page}
             >
               {DOCUMENT_PAGE_SIZE_OPTIONS.map((value) => (

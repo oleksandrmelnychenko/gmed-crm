@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { Popover } from "@base-ui/react/popover";
 import {
   Bell,
   ChevronRight,
   Globe,
+  Info,
   Menu,
+  MoreHorizontal,
+  Palette,
   PanelLeft,
   Paperclip,
   X,
@@ -22,6 +26,7 @@ import { canAccessStaffRoute, isLeadPortalUser, staffHrefIfAllowed } from "@/lib
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 import { leadShellText } from "@/pages/patient-lead/lead-shell-text";
 import { useNewLeadCounter } from "@/lib/use-nav-counters";
+import { useAppearanceTheme } from "@/lib/use-appearance-theme";
 import { cn } from "@/lib/utils";
 import { formatUnknownValue, useLang, type Translations } from "@/lib/i18n";
 import { formatCount, type PluralWords } from "@/lib/i18n/plural";
@@ -60,8 +65,12 @@ import {
   useTopbarLabels,
 } from "@/components/topbar-data";
 import { GmedWordmark } from "@/components/gmed-wordmark";
-import { BuildReleaseWidget } from "@/components/build-release-widget";
-import { AppearanceMenu } from "@/components/appearance-menu";
+import {
+  BUILD_RELEASE_CHANNEL_LABEL,
+  BuildReleaseWidget,
+  buildReleaseDialogTitle,
+} from "@/components/build-release-widget";
+import { APPEARANCE_MENU_TEXT, AppearanceMenu } from "@/components/appearance-menu";
 import { openCommandPalette } from "@/components/command-palette";
 import { AiMark } from "@/components/ui/ai-mark";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
@@ -146,34 +155,69 @@ function realtimeStatusLabel(
   return translations.topbar_realtime_disconnected;
 }
 
+function realtimeStatusTone(status: RealtimeConnectionStatus) {
+  if (status === "connected") return "bg-emerald-500";
+  if (status === "disconnected") return "bg-rose-500";
+  return "bg-amber-500 animate-pulse motion-reduce:animate-none";
+}
+
 function RealtimeConnectionIndicator({
   status,
   attempt,
   translations,
+  open,
+  onOpenChange,
+  className,
 }: {
   status: RealtimeConnectionStatus;
   attempt: number;
   translations: RealtimeStatusTranslations;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  className?: string;
 }) {
-  const tone =
-    status === "connected"
-      ? "bg-emerald-500"
-      : status === "disconnected"
-        ? "bg-rose-500"
-        : "bg-amber-500 animate-pulse motion-reduce:animate-none";
+  const tone = realtimeStatusTone(status);
   const label = realtimeStatusLabel(status, attempt, translations);
 
   return (
-    <div
-      className="flex size-8 items-center justify-center rounded-lg"
-      title={label}
-      aria-label={label}
-    >
-      <span
-        aria-hidden
-        className={`size-2.5 rounded-full border border-background shadow-sm ${tone}`}
-      />
-    </div>
+    <Popover.Root open={open} onOpenChange={onOpenChange}>
+      <Popover.Trigger
+        aria-label={label}
+        title={label}
+        className={cn(
+          "inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted motion-reduce:transition-none lg:size-8 pointer-coarse:size-11",
+          className,
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className={cn("size-2.5 rounded-full border border-background shadow-sm", tone)}
+        />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner
+          data-overlay-interaction-root=""
+          align="end"
+          sideOffset={6}
+          collisionPadding={12}
+          className="isolate z-40"
+        >
+          <Popover.Popup
+            data-overlay-interaction-root=""
+            aria-label={label}
+            className="max-w-[min(20rem,calc(100vw-1.5rem-var(--safe-area-left)-var(--safe-area-right)))] rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground shadow-lg outline-none"
+          >
+            <div className="flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className={cn("size-2.5 shrink-0 rounded-full border border-background shadow-sm", tone)}
+              />
+              <Popover.Description>{label}</Popover.Description>
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -182,8 +226,10 @@ export function Topbar() {
   const location = useLocation();
   const navigate = useNavigate();
   const { lang, setLang, t } = useLang();
-  const { toggle: toggleNav } = useNavState();
+  const { collapsed: navCollapsed, compactViewport, toggle: toggleNav } = useNavState();
+  const { theme } = useAppearanceTheme();
   const realtimeConnection = useRealtimeConnectionStatus();
+  const navDrawerOpen = compactViewport && !navCollapsed;
   const [unread, setUnread] = useState(0);
   const [onlineUsers, setOnlineUsers] = useState<ActiveSession[]>([]);
   const isPatientPortal = user?.role === "patient";
@@ -259,6 +305,9 @@ export function Topbar() {
   // Panels
   const [notifOpen, setNotifOpen] = useState(false);
   const [usersOpen, setUsersOpen] = useState(false);
+  const [releaseOpen, setReleaseOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [realtimeOpen, setRealtimeOpen] = useState(false);
 
   // Active announcements: an unseen one raises the bell count, a warning or
   // error one also stays in a banner under the bar (QA 2026-11-12 system-A S3-3).
@@ -437,13 +486,39 @@ export function Topbar() {
     }
   };
 
+  const closeTopbarPanels = useCallback(() => {
+    setNotifOpen(false);
+    setUsersOpen(false);
+    setReleaseOpen(false);
+    setAppearanceOpen(false);
+    setRealtimeOpen(false);
+    if (leadQueueMounted) closeLeadQueue();
+  }, [closeLeadQueue, leadQueueMounted]);
+
+  const handleToggleNav = useCallback(() => {
+    if (compactViewport && navCollapsed) {
+      closeTopbarPanels();
+    }
+    toggleNav();
+  }, [closeTopbarPanels, compactViewport, navCollapsed, toggleNav]);
+
+  const realtimeLabel = realtimeStatusLabel(
+    realtimeConnection.status,
+    realtimeConnection.attempt,
+    t,
+  );
+  const realtimeTone = realtimeStatusTone(realtimeConnection.status);
+  const appearanceMenuText = APPEARANCE_MENU_TEXT[lang];
+  const releaseTitle = buildReleaseDialogTitle(lang);
+
   return (
     <>
       <header
         className={cn(
-          "relative flex shrink-0 items-center justify-between border-b border-border bg-card pt-[var(--safe-area-top)] pl-[max(0.5rem,var(--safe-area-left))] pr-[max(0.5rem,var(--safe-area-right))] sm:pl-[max(0.75rem,var(--safe-area-left))] sm:pr-[max(0.75rem,var(--safe-area-right))]",
-          isPatientPortal ? "min-h-[calc(3.5rem+var(--safe-area-top))] lg:min-h-[calc(3rem+var(--safe-area-top))]" : "min-h-[calc(3rem+var(--safe-area-top))]",
-          leadQueueMounted ? "z-[60]" : "z-30",
+          "relative z-30 flex shrink-0 items-center justify-between border-b border-border bg-card pt-[var(--safe-area-top)] pl-[max(0.5rem,var(--safe-area-left))] pr-[max(0.5rem,var(--safe-area-right))] sm:pl-[max(0.75rem,var(--safe-area-left))] sm:pr-[max(0.75rem,var(--safe-area-right))]",
+          isPatientPortal
+            ? "min-h-[calc(3.5rem+var(--safe-area-top))] lg:min-h-[calc(3rem+var(--safe-area-top))]"
+            : "min-h-[calc(3.25rem+var(--safe-area-top))] lg:min-h-[calc(3rem+var(--safe-area-top))] pointer-coarse:min-h-[calc(3.5rem+var(--safe-area-top))]",
         )}
       >
         <div className="flex min-w-0 items-center gap-1">
@@ -452,28 +527,40 @@ export function Topbar() {
             // panel icon was not obvious (owner 2026-10-27). Wide screens keep the icon.
             <button
               type="button"
-              onClick={toggleNav}
+              onClick={handleToggleNav}
               title={leadShell?.toggleSidebar ?? t.ui_toggle_sidebar}
               aria-label={leadShell?.toggleSidebar ?? t.ui_toggle_sidebar}
+              aria-expanded={compactViewport ? !navCollapsed : undefined}
               data-testid="portal-menu-button"
-              className="flex h-11 min-w-11 items-center gap-1.5 rounded-lg border border-border/70 px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none lg:size-8 lg:min-w-0 lg:justify-center lg:border-transparent lg:px-0 lg:text-muted-foreground"
+              className="flex h-11 min-w-11 items-center gap-1.5 rounded-lg border border-border/70 px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none lg:size-8 lg:min-w-0 lg:justify-center lg:border-transparent lg:px-0 lg:text-muted-foreground pointer-coarse:h-11 pointer-coarse:min-w-11"
             >
               <Menu aria-hidden="true" className="size-[18px] lg:hidden" />
               <PanelLeft aria-hidden="true" className="hidden size-[17px] lg:block" />
               <span className="lg:sr-only">{leadShell?.menu ?? (lang === "de" ? "Menü" : "Меню")}</span>
             </button>
           ) : (
-            <TopbarIconButton onClick={toggleNav} title={leadShell?.toggleSidebar ?? t.ui_toggle_sidebar}>
-              <PanelLeft className="size-[17px]" />
+            <TopbarIconButton
+              onClick={handleToggleNav}
+              title={leadShell?.toggleSidebar ?? t.ui_toggle_sidebar}
+              testId="portal-menu-button"
+              ariaExpanded={compactViewport ? !navCollapsed : undefined}
+            >
+              <Menu aria-hidden="true" className="size-[18px] lg:hidden" />
+              <PanelLeft aria-hidden="true" className="hidden size-[17px] lg:block" />
             </TopbarIconButton>
           )}
-          <div aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
-          <div className="flex min-w-0 items-center gap-2 px-1.5 sm:px-2">
+          <div aria-hidden="true" className="mx-1 hidden h-4 w-px bg-border sm:block" />
+          <div className="flex min-w-0 items-center gap-2 px-1 sm:px-2">
             {/* "CONSOLE" is the staff workspace; patients see their portal. */}
             <span className="sr-only">
               {isPatientPortal ? `GMED ${portalName}` : t.app_name}
             </span>
-            <GmedWordmark className="h-6 w-auto shrink-0 text-foreground" />
+            <GmedWordmark
+              className={cn(
+                "w-auto shrink-0 text-foreground",
+                isPatientPortal ? "h-6" : "h-5 sm:h-6",
+              )}
+            />
             <span
               aria-hidden="true"
               className="hidden self-end truncate text-[12px] font-semibold leading-none tracking-normal text-foreground sm:inline"
@@ -489,12 +576,18 @@ export function Topbar() {
           className="ml-8 mr-3 hidden min-w-0 flex-1 items-center lg:flex sm:ml-12 sm:mr-5"
         />
 
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5 lg:gap-2">
           {!isPatientPortal ? (
             <BuildReleaseWidget
+              open={releaseOpen && !navDrawerOpen}
+              onOpenChange={setReleaseOpen}
+              triggerClassName="hidden sm:flex"
               onOpen={() => {
                 setNotifOpen(false);
                 setUsersOpen(false);
+                setAppearanceOpen(false);
+                setRealtimeOpen(false);
+                if (leadQueueMounted) closeLeadQueue();
               }}
             />
           ) : null}
@@ -504,17 +597,30 @@ export function Topbar() {
               status={realtimeConnection.status}
               attempt={realtimeConnection.attempt}
               translations={t}
+              open={realtimeOpen && !navDrawerOpen}
+              onOpenChange={(nextOpen) => {
+                if (nextOpen) {
+                  setNotifOpen(false);
+                  setUsersOpen(false);
+                  setReleaseOpen(false);
+                  setAppearanceOpen(false);
+                  if (leadQueueMounted) closeLeadQueue();
+                }
+                setRealtimeOpen(nextOpen);
+              }}
+              className="hidden sm:inline-flex"
             />
           ) : null}
 
-          {/* Online users avatars; below md they live in the "more" menu. */}
+          {/* Online users avatars; below lg they live in the "more" menu. */}
           {!isPatientPortal && onlineUsersWithSelf.length > 0 && (
-            <div className="hidden md:flex">
+            <div className="hidden lg:flex">
               <OnlineAvatars
                 users={onlineUsersWithSelf}
                 onToggle={() => {
-                  setUsersOpen(!usersOpen);
-                  setNotifOpen(false);
+                  const next = !usersOpen;
+                  closeTopbarPanels();
+                  setUsersOpen(next);
                 }}
               />
             </div>
@@ -524,185 +630,85 @@ export function Topbar() {
           {!isPatientPortal && user ? (
             <TopbarIconButton
               onClick={() => {
-                setNotifOpen(false);
-                setUsersOpen(false);
+                closeTopbarPanels();
                 openCommandPalette();
               }}
               title={`${t.common_search} (${lang === "de" ? "Strg" : "Ctrl"}+K)`}
             >
-              <Search aria-hidden="true" className="size-[17px]" />
+              <Search aria-hidden="true" className="size-[18px] lg:size-[17px]" />
             </TopbarIconButton>
           ) : null}
 
           {showLeadShortcut ? (
-            <div className="relative">
-              <TopbarIconButton
-                onClick={() => {
-                  setNotifOpen(false);
-                  setUsersOpen(false);
-                  if (newLeads <= 0) {
-                    navigate("/leads");
-                    return;
-                  }
-                  if (leadQueueMounted && leadQueueOpen) {
-                    closeLeadQueue();
-                    return;
-                  }
-                  showLeadQueue();
-                }}
-                title={leadShortcutTitle}
-              >
-                {leadShortcutBusy ? (
-                  <LoaderCircle aria-hidden="true" className="size-[17px] animate-spin motion-reduce:animate-none" />
-                ) : (
-                  <UserRoundPlus aria-hidden="true" className="size-[17px]" />
-                )}
-                {newLeads > 0 ? (
-                  <span className="absolute right-0.5 top-0.5 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-[var(--badge,var(--brand))] px-1 text-[10px] font-semibold text-[var(--badge-foreground,#fff)]">
-                    {newLeads > 99 ? "99+" : newLeads}
-                  </span>
-                ) : null}
-              </TopbarIconButton>
-
-              {leadQueueMounted ? (
-                <>
-                  <button
-                    type="button"
-                    aria-label={t.common_close}
-                    className="fixed inset-0 z-40 cursor-default border-0 bg-transparent p-0"
-                    onClick={closeLeadQueue}
-                  />
-                  <div
-                    role="dialog"
-                    aria-label={leadQueueCopy.title}
-                    data-origin="top-right"
-                    className={cn(
-                      // On phones the button sits mid-bar: span the screen instead
-                      // of hanging off its left edge.
-                      "t-dropdown fixed inset-x-3 top-14 z-50 overflow-hidden rounded-xl border border-border bg-background shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-10 sm:w-[min(22rem,calc(100vw-1.5rem))]",
-                      leadQueueOpen && "is-open",
-                      leadQueueClosing && "is-closing",
-                    )}
-                  >
-                    <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                      <div>
-                        <p className="text-sm font-semibold">{leadQueueCopy.title}</p>
-                        <p className="text-[11px] text-muted-foreground">{leadQueueCopy.choose}</p>
-                      </div>
-                      <span className="rounded-full bg-[var(--brand-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--brand)]">
-                        {newLeads}
-                      </span>
-                    </div>
-
-                    {leadQueue.length > 0 ? (
-                      <button
-                        type="button"
-                        className="flex w-full items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-left text-xs font-semibold text-[var(--brand)] transition-colors hover:bg-[var(--brand-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none"
-                        onClick={() => {
-                          const lead = leadQueue[0];
-                          closeLeadQueue();
-                          openLead(lead.id);
-                        }}
-                      >
-                        {leadQueueCopy.oldest}
-                        <ChevronRight aria-hidden="true" className="size-4" />
-                      </button>
-                    ) : null}
-
-                    <div className="max-h-72 overflow-y-auto">
-                      {leadShortcutBusy ? (
-                        <div className="flex items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground">
-                          <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-                          {t.common_loading}
-                        </div>
-                      ) : leadQueueError ? (
-                        <p className="px-4 py-8 text-center text-sm text-destructive">
-                          {leadQueueCopy.failed}
-                        </p>
-                      ) : leadQueue.length === 0 ? (
-                        <p className="px-4 py-8 text-center text-sm text-muted-foreground">
-                          {leadQueueCopy.empty}
-                        </p>
-                      ) : (
-                        leadQueue.map((lead) => {
-                          const fullName = [lead.first_name, lead.last_name].filter(Boolean).join(" ");
-                          const country = countryNameForDisplay(lead.country, lang);
-                          return (
-                            <button
-                              key={lead.id}
-                              type="button"
-                              className="flex w-full items-center gap-3 border-b border-border px-4 py-3 text-left transition-colors last:border-b-0 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none"
-                              onClick={() => {
-                                closeLeadQueue();
-                                openLead(lead.id);
-                              }}
-                            >
-                              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--brand-soft)] text-xs font-semibold text-[var(--brand)]">
-                                {initials(fullName)}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate text-sm font-medium">{fullName || "—"}</span>
-                                <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                                  {country ? <span>{country}</span> : null}
-                                  {country ? <span aria-hidden="true">·</span> : null}
-                                  <span>{compactDt(lead.created_at)}</span>
-                                </span>
-                              </span>
-                              <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      className="flex w-full items-center justify-center gap-1.5 border-t border-border px-4 py-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none"
-                      onClick={() => {
-                        closeLeadQueue();
-                        navigate("/leads");
-                      }}
-                    >
-                      {leadQueueCopy.all}
-                      <ChevronRight aria-hidden="true" className="size-3.5" />
-                    </button>
-                  </div>
-                </>
+            <TopbarIconButton
+              onClick={() => {
+                setNotifOpen(false);
+                setUsersOpen(false);
+                setReleaseOpen(false);
+                setAppearanceOpen(false);
+                setRealtimeOpen(false);
+                if (newLeads <= 0) {
+                  navigate("/leads");
+                  return;
+                }
+                if (leadQueueMounted && leadQueueOpen) {
+                  closeLeadQueue();
+                  return;
+                }
+                showLeadQueue();
+              }}
+              title={leadShortcutTitle}
+            >
+              {leadShortcutBusy ? (
+                <LoaderCircle aria-hidden="true" className="size-[18px] animate-spin motion-reduce:animate-none lg:size-[17px]" />
+              ) : (
+                <UserRoundPlus aria-hidden="true" className="size-[18px] lg:size-[17px]" />
+              )}
+              {newLeads > 0 ? (
+                <span className="absolute right-1 top-1 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-[var(--badge,var(--brand))] px-1 text-[10px] font-semibold text-[var(--badge-foreground,#fff)] lg:right-0.5 lg:top-0.5 pointer-coarse:right-1 pointer-coarse:top-1">
+                  {newLeads > 99 ? "99+" : newLeads}
+                </span>
               ) : null}
-            </div>
+            </TopbarIconButton>
           ) : null}
 
           {/* Notifications */}
           {notificationsLocked ? null : (
-          <TopbarIconButton
-            portalTouch={isPatientPortal}
-            onClick={() => {
-              setNotifOpen(!notifOpen);
-              setUsersOpen(false);
-            }}
-            title={t.topbar_notifications}
-          >
-            <Bell aria-hidden="true" className="size-[18px] lg:size-[17px]" />
-            {bellCount > 0 && (
-              <span className="absolute top-1.5 right-1.5 lg:top-0.5 lg:right-0.5 flex items-center justify-center min-w-[16px] h-[16px] rounded-full bg-[var(--badge,var(--brand))] text-[10px] font-semibold text-[var(--badge-foreground,#fff)] px-1">
-                {bellCount > 99 ? "99+" : bellCount}
-              </span>
-            )}
-          </TopbarIconButton>
+            <TopbarIconButton
+              portalTouch={isPatientPortal}
+              onClick={() => {
+                const next = !notifOpen;
+                closeTopbarPanels();
+                setNotifOpen(next);
+              }}
+              title={t.topbar_notifications}
+            >
+              <Bell aria-hidden="true" className="size-[18px] lg:size-[17px]" />
+              {bellCount > 0 && (
+                <span className="absolute top-1.5 right-1.5 flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-[var(--badge,var(--brand))] px-1 text-[10px] font-semibold text-[var(--badge-foreground,#fff)] lg:top-0.5 lg:right-0.5 pointer-coarse:top-1.5 pointer-coarse:right-1.5">
+                  {bellCount > 99 ? "99+" : bellCount}
+                </span>
+              )}
+            </TopbarIconButton>
           )}
 
           {user ? (
             <AppearanceMenu
               portalTouch={isPatientPortal}
+              open={appearanceOpen && !navDrawerOpen}
+              onOpenChange={setAppearanceOpen}
+              triggerClassName={isPatientPortal ? undefined : "hidden sm:inline-flex"}
               onOpen={() => {
                 setNotifOpen(false);
                 setUsersOpen(false);
+                setReleaseOpen(false);
+                setRealtimeOpen(false);
                 if (leadQueueMounted) closeLeadQueue();
               }}
             />
           ) : null}
 
-          {/* Lang; staff below md reach it through the "more" menu. The lead cabinet has
+          {/* Lang; staff below lg reach it through the "more" menu. The lead cabinet has
               its own four-language switch: this DE/RU toggle would show "Русский" while
               the cabinet is in Ukrainian or English (owner 2026-10-23). */}
           {leadCabinet ? null : (
@@ -714,8 +720,8 @@ export function Topbar() {
               className={cn(
                 "items-center justify-center gap-1.5 rounded-lg text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
                 isPatientPortal
-                  ? "flex min-h-11 min-w-11 px-2.5 lg:h-8 lg:min-h-0 lg:min-w-0"
-                  : "hidden h-8 px-2 sm:px-2.5 md:flex",
+                  ? "flex min-h-11 min-w-11 px-2.5 lg:h-8 lg:min-h-0 lg:min-w-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                  : "hidden h-8 px-2 sm:px-2.5 lg:flex pointer-coarse:min-h-11",
               )}
             >
               <Globe aria-hidden="true" className="size-4 lg:size-3.5" />
@@ -730,15 +736,28 @@ export function Topbar() {
             </button>
           )}
 
-          {/* Staff top bar on phones and small tablets (QA 2026-10-11: 571 px
-              of items in a 375 px bar): the online users and the language
-              switch move into a menu; the sidebar toggle, leads and
-              notifications stay. */}
+          {/* Staff top bar on phones and tablets: secondary controls move into
+              this overflow menu so Search, Leads, Notifications and More fit
+              comfortably even on 320-360 px viewports with touch-safe targets. */}
           {!isPatientPortal ? (
-            <div className="flex md:hidden">
+            <div className="flex lg:hidden">
               <OverflowMenu
                 label={t.topbar_more}
-                triggerClassName="size-8 border-0 bg-transparent px-0 text-muted-foreground hover:text-foreground [&_svg]:size-[17px]"
+                triggerClassName="relative size-10 sm:size-10 pointer-coarse:size-11 border-0 bg-transparent px-0 text-muted-foreground hover:text-foreground [&_svg]:size-[18px]"
+                triggerContent={
+                  <>
+                    <MoreHorizontal aria-hidden="true" />
+                    {realtimeConnection.status !== "connected" ? (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "absolute right-2 top-2 size-2 rounded-full border border-background sm:hidden",
+                          realtimeTone,
+                        )}
+                      />
+                    ) : null}
+                  </>
+                }
                 items={[
                   ...(onlineUsersWithSelf.length > 0
                     ? [{
@@ -747,11 +766,46 @@ export function Topbar() {
                         icon: <Users aria-hidden="true" />,
                         detail: onlineUsersWithSelf.length,
                         onSelect: () => {
-                          setNotifOpen(false);
+                          closeTopbarPanels();
                           setUsersOpen(true);
                         },
                       }]
                     : []),
+                  ...(user
+                    ? [{
+                        key: "appearance",
+                        label: appearanceMenuText.title,
+                        icon: <Palette aria-hidden="true" />,
+                        detail: theme.name,
+                        className: "sm:hidden",
+                        onSelect: () => {
+                          closeTopbarPanels();
+                          navigate("/account?section=appearance");
+                        },
+                      }]
+                    : []),
+                  {
+                    key: "build-release",
+                    label: releaseTitle,
+                    icon: <Info aria-hidden="true" />,
+                    detail: BUILD_RELEASE_CHANNEL_LABEL,
+                    className: "sm:hidden",
+                    onSelect: () => {
+                      closeTopbarPanels();
+                      setReleaseOpen(true);
+                    },
+                  },
+                  {
+                    key: "realtime-status",
+                    label: realtimeLabel,
+                    icon: (
+                      <span
+                        aria-hidden="true"
+                        className={cn("inline-block size-2.5 shrink-0 rounded-full", realtimeTone)}
+                      />
+                    ),
+                    className: "sm:hidden",
+                  },
                   {
                     key: "language",
                     label: t.topbar_language_toggle,
@@ -773,7 +827,7 @@ export function Topbar() {
               key={announcement.id}
               role={announcement.variant === "error" ? "alert" : "status"}
               className={cn(
-                "flex items-start gap-2 px-3 py-2 text-xs sm:px-4",
+                "flex items-start gap-2 py-2 pl-[max(0.75rem,var(--safe-area-left))] pr-[max(0.75rem,var(--safe-area-right))] text-xs sm:pl-[max(1rem,var(--safe-area-left))] sm:pr-[max(1rem,var(--safe-area-right))]",
                 announcement.variant === "error"
                   ? "bg-red-500/10 text-red-800 dark:text-red-300"
                   : "bg-amber-500/10 text-amber-800 dark:text-amber-300",
@@ -787,7 +841,7 @@ export function Topbar() {
               {isAnnouncementDismissible(announcement) ? (
                 <button
                   type="button"
-                  className="flex size-10 sm:size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50 motion-reduce:transition-none"
+                  className="flex size-10 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50 motion-reduce:transition-none sm:size-6 pointer-coarse:size-11"
                   onClick={() => dismissBannerAnnouncement(announcement.id)}
                   disabled={bannerDismissingId === announcement.id}
                   title={t.common_dismiss}
@@ -801,26 +855,131 @@ export function Topbar() {
         </div>
       ) : null}
 
-      {/* Notification panel */}
-        {notifOpen && !notificationsLocked && (
+      {/* New leads queue panel */}
+      {showLeadShortcut && leadQueueMounted && !navDrawerOpen ? (
         <div data-overlay-escape-panel="" className="contents">
-        <NotificationPanel
-          onClose={() => setNotifOpen(false)}
-          onUnreadChange={setUnread}
-          staffRole={user?.role ?? ""}
-          staffCapabilities={user?.capabilities ?? null}
-        />
+          <button
+            type="button"
+            aria-label={t.common_close}
+            className="fixed inset-0 z-40 cursor-default touch-none border-0 bg-transparent p-0"
+            onClick={closeLeadQueue}
+          />
+          <div
+            role="dialog"
+            aria-label={leadQueueCopy.title}
+            data-origin="top-right"
+            className={cn(
+              "t-dropdown fixed left-[max(0.75rem,var(--safe-area-left))] right-[max(0.75rem,var(--safe-area-right))] top-[calc(3.5rem+var(--safe-area-top))] z-40 flex max-h-[calc(var(--vvh,100dvh)-4.5rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl sm:left-auto sm:right-[max(1rem,var(--safe-area-right))] sm:top-[calc(3.5rem+var(--safe-area-top))] sm:w-[min(22rem,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))]",
+              leadQueueOpen && "is-open",
+              leadQueueClosing && "is-closing",
+            )}
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
+              <div>
+                <p className="text-sm font-semibold">{leadQueueCopy.title}</p>
+                <p className="text-[11px] text-muted-foreground">{leadQueueCopy.choose}</p>
+              </div>
+              <span className="rounded-full bg-[var(--brand-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--brand)]">
+                {newLeads}
+              </span>
+            </div>
+
+            {leadQueue.length > 0 ? (
+              <button
+                type="button"
+                className="flex min-h-11 w-full shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-left text-xs font-semibold text-[var(--brand)] transition-colors hover:bg-[var(--brand-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none sm:min-h-0 pointer-coarse:min-h-11"
+                onClick={() => {
+                  const lead = leadQueue[0];
+                  closeLeadQueue();
+                  openLead(lead.id);
+                }}
+              >
+                {leadQueueCopy.oldest}
+                <ChevronRight aria-hidden="true" className="size-4" />
+              </button>
+            ) : null}
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] sm:max-h-72">
+              {leadShortcutBusy ? (
+                <div className="flex items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground">
+                  <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+                  {t.common_loading}
+                </div>
+              ) : leadQueueError ? (
+                <p className="px-4 py-8 text-center text-sm text-destructive">
+                  {leadQueueCopy.failed}
+                </p>
+              ) : leadQueue.length === 0 ? (
+                <p className="px-4 py-8 text-center text-sm text-muted-foreground">
+                  {leadQueueCopy.empty}
+                </p>
+              ) : (
+                leadQueue.map((lead) => {
+                  const fullName = [lead.first_name, lead.last_name].filter(Boolean).join(" ");
+                  const country = countryNameForDisplay(lead.country, lang);
+                  return (
+                    <button
+                      key={lead.id}
+                      type="button"
+                      className="flex min-h-11 w-full items-center gap-3 border-b border-border px-4 py-3 text-left transition-colors last:border-b-0 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none"
+                      onClick={() => {
+                        closeLeadQueue();
+                        openLead(lead.id);
+                      }}
+                    >
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--brand-soft)] text-xs font-semibold text-[var(--brand)]">
+                        {initials(fullName)}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{fullName || "—"}</span>
+                        <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          {country ? <span>{country}</span> : null}
+                          {country ? <span aria-hidden="true">·</span> : null}
+                          <span>{compactDt(lead.created_at)}</span>
+                        </span>
+                      </span>
+                      <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 border-t border-border px-4 py-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none sm:min-h-0 pointer-coarse:min-h-11"
+              onClick={() => {
+                closeLeadQueue();
+                navigate("/leads");
+              }}
+            >
+              {leadQueueCopy.all}
+              <ChevronRight aria-hidden="true" className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Notification panel */}
+      {notifOpen && !notificationsLocked && !navDrawerOpen && (
+        <div data-overlay-escape-panel="" className="contents">
+          <NotificationPanel
+            onClose={() => setNotifOpen(false)}
+            onUnreadChange={setUnread}
+            staffRole={user?.role ?? ""}
+            staffCapabilities={user?.capabilities ?? null}
+          />
         </div>
       )}
 
       {/* Users panel */}
-      {usersOpen && (
+      {usersOpen && !navDrawerOpen && (
         <div data-overlay-escape-panel="" className="contents">
-        <UsersPanel
-          users={onlineUsersWithSelf}
-          currentUserId={user?.id}
-          onClose={() => setUsersOpen(false)}
-        />
+          <UsersPanel
+            users={onlineUsersWithSelf}
+            currentUserId={user?.id}
+            onClose={() => setUsersOpen(false)}
+          />
         </div>
       )}
     </>
@@ -833,11 +992,15 @@ function TopbarIconButton({
   onClick,
   title,
   portalTouch = false,
+  testId,
+  ariaExpanded,
   children,
 }: {
   onClick: () => void;
   title?: string;
   portalTouch?: boolean;
+  testId?: string;
+  ariaExpanded?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -846,9 +1009,13 @@ function TopbarIconButton({
       onClick={onClick}
       title={title}
       aria-label={title}
+      aria-expanded={ariaExpanded}
+      data-testid={testId}
       className={cn(
-        "relative flex items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
-        portalTouch ? "size-11 lg:size-8" : "size-8",
+        "relative flex shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+        portalTouch
+          ? "size-11 lg:size-8 pointer-coarse:size-11"
+          : "size-10 lg:size-8 pointer-coarse:size-11",
       )}
     >
       {children}
@@ -907,7 +1074,7 @@ function OnlineAvatars({
     <button
       ref={rootRef}
       type="button"
-      className="flex cursor-pointer items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&>*+*]:-ml-1.5"
+      className="flex min-h-8 cursor-pointer items-center rounded-lg px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 [&>*+*]:-ml-1.5"
       onClick={onToggle}
       onMouseLeave={() => setAvatarShifts(null, "out")}
       aria-label={t.topbar_online_users}
@@ -1041,20 +1208,20 @@ function NotificationPanel({
       <button
         type="button"
         aria-label={t.common_close}
-        className="fixed inset-0 z-40 cursor-default border-0 bg-transparent p-0"
+        className="fixed inset-0 z-40 cursor-default touch-none border-0 bg-transparent p-0"
         onClick={onClose}
       />
       <div
         role="dialog"
         aria-label={t.topbar_notifications}
-        className="fixed inset-x-3 top-[calc(3.75rem+var(--safe-area-top))] z-50 flex max-h-[calc(100dvh-5rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none sm:inset-x-auto sm:right-4 sm:top-[calc(4rem+var(--safe-area-top))] sm:w-96"
+        className="fixed left-[max(0.75rem,var(--safe-area-left))] right-[max(0.75rem,var(--safe-area-right))] top-[calc(3.5rem+var(--safe-area-top))] z-40 flex max-h-[calc(var(--vvh,100dvh)-4.5rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none sm:left-auto sm:right-[max(1rem,var(--safe-area-right))] sm:top-[calc(3.5rem+var(--safe-area-top))] sm:w-[min(24rem,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))]"
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2.5 sm:py-3">
           <h3 className="text-sm font-semibold">{t.topbar_notifications}</h3>
           <button
             type="button"
             onClick={markAll}
-            className="inline-flex min-h-10 items-center rounded-md px-2 text-xs font-medium text-primary hover:bg-muted/60 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0 sm:px-1"
+            className="inline-flex min-h-11 items-center rounded-md px-2 text-xs font-medium text-primary hover:bg-muted/60 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0 sm:px-1 pointer-coarse:min-h-11"
           >
             {t.topbar_mark_all_read}
           </button>
@@ -1088,7 +1255,7 @@ function NotificationPanel({
                     {isAnnouncementDismissible(a) ? (
                       <button
                         type="button"
-                        className="flex size-10 sm:mt-0.5 sm:size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50 motion-reduce:transition-none"
+                        className="flex size-10 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50 motion-reduce:transition-none sm:mt-0.5 sm:size-6 pointer-coarse:size-11"
                         onClick={() => dismissAnnouncement(a.id)}
                         disabled={dismissingAnnouncementId === a.id}
                         title={t.common_dismiss}
@@ -1129,7 +1296,7 @@ function NotificationPanel({
                 key={n.id}
                 type="button"
                 onClick={() => handleOpen(entry)}
-                className={`flex w-full cursor-pointer gap-3 border-b border-border px-4 py-3 text-left transition-colors last:border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+                className={`flex min-h-11 w-full cursor-pointer gap-3 border-b border-border px-4 py-3 text-left transition-colors last:border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                   n.is_read
                     ? "opacity-60"
                     : "bg-primary/5 hover:bg-primary/10"
@@ -1166,7 +1333,7 @@ function NotificationPanel({
         {staffRole === "patient" ? (
           <button
             type="button"
-            className="flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 border-t border-border px-4 py-3 text-xs font-medium text-primary transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-0"
+            className="flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 border-t border-border px-4 py-3 text-xs font-medium text-primary transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-0 pointer-coarse:min-h-11"
             onClick={() => {
               navigate("/notifications");
               onClose();
@@ -1197,7 +1364,7 @@ function NotificationPanel({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none sm:min-h-9 pointer-coarse:min-h-11"
                 onClick={() => dismissAnnouncement(selectedAnnouncement.id)}
                 disabled={dismissingAnnouncementId === selectedAnnouncement.id}
               >
@@ -1350,19 +1517,23 @@ function UsersPanel({
         <button
           type="button"
           aria-label={t.common_cancel}
-          className="fixed inset-0 z-40 cursor-default"
+          className="fixed inset-0 z-40 cursor-default touch-none border-0 bg-transparent p-0"
           onClick={onClose}
         />
-        <div role="dialog" aria-label={chatUser.user_name} className="fixed inset-x-3 top-14 z-50 flex max-h-[calc(100dvh-4rem)] flex-col overflow-hidden rounded-lg border border-border bg-background shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none sm:inset-x-auto sm:right-4 sm:top-16 sm:w-96 sm:max-h-[480px]">
+        <div
+          role="dialog"
+          aria-label={chatUser.user_name}
+          className="fixed left-[max(0.75rem,var(--safe-area-left))] right-[max(0.75rem,var(--safe-area-right))] top-[calc(3.5rem+var(--safe-area-top))] z-40 flex max-h-[calc(var(--vvh,100dvh)-4.5rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col overflow-hidden rounded-lg border border-border bg-background shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none sm:left-auto sm:right-[max(1rem,var(--safe-area-right))] sm:top-[calc(3.5rem+var(--safe-area-top))] sm:w-[min(24rem,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))] sm:max-h-[min(30rem,calc(var(--vvh,100dvh)-4.5rem-var(--safe-area-top)-var(--safe-area-bottom)))]"
+        >
           {/* Chat header */}
-          <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-            <div className="flex items-center gap-2">
-              <div className="flex items-center justify-center size-8 rounded-full bg-muted text-xs font-medium">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">
                 {initials(chatUser.user_name)}
               </div>
-              <div>
-                <p className="text-sm font-semibold">{chatUser.user_name}</p>
-                <p className="text-[10px] text-muted-foreground">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold">{chatUser.user_name}</p>
+                <p className="truncate text-[10px] text-muted-foreground">
                   {roleDisplay(chatUser.role, t)}
                 </p>
               </div>
@@ -1372,14 +1543,14 @@ function UsersPanel({
               onClick={closeChat}
               title={t.common_close}
               aria-label={t.common_close}
-              className="flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none pointer-coarse:size-11"
             >
               <X aria-hidden="true" className="size-4" />
             </button>
           </div>
 
           {/* Chat messages */}
-          <div ref={bodyRef} className="flex-1 overflow-y-auto p-4 space-y-2">
+          <div ref={bodyRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] p-4">
             {chatMsgs
               .slice()
               .reverse()
@@ -1417,7 +1588,7 @@ function UsersPanel({
           </div>
 
           {chatError ? (
-            <p role="alert" className="border-t border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
+            <p role="alert" className="shrink-0 border-t border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
               {chatError}
             </p>
           ) : null}
@@ -1425,7 +1596,7 @@ function UsersPanel({
           {/* Chat input */}
           <form
             onSubmit={(e) => void sendMsg(e)}
-            className="flex items-center gap-2 px-3 py-2 border-t border-border"
+            className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2"
           >
             <input
               type="text"
@@ -1436,14 +1607,14 @@ function UsersPanel({
               onChange={(e) => setChatInput(e.target.value)}
               placeholder={t.topbar_message_placeholder}
               disabled={sending}
-              className="h-9 min-w-0 flex-1 rounded-full bg-muted px-4 text-sm outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+              className="h-10 min-w-0 flex-1 rounded-full bg-muted px-4 text-base outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
             />
             <button
               type="submit"
               disabled={sending || !chatInput.trim()}
               title={t.chat_send}
               aria-label={t.chat_send}
-              className="flex size-9 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="flex size-10 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 pointer-coarse:size-11"
             >
               {sending ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <Send aria-hidden="true" className="size-4" />}
             </button>
@@ -1458,16 +1629,29 @@ function UsersPanel({
       <button
         type="button"
         aria-label={t.common_close}
-        className="fixed inset-0 z-40 cursor-default border-0 bg-transparent p-0"
+        className="fixed inset-0 z-40 cursor-default touch-none border-0 bg-transparent p-0"
         onClick={onClose}
       />
-      <div role="dialog" aria-label={t.topbar_online_users} className="fixed inset-x-3 top-14 z-50 max-h-[calc(100dvh-4rem)] overflow-hidden rounded-lg border border-border bg-background shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none sm:inset-x-auto sm:right-4 sm:top-16 sm:w-80">
-        <div className="px-4 py-3 border-b border-border">
+      <div
+        role="dialog"
+        aria-label={t.topbar_online_users}
+        className="fixed left-[max(0.75rem,var(--safe-area-left))] right-[max(0.75rem,var(--safe-area-right))] top-[calc(3.5rem+var(--safe-area-top))] z-40 flex max-h-[calc(var(--vvh,100dvh)-4.5rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col overflow-hidden rounded-lg border border-border bg-background shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none sm:left-auto sm:right-[max(1rem,var(--safe-area-right))] sm:top-[calc(3.5rem+var(--safe-area-top))] sm:w-[min(20rem,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))]"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2.5">
           <h3 className="text-sm font-semibold">
             {t.topbar_online} ({users.length})
           </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            title={t.common_close}
+            aria-label={t.common_close}
+            className="flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none pointer-coarse:size-11"
+          >
+            <X aria-hidden="true" className="size-4" />
+          </button>
         </div>
-        <div className="max-h-80 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] sm:max-h-80">
           {users.map((u) => {
             const isCurrentUser = u.user_id === currentUserId;
             const canChat = !isCurrentUser && u.can_chat !== false;
@@ -1480,7 +1664,7 @@ function UsersPanel({
                   if (canChat) openChat(u);
                 }}
                 className={cn(
-                  "flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
+                  "flex min-h-11 w-full items-center gap-3 px-4 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
                   isCurrentUser
                     ? "cursor-default bg-primary/5"
                     : canChat

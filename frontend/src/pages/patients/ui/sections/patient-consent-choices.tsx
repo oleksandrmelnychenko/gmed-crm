@@ -219,10 +219,10 @@ export function PatientConsentChoicesDialog({
         footer={(
           <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3" data-testid="patient-consent-footer">
             {error ? <p role="alert" className="mr-auto min-w-0 text-sm text-destructive" data-testid="patient-consent-error">{error}</p> : null}
-            <Button type="button" variant="outline" className="min-h-11 flex-1 sm:min-h-9 sm:flex-none" disabled={busy} onClick={() => onOpenChange(false)} data-testid="patient-consent-cancel">
+            <Button type="button" variant="outline" className="min-h-11 flex-1 sm:min-h-9 sm:flex-none pointer-coarse:min-h-11" disabled={busy} onClick={() => onOpenChange(false)} data-testid="patient-consent-cancel">
               {cabinetStaffText(lang).cancel}
             </Button>
-            <Button type="button" className="min-h-11 flex-1 sm:min-h-9 sm:flex-none" disabled={busy || !changed} onClick={() => void save()} data-testid={staff ? "patient-consent-record-save" : "patient-consent-save"}>
+            <Button type="button" className="min-h-11 flex-1 sm:min-h-9 sm:flex-none pointer-coarse:min-h-11" disabled={busy || !changed} onClick={() => void save()} data-testid={staff ? "patient-consent-record-save" : "patient-consent-save"}>
               {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}{text.save}
             </Button>
           </div>
@@ -231,7 +231,7 @@ export function PatientConsentChoicesDialog({
         <ConsentCard icon={MessageSquare} title={text.channels} fieldset testId="patient-consent-channels">
           <div className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2 sm:gap-y-2">
             {shownChannels(state).map((key) => (
-              <label key={key} className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-muted/40 sm:min-h-0 sm:px-0 sm:py-0">
+              <label key={key} className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-muted/40 sm:min-h-0 sm:px-0 sm:py-0 pointer-coarse:min-h-11 pointer-coarse:py-1.5">
                 <input type="checkbox" className={checkboxClass} checked={draft.choices[key]} disabled={busy}
                   onChange={() => toggle(key)} data-testid={`patient-consent-${key}`} />
                 <span>{formText.options[key]}</span>
@@ -296,7 +296,7 @@ export function PatientConsentChoicesView({
           ))}
         </div>
         {onEdit ? (
-          <Button type="button" size="sm" variant="outline" className={cn("gap-1.5", portal && "min-h-11 w-full justify-center sm:min-h-8 sm:w-auto")} onClick={onEdit} data-testid="patient-consent-edit">
+          <Button type="button" size="sm" variant="outline" className={cn("gap-1.5", portal && "min-h-11 w-full justify-center sm:min-h-8 sm:w-auto pointer-coarse:min-h-11")} onClick={onEdit} data-testid="patient-consent-edit">
             <PencilLine aria-hidden="true" className="size-3.5" />{text.change}
           </Button>
         ) : null}
@@ -331,12 +331,12 @@ export function PatientConsentChoicesView({
               ? <StatusChip tone="success">{text.signed}</StatusChip>
               : <StatusChip tone="warning"><Clock3 aria-hidden="true" />{text.waiting}</StatusChip>}
           </span>
-          <StaffLink to="/documents" className="inline-flex min-h-10 items-center text-sm font-medium text-primary hover:underline sm:min-h-0 sm:text-xs" data-testid="portal-consent-document-open">{text.openDocuments}</StaffLink>
+          <StaffLink to="/documents" className="inline-flex min-h-11 items-center text-sm font-medium text-primary hover:underline sm:min-h-0 sm:text-xs pointer-coarse:min-h-11" data-testid="portal-consent-document-open">{text.openDocuments}</StaffLink>
         </div>
       )) : null}
       {state.history.length > 0 ? (
         <details className="text-xs">
-          <summary className="inline-flex min-h-10 cursor-pointer items-center py-1 font-mono text-muted-foreground sm:min-h-0 sm:py-0">{text.history}</summary>
+          <summary className="inline-flex min-h-11 cursor-pointer items-center py-1 font-mono text-muted-foreground sm:min-h-0 sm:py-0 pointer-coarse:min-h-11">{text.history}</summary>
           <ul className="mt-1.5 space-y-1" data-testid="patient-consent-history">
             {state.history.map((entry) => (
               <li key={entry.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">

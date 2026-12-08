@@ -128,7 +128,7 @@ function CancelRequestControl({
         type="button"
         size="sm"
         variant="ghost"
-        className="h-8 rounded-lg text-muted-foreground"
+        className="min-h-10 rounded-lg text-muted-foreground pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
@@ -144,13 +144,13 @@ function CancelRequestControl({
         maxLength={1000}
         placeholder={appointmentText("appointments_request_cancel_reason")}
         onChange={(event) => setReason(event.target.value)}
-        className="h-8 min-w-[220px] flex-1 rounded-lg text-sm"
+        className="h-10 min-w-[200px] flex-1 rounded-lg text-base lg:h-8 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
       />
       <Button
         type="button"
         size="sm"
         variant="destructive"
-        className="h-8 rounded-lg"
+        className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
         disabled={disabled || !valid}
         onClick={() => void onCancel(reason.trim())}
       >

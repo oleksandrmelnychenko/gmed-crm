@@ -285,7 +285,7 @@ export function PatientMedicalRecordPage() {
             <Button
               type="button"
               variant="outline"
-              className={cn(tokens.control.primaryButton, "min-h-10 sm:min-h-0")}
+              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9 pointer-coarse:min-h-11")}
               disabled={refreshing}
               onClick={() => {
                 clearApiCache("/me/medical-record");
@@ -363,7 +363,7 @@ export function PatientMedicalRecordPage() {
                         {activeRecommendations.map((item) => (
                           <li key={item.recommendation_id || item.id} className="leading-snug">
                             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                              <StaffLink to="/recommendations" className="inline-flex min-h-10 items-center py-1 text-sm font-medium text-foreground hover:underline sm:min-h-0 sm:py-0 sm:text-[13px]">{tr(item.title)}</StaffLink>
+                              <StaffLink to="/recommendations" className="inline-flex min-h-11 items-center py-1 text-sm font-medium text-foreground hover:underline sm:min-h-0 sm:py-0 sm:text-[13px] pointer-coarse:min-h-11 pointer-coarse:py-1">{tr(item.title)}</StaffLink>
                               {item.due_at ? <StatusChip>{clinicalDate(item.due_at)}</StatusChip> : null}
                             </div>
                             <ul className="mt-0.5 ml-3.5 list-disc text-xs leading-snug text-muted-foreground marker:text-muted-foreground/40 sm:text-[11px]">
@@ -380,7 +380,7 @@ export function PatientMedicalRecordPage() {
                   {columnTitle(Pill, tx("Назначенные препараты", "Verordnete Medikamente"), medicationList.length)}
                   {medicationList.length === 0 ? dash : (
                     <>
-                    <div className="space-y-3 md:hidden" data-testid="portal-medical-medications-mobile">
+                    <div className="space-y-3 lg:hidden" data-testid="portal-medical-medications-mobile">
                       {medicationGroups.map((group) => (
                         <div key={group.key} className="space-y-2">
                           {medicationGroups.length > 1 || group.key === "planned" || group.key === "hold" || group.key === "ended" ? (
@@ -461,7 +461,7 @@ export function PatientMedicalRecordPage() {
                         </div>
                       ))}
                     </div>
-                    <div className="hidden overflow-hidden rounded-lg border border-border/60 md:block">
+                    <div className="hidden overflow-hidden rounded-lg border border-border/60 lg:block">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] border-collapse text-left text-xs">
               <thead className="border-b border-border/40">
@@ -565,7 +565,7 @@ export function PatientMedicalRecordPage() {
 
           {labs.length > 0 ? section(TestTubes, tx("Анализы", "Laborwerte"), "portal-medical-labs", labs.length, (
             <>
-              <div className="space-y-2 p-3 md:hidden" data-testid="portal-medical-labs-mobile">
+              <div className="space-y-2 p-3 lg:hidden" data-testid="portal-medical-labs-mobile">
                 {labs.map((item) => (
                   <article key={item.id} className="min-w-0 space-y-1.5 rounded-xl border border-border/50 bg-background p-3 [overflow-wrap:anywhere]">
                     <div className="flex items-start justify-between gap-3">
@@ -585,7 +585,7 @@ export function PatientMedicalRecordPage() {
                   </article>
                 ))}
               </div>
-              <div className="hidden overflow-x-auto md:block">
+              <div className="hidden overflow-x-auto lg:block">
                 <table className="w-full min-w-[640px] border-collapse text-left text-xs">
                   <thead className="border-b border-border/40">
                     <tr>
@@ -614,7 +614,7 @@ export function PatientMedicalRecordPage() {
 
           {vitals.length > 0 ? section(Gauge, tx("Показатели", "Vitalwerte"), "portal-medical-vitals", vitals.length, (
             <>
-              <div className="space-y-2 p-3 md:hidden" data-testid="portal-medical-vitals-mobile">
+              <div className="space-y-2 p-3 lg:hidden" data-testid="portal-medical-vitals-mobile">
                 {vitals.map((item, index) => {
                   const bpValue = item.bp_systolic != null || item.bp_diastolic != null
                     ? `${item.bp_systolic ?? "—"}/${item.bp_diastolic ?? "—"}`
@@ -642,7 +642,7 @@ export function PatientMedicalRecordPage() {
                   );
                 })}
               </div>
-              <div className="hidden overflow-x-auto md:block">
+              <div className="hidden overflow-x-auto lg:block">
                 <table className="w-full min-w-[640px] border-collapse text-left text-xs">
                   <thead className="border-b border-border/40">
                     <tr>

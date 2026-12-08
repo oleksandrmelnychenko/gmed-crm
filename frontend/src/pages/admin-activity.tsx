@@ -901,7 +901,7 @@ function AdminActivityDetailSheet({
             <Button
               type="button"
               variant="outline"
-              className="h-9 rounded-lg"
+              className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-9"
               onClick={() => onOpenChange(false)}
             >
               {t.common_cancel}
@@ -1030,7 +1030,7 @@ function AdminActivityToolbarSection({
           value={search}
           onChange={(event) => onSearchChange(event.target.value)}
           placeholder={t.activity_search_placeholder}
-          className="h-8 w-full rounded-lg bg-field pl-8 text-[13px]"
+          className="h-10 w-full rounded-lg bg-field pl-8 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-[13px]"
         />
       </div>
 
@@ -1043,7 +1043,7 @@ function AdminActivityToolbarSection({
               : "",
           )
         }
-        className="h-8 w-full rounded-lg bg-field text-[13px]"
+        className="h-10 w-full rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-[13px]"
       >
         <option value="__all__">{t.providers_all}</option>
         {actionOptions.map((option) => (
@@ -1061,7 +1061,7 @@ function AdminActivityToolbarSection({
           type="date"
           value={dateFrom}
           onChange={(event) => onDateFromChange(event.target.value)}
-          className="h-8 w-full rounded-lg bg-field text-[13px]"
+          className="h-10 w-full rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-[13px]"
         />
       </div>
 
@@ -1073,7 +1073,7 @@ function AdminActivityToolbarSection({
           type="date"
           value={dateTo}
           onChange={(event) => onDateToChange(event.target.value)}
-          className="h-8 w-full rounded-lg bg-field text-[13px]"
+          className="h-10 w-full rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-[13px]"
         />
       </div>
 
@@ -1084,7 +1084,7 @@ function AdminActivityToolbarSection({
         <NativeComboboxSelect
           value={String(pageSize)}
           onChange={(event) => onPageSizeChange(Number(event.target.value))}
-          className="h-8 w-full rounded-lg bg-field text-[13px]"
+          className="h-10 w-full rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-[13px]"
         >
           {[25, 50, 100, 200].map((value) => (
             <option key={value} value={value}>
@@ -1099,7 +1099,7 @@ function AdminActivityToolbarSection({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-8 rounded-lg gap-1 text-[12.5px] text-muted-foreground"
+          className="min-h-10 rounded-lg gap-1 text-[12.5px] text-muted-foreground pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
           onClick={onReset}
         >
           <X className="size-3.5" />
@@ -1136,7 +1136,7 @@ function AdminActivityViewSelector({
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-border/60 bg-card px-3 py-2.5 lg:flex-row lg:items-center lg:justify-between">
       <div className="min-w-0">
-        <div className="grid grid-cols-2 gap-1 rounded-lg border border-border/70 bg-muted p-1 sm:inline-flex">
+        <div className="grid grid-cols-2 gap-1 rounded-lg border border-border/70 bg-muted p-1 sm:inline-flex sm:flex-wrap">
           {options.map((option) => {
             const Icon = option.icon;
             return (
@@ -1146,10 +1146,10 @@ function AdminActivityViewSelector({
                 data-workspace-tab
                 aria-pressed={view === option.value}
                 onClick={() => onChange(option.value)}
-                className="inline-flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                className="inline-flex min-h-10 min-w-0 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               >
-                <Icon className="size-3.5" />
-                {option.label}
+                <Icon className="size-3.5 shrink-0" />
+                <span className="truncate">{option.label}</span>
               </button>
             );
           })}

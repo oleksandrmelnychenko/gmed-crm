@@ -460,14 +460,14 @@ function usePatientAppointmentsPageContent() {
     <TabShell className="mt-0 w-full min-w-0 max-w-none space-y-3">
       <PageHeader
         // A paused subscription keeps the agreed visits readable; new requests are closed.
-        pageAction={subscriptionPaused ? undefined : <Button className="min-h-11 sm:min-h-9" onClick={() => setRequestSheetOpen(true)}><Plus className="size-4" />{t.portal_appointments_send_appointment_request}</Button>}
+        pageAction={subscriptionPaused ? undefined : <Button className="h-auto min-h-11 whitespace-normal text-center sm:min-h-9 pointer-coarse:min-h-11" onClick={() => setRequestSheetOpen(true)}><Plus className="size-4 shrink-0" />{t.portal_appointments_send_appointment_request}</Button>}
         title={t.portal_appointments_my_appointments}
         actions={
           <>
 
             <Button
               variant="outline"
-              className="min-h-11 rounded-lg sm:h-9 sm:min-h-0"
+              className="min-h-11 rounded-lg sm:h-9 sm:min-h-0 pointer-coarse:min-h-11"
               onClick={() => {
                 clearApiCache("/me/appointments");
                 clearApiCache("/me/appointment-requests");
@@ -725,7 +725,7 @@ function usePatientAppointmentsPageContent() {
                         )}
                       </div>
                       {preferredDates.value || item.preferred_time_of_day ? (
-                        <div className={cn("grid gap-2", preferredDates.value && item.preferred_time_of_day && "grid-cols-2")}>
+                        <div className={cn("grid gap-2", preferredDates.value && item.preferred_time_of_day && "grid-cols-1 sm:grid-cols-2")}>
                           {preferredDates.value ? (
                             <InfoRow
                               className={cn("rounded-lg p-3", tokens.surface.mutedCard)}
@@ -824,7 +824,7 @@ function usePatientAppointmentsPageContent() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-auto min-h-11 flex-1 max-w-full whitespace-normal rounded-lg sm:min-h-9 sm:flex-none"
+                className="h-auto min-h-11 flex-1 max-w-full whitespace-normal rounded-lg sm:min-h-9 sm:flex-none pointer-coarse:min-h-11"
                 onClick={() => setRequestSheetOpen(false)}
               >
                 {t.common_cancel}
@@ -832,7 +832,7 @@ function usePatientAppointmentsPageContent() {
               <Button
                 type="submit"
                 size="sm"
-                className="h-auto min-h-11 flex-1 max-w-full whitespace-normal rounded-lg gap-1.5 sm:min-h-9 sm:flex-none"
+                className="h-auto min-h-11 flex-1 max-w-full whitespace-normal rounded-lg gap-1.5 sm:min-h-9 sm:flex-none pointer-coarse:min-h-11"
                 disabled={requestBusy}
               >
                 {requestBusy ? (
@@ -859,7 +859,7 @@ function usePatientAppointmentsPageContent() {
                         event.target.value === "medical" ? current.carePathKind : "regular",
                     }))
                   }
-                  className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+                  className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")}
                 >
                   <option value="medical">{t.portal_appointments_medical}</option>
                   <option value="non_medical">{t.portal_appointments_non_medical}</option>
@@ -876,7 +876,7 @@ function usePatientAppointmentsPageContent() {
                     }))
                   }
                   disabled={requestForm.appointmentType !== "medical"}
-                  className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+                  className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")}
                 >
                   <option value="regular">{t.portal_appointments_regular}</option>
                   <option value="preventive">{t.portal_appointments_preventive}</option>
@@ -894,7 +894,7 @@ function usePatientAppointmentsPageContent() {
                   type="date"
                   value={requestForm.preferredDateFrom}
                   onChange={(event) => setRequestForm((current) => ({ ...current, preferredDateFrom: event.target.value }))}
-                  className={cn(inputClass, "min-h-11 w-full min-w-0 max-w-full text-base md:min-h-9 md:text-sm")}
+                  className={cn(inputClass, "min-h-11 w-full min-w-0 max-w-full text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")}
                 />
               </Field>
               <Field label={t.portal_appointments_preferred_to} htmlFor="portal-appointment-preferred-to">
@@ -903,7 +903,7 @@ function usePatientAppointmentsPageContent() {
                   type="date"
                   value={requestForm.preferredDateTo}
                   onChange={(event) => setRequestForm((current) => ({ ...current, preferredDateTo: event.target.value }))}
-                  className={cn(inputClass, "min-h-11 w-full min-w-0 max-w-full text-base md:min-h-9 md:text-sm")}
+                  className={cn(inputClass, "min-h-11 w-full min-w-0 max-w-full text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")}
                 />
               </Field>
               <Field label={t.portal_appointments_time_window} htmlFor="portal-appointment-time-window">
@@ -911,7 +911,7 @@ function usePatientAppointmentsPageContent() {
                   id="portal-appointment-time-window"
                   value={requestForm.preferredTimeOfDay}
                   onChange={(event) => setRequestForm((current) => ({ ...current, preferredTimeOfDay: event.target.value }))}
-                  className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+                  className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")}
                 >
                   <option value="flexible">{t.portal_appointments_flexible}</option>
                   <option value="morning">{t.portal_appointments_morning}</option>
@@ -930,7 +930,7 @@ function usePatientAppointmentsPageContent() {
                   value={requestForm.specialty}
                   onChange={(event) => setRequestForm((current) => ({ ...current, specialty: event.target.value }))}
                   placeholder={t.portal_appointments_cardiology_diagnostics_transfer_hotel_etc}
-                  className={cn(inputClass, "min-h-11 w-full border border-input px-3 text-base md:min-h-9 md:text-sm")}
+                  className={cn(inputClass, "min-h-11 w-full border border-input px-3 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")}
                 />
               </Field>
               <Field label={t.portal_appointments_location_preference} htmlFor="portal-appointment-location">
@@ -939,7 +939,7 @@ function usePatientAppointmentsPageContent() {
                   value={requestForm.location}
                   onChange={(event) => setRequestForm((current) => ({ ...current, location: event.target.value }))}
                   placeholder={t.portal_appointments_clinic_city_or_remote_request}
-                  className={cn(inputClass, "min-h-11 w-full border border-input px-3 text-base md:min-h-9 md:text-sm")}
+                  className={cn(inputClass, "min-h-11 w-full border border-input px-3 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")}
                 />
               </Field>
             </div>
@@ -950,7 +950,7 @@ function usePatientAppointmentsPageContent() {
                   value={requestForm.reason}
                   onChange={(event) => setRequestForm((current) => ({ ...current, reason: event.target.value }))}
                   placeholder={t.portal_appointments_what_do_you_need_and_what_should_the_team_consider}
-                  className={cn(textareaClass, "min-h-[88px] text-base md:min-h-[80px] md:text-sm")}
+                  className={cn(textareaClass, "min-h-[88px] text-base md:min-h-[80px] md:text-sm pointer-coarse:text-base")}
                 />
               </Field>
               <Field label={t.portal_appointments_additional_note} htmlFor="portal-appointment-notes">
@@ -959,7 +959,7 @@ function usePatientAppointmentsPageContent() {
                   value={requestForm.notes}
                   onChange={(event) => setRequestForm((current) => ({ ...current, notes: event.target.value }))}
                   placeholder={t.portal_appointments_optional_logistical_or_clinical_context}
-                  className={cn(textareaClass, "min-h-[88px] text-base md:min-h-[80px] md:text-sm")}
+                  className={cn(textareaClass, "min-h-[88px] text-base md:min-h-[80px] md:text-sm pointer-coarse:text-base")}
                 />
               </Field>
             </div>

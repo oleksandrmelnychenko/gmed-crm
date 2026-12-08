@@ -218,7 +218,7 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
         // No backdrop-filter here for the same reason as the dialog overlay:
         // opacity transitions on a blurred full-viewport layer flash the whole
         // page in Chrome on macOS.
-        "fixed inset-0 z-50 bg-[color-mix(in_srgb,var(--overlay,#000)_10%,transparent)] transition-opacity duration-150 motion-reduce:transition-none data-ending-style:opacity-0 data-starting-style:opacity-0",
+        "fixed inset-0 z-50 touch-none bg-[color-mix(in_srgb,var(--overlay,#000)_10%,transparent)] transition-opacity duration-150 motion-reduce:transition-none data-ending-style:opacity-0 data-starting-style:opacity-0",
         className
       )}
       {...props}
@@ -307,7 +307,7 @@ function SheetContent({
         data-slot="sheet-content"
         data-side={side}
         className={cn(
-          "fixed z-50 flex flex-col gap-4 overscroll-contain [-webkit-overflow-scrolling:touch] bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=bottom]:pb-[var(--safe-area-bottom)] data-[side=bottom]:data-ending-style:translate-y-full data-[side=bottom]:data-starting-style:translate-y-full data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:w-full data-[side=left]:border-r data-[side=left]:border-border data-[side=left]:max-sm:pt-[var(--safe-area-top)] data-[side=left]:max-sm:pb-[var(--safe-area-bottom)] data-[side=left]:data-ending-style:-translate-x-full data-[side=left]:data-starting-style:-translate-x-full data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:w-full data-[side=right]:border-l data-[side=right]:border-border data-[side=right]:max-sm:pt-[var(--safe-area-top)] data-[side=right]:max-sm:pb-[var(--safe-area-bottom)] data-[side=right]:data-ending-style:translate-x-full data-[side=right]:data-starting-style:translate-x-full data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=top]:pt-[var(--safe-area-top)] data-[side=top]:data-ending-style:-translate-y-full data-[side=top]:data-starting-style:-translate-y-full data-[side=left]:sm:top-3 data-[side=left]:sm:bottom-3 data-[side=left]:sm:left-3 data-[side=left]:sm:w-3/4 data-[side=left]:sm:rounded-lg data-[side=left]:sm:border data-[side=right]:sm:top-3 data-[side=right]:sm:bottom-3 data-[side=right]:sm:right-3 data-[side=right]:sm:w-3/4 data-[side=right]:sm:rounded-lg data-[side=right]:sm:border data-[side=left]:sm:max-w-[50vw] data-[side=right]:sm:max-w-[50vw]",
+          "fixed z-50 flex flex-col gap-4 overscroll-contain [-webkit-overflow-scrolling:touch] bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:max-h-[calc(var(--vvh,100dvh)-var(--safe-area-top)-0.5rem)] data-[side=bottom]:border-t data-[side=bottom]:pb-[var(--safe-area-bottom)] data-[side=bottom]:pl-[var(--safe-area-left)] data-[side=bottom]:pr-[var(--safe-area-right)] data-[side=bottom]:has-[[data-slot=sheet-footer]]:pb-0 data-[side=bottom]:data-ending-style:translate-y-full data-[side=bottom]:data-starting-style:translate-y-full data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:w-full data-[side=left]:border-r data-[side=left]:border-border data-[side=left]:max-sm:pt-[var(--safe-area-top)] data-[side=left]:max-sm:pb-[var(--safe-area-bottom)] data-[side=left]:max-sm:pl-[var(--safe-area-left)] data-[side=left]:max-sm:pr-[var(--safe-area-right)] data-[side=left]:has-[[data-slot=sheet-footer]]:max-sm:pb-0 data-[side=left]:data-ending-style:-translate-x-full data-[side=left]:data-starting-style:-translate-x-full data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:w-full data-[side=right]:border-l data-[side=right]:border-border data-[side=right]:max-sm:pt-[var(--safe-area-top)] data-[side=right]:max-sm:pb-[var(--safe-area-bottom)] data-[side=right]:max-sm:pl-[var(--safe-area-left)] data-[side=right]:max-sm:pr-[var(--safe-area-right)] data-[side=right]:has-[[data-slot=sheet-footer]]:max-sm:pb-0 data-[side=right]:data-ending-style:translate-x-full data-[side=right]:data-starting-style:translate-x-full data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:max-h-[calc(var(--vvh,100dvh)-var(--safe-area-bottom)-0.5rem)] data-[side=top]:border-b data-[side=top]:pt-[var(--safe-area-top)] data-[side=top]:pl-[var(--safe-area-left)] data-[side=top]:pr-[var(--safe-area-right)] data-[side=top]:data-ending-style:-translate-y-full data-[side=top]:data-starting-style:-translate-y-full data-[side=left]:sm:top-[max(0.75rem,var(--safe-area-top))] data-[side=left]:sm:bottom-[max(0.75rem,var(--safe-area-bottom))] data-[side=left]:sm:left-[max(0.75rem,var(--safe-area-left))] data-[side=left]:sm:w-[min(92vw,calc(100vw-1.5rem-var(--safe-area-left)-var(--safe-area-right)))] data-[side=left]:sm:rounded-lg data-[side=left]:sm:border data-[side=right]:sm:top-[max(0.75rem,var(--safe-area-top))] data-[side=right]:sm:bottom-[max(0.75rem,var(--safe-area-bottom))] data-[side=right]:sm:right-[max(0.75rem,var(--safe-area-right))] data-[side=right]:sm:w-[min(92vw,calc(100vw-1.5rem-var(--safe-area-left)-var(--safe-area-right)))] data-[side=right]:sm:rounded-lg data-[side=right]:sm:border data-[side=left]:sm:max-w-[min(92vw,34rem)] data-[side=left]:md:max-w-[min(85vw,40rem)] data-[side=left]:lg:max-w-[50vw] data-[side=right]:sm:max-w-[min(92vw,34rem)] data-[side=right]:md:max-w-[min(85vw,40rem)] data-[side=right]:lg:max-w-[50vw]",
           className
         )}
         onChangeCapture={onChangeCapture}
@@ -323,7 +323,14 @@ function SheetContent({
             render={
               <Button
                 variant="ghost"
-                className="absolute right-3 top-[calc(0.75rem+var(--safe-area-top))] z-10 max-sm:size-10 sm:top-3"
+                className={cn(
+                  "absolute z-10 max-sm:size-10",
+                  side === "bottom"
+                    ? "top-3 right-[calc(0.75rem+var(--safe-area-right))]"
+                    : side === "left"
+                      ? "top-[calc(0.75rem+var(--safe-area-top))] right-3 sm:top-3"
+                      : "top-[calc(0.75rem+var(--safe-area-top))] right-[calc(0.75rem+var(--safe-area-right))] sm:top-3 sm:right-3",
+                )}
                 size="icon-sm"
               />
             }

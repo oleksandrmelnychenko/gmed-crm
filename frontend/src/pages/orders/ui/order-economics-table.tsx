@@ -45,10 +45,20 @@ export function OrderEconomicsTable({ economics, lang, formatMoney }: {
       marginColumn,
     ] : []),
   ];
+  const mobileDetailColumnIds = economics.margin_visible
+    ? [
+        "planned_revenue_net",
+        "actual_revenue_net",
+        "planned_partner_cost_net",
+        "actual_partner_cost_net",
+        "margin_net",
+      ]
+    : ["planned_revenue_net", "actual_revenue_net"];
   return <section data-testid="order-economics-table" className="min-w-0">
     <DataTableSurface key={`${economics.order_id}:${economics.margin_visible}`} rows={economics.services} columns={columns} rowId={service => service.order_leistung_id}
       storageKey="orders:service-economics" defaultDensity="compact" rowHeightOverrides={{ compact: 44 }}
       pagination={{ pageSize: 10, resetKey: economics.order_id }} mobilePrimaryColumnId="name"
+      mobileDetailColumnIds={mobileDetailColumnIds}
       toolbarStart={<h3 className="flex shrink-0 items-center gap-2 self-center text-sm font-semibold"><SectionHeading icon={ChartNoAxesCombined}>{de ? "Leistungsübersicht" : "Экономика услуг"}</SectionHeading></h3>}
       emptyState={<p className="px-4 py-6 text-center text-xs text-muted-foreground">{economics.services.length ? de ? "Keine Leistungen entsprechen den Filtern." : "Нет услуг, соответствующих фильтрам." : de ? "Noch keine Leistungen hinzugefügt" : "Услуги ещё не добавлены"}</p>}
     />

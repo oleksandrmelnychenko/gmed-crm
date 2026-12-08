@@ -68,7 +68,7 @@ export function ServiceDetailsFields({
                 maxLength={field.type === "text" ? field.max : undefined}
                 value={value[field.key]}
                 onChange={(event) => onChange(field.key, event.target.value)}
-                className={inputClassName}
+                className={cn(inputClassName, field.type === "time" && "w-full min-w-0 max-w-full")}
               />
             )}
           </label>

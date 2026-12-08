@@ -493,6 +493,8 @@ export function DesktopCalendarSurface({
           eventStartEditable={canEditSchedule}
           eventDurationEditable={canEditSchedule}
           eventResizableFromStart={canEditSchedule}
+          eventLongPressDelay={350}
+          selectLongPressDelay={350}
           dateClick={dateClick}
           selectable={Boolean(select)}
           selectMirror

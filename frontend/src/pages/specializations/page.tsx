@@ -31,6 +31,7 @@ import { PageHeader, checkboxClass, inputClass, textareaClass } from "@/componen
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
+import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { Label } from "@/components/ui/label";
@@ -77,6 +78,18 @@ type SpecializationSheetState = {
 type WorkTypeSheetState = {
   item?: SpecializationWorkType;
 };
+
+type PendingCatalogDelete =
+  | { kind: "specialization"; item: SpecializationItem }
+  | { kind: "workType"; item: SpecializationWorkType };
+
+const sheetInputClass = cn(
+  inputClass,
+  "h-10 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm",
+);
+
+const sheetSelectClass =
+  "h-10 w-full rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm";
 
 type SpecializationDraft = {
   nameDe: string;
@@ -242,6 +255,7 @@ export function SpecializationsPage() {
   const [specializationSheet, setSpecializationSheet] =
     useState<SpecializationSheetState | null>(null);
   const [workTypeSheet, setWorkTypeSheet] = useState<WorkTypeSheetState | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingCatalogDelete | null>(null);
 
   async function loadSpecializations(preferredId?: string) {
     setSpecializationsLoading(true);
@@ -352,18 +366,7 @@ export function SpecializationsPage() {
     }
   }
 
-  async function removeSpecialization(item: SpecializationItem) {
-    if (
-      !window.confirm(
-        tx(
-          `Удалить специализацию «${specializationName(item, lang)}»?`,
-          `Spezialisierung „${specializationName(item, lang)}“ löschen?`,
-        ),
-      )
-    ) {
-      return;
-    }
-
+  async function confirmRemoveSpecialization(item: SpecializationItem) {
     setBusyAction(`specialization-delete-${item.id}`);
     try {
       await deleteSpecialization(item.id);
@@ -373,6 +376,7 @@ export function SpecializationsPage() {
       toast.error(genericError(error, tx));
     } finally {
       setBusyAction("");
+      setPendingDelete(null);
     }
   }
 
@@ -445,16 +449,9 @@ export function SpecializationsPage() {
     }
   }
 
-  async function removeWorkType(item: SpecializationWorkType) {
-    if (
-      !selectedSpecializationId ||
-      !window.confirm(
-        tx(
-          `Удалить вид работы «${workTypeName(item, lang)}»?`,
-          `Leistungsart „${workTypeName(item, lang)}“ löschen?`,
-        ),
-      )
-    ) {
+  async function confirmRemoveWorkType(item: SpecializationWorkType) {
+    if (!selectedSpecializationId) {
+      setPendingDelete(null);
       return;
     }
 
@@ -468,6 +465,7 @@ export function SpecializationsPage() {
       toast.error(genericError(error, tx));
     } finally {
       setBusyAction("");
+      setPendingDelete(null);
     }
   }
 
@@ -517,7 +515,7 @@ export function SpecializationsPage() {
               <Input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                className="h-9 rounded-lg bg-field pl-9"
+                className="h-10 rounded-lg bg-field pl-9 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                 placeholder={tx("Поиск специализации", "Spezialisierung suchen")}
                 aria-label={tx("Поиск специализации", "Spezialisierung suchen")}
               />
@@ -543,7 +541,7 @@ export function SpecializationsPage() {
                       type="button"
                       onClick={() => setSelectedSpecializationId(item.id)}
                       className={cn(
-                        "relative flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
+                        "relative flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors pointer-coarse:min-h-11 lg:pointer-fine:min-h-0",
                         selected
                           ? "bg-muted/70 text-foreground before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[3px] before:rounded-r-full before:bg-[var(--brand)]"
                           : "text-muted-foreground hover:bg-muted/45 hover:text-foreground",
@@ -604,11 +602,12 @@ export function SpecializationsPage() {
                   </p>
                 </div>
                 {canManage ? (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       variant="outline"
                       size="icon-sm"
+                      className="size-10 min-h-10 min-w-10 pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
                       title={tx("Редактировать", "Bearbeiten")}
                       aria-label={tx("Редактировать специализацию", "Spezialisierung bearbeiten")}
                       onClick={() =>
@@ -621,13 +620,19 @@ export function SpecializationsPage() {
                       type="button"
                       variant="destructive"
                       size="icon-sm"
+                      className="size-10 min-h-10 min-w-10 pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
                       title={tx("Удалить", "Löschen")}
                       aria-label={tx("Удалить специализацию", "Spezialisierung löschen")}
                       disabled={
                         busyAction ===
                         `specialization-delete-${selectedSpecialization.id}`
                       }
-                      onClick={() => void removeSpecialization(selectedSpecialization)}
+                      onClick={() =>
+                        setPendingDelete({
+                          kind: "specialization",
+                          item: selectedSpecialization,
+                        })
+                      }
                     >
                       {busyAction ===
                       `specialization-delete-${selectedSpecialization.id}` ? (
@@ -639,6 +644,7 @@ export function SpecializationsPage() {
                     <Button
                       type="button"
                       size="sm"
+                      className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
                       onClick={() => setWorkTypeSheet({})}
                     >
                       <Plus className="size-3.5" />
@@ -656,15 +662,7 @@ export function SpecializationsPage() {
                 </div>
               ) : null}
 
-              <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain">
-                <div className="hidden min-w-[720px] grid-cols-[minmax(220px,1.5fr)_190px_110px_96px_72px] gap-3 border-b border-border/60 bg-muted/25 px-5 py-2 text-[11px] font-semibold text-muted-foreground md:grid">
-                  <span>{tx("Вид работы", "Leistungsart")}</span>
-                  <span>{tx("Диапазон, EUR", "Preisspanne, EUR")}</span>
-                  <span className="text-right">{tx("Описания", "Beschreibungen")}</span>
-                  <span>{tx("Статус", "Status")}</span>
-                  <span className="text-right"><span className="sr-only">{tx("Действия", "Aktionen")}</span></span>
-                </div>
-
+              <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
                 {workTypesLoading ? (
                   <div className="flex min-h-52 items-center justify-center text-muted-foreground">
                     <LoaderCircle className="size-5 animate-spin" />
@@ -677,142 +675,298 @@ export function SpecializationsPage() {
                     )}
                   </div>
                 ) : (
-                  <div className="min-w-[720px] divide-y divide-border/60">
-                    {workTypes.map((item) => (
-                      <div
-                        key={item.id}
-                        role={canManage ? "button" : undefined}
-                        tabIndex={canManage ? 0 : undefined}
-                        aria-label={
-                          canManage
-                            ? tx("Редактировать вид работы", "Leistungsart bearbeiten")
-                            : undefined
-                        }
-                        onClick={() => {
-                          if (canManage) setWorkTypeSheet({ item });
-                        }}
-                        onKeyDown={(event) => {
-                          if (
-                            !canManage ||
-                            event.target !== event.currentTarget ||
-                            (event.key !== "Enter" && event.key !== " ")
-                          ) {
-                            return;
-                          }
-                          event.preventDefault();
-                          setWorkTypeSheet({ item });
-                        }}
-                        className={cn(
-                          "grid grid-cols-[minmax(220px,1.5fr)_190px_110px_96px_72px] items-center gap-3 px-5 py-3 transition-colors hover:bg-muted/25",
-                          canManage &&
-                            "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] focus-visible:ring-inset",
-                        )}
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-foreground">
-                            {workTypeName(item, lang)}
-                          </p>
-                          {secondaryName(workTypeName(item, lang), lang === "ru" ? item.name_de : item.name_ru) ? (
-                            <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                              {secondaryName(workTypeName(item, lang), lang === "ru" ? item.name_de : item.name_ru)}
-                            </p>
-                          ) : null}
-                          {workTypeDescription(item, lang) ? (
-                            <p
-                              className="mt-1 line-clamp-2 text-xs leading-4 text-muted-foreground"
-                              title={workTypeDescription(item, lang)}
-                            >
-                              {workTypeDescription(item, lang)}
-                            </p>
-                          ) : null}
-                          <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                            {item.code} ·{" "}
-                            {tx("порядок отображения", "Anzeigereihenfolge")}{" "}
-                            {item.sort_order} · {item.duration_hours}{" "}
-                            {tx("ч.", "Std.")}
-                          </p>
-                        </div>
-                        <div className="space-y-1">
-                          <p className="font-mono text-sm tabular-nums text-foreground">
-                            {formatPriceRange(item)}
-                          </p>
-                          <WorkTypeUpdatedAt value={item.updated_at} lang={lang} />
-                        </div>
-                        <span className="text-right font-mono text-sm tabular-nums text-muted-foreground">
-                          {item.descriptions.length}
-                        </span>
-                        {canManage ? (
-                          <NativeComboboxSelect
-                            aria-label={tx(
-                              `Статус вида работы «${workTypeName(item, lang)}»`,
-                              `Status der Leistungsart „${workTypeName(item, lang)}“`,
-                            )}
-                            value={item.is_active ? "active" : "inactive"}
-                            disabled={busyAction.startsWith("work-type-")}
-                            onClick={(event) => event.stopPropagation()}
-                            onChange={(event) => {
-                              event.stopPropagation();
-                              void changeWorkTypeStatus(
-                                item,
-                                event.target.value === "active",
-                              );
+                  <>
+                    <ul className="space-y-2.5 p-3 md:hidden">
+                      {workTypes.map((item) => {
+                        const titleText = workTypeName(item, lang);
+                        const altName = secondaryName(
+                          titleText,
+                          lang === "ru" ? item.name_de : item.name_ru,
+                        );
+                        const descText = workTypeDescription(item, lang);
+                        const titleContent = (
+                          <>
+                            <span className="block text-sm font-semibold text-foreground break-words">
+                              {titleText}
+                            </span>
+                            {altName ? (
+                              <span className="mt-0.5 block text-xs text-muted-foreground break-words">
+                                {altName}
+                              </span>
+                            ) : null}
+                            {descText ? (
+                              <span className="mt-1 line-clamp-2 block text-xs leading-4 text-muted-foreground">
+                                {descText}
+                              </span>
+                            ) : null}
+                            <span className="mt-1 block font-mono text-[11px] text-muted-foreground break-all">
+                              {item.code} ·{" "}
+                              {tx("порядок отображения", "Anzeigereihenfolge")}{" "}
+                              {item.sort_order} · {item.duration_hours}{" "}
+                              {tx("ч.", "Std.")}
+                            </span>
+                          </>
+                        );
+                        return (
+                          <li key={item.id}>
+                            <article className="rounded-xl border border-border/70 bg-card p-3 shadow-xs transition-colors">
+                              <div className="min-w-0">
+                                {canManage ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setWorkTypeSheet({ item })}
+                                    className="block w-full min-w-0 cursor-pointer rounded-md text-left transition-colors active:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                  >
+                                    {titleContent}
+                                  </button>
+                                ) : (
+                                  titleContent
+                                )}
+                              </div>
+
+                              <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2.5 border-t border-border/60 pt-2.5">
+                                <div className="min-w-0">
+                                  <dt className="text-[11px] font-medium text-muted-foreground">
+                                    {tx("Диапазон, EUR", "Preisspanne, EUR")}
+                                  </dt>
+                                  <dd className="mt-0.5 space-y-0.5">
+                                    <p className="font-mono text-xs font-medium tabular-nums text-foreground">
+                                      {formatPriceRange(item)}
+                                    </p>
+                                    <WorkTypeUpdatedAt value={item.updated_at} lang={lang} />
+                                  </dd>
+                                </div>
+                                <div className="min-w-0">
+                                  <dt className="text-[11px] font-medium text-muted-foreground">
+                                    {tx("Описания", "Beschreibungen")}
+                                  </dt>
+                                  <dd className="mt-0.5 font-mono text-xs font-medium tabular-nums text-foreground">
+                                    {item.descriptions.length}
+                                  </dd>
+                                </div>
+                                <div className="col-span-2 min-w-0">
+                                  <dt className="text-[11px] font-medium text-muted-foreground">
+                                    {tx("Статус", "Status")}
+                                  </dt>
+                                  <dd className="mt-1">
+                                    {canManage ? (
+                                      <NativeComboboxSelect
+                                        aria-label={tx(
+                                          `Статус вида работы «${titleText}»`,
+                                          `Status der Leistungsart „${titleText}“`,
+                                        )}
+                                        value={item.is_active ? "active" : "inactive"}
+                                        disabled={busyAction.startsWith("work-type-")}
+                                        onChange={(event) => {
+                                          void changeWorkTypeStatus(
+                                            item,
+                                            event.target.value === "active",
+                                          );
+                                        }}
+                                        className={cn(
+                                          "h-10 w-full min-w-0 rounded-lg px-2.5 text-base font-semibold pointer-coarse:h-11 pointer-coarse:text-base",
+                                          item.is_active
+                                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                            : "border-border bg-muted text-muted-foreground",
+                                        )}
+                                      >
+                                        <option value="active">{tx("Активно", "Aktiv")}</option>
+                                        <option value="inactive">{tx("Неактивно", "Inaktiv")}</option>
+                                      </NativeComboboxSelect>
+                                    ) : (
+                                      <span>{activeBadge(item.is_active, tx)}</span>
+                                    )}
+                                  </dd>
+                                </div>
+                              </dl>
+
+                              {canManage ? (
+                                <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-2.5">
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="min-h-10 gap-1.5 pointer-coarse:min-h-11"
+                                    aria-label={tx("Редактировать вид работы", "Leistungsart bearbeiten")}
+                                    onClick={() => setWorkTypeSheet({ item })}
+                                  >
+                                    <Pencil className="size-3.5" />
+                                    {tx("Редактировать", "Bearbeiten")}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="min-h-10 gap-1.5 border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:min-h-11"
+                                    aria-label={tx("Удалить вид работы", "Leistungsart löschen")}
+                                    disabled={busyAction === `work-type-delete-${item.id}`}
+                                    onClick={() =>
+                                      setPendingDelete({ kind: "workType", item })
+                                    }
+                                  >
+                                    {busyAction === `work-type-delete-${item.id}` ? (
+                                      <LoaderCircle className="size-3.5 animate-spin" />
+                                    ) : (
+                                      <Trash2 className="size-3.5" />
+                                    )}
+                                    {tx("Удалить", "Löschen")}
+                                  </Button>
+                                </div>
+                              ) : null}
+                            </article>
+                          </li>
+                        );
+                      })}
+                    </ul>
+
+                    <div className="hidden overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] md:block">
+                      <div className="grid min-w-[720px] grid-cols-[minmax(220px,1.5fr)_190px_110px_108px_92px] gap-3 border-b border-border/60 bg-muted/25 px-5 py-2 text-[11px] font-semibold text-muted-foreground">
+                        <span>{tx("Вид работы", "Leistungsart")}</span>
+                        <span>{tx("Диапазон, EUR", "Preisspanne, EUR")}</span>
+                        <span className="text-right">{tx("Описания", "Beschreibungen")}</span>
+                        <span>{tx("Статус", "Status")}</span>
+                        <span className="text-right"><span className="sr-only">{tx("Действия", "Aktionen")}</span></span>
+                      </div>
+
+                      <div className="min-w-[720px] divide-y divide-border/60">
+                        {workTypes.map((item) => (
+                          <div
+                            key={item.id}
+                            role={canManage ? "button" : undefined}
+                            tabIndex={canManage ? 0 : undefined}
+                            aria-label={
+                              canManage
+                                ? tx("Редактировать вид работы", "Leistungsart bearbeiten")
+                                : undefined
+                            }
+                            onClick={() => {
+                              if (canManage) setWorkTypeSheet({ item });
+                            }}
+                            onKeyDown={(event) => {
+                              if (
+                                !canManage ||
+                                event.target !== event.currentTarget ||
+                                (event.key !== "Enter" && event.key !== " ")
+                              ) {
+                                return;
+                              }
+                              event.preventDefault();
+                              setWorkTypeSheet({ item });
                             }}
                             className={cn(
-                              "h-8 w-full min-w-0 rounded-full px-2 text-[11px] font-semibold",
-                              item.is_active
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                : "border-border bg-muted text-muted-foreground",
+                              "grid grid-cols-[minmax(220px,1.5fr)_190px_110px_108px_92px] items-center gap-3 px-5 py-3 transition-colors hover:bg-muted/25",
+                              canManage &&
+                                "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] focus-visible:ring-inset",
                             )}
                           >
-                            <option value="active">{tx("Активно", "Aktiv")}</option>
-                            <option value="inactive">{tx("Неактивно", "Inaktiv")}</option>
-                          </NativeComboboxSelect>
-                        ) : (
-                          <span>{activeBadge(item.is_active, tx)}</span>
-                        )}
-                        <div className="flex justify-end gap-1">
-                          {canManage ? (
-                            <>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                title={tx("Редактировать", "Bearbeiten")}
-                                aria-label={tx("Редактировать вид работы", "Leistungsart bearbeiten")}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  setWorkTypeSheet({ item });
-                                }}
-                              >
-                                <Pencil />
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                title={tx("Удалить", "Löschen")}
-                                aria-label={tx("Удалить вид работы", "Leistungsart löschen")}
-                                disabled={busyAction === `work-type-delete-${item.id}`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void removeWorkType(item);
-                                }}
-                              >
-                                {busyAction === `work-type-delete-${item.id}` ? (
-                                  <LoaderCircle className="animate-spin" />
-                                ) : (
-                                  <Trash2 />
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-foreground">
+                                {workTypeName(item, lang)}
+                              </p>
+                              {secondaryName(workTypeName(item, lang), lang === "ru" ? item.name_de : item.name_ru) ? (
+                                <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                                  {secondaryName(workTypeName(item, lang), lang === "ru" ? item.name_de : item.name_ru)}
+                                </p>
+                              ) : null}
+                              {workTypeDescription(item, lang) ? (
+                                <p
+                                  className="mt-1 line-clamp-2 text-xs leading-4 text-muted-foreground"
+                                  title={workTypeDescription(item, lang)}
+                                >
+                                  {workTypeDescription(item, lang)}
+                                </p>
+                              ) : null}
+                              <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                                {item.code} ·{" "}
+                                {tx("порядок отображения", "Anzeigereihenfolge")}{" "}
+                                {item.sort_order} · {item.duration_hours}{" "}
+                                {tx("ч.", "Std.")}
+                              </p>
+                            </div>
+                            <div className="space-y-1">
+                              <p className="font-mono text-sm tabular-nums text-foreground">
+                                {formatPriceRange(item)}
+                              </p>
+                              <WorkTypeUpdatedAt value={item.updated_at} lang={lang} />
+                            </div>
+                            <span className="text-right font-mono text-sm tabular-nums text-muted-foreground">
+                              {item.descriptions.length}
+                            </span>
+                            {canManage ? (
+                              <NativeComboboxSelect
+                                aria-label={tx(
+                                  `Статус вида работы «${workTypeName(item, lang)}»`,
+                                  `Status der Leistungsart „${workTypeName(item, lang)}“`,
                                 )}
-                              </Button>
-                            </>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">-</span>
-                          )}
-                        </div>
+                                value={item.is_active ? "active" : "inactive"}
+                                disabled={busyAction.startsWith("work-type-")}
+                                onClick={(event) => event.stopPropagation()}
+                                onChange={(event) => {
+                                  event.stopPropagation();
+                                  void changeWorkTypeStatus(
+                                    item,
+                                    event.target.value === "active",
+                                  );
+                                }}
+                                className={cn(
+                                  "h-10 w-full min-w-0 rounded-full px-2 text-base font-semibold pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-[11px]",
+                                  item.is_active
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                    : "border-border bg-muted text-muted-foreground",
+                                )}
+                              >
+                                <option value="active">{tx("Активно", "Aktiv")}</option>
+                                <option value="inactive">{tx("Неактивно", "Inaktiv")}</option>
+                              </NativeComboboxSelect>
+                            ) : (
+                              <span>{activeBadge(item.is_active, tx)}</span>
+                            )}
+                            <div className="flex justify-end gap-1">
+                              {canManage ? (
+                                <>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    className="size-10 min-h-10 min-w-10 pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
+                                    title={tx("Редактировать", "Bearbeiten")}
+                                    aria-label={tx("Редактировать вид работы", "Leistungsart bearbeiten")}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      setWorkTypeSheet({ item });
+                                    }}
+                                  >
+                                    <Pencil />
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    className="size-10 min-h-10 min-w-10 text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
+                                    title={tx("Удалить", "Löschen")}
+                                    aria-label={tx("Удалить вид работы", "Leistungsart löschen")}
+                                    disabled={busyAction === `work-type-delete-${item.id}`}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      setPendingDelete({ kind: "workType", item });
+                                    }}
+                                  >
+                                    {busyAction === `work-type-delete-${item.id}` ? (
+                                      <LoaderCircle className="animate-spin" />
+                                    ) : (
+                                      <Trash2 />
+                                    )}
+                                  </Button>
+                                </>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">-</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
+                    </div>
+                  </>
                 )}
               </div>
             </>
@@ -844,6 +998,37 @@ export function SpecializationsPage() {
           onSave={saveWorkType}
         />
       ) : null}
+
+      <DirtyDismissConfirmDialog
+        open={pendingDelete !== null}
+        destructive
+        title={tx("Удалить", "Löschen")}
+        message={
+          pendingDelete?.kind === "specialization"
+            ? tx(
+                `Удалить специализацию «${specializationName(pendingDelete.item, lang)}»?`,
+                `Spezialisierung „${specializationName(pendingDelete.item, lang)}“ löschen?`,
+              )
+            : pendingDelete?.kind === "workType"
+              ? tx(
+                  `Удалить вид работы «${workTypeName(pendingDelete.item, lang)}»?`,
+                  `Leistungsart „${workTypeName(pendingDelete.item, lang)}“ löschen?`,
+                )
+              : ""
+        }
+        cancelLabel={tx("Отмена", "Abbrechen")}
+        confirmLabel={tx("Удалить", "Löschen")}
+        confirmDisabled={busyAction.includes("-delete-")}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          if (pendingDelete.kind === "specialization") {
+            void confirmRemoveSpecialization(pendingDelete.item);
+          } else {
+            void confirmRemoveWorkType(pendingDelete.item);
+          }
+        }}
+      />
     </div>
   );
 }
@@ -935,7 +1120,7 @@ function SpecializationSheet({
     <Sheet open requireChanges={Boolean(item)} dirty={dirty} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
         side="right"
-        className="w-full border-l border-border p-0 sm:max-w-[680px]"
+        className="w-full border-l border-border p-0 data-[side=right]:sm:max-w-[min(92vw,38rem)] data-[side=right]:md:max-w-[min(85vw,42rem)] data-[side=right]:lg:max-w-[680px]"
       >
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <AdminSheetScaffold
@@ -963,7 +1148,7 @@ function SpecializationSheet({
                   onChange={(event) =>
                     setDraft((current) => ({ ...current, nameDe: event.target.value }))
                   }
-                  className={inputClass}
+                  className={sheetInputClass}
                   required
                   autoFocus
                 />
@@ -974,7 +1159,7 @@ function SpecializationSheet({
                   onChange={(event) =>
                     setDraft((current) => ({ ...current, nameRu: event.target.value }))
                   }
-                  className={inputClass}
+                  className={sheetInputClass}
                   required
                 />
               </FormField>
@@ -984,7 +1169,7 @@ function SpecializationSheet({
                   onChange={(event) =>
                     setDraft((current) => ({ ...current, nameEn: event.target.value }))
                   }
-                  className={inputClass}
+                  className={sheetInputClass}
                   required
                 />
               </FormField>
@@ -994,7 +1179,7 @@ function SpecializationSheet({
                   onChange={(event) =>
                     setDraft((current) => ({ ...current, nameEs: event.target.value }))
                   }
-                  className={inputClass}
+                  className={sheetInputClass}
                   required
                 />
               </FormField>
@@ -1012,7 +1197,7 @@ function SpecializationSheet({
                       sortOrder: event.target.value,
                     }))
                   }
-                  className={inputClass}
+                  className={sheetInputClass}
                 />
               </FormField>
               <label className="flex items-end gap-2 pb-2 text-sm text-foreground">
@@ -1336,7 +1521,7 @@ function WorkTypeSheet({
     <Sheet open requireChanges={Boolean(item)} dirty={dirty} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
         side="right"
-        className="w-full border-l border-border p-0 data-[side=right]:sm:w-[60vw] data-[side=right]:sm:max-w-[60vw]"
+        className="w-full border-l border-border p-0 data-[side=right]:sm:max-w-[min(94vw,42rem)] data-[side=right]:md:max-w-[min(90vw,48rem)] data-[side=right]:lg:max-w-[min(68vw,56rem)]"
       >
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <AdminSheetScaffold
@@ -1383,7 +1568,7 @@ function WorkTypeSheet({
                             },
                       );
                     }}
-                    className="h-9 w-full rounded-lg bg-field"
+                    className={sheetSelectClass}
                   >
                     <option value="">
                       {tx("Добавить специализацию", "Spezialisierung hinzufügen")}
@@ -1411,7 +1596,7 @@ function WorkTypeSheet({
                         <Badge
                           key={specializationId}
                           variant="secondary"
-                          className="h-8 max-w-full gap-1.5 rounded-full px-2.5 text-xs"
+                          className="h-auto min-h-9 max-w-full gap-1.5 rounded-full py-1 pl-2.5 pr-1 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8 lg:pointer-fine:py-0"
                         >
                           <span className="truncate">
                             {specialization
@@ -1430,7 +1615,7 @@ function WorkTypeSheet({
                                   ),
                               }))
                             }
-                            className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                            className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:size-9 lg:pointer-fine:size-5"
                             title={tx(
                               "Убрать привязку",
                               "Zuordnung entfernen",
@@ -1440,7 +1625,7 @@ function WorkTypeSheet({
                               "Spezialisierung entfernen",
                             )}
                           >
-                            <X className="size-3" />
+                            <X className="size-3.5 lg:pointer-fine:size-3" />
                           </button>
                         </Badge>
                       );
@@ -1450,7 +1635,7 @@ function WorkTypeSheet({
                   <FormField label={tx("Технический код", "Technischer Code")}>
                     <Input
                       value={draft.code}
-                      className={cn(inputClass, "font-mono")}
+                      className={cn(sheetInputClass, "font-mono")}
                       readOnly
                       disabled
                     />
@@ -1468,7 +1653,7 @@ function WorkTypeSheet({
                       nameDe: event.target.value,
                     }))
                   }
-                  className={inputClass}
+                  className={sheetInputClass}
                   required
                   autoFocus
                 />
@@ -1482,7 +1667,7 @@ function WorkTypeSheet({
                       nameRu: event.target.value,
                     }))
                   }
-                  className={inputClass}
+                  className={sheetInputClass}
                   required
                 />
               </FormField>
@@ -1495,7 +1680,7 @@ function WorkTypeSheet({
                       nameEn: event.target.value,
                     }))
                   }
-                  className={inputClass}
+                  className={sheetInputClass}
                   required
                 />
               </FormField>
@@ -1508,7 +1693,7 @@ function WorkTypeSheet({
                       nameEs: event.target.value,
                     }))
                   }
-                  className={inputClass}
+                  className={sheetInputClass}
                   required
                 />
               </FormField>
@@ -1522,7 +1707,7 @@ function WorkTypeSheet({
                       minPriceEur: event.target.value,
                     }))
                   }
-                  className={cn(inputClass, "font-mono tabular-nums")}
+                  className={cn(sheetInputClass, "font-mono tabular-nums")}
                   required
                 />
               </FormField>
@@ -1536,7 +1721,7 @@ function WorkTypeSheet({
                       maxPriceEur: event.target.value,
                     }))
                   }
-                  className={cn(inputClass, "font-mono tabular-nums")}
+                  className={cn(sheetInputClass, "font-mono tabular-nums")}
                   required
                 />
               </FormField>
@@ -1552,7 +1737,7 @@ function WorkTypeSheet({
                       durationHours: event.target.value,
                     }))
                   }
-                  className="h-9 w-full rounded-lg bg-field"
+                  className={sheetSelectClass}
                   required
                 >
                   {Array.from({ length: 100 }, (_, index) => index + 1).map(
@@ -1578,7 +1763,7 @@ function WorkTypeSheet({
                       sortOrder: event.target.value,
                     }))
                   }
-                  className={inputClass}
+                  className={sheetInputClass}
                 />
               </FormField>
             </div>
@@ -1635,7 +1820,7 @@ function WorkTypeSheet({
                                 languageCode: event.target.value,
                               })
                             }
-                            className="h-9 rounded-lg bg-field"
+                            className={sheetSelectClass}
                             aria-label={tx("Язык описания", "Beschreibungssprache")}
                           >
                             <option value="de">Deutsch</option>
@@ -1676,11 +1861,12 @@ function WorkTypeSheet({
                         />
                       </FormField>
 
-                      <div className="flex items-start gap-1 pt-5 md:flex-col">
+                      <div className="flex items-start gap-1.5 pt-2 md:flex-col md:pt-5">
                         <Button
                           type="button"
                           variant="ghost"
                           size="icon-sm"
+                          className="size-10 min-h-10 min-w-10 pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
                           title={tx("Переместить вверх", "Nach oben")}
                           aria-label={tx("Переместить описание вверх", "Beschreibung nach oben")}
                           disabled={index === 0}
@@ -1692,6 +1878,7 @@ function WorkTypeSheet({
                           type="button"
                           variant="ghost"
                           size="icon-sm"
+                          className="size-10 min-h-10 min-w-10 pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
                           title={tx("Переместить вниз", "Nach unten")}
                           aria-label={tx("Переместить описание вниз", "Beschreibung nach unten")}
                           disabled={index === draft.descriptions.length - 1}
@@ -1703,7 +1890,7 @@ function WorkTypeSheet({
                           type="button"
                           variant="ghost"
                           size="icon-sm"
-                          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          className="size-10 min-h-10 min-w-10 text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
                           title={tx("Удалить", "Löschen")}
                           aria-label={tx("Удалить описание", "Beschreibung löschen")}
                           onClick={() => removeDescription(description.key)}

@@ -24,27 +24,27 @@ export function DatevInvoiceDialog({ invoice, binding, onClose, onSave }: {
   const dirty = patientId !== (binding?.patientId ?? suggestedId) || orderId !== (binding?.orderId ?? "") || confirmed;
   const ready = confirmed && isValidDemoBinding(invoice.id, { patientId, orderId });
   return <Dialog open dirty={dirty} onOpenChange={(open) => { if (!open) onClose(); }}>
-    <DialogContent className="left-1/2 right-auto top-1/2 bottom-auto flex h-[min(920px,calc(100dvh-24px))] max-h-[calc(100dvh-24px)] w-[calc(100vw-24px)] max-w-[1380px] -translate-x-1/2 -translate-y-1/2 flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-48px)] sm:max-w-[1380px] sm:pb-0">
+    <DialogContent className="left-1/2 right-auto top-1/2 bottom-auto flex h-[min(920px,calc(var(--vvh,100dvh)-1.5rem-var(--safe-area-top)-var(--safe-area-bottom)))] max-h-[calc(var(--vvh,100dvh)-1.5rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1.5rem)] max-w-[1380px] -translate-x-1/2 -translate-y-1/2 flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-3rem)] sm:max-w-[1380px] sm:pb-0">
       <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12">
         <DialogTitle className="flex flex-wrap items-center gap-2"><SectionHeading icon={FileCheck2}>{text.review}</SectionHeading><Badge variant="secondary">{text.demo}</Badge></DialogTitle>
       </DialogHeader>
-      <div className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:overflow-hidden">
+      <div className="grid min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:overflow-hidden">
         <section aria-label={text.original} className="flex min-h-0 flex-col border-b bg-muted/30 lg:border-r lg:border-b-0">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
             <h3 className="min-w-0"><SectionHeading icon={FileText}>{invoice.number}.pdf</SectionHeading></h3>
-            <a href={demoDocumentUrl(invoice, "pdf")} download={`${invoice.number}.pdf`} className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"><Download className="size-3.5" />{text.download}</a>
+            <a href={demoDocumentUrl(invoice, "pdf")} download={`${invoice.number}.pdf`} className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"><Download className="size-3.5" />{text.download}</a>
           </div>
           <div className="flex shrink-0 items-center justify-center gap-1 border-b bg-card/60 px-3 py-1">
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={text.zoomOut} disabled={zoom <= 75} onClick={() => setZoom((value) => Math.max(75, value - 25))}><Minus className="size-3.5" /></Button>
+            <Button type="button" variant="ghost" size="icon-sm" className="size-9 pointer-coarse:size-11 lg:pointer-fine:size-8" aria-label={text.zoomOut} disabled={zoom <= 75} onClick={() => setZoom((value) => Math.max(75, value - 25))}><Minus className="size-3.5" /></Button>
             <span className="w-12 text-center text-xs tabular-nums">{zoom}%</span>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={text.zoomIn} disabled={zoom >= 175} onClick={() => setZoom((value) => Math.min(175, value + 25))}><Plus className="size-3.5" /></Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setZoom(100)}>{text.fit}</Button>
+            <Button type="button" variant="ghost" size="icon-sm" className="size-9 pointer-coarse:size-11 lg:pointer-fine:size-8" aria-label={text.zoomIn} disabled={zoom >= 175} onClick={() => setZoom((value) => Math.min(175, value + 25))}><Plus className="size-3.5" /></Button>
+            <Button type="button" variant="ghost" size="sm" className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" onClick={() => setZoom(100)}>{text.fit}</Button>
           </div>
-          <div className="min-h-0 overflow-auto p-4 lg:flex-1">
+          <div className="max-h-[min(22rem,42dvh)] min-h-0 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] p-4 lg:max-h-none lg:flex-1">
             {imageError ? <p role="alert" className="p-5 text-sm text-muted-foreground">{text.imageError}</p> : <img src={demoDocumentUrl(invoice, "png")} alt={`${text.original}: ${invoice.number}`} onError={() => setImageError(true)} style={{ width: `${zoom}%`, maxWidth: "none" }} className="mx-auto block h-auto border bg-white shadow-sm" />}
           </div>
         </section>
-        <section aria-label={text.fields} className="space-y-5 p-5 lg:overflow-y-auto">
+        <section aria-label={text.fields} className="space-y-5 p-5 lg:overflow-y-auto lg:overscroll-y-contain lg:[-webkit-overflow-scrolling:touch]">
           <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">{text.demoNotice}</p>
           <div className="space-y-3 rounded-xl border p-4">
             <h3 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={Users}>{text.binding}</SectionHeading></h3>
@@ -70,7 +70,7 @@ export function DatevInvoiceDialog({ invoice, binding, onClose, onSave }: {
           <label className="flex items-start gap-2 text-xs leading-5"><input type="checkbox" className="mt-1 size-4 shrink-0" checked={confirmed} disabled={!isValidDemoBinding(invoice.id, { patientId, orderId })} onChange={(event) => setConfirmed(event.target.checked)} />{text.confirm}</label>
         </section>
       </div>
-      <footer className="flex shrink-0 justify-end border-t bg-card px-5 py-3"><Button type="button" disabled={!ready} onClick={() => { if (ready) onSave({ patientId, orderId }); }}><Check className="size-4" />{text.save}</Button></footer>
+      <footer className="flex shrink-0 justify-end border-t bg-card px-5 py-3 pb-[max(0.75rem,var(--safe-area-bottom))]"><Button type="button" className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" disabled={!ready} onClick={() => { if (ready) onSave({ patientId, orderId }); }}><Check className="size-4" />{text.save}</Button></footer>
     </DialogContent>
   </Dialog>;
 }

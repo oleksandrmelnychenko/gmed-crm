@@ -757,7 +757,7 @@ export function DraftInvoiceEditorDialog({
                       {copy.splitDefault}
                     </Button>
                   </div>
-                  <div className="overflow-x-auto rounded-lg border border-border">
+                  <div className="overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] rounded-lg border border-border">
                     <table className="w-full min-w-[34rem] text-sm">
                       <thead className="bg-muted/40 text-xs text-muted-foreground">
                         <tr>

@@ -322,7 +322,12 @@ function ProfileSummaryLine({
   editLabel?: string;
 }) {
   return (
-    <div className="group relative grid min-w-0 gap-1.5 px-3.5 py-2.5 sm:grid-cols-[minmax(10rem,0.4fr)_minmax(0,1fr)_1.75rem] sm:items-center sm:gap-3">
+    <div
+      className={cn(
+        "group relative grid min-w-0 gap-1.5 px-3.5 py-2.5 sm:grid-cols-[minmax(10rem,0.4fr)_minmax(0,1fr)_auto] sm:items-center sm:gap-3",
+        onEdit && "pr-12 pointer-coarse:pr-14 sm:pr-3.5",
+      )}
+    >
       <span className="min-w-0 break-words text-xs font-medium text-muted-foreground sm:text-[13px]">
         {label}
       </span>
@@ -339,7 +344,7 @@ function ProfileSummaryLine({
           type="button"
           onClick={onEdit}
           aria-label={editLabel}
-          className="absolute right-2 top-1/2 rounded-md p-1 text-muted-foreground/70 opacity-0 transition -translate-y-1/2 hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 sm:static sm:translate-y-0"
+          className="absolute right-2 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 pointer-coarse:opacity-100 pointer-coarse:size-11 lg:pointer-fine:size-6 sm:static sm:translate-y-0"
         >
           <Pencil className="size-3.5" />
         </button>

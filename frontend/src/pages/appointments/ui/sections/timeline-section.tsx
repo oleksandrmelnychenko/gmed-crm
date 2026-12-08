@@ -127,7 +127,7 @@ function AppointmentTimelineSection({
               (event.target.value as "all" | AppointmentTimelineKind) ?? "all",
             )
           }
-          className="h-8 w-[220px] shrink-0 rounded-lg bg-field text-[13px]"
+          className="h-8 w-full shrink-0 rounded-lg bg-field text-base sm:w-[220px] lg:text-[13px] pointer-coarse:h-11 pointer-coarse:text-base"
         >
           <option value="all">
             {appointmentText("appointments_all")} · {timelineEvents.length}

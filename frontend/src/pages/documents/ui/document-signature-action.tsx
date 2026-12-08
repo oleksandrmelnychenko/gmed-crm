@@ -86,7 +86,7 @@ export function DocumentSignatureAction({ documentId, scope, title, showRequestD
       type="button" variant={iconOnly ? "ghost" : "default"} size={iconOnly ? "icon-sm" : "sm"}
       title={presentation.label} aria-label={`${showRequestDetails ? requestAction : label}: ${title}`} disabled={disabled}
       aria-description={summary ? presentation.label : undefined}
-      className={iconOnly ? presentation.className : undefined} data-signature-status={outdated ? "document-outdated" : signed ? "document-signed" : summary?.status ?? "none"}
+      className={iconOnly ? `${presentation.className ?? ""} min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0`.trim() : "min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"} data-signature-status={outdated ? "document-outdated" : signed ? "document-signed" : summary?.status ?? "none"}
       data-document-signature-id={documentId}
       onClick={event => { event.stopPropagation(); setOpen(true); }}
       onKeyDown={event => event.stopPropagation()}
@@ -94,7 +94,7 @@ export function DocumentSignatureAction({ documentId, scope, title, showRequestD
       <TriggerIcon aria-hidden="true" className="size-4" />{!iconOnly && (showRequestDetails ? requestAction : presentation.label)}
     </Button>}
     <Dialog open={open} onOpenChange={changeOpen} dirty={dirty}>
-      <DialogContent className="grid h-[min(940px,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-xl p-0 sm:pb-0 sm:h-[min(92dvh,940px)] sm:w-[96vw] sm:max-w-[1480px]" onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onKeyDown={event => {
+      <DialogContent className="grid h-[min(940px,calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom)))] max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-auto max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-xl p-0 sm:pb-0 sm:h-[min(calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)),940px)] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:w-[min(96vw,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))] sm:max-w-[1480px]" onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onKeyDown={event => {
         if (["Enter", " ", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) event.stopPropagation();
       }}>
         <DialogHeader className="border-b border-border/70 px-5 py-4 pr-14">
@@ -179,8 +179,8 @@ function SignatureWorkspace({ documentId, scope, title, prefillSignersFrom, onDo
     ? [{ id: selectedId, title: selectedTitle, kind: "signing" }, ...signingMembers, ...reviewAttachments]
     : [];
   const hasPackage = signingMembers.length > 0 || reviewAttachments.length > 0;
-  return <div className="grid min-h-0 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,1.1fr)_minmax(26rem,0.9fr)] lg:overflow-hidden">
-    <section aria-label={tx("Документ для подписи", "Dokument zur Unterschrift")} className="flex min-h-[28rem] min-w-0 flex-col border-b border-border/70 bg-muted/15 lg:min-h-0 lg:border-r lg:border-b-0">
+  return <div className="grid min-h-0 grid-cols-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] lg:grid-cols-[minmax(0,1.1fr)_minmax(26rem,0.9fr)] lg:overflow-hidden">
+    <section aria-label={tx("Документ для подписи", "Dokument zur Unterschrift")} className="flex min-h-[16rem] min-w-0 flex-col border-b border-border/70 bg-muted/15 sm:min-h-[20rem] lg:min-h-0 lg:border-r lg:border-b-0">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/60 bg-card px-4 py-3">
         <AdminSectionTitle icon={ScanText}>{relatedPreview?.kind === "review" ? tx("Приложение для ознакомления", "Anlage zur Kenntnisnahme") : relatedPreview?.kind === "signing" ? tx("Документ пакета на подпись", "Dokument des Signaturpakets") : displayedResult ? `${displayedResult.test_mode ? "TEST · " : ""}${tx("Подписанный PDF", "Signiertes PDF")}` : packageDocuments.length > 1 ? `${tx("Пакет на подпись", "Signaturpaket")} · ${packageDocuments.length} PDF` : tx("Документ для подписи", "Dokument zur Unterschrift")}</AdminSectionTitle>
         {relatedPreview ? <Button type="button" size="sm" variant="outline" onClick={() => setRelatedPreview(null)}>{hasPackage ? tx("Ко всему пакету", "Zum gesamten Paket") : tx("К основному документу", "Zum Hauptdokument")}</Button> : null}
@@ -200,7 +200,7 @@ function SignatureWorkspace({ documentId, scope, title, prefillSignersFrom, onDo
             ? tx("Здесь пока есть только информационные документы — их не подписывают. Создайте договор, заказ или согласие: информационные документы уйдут вместе с ними как приложение для ознакомления.", "Hier gibt es bisher nur Informationsdokumente – sie werden nicht unterschrieben. Erstellen Sie Vertrag, Auftrag oder Einwilligung: Die Informationsdokumente gehen als Anlage zur Kenntnisnahme mit.")
             : tx("В этой карточке пока нет сохранённых PDF. Сначала создайте или загрузите документ.", "In dieser Karte gibt es noch keine gespeicherten PDFs. Erstellen oder laden Sie zuerst ein Dokument hoch.")}</p> : null}
           {documents.length > 0 ? <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">{tx("Выберите PDF", "PDF auswählen")}
-            <NativeComboboxSelect className="h-10 bg-field text-sm font-normal text-foreground" value={selectedId} onChange={event => {
+            <NativeComboboxSelect className="h-10 bg-field text-base font-normal text-foreground lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base" value={selectedId} onChange={event => {
               const nextId = event.target.value;
               if (nextId === selectedId) return;
               const selectDocument = () => { onDirtyChange(false); setRelatedPreview(null); setPreviewedDocuments([]); setPackageSelection({ documents: [], attachments: [] }); setSignatureState(null); setResultPreview(null); setShowOriginal(false); setComposingNew(false); setSelectedId(nextId); };
@@ -215,7 +215,7 @@ function SignatureWorkspace({ documentId, scope, title, prefillSignersFrom, onDo
       </div> : null}
       {previewId ? <SignatureDocumentPreview key={previewId} documentId={previewId} packageDocuments={packageDocuments} onReady={handlePreviewReady} /> : null}
     </section>
-    <section aria-label={tx("Подписание документа", "Dokument unterzeichnen")} className="min-w-0 space-y-4 bg-muted/10 p-3.5 lg:overflow-y-auto">
+    <section aria-label={tx("Подписание документа", "Dokument unterzeichnen")} className="min-w-0 space-y-4 bg-muted/10 p-3.5 pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] lg:overflow-y-auto lg:overscroll-y-contain lg:[-webkit-overflow-scrolling:touch]">
     {selectedId ? <DocumentSignaturePanel key={selectedId} documentId={selectedId} prefillSignersFrom={selectedId === documentId ? prefillSignersFrom : undefined} onSent={onSent} previewReady={previewedDocuments.includes(selectedId)} previewedDocumentIds={previewedDocuments} onPreviewRelated={(id, kind) => setRelatedPreview({ id, kind })} onPackageSelectionChange={setPackageSelection} expanded onDirtyChange={onDirtyChange} onStateChange={receiveState} onPreviewResult={request => { setRelatedPreview(null); setResultPreview(request); setShowOriginal(false); }} onComposeNew={() => { setRelatedPreview(null); setComposingNew(true); setShowOriginal(true); setResultPreview(null); }} onDone={() => {
       clearApiCache("/documents");
       refreshSignatureSummaries();

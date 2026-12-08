@@ -921,7 +921,7 @@ function TextFilterField({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         aria-label={label}
-        className="h-8 rounded-md bg-field text-xs"
+        className="h-8 rounded-md bg-field text-base lg:text-xs pointer-coarse:text-base"
       />
     </label>
   );
@@ -1167,11 +1167,11 @@ function FiltersBar({
   // Every control here is a filter, i.e. reading: usable on a read-only page.
   return (
     <WritableScope>
-    <div className={isToolbar ? "min-w-[1040px] flex-1" : undefined}>
+    <div className={isToolbar ? "w-full min-w-0 flex-1" : undefined}>
       <div
         className={
           isToolbar
-            ? "grid min-w-[1040px] grid-cols-[220px_repeat(5,minmax(150px,1fr))] items-end gap-x-1.5 gap-y-2"
+            ? "w-full min-w-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[220px_repeat(5,minmax(150px,1fr))] items-end gap-2"
             : "grid gap-x-2 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-6"
         }
       >
@@ -1186,7 +1186,7 @@ function FiltersBar({
                 labels.common_search_placeholder ??
                 localizedFallback(lang, "Nach Name, Provider oder Funktion suchen", "Поиск по имени, провайдеру или должности")
               }
-              className="h-8 rounded-md bg-background pl-8 text-xs"
+              className="h-8 rounded-md bg-background pl-8 text-base lg:text-xs pointer-coarse:text-base"
             />
           </div>
         </label>
@@ -1401,7 +1401,7 @@ function PeoplePager({
           type="button"
           variant="outline"
           size="icon-sm"
-          className="size-7 rounded-md"
+          className="size-7 rounded-md pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           disabled={pageIndex === 0}
           aria-label={labels.pagination_previous ?? "Previous"}
           title={labels.pagination_previous ?? "Previous"}
@@ -1416,7 +1416,7 @@ function PeoplePager({
           type="button"
           variant="outline"
           size="icon-sm"
-          className="size-7 rounded-md"
+          className="size-7 rounded-md pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           disabled={pageIndex >= totalPages - 1}
           aria-label={labels.pagination_next ?? "Next"}
           title={labels.pagination_next ?? "Next"}

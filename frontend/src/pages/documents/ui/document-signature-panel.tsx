@@ -100,16 +100,11 @@ const roleLabels: Record<SignerRole, [string, string]> = {
   other: ["Другая сторона", "Weitere Partei"],
 };
 
-/** Asks for the reason of an abandon or review decision; null when cancelled or too short. */
-function askSignatureReason(question: string, tx: (ru: string, de: string) => string): string | null {
-  const reason = window.prompt(question);
-  if (reason === null) return null;
-  if (!signatureReasonValid(reason)) {
-    window.alert(tx("Причина должна содержать от 10 до 2000 символов.", "Die Begründung muss 10 bis 2000 Zeichen lang sein."));
-    return null;
-  }
-  return reason.trim();
-}
+type PendingReasonAction = {
+  requestId: string;
+  kind: "abandon" | "accept_review" | "reject_review";
+  question: string;
+};
 
 const ineligibleMessages: Record<string, [string, string]> = {
   pdf_required: ["Для электронной подписи нужен сохранённый PDF. Сначала загрузите PDF-версию документа.", "Für die elektronische Unterschrift wird eine gespeicherte PDF benötigt. Laden Sie zuerst die PDF-Version hoch."],
@@ -255,6 +250,9 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
   // representative by hand (QA 2026-10-25, F-F6).
   const [representativeSigners, setRepresentativeSigners] = useState<Signer[]>([]);
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
+  const [pendingReasonAction, setPendingReasonAction] = useState<PendingReasonAction | null>(null);
+  const [reasonDraft, setReasonDraft] = useState("");
+  const [reasonError, setReasonError] = useState<string | null>(null);
   const busyRef = useRef(false);
   const onDoneRef = useRef(onDone);
   const onSentRef = useRef(onSent);
@@ -554,7 +552,7 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
                 : request.can_record_delivery && state.can_send ? <div className="space-y-2 rounded-lg border border-amber-200/80 bg-amber-50/60 px-3 py-2.5 text-xs dark:border-amber-800 dark:bg-amber-950/30">
                   <p>{tx("Потребитель должен получить подписанный договор на долговечном носителе (§ 312f BGB). Отметьте, как копия передана.", "Verbraucher müssen den signierten Vertrag auf einem dauerhaften Datenträger erhalten (§ 312f BGB). Halten Sie fest, wie die Kopie übergeben wurde.")}</p>
                   <div className="flex flex-wrap items-center gap-2">
-                    <NativeComboboxSelect className="h-8 min-w-0 flex-1 bg-field text-xs" aria-label={tx("Способ передачи", "Übergabeweg")} value={deliveryChannel} disabled={mutationDisabled} onChange={event => setDeliveryChannel(event.target.value as DeliveryChannel)}>
+                    <NativeComboboxSelect className="h-10 min-w-0 flex-1 bg-field text-base lg:h-8 lg:text-xs pointer-coarse:h-11 pointer-coarse:text-base" aria-label={tx("Способ передачи", "Übergabeweg")} value={deliveryChannel} disabled={mutationDisabled} onChange={event => setDeliveryChannel(event.target.value as DeliveryChannel)}>
                       {(Object.keys(deliveryChannels) as DeliveryChannel[]).map(channel => <option key={channel} value={channel}>{tx(...deliveryChannels[channel])}</option>)}
                     </NativeComboboxSelect>
                     <Button type="button" size="sm" variant="outline" disabled={mutationDisabled} onClick={() => void run(() => recordSignatureDelivery(request.id, deliveryChannel))}>{tx("Отметить передачу", "Übergabe vermerken")}</Button>
@@ -568,19 +566,94 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
                 {isSignaturePending(request.status) && state.enabled && state.can_send ? <Button type="button" variant="outline" size="sm" disabled={mutationDisabled} onClick={() => void run(async () => { await signatureAction(request.id, "refresh"); setRefreshCheck({ id: request.id, before: request.updated_at }); })}>{busy ? <LoaderCircle className="size-4 animate-spin" /> : null}{tx("Проверить статус", "Status prüfen")}</Button> : null}
                 {(request.can_withdraw ?? request.status === "pending") && state.enabled && state.can_send ? <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={mutationDisabled} onClick={() => void run(() => signatureAction(request.id, "withdraw"))}>{tx("Отозвать запрос", "Anfrage zurückziehen")}</Button> : null}
                 {request.can_abandon && (state.can_send || state.can_configure) ? <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={mutationDisabled} onClick={() => {
-                  const reason = askSignatureReason(tx("Почему запрос закрывается? (10–2000 символов)", "Warum wird die Anfrage aufgegeben? (10–2000 Zeichen)"), tx);
-                  if (reason) void run(() => abandonSignatureRequest(request.id, reason));
+                  setPendingReasonAction({
+                    requestId: request.id,
+                    kind: "abandon",
+                    question: tx("Почему запрос закрывается? (10–2000 символов)", "Warum wird die Anfrage aufgegeben? (10–2000 Zeichen)"),
+                  });
+                  setReasonDraft("");
+                  setReasonError(null);
                 }}>{tx("Закрыть запрос как ошибочный", "Anfrage als fehlgeschlagen schließen")}</Button> : null}
                 {request.can_resolve_review && state.can_send ? <>
                   <Button type="button" variant="outline" size="sm" disabled={mutationDisabled} onClick={() => {
-                    const reason = askSignatureReason(tx("Почему подпись принимается, хотя документ изменился?", "Warum wird die Unterschrift trotz Änderung anerkannt?"), tx);
-                    if (reason) void run(() => resolveSignatureReview(request.id, "accept", reason));
+                    setPendingReasonAction({
+                      requestId: request.id,
+                      kind: "accept_review",
+                      question: tx("Почему подпись принимается, хотя документ изменился?", "Warum wird die Unterschrift trotz Änderung anerkannt?"),
+                    });
+                    setReasonDraft("");
+                    setReasonError(null);
                   }}>{tx("Принять подпись", "Unterschrift anerkennen")}</Button>
                   <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={mutationDisabled} onClick={() => {
-                    const reason = askSignatureReason(tx("Почему подпись отклоняется?", "Warum wird die Unterschrift verworfen?"), tx);
-                    if (reason) void run(() => resolveSignatureReview(request.id, "reject", reason));
+                    setPendingReasonAction({
+                      requestId: request.id,
+                      kind: "reject_review",
+                      question: tx("Почему подпись отклоняется?", "Warum wird die Unterschrift verworfen?"),
+                    });
+                    setReasonDraft("");
+                    setReasonError(null);
                   }}>{tx("Отклонить подпись", "Unterschrift verwerfen")}</Button>
                 </> : null}
+                {pendingReasonAction && pendingReasonAction.requestId === request.id ? (
+                  <div className="w-full space-y-2 rounded-lg border border-border/70 bg-muted/30 p-3 text-left" data-testid="signature-reason-form">
+                    <label className="grid gap-1.5 text-xs font-medium text-foreground">
+                      <span>{pendingReasonAction.question}</span>
+                      <textarea
+                        rows={3}
+                        maxLength={2000}
+                        value={reasonDraft}
+                        disabled={mutationDisabled}
+                        onChange={event => {
+                          setReasonDraft(event.target.value);
+                          if (reasonError) setReasonError(null);
+                        }}
+                        className="min-h-20 w-full rounded-md border border-input bg-field px-2.5 py-2 text-base font-normal text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40 lg:text-sm pointer-coarse:text-base"
+                      />
+                    </label>
+                    {reasonError ? <p role="alert" className="text-xs text-destructive">{reasonError}</p> : null}
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
+                        disabled={mutationDisabled}
+                        onClick={() => {
+                          setPendingReasonAction(null);
+                          setReasonDraft("");
+                          setReasonError(null);
+                        }}
+                      >
+                        {tx("Отмена", "Abbrechen")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={pendingReasonAction.kind === "accept_review" ? "default" : "destructive"}
+                        className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
+                        disabled={mutationDisabled}
+                        onClick={() => {
+                          if (!signatureReasonValid(reasonDraft)) {
+                            setReasonError(tx("Причина должна содержать от 10 до 2000 символов.", "Die Begründung muss 10 bis 2000 Zeichen lang sein."));
+                            return;
+                          }
+                          const trimmed = reasonDraft.trim();
+                          const action = pendingReasonAction;
+                          setPendingReasonAction(null);
+                          setReasonDraft("");
+                          setReasonError(null);
+                          if (action.kind === "abandon") {
+                            void run(() => abandonSignatureRequest(action.requestId, trimmed));
+                          } else {
+                            void run(() => resolveSignatureReview(action.requestId, action.kind === "accept_review" ? "accept" : "reject", trimmed));
+                          }
+                        }}
+                      >
+                        {tx("Подтвердить", "Bestätigen")}
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
                 {request.closed_kind ? <p className="w-full text-xs leading-5 text-foreground">{tx(...closedKindLabels[request.closed_kind])}{request.closed_at ? ` · ${formatAppDateTime(request.closed_at)}` : ""}{request.close_reason && request.closed_kind !== "auto_expired" ? ` · ${request.close_reason}` : ""}</p> : null}
               </div>
             </div>
@@ -628,8 +701,8 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
                         </span>
                       </label>
                       <div className="flex shrink-0 items-center gap-1">
-                        {!editing ? <Button type="button" variant="ghost" size="icon-sm" disabled={busy || awaitingState || !selected} aria-label={`${tx("Изменить подписанта", "Person bearbeiten")} ${index + 1}`} onClick={() => setEditingSigners(current => [...current, index])}><Pencil className="size-3.5" /></Button> : null}
-                        {signers.length > 1 ? <Button type="button" variant="ghost" size="icon-sm" className="text-destructive" disabled={busy || awaitingState} aria-label={`${tx("Удалить подписанта", "Person entfernen")} ${index + 1}`} onClick={() => removeSigner(index)}><Trash2 className="size-3.5" /></Button> : null}
+                        {!editing ? <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" disabled={busy || awaitingState || !selected} aria-label={`${tx("Изменить подписанта", "Person bearbeiten")} ${index + 1}`} onClick={() => setEditingSigners(current => [...current, index])}><Pencil className="size-3.5" /></Button> : null}
+                        {signers.length > 1 ? <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 text-destructive pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" disabled={busy || awaitingState} aria-label={`${tx("Удалить подписанта", "Person entfernen")} ${index + 1}`} onClick={() => removeSigner(index)}><Trash2 className="size-3.5" /></Button> : null}
                       </div>
                     </div>
                     {editing ? <div className="mt-3 space-y-2 border-t border-border/60 pt-3">

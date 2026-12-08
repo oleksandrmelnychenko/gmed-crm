@@ -37,7 +37,7 @@ export function WizardPortalAccessDialog({
   return (
     <Dialog open={open && Boolean(lead)} onOpenChange={onOpenChange}>
       <DialogContent
-        className="flex max-h-[min(88dvh,46rem)] max-w-3xl flex-col gap-0 overflow-hidden p-0"
+        className="flex max-h-[min(calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)),46rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
         data-testid="lead-wizard-portal-access-dialog"
       >
         <DialogHeader className="border-b border-border/70 px-4 py-3 sm:px-5">

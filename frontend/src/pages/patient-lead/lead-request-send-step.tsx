@@ -333,7 +333,7 @@ export function SendStep({
             <label className="block space-y-1.5 text-xs">
               <span className="font-mono font-medium text-foreground/80">{cabinetStaffText(lang).sendHint}<RequiredMark /></span>
               <NativeComboboxSelect
-                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                className="h-11 w-full rounded-lg border border-input bg-background px-3 text-base md:h-10 md:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
                 value={sendHow}
                 disabled={busy}
                 onChange={(event) => setSendHow(event.target.value as StaffConsentChannel | "")}
@@ -346,7 +346,7 @@ export function SendStep({
             <label className="block space-y-1.5 text-xs">
               <span className="font-mono font-medium text-foreground/80">{cabinetStaffText(lang).consentNote}</span>
               <input
-                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-base md:text-sm"
+                className="h-11 w-full rounded-lg border border-input bg-background px-3 text-base md:h-10 md:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
                 maxLength={STAFF_CONSENT_NOTE_MAX}
                 value={sendNote}
                 disabled={busy}

@@ -196,7 +196,7 @@ export function AppointmentQuickCreate({
       role="dialog"
       aria-label={tx("Новый приём", "Neuer Termin")}
       data-testid="appointment-quick-create"
-      className="fixed z-50 w-80 max-w-[calc(100vw-1rem)] space-y-2 rounded-xl border border-border bg-card p-3 text-[13px] shadow-2xl"
+      className="fixed z-50 max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-80 max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] space-y-2 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] rounded-xl border border-border bg-card p-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] text-[13px] shadow-2xl"
       style={{ left: position.left, top: position.top }}
     >
       <div className="flex items-start justify-between gap-2">
@@ -210,7 +210,7 @@ export function AppointmentQuickCreate({
         <button
           type="button"
           aria-label={tx("Закрыть", "Schließen")}
-          className="rounded p-1 text-muted-foreground hover:bg-muted"
+          className="inline-flex size-10 shrink-0 items-center justify-center rounded p-1 text-muted-foreground hover:bg-muted pointer-coarse:size-11 lg:pointer-fine:size-7"
           onClick={onClose}
         >
           <X className="size-4" />
@@ -247,7 +247,7 @@ export function AppointmentQuickCreate({
           setTitleTouched(true);
           setTitle(event.target.value);
         }}
-        className="h-8 text-[13px]"
+        className="h-10 text-base lg:h-8 lg:text-[13px] pointer-coarse:h-11 pointer-coarse:text-base"
       />
 
       {seed.timeStart ? (
@@ -259,7 +259,7 @@ export function AppointmentQuickCreate({
               size="sm"
               variant={duration === minutes ? "default" : "outline"}
               aria-pressed={duration === minutes}
-              className="h-7 px-2 text-xs"
+              className="min-h-10 px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2"
               onClick={() => setDuration(minutes)}
             >
               {minutes} {tx("мин", "Min.")}
@@ -316,22 +316,30 @@ export function AppointmentQuickCreate({
         </p>
       ) : null}
 
-      <div className="flex items-center justify-between gap-2 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <button
           type="button"
-          className="text-xs font-medium text-orange-600 hover:underline"
+          className="inline-flex min-h-10 items-center text-xs font-medium text-orange-600 hover:underline pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
           onClick={() => onMore(form)}
         >
           {tx("Больше полей…", "Mehr Felder…")}
         </button>
         <div className="flex gap-1.5">
-          <Button type="button" variant="outline" size="sm" className="h-8" onClick={onClose}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
+            onClick={onClose}
+          >
             {tx("Отмена", "Abbrechen")}
           </Button>
           <Button
             type="button"
             size="sm"
-            className={cn("h-8 gap-1.5")}
+            className={cn(
+              "min-h-10 gap-1.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0",
+            )}
             data-testid="appointment-quick-create-save"
             disabled={busy}
             onClick={save}

@@ -27,6 +27,7 @@ import { getLang, useLang } from "@/lib/i18n";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { LegacyCasesRedirect } from "@/pages/cases/legacy-cases-redirect";
 import { reloadOnceForStaleChunk } from "@/lib/stale-chunk";
+import { installVisualViewportCssVars } from "@/lib/mobile/runtime";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 
@@ -382,7 +383,7 @@ function NotFoundPage() {
   };
 
   return (
-    <div className="flex min-h-[calc(100dvh-6rem)] items-center justify-center px-4 py-6 sm:px-6" data-testid="not-found-page">
+    <div className="flex min-h-[calc(100dvh-6rem)] items-center justify-center pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] py-6 sm:pl-[max(1.5rem,var(--safe-area-left))] sm:pr-[max(1.5rem,var(--safe-area-right))]" data-testid="not-found-page">
       <div className="w-full max-w-lg rounded-3xl border border-border bg-card p-5 text-center shadow-sm sm:p-8">
         <p className="text-sm font-semibold text-muted-foreground">
           404
@@ -395,7 +396,7 @@ function NotFoundPage() {
         </p>
         <Link
           to="/"
-          className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9 sm:min-h-0 sm:w-auto"
+          className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9 sm:min-h-0 sm:w-auto [@media(pointer:coarse)_and_(hover:none)]:h-auto [@media(pointer:coarse)_and_(hover:none)]:min-h-11"
         >
           {text.home}
         </Link>
@@ -452,14 +453,14 @@ class RouteErrorBoundary extends Component<
     // language is read once here. Staff work in Russian too (QA 2026-10-31).
     const text = ROUTE_ERROR_TEXT[getLang()];
     return (
-      <div className="h-dvh overflow-x-clip overflow-y-auto overscroll-y-contain bg-background [-webkit-overflow-scrolling:touch]">
-        <div className="flex min-h-full items-center justify-center px-4 pt-[max(1.5rem,var(--safe-area-top))] pb-[max(1.5rem,var(--safe-area-bottom))] sm:px-6">
+      <div className="h-full overflow-x-clip overflow-y-auto overscroll-y-contain bg-background [-webkit-overflow-scrolling:touch]">
+        <div className="flex min-h-full items-center justify-center pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] pt-[max(1.5rem,var(--safe-area-top))] pb-[max(1.5rem,var(--safe-area-bottom))] sm:pl-[max(1.5rem,var(--safe-area-left))] sm:pr-[max(1.5rem,var(--safe-area-right))]">
           <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-center shadow-sm sm:p-6">
             <h1 className="text-lg font-semibold text-foreground">{text.title}</h1>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">{text.body}</p>
             <button
               type="button"
-              className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground sm:h-9 sm:min-h-0 sm:w-auto"
+              className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground sm:h-9 sm:min-h-0 sm:w-auto [@media(pointer:coarse)_and_(hover:none)]:h-auto [@media(pointer:coarse)_and_(hover:none)]:min-h-11"
               onClick={() => window.location.reload()}
             >
               {text.reload}
@@ -590,6 +591,10 @@ function StaffRouteRedirect({ to, replace = false }: { to: string; replace?: boo
 
 export default function App() {
   const { lang } = useLang();
+
+  useEffect(() => {
+    installVisualViewportCssVars();
+  }, []);
 
   return (
     <LocalizationProvider dateAdapter={AppAdapterDayjs} adapterLocale={lang}>

@@ -98,7 +98,7 @@ export function DirtyDismissConfirmDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[1000] flex items-end justify-center bg-[color-mix(in_srgb,var(--overlay,#000)_25%,transparent)] px-3 pt-[max(1.5rem,var(--safe-area-top))] pb-[max(1rem,var(--safe-area-bottom))] sm:items-center sm:px-4 sm:py-6"
+      className="fixed inset-0 z-[1000] flex touch-none items-center justify-center bg-[color-mix(in_srgb,var(--overlay,#000)_25%,transparent)] pl-[max(0.75rem,var(--safe-area-left))] pr-[max(0.75rem,var(--safe-area-right))] pt-[max(1rem,calc(var(--vvt,0px)+var(--safe-area-top)))] pb-[max(1rem,var(--safe-area-bottom),calc(100dvh-var(--vvh,100dvh)-var(--vvt,0px)+1rem))] sm:pl-[max(1rem,var(--safe-area-left))] sm:pr-[max(1rem,var(--safe-area-right))] sm:pt-[max(1.5rem,calc(var(--vvt,0px)+var(--safe-area-top)))] sm:pb-[max(1.5rem,var(--safe-area-bottom),calc(100dvh-var(--vvh,100dvh)-var(--vvt,0px)+1.5rem))]"
       onPointerDown={(event) => {
         event.preventDefault()
         event.stopPropagation()
@@ -109,7 +109,7 @@ export function DirtyDismissConfirmDialog({
         aria-modal="true"
         aria-labelledby="dirty-dismiss-confirm-title"
         aria-describedby="dirty-dismiss-confirm-message"
-        className="max-h-[calc(100dvh-2rem)] w-full max-w-[420px] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl"
+        className="max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] w-full max-w-[420px] overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl"
         onPointerDown={(event) => {
           event.stopPropagation()
         }}
@@ -133,7 +133,7 @@ export function DirtyDismissConfirmDialog({
             ref={cancelButtonRef}
             type="button"
             variant="outline"
-            className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto"
+            className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto [@media(pointer:coarse)_and_(hover:none)]:h-auto [@media(pointer:coarse)_and_(hover:none)]:min-h-11"
             onClick={onCancel}
           >
             {cancelLabel}
@@ -142,7 +142,7 @@ export function DirtyDismissConfirmDialog({
             ref={confirmButtonRef}
             type="button"
             variant={destructive ? "destructive" : onSave ? "outline" : "default"}
-            className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto"
+            className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto [@media(pointer:coarse)_and_(hover:none)]:h-auto [@media(pointer:coarse)_and_(hover:none)]:min-h-11"
             disabled={confirmDisabled}
             onClick={onConfirm}
           >
@@ -152,7 +152,7 @@ export function DirtyDismissConfirmDialog({
             <Button
               ref={saveButtonRef}
               type="button"
-              className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto"
+              className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto [@media(pointer:coarse)_and_(hover:none)]:h-auto [@media(pointer:coarse)_and_(hover:none)]:min-h-11"
               onClick={onSave}
             >
               {saveLabel}

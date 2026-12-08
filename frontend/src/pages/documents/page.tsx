@@ -373,7 +373,7 @@ const ACTIVE_PORTAL_RELEASE_WORDS: PluralWords = {
 };
 const selectClassName = shellSelectClassName;
 const documentFilterControlClassName =
-  "h-10 rounded-lg border-input bg-field text-[13px] shadow-none md:h-8";
+  "h-10 rounded-lg border-input bg-field text-base shadow-none md:h-8 lg:text-[13px] pointer-coarse:h-11 pointer-coarse:text-base";
 const textareaClassName = shellTextareaClass;
 const DEFAULT_GENERATE_TEMPLATE_ID = "patient_sticker_compact";
 const documentSectionClassName = "border-0 bg-transparent p-0 shadow-none";
@@ -1393,6 +1393,9 @@ function StaffDocumentsPage({
   });
   const [translationRequestOpen, setTranslationRequestOpen] = useState(false);
   const [metadataEditOpen, setMetadataEditOpen] = useState(false);
+  const [metadataEditMobilePane, setMetadataEditMobilePane] = useState<
+    "details" | "preview"
+  >("details");
   const [editForm, setEditForm] = useState<EditFormState | null>(null);
   // A medical category or type makes the document medical on the server
   // whatever the form sends, so the flag is shown set and cannot be cleared.
@@ -3931,7 +3934,7 @@ function StaffDocumentsPage({
             {t.table_filter}
           </Button>
           <div className={cn("space-y-2 md:block", !mobileDocumentFiltersOpen && "hidden md:block")}>
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-2 md:gap-1.5 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:gap-1.5 xl:grid-cols-4">
             <Input
               value={filters.orderId}
               data-readonly="exempt"
@@ -6048,20 +6051,68 @@ function StaffDocumentsPage({
           onOpenChange={(open) => {
             if (saveBusy) return;
             setMetadataEditOpen(open);
+            if (!open) setMetadataEditMobilePane("details");
           }}
         >
-          <DialogContent className="flex h-[92dvh] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:pb-0 sm:w-[98vw] sm:max-w-[1680px]">
+          <DialogContent className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:h-[min(calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)),68rem)] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:pb-0 sm:w-[min(98vw,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))] sm:max-w-[1680px]">
             <DialogHeader className="sr-only">
               <DialogTitle>{t.documents_edit_metadata_title}</DialogTitle>
               <DialogDescription>
                 {t.documents_edit_metadata_title}
               </DialogDescription>
             </DialogHeader>
+            <div className="shrink-0 border-b border-border/70 bg-background px-4 py-2.5 pr-14 lg:hidden">
+              <div
+                role="tablist"
+                aria-label={t.documents_edit_metadata_title}
+                className="grid grid-cols-2 gap-1 rounded-lg border border-border/70 bg-muted/50 p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={metadataEditMobilePane === "details"}
+                  data-testid="metadata-edit-pane-details"
+                  onClick={() => setMetadataEditMobilePane("details")}
+                  className={cn(
+                    "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors pointer-coarse:min-h-11",
+                    metadataEditMobilePane === "details"
+                      ? "bg-card text-foreground shadow-xs ring-1 ring-border/70"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <FilePenLine className="size-3.5 shrink-0" />
+                  <span className="truncate">{lang === "de" ? "Details" : "Детали"}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={metadataEditMobilePane === "preview"}
+                  data-testid="metadata-edit-pane-preview"
+                  onClick={() => setMetadataEditMobilePane("preview")}
+                  className={cn(
+                    "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors pointer-coarse:min-h-11",
+                    metadataEditMobilePane === "preview"
+                      ? "bg-card text-foreground shadow-xs ring-1 ring-border/70"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <FileSearch className="size-3.5 shrink-0" />
+                  <span className="truncate">
+                    {lang === "de" ? "Vorschau & Aktionen" : "Просмотр и действия"}
+                  </span>
+                </button>
+              </div>
+            </div>
             <form
               onSubmit={handleSave}
-              className="grid min-h-0 flex-1 md:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]"
+              className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]"
             >
-              <div className="flex min-h-0 min-w-0 flex-col overflow-hidden border-border/70 md:border-r">
+              <div
+                className={cn(
+                  "min-h-0 min-w-0 flex-col overflow-hidden border-border/70 lg:flex lg:border-r",
+                  metadataEditMobilePane === "details" ? "flex" : "hidden",
+                )}
+              >
                 <AdminSheetScaffold
                   icon={FilePenLine}
                   title={t.documents_edit_metadata_title}
@@ -6612,8 +6663,13 @@ function StaffDocumentsPage({
                 </div>
                 </AdminSheetScaffold>
               </div>
-              <aside className="hidden min-h-0 min-w-0 flex-col bg-muted md:flex">
-                <div className="flex items-center justify-between gap-3 border-b border-border/70 bg-background py-3 pl-4 pr-14">
+              <aside
+                className={cn(
+                  "min-h-0 min-w-0 flex-col bg-muted lg:flex",
+                  metadataEditMobilePane === "preview" ? "flex" : "hidden",
+                )}
+              >
+                <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-border/70 bg-background px-4 py-3 lg:pr-14">
                   <div className="min-w-0">
                     <h3 className="wrap-anywhere"><SectionHeading icon={FileSearch}>
                       {detail?.original_filename ?? detail?.auto_name ?? t.documents_preview}
@@ -6629,7 +6685,7 @@ function StaffDocumentsPage({
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="h-8 shrink-0 gap-1.5 rounded-lg"
+                        className="min-h-10 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                         onClick={() =>
                           setTranslationDialog({
                             id: detail.id,
@@ -6647,7 +6703,7 @@ function StaffDocumentsPage({
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="h-8 shrink-0 gap-1.5 rounded-lg"
+                        className="min-h-10 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                         onClick={() =>
                           setTranslationDialog({
                             id: detail.translation_source_document_id as string,
@@ -6671,7 +6727,7 @@ function StaffDocumentsPage({
                       <DocumentSignatureAction documentId={detail.id} title={detail.original_filename || detail.auto_name} />
                     ) : null}
                     <DetachDocumentButton
-                      className="size-8 rounded-lg"
+                      className="size-10 rounded-lg pointer-coarse:size-11 lg:pointer-fine:size-8"
                       documentId={detail.id}
                       title={detail.original_filename ?? localizeDocumentCode(detail.auto_name, l)}
                     />
@@ -6679,7 +6735,7 @@ function StaffDocumentsPage({
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-8 shrink-0 gap-1.5 rounded-lg"
+                      className="min-h-10 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                       onClick={() =>
                         void downloadDocumentFile(
                           detail.id,
@@ -6693,7 +6749,7 @@ function StaffDocumentsPage({
                     </div>
                   ) : null}
                 </div>
-                <div className="flex min-h-0 flex-1 items-center justify-center p-3">
+                <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] p-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]">
                   {editPreviewBusy ? (
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
                       <LoaderCircle className="size-4 animate-spin" />
@@ -6705,7 +6761,7 @@ function StaffDocumentsPage({
                     <DocumentPreviewSurface
                       preview={editPreview}
                       title={editPreview.title || t.documents_preview}
-                      className="h-full min-h-[560px] w-full"
+                      className="h-full min-h-[260px] w-full lg:min-h-[560px]"
                       />
                   ) : (
                     <p className="max-w-sm text-center text-sm text-muted-foreground">
@@ -6793,9 +6849,9 @@ function StaffDocumentsPage({
         }}
       >
         <DialogContent
-          className="flex h-[86dvh] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 sm:pb-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[70vw] sm:max-w-[1500px]"
+          className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 sm:h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:pb-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[min(94vw,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))] lg:w-[min(78vw,1500px)] sm:max-w-[1500px]"
         >
-          <DialogHeader className="border-b border-border/70 px-5 py-4">
+          <DialogHeader className="shrink-0 border-b border-border/70 px-4 py-3 sm:px-5 sm:py-4">
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-4 pr-14">
               <div className="min-w-0">
                 <DialogTitle className="truncate text-base">
@@ -6812,7 +6868,7 @@ function StaffDocumentsPage({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8 shrink-0 gap-1.5 rounded-lg"
+                    className="min-h-10 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                     disabled={documentPreviewBusy}
                     onClick={() => void handleRenderTranslationPdf(documentPreview.id)}
                   >
@@ -6825,7 +6881,7 @@ function StaffDocumentsPage({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8 shrink-0 gap-1.5 rounded-lg"
+                    className="min-h-10 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                     onClick={() =>
                       setTranslationDialog({
                         id: documentPreview.id,
@@ -6840,7 +6896,7 @@ function StaffDocumentsPage({
                 ) : null}
                 <DocumentSignatureAction documentId={documentPreview.id} title={documentPreview.title} onDone={() => refresh()} />
                 <DetachDocumentButton
-                  className="size-8 rounded-lg"
+                  className="size-10 rounded-lg pointer-coarse:size-11 lg:pointer-fine:size-8"
                   documentId={documentPreview.id}
                   title={documentPreview.title}
                   list={documents
@@ -6852,7 +6908,7 @@ function StaffDocumentsPage({
                   type="button"
                   variant="default"
                   size="sm"
-                  className="h-8 shrink-0 gap-1.5 rounded-lg"
+                  className="min-h-10 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                   onClick={() =>
                     void downloadDocumentFile(documentPreview.id, documentPreview.title)
                   }
@@ -6864,12 +6920,12 @@ function StaffDocumentsPage({
               ) : null}
             </div>
           </DialogHeader>
-          <div className="min-h-0 flex-1 bg-muted p-3">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]">
             {documentPreview ? (
               <DocumentPreviewSurface
                 preview={documentPreview}
                 title={documentPreview.title || t.documents_preview}
-                className="h-full min-h-[560px] w-full"
+                className="h-full min-h-[260px] w-full lg:min-h-[560px]"
                 />
             ) : null}
           </div>
@@ -7619,7 +7675,7 @@ function StaffDocumentsPage({
                                       type="button"
                                       variant="ghost"
                                       size="icon-sm"
-                                      className="size-7 rounded-full bg-card text-muted-foreground shadow-sm ring-1 ring-border/60 hover:bg-muted hover:text-foreground"
+                                      className="size-10 rounded-full bg-card text-muted-foreground shadow-sm ring-1 ring-border/60 hover:bg-muted hover:text-foreground pointer-coarse:size-11 lg:pointer-fine:size-7"
                                       aria-label={t.documents_actions}
                                       aria-expanded={translationActionMenuOpen === request.id}
                                       onClick={(event) => {
@@ -7631,6 +7687,13 @@ function StaffDocumentsPage({
 
                                         const rect = event.currentTarget.getBoundingClientRect();
                                         const menuWidth = 240;
+                                        const estimatedMenuHeight = 200;
+                                        const openUpward =
+                                          rect.bottom + 8 + estimatedMenuHeight >
+                                          window.innerHeight - 16;
+                                        const top = openUpward
+                                          ? Math.max(8, rect.top - estimatedMenuHeight - 8)
+                                          : rect.bottom + 8;
                                         setTranslationActionMenuPosition({
                                           left: Math.max(
                                             8,
@@ -7639,7 +7702,7 @@ function StaffDocumentsPage({
                                               rect.right - menuWidth,
                                             ),
                                           ),
-                                          top: rect.bottom + 8,
+                                          top,
                                         });
                                         setTranslationActionMenuOpen(request.id);
                                       }}

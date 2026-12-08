@@ -190,11 +190,11 @@ export function OrderWorkCenterTasks({
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             placeholder={tx("Что нужно сделать по заказу…", "Was ist für diesen Auftrag zu tun…")}
-            className="h-8 min-w-[220px] flex-1 text-xs"
+            className="h-9 min-w-0 flex-1 text-base pointer-coarse:text-base sm:min-w-[220px] lg:h-8 lg:text-xs"
             disabled={saving}
             autoFocus
           />
-          <Button type="submit" size="sm" className="h-8 text-xs" disabled={saving || !title.trim()}>
+          <Button type="submit" size="sm" className="min-h-9 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" disabled={saving || !title.trim()}>
             {saving ? <LoaderCircle className="mr-1.5 size-3.5 animate-spin" /> : null}
             {tx("Создать", "Anlegen")}
           </Button>
@@ -202,7 +202,7 @@ export function OrderWorkCenterTasks({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 text-xs"
+            className="min-h-9 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
             disabled={saving}
             onClick={() => {
               setAdding(false);

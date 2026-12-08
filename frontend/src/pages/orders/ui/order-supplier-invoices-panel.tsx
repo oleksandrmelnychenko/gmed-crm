@@ -37,7 +37,7 @@ import type {
 } from "../model/types";
 
 const PRIMARY_ACTION_CLASS =
-  "h-7 rounded-md bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500";
+  "h-auto min-h-8 max-w-full whitespace-normal rounded-md bg-emerald-600 px-2.5 py-1 text-left text-xs text-white hover:bg-emerald-700 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:py-0 dark:bg-emerald-600 dark:hover:bg-emerald-500";
 
 export type SupplierInvoiceMetrics = {
   total: number;
@@ -553,10 +553,10 @@ export function OrderSupplierInvoicesPanel({
                 )}
               >
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                  {/* Sub-lines start cleanly under the invoice number: chevron (3.5) + icon (4) + 2 gaps (1.5) = 2.625rem */}
-                  <div className="min-w-0 flex-1 space-y-1 pl-[2.625rem]">
+                  {/* Sub-lines start cleanly under the invoice number on sm+: chevron (3.5) + icon (4) + 2 gaps (1.5) = 2.625rem */}
+                  <div className="min-w-0 flex-1 space-y-1 pl-3 sm:pl-[2.625rem]">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <h3 className="m-0 -ml-[2.625rem] min-w-0">
+                      <h3 className="m-0 -ml-3 min-w-0 sm:-ml-[2.625rem]">
                         <button
                           type="button"
                           className="t-acc-head inline-flex min-w-0 items-center gap-1.5 rounded-md text-left text-sm font-semibold text-foreground hover:text-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -610,7 +610,7 @@ export function OrderSupplierInvoicesPanel({
                     ) : null}
                   </div>
 
-                  <div className="flex shrink-0 items-start justify-between gap-3 pl-[2.625rem] sm:justify-end sm:pl-4">
+                  <div className="flex shrink-0 items-start justify-between gap-3 pl-3 sm:justify-end sm:pl-4">
                     {!showActionRow && invoice.source_document_id ? (
                       <div className="flex items-center gap-1 pt-0.5">
                         <Button
@@ -658,11 +658,11 @@ export function OrderSupplierInvoicesPanel({
                 {showActionRow ? (
                   <div
                     data-testid="external-invoice-actions"
-                    className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-[2.625rem]"
+                    className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-3 sm:pl-[2.625rem]"
                   >
                     {positiveTransitions.map((nextStatus) =>
                       nextStatus === "paid" ? (
-                        <div key={nextStatus} className="inline-flex flex-wrap items-center gap-1.5">
+                        <div key={nextStatus} className="inline-flex max-w-full flex-wrap items-center gap-1.5">
                           <Button
                             type="button"
                             size="sm"
@@ -671,7 +671,7 @@ export function OrderSupplierInvoicesPanel({
                             disabled={invoiceUpdating}
                           >
                             {invoiceUpdating ? (
-                              <LoaderCircle className="size-3.5 animate-spin" />
+                              <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
                             ) : null}
                             {de
                               ? "Zahlung über Unternehmenssaldo erfassen"
@@ -681,7 +681,7 @@ export function OrderSupplierInvoicesPanel({
                             type="button"
                             variant="outline"
                             size="sm"
-                            className="h-7 rounded-md px-2.5 text-xs"
+                            className="h-auto min-h-8 max-w-full whitespace-normal rounded-md px-2.5 py-1 text-left text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:py-0"
                             onClick={() => onUpdateStatus(invoice.id, nextStatus, "patient")}
                             disabled={invoiceUpdating}
                           >
@@ -698,9 +698,9 @@ export function OrderSupplierInvoicesPanel({
                           disabled={invoiceUpdating}
                         >
                           {invoiceUpdating ? (
-                            <LoaderCircle className="size-3.5 animate-spin" />
+                            <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
                           ) : (
-                            <CheckCircle2 className="size-3.5" />
+                            <CheckCircle2 className="size-3.5 shrink-0" />
                           )}
                           {nextStatus === "received"
                             ? de
@@ -716,7 +716,7 @@ export function OrderSupplierInvoicesPanel({
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="h-7 rounded-md px-2.5 text-xs"
+                        className="h-auto min-h-8 max-w-full whitespace-normal rounded-md px-2.5 py-1 text-left text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:py-0"
                         onClick={() => onOpenAllocation(invoice.id)}
                         disabled={invoiceUpdating}
                       >
@@ -729,7 +729,7 @@ export function OrderSupplierInvoicesPanel({
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="h-7 rounded-md px-2.5 text-xs"
+                        className="h-auto min-h-8 max-w-full whitespace-normal rounded-md px-2.5 py-1 text-left text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:py-0"
                         onClick={() => onMarkDelivered(invoice.id)}
                         disabled={invoiceUpdating}
                       >
@@ -738,7 +738,7 @@ export function OrderSupplierInvoicesPanel({
                     ) : null}
 
                     {showInlineServiceSelect
-                      ? renderServiceCombobox("h-7 min-h-7 w-60 max-w-full py-0 text-xs")
+                      ? renderServiceCombobox("min-h-9 w-full max-w-full py-0 text-xs pointer-coarse:min-h-11 sm:w-60 lg:pointer-fine:h-7 lg:pointer-fine:min-h-7")
                       : null}
 
                     {invoice.source_document_id ? (
@@ -747,10 +747,10 @@ export function OrderSupplierInvoicesPanel({
                           type="button"
                           variant="outline"
                           size="sm"
-                          className="h-7 rounded-md px-2.5 text-xs"
+                          className="h-auto min-h-8 max-w-full whitespace-normal rounded-md px-2.5 py-1 text-left text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:py-0"
                           onClick={() => onOpenDocument(invoice.source_document_id!)}
                         >
-                          <FileText className="size-3.5" />
+                          <FileText className="size-3.5 shrink-0" />
                           {de ? "Original öffnen" : "Открыть оригинал"}
                         </Button>
                         <DocumentSignatureAction
@@ -766,11 +766,11 @@ export function OrderSupplierInvoicesPanel({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="ml-auto h-7 rounded-md px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        className="ml-auto min-h-8 rounded-md px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
                         onClick={() => onUpdateStatus(invoice.id, "cancelled")}
                         disabled={invoiceUpdating}
                       >
-                        <Ban className="size-3.5" />
+                        <Ban className="size-3.5 shrink-0" />
                         {labels.cancel}
                       </Button>
                     ) : null}
@@ -781,7 +781,7 @@ export function OrderSupplierInvoicesPanel({
                   <div className="t-acc-panel-inner">
                     <div
                       data-testid="external-invoice-details"
-                      className="mt-2.5 ml-[2.625rem] space-y-3 rounded-lg border border-border/60 bg-muted/20 p-3"
+                      className="mt-2.5 ml-0 space-y-3 rounded-lg border border-border/60 bg-muted/20 p-3 sm:ml-[2.625rem]"
                     >
                       <div className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-3 lg:grid-cols-4">
                         <DetailFact

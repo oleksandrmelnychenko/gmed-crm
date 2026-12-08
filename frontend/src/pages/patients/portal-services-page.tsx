@@ -202,8 +202,8 @@ function PatientServicesRequestSection({
 }: PatientServicesRequestSectionProps) {
   const detailsKind = requestDetailsKind(form, taxonomyLeaves);
   const placeholders = serviceRequestPlaceholders(form.serviceKind, detailsKind, lang);
-  const mobileInputClass = cn(inputClass, "min-h-11 text-base md:min-h-9 md:text-sm");
-  const mobileSelectClass = cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm");
+  const mobileInputClass = cn(inputClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base");
+  const mobileSelectClass = cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base");
   const mobileDateTimeClass = cn(mobileInputClass, "w-full min-w-0 max-w-full");
   return (
     <AdminDialogScaffold
@@ -212,7 +212,7 @@ function PatientServicesRequestSection({
       onSubmit={(event) => void onSubmit(event)}
       footer={
         <div className="flex px-4 py-3 sm:justify-end">
-          <Button type="submit" className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto" disabled={requestBusy}>
+          <Button type="submit" className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto pointer-coarse:min-h-11" disabled={requestBusy}>
             {requestBusy ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}
             {t.services_submit}
           </Button>
@@ -283,7 +283,7 @@ function PatientServicesRequestSection({
               lang={lang}
               idPrefix="portal-service-details"
               inputClassName={mobileInputClass}
-              textareaClassName={cn(textareaClass, "text-base md:text-sm")}
+              textareaClassName={cn(textareaClass, "text-base md:text-sm pointer-coarse:text-base")}
               labelClassName="text-xs font-medium text-foreground"
               onChange={(key, value) =>
                 onFormChange((current) => ({
@@ -358,7 +358,7 @@ function PatientServicesRequestSection({
             value={form.serviceNotes}
             onChange={(event) => onFormChange((current) => ({ ...current, serviceNotes: event.target.value }))}
             placeholder={placeholders.notes}
-            className={cn(textareaClass, "min-h-24 text-base md:text-sm")}
+            className={cn(textareaClass, "min-h-24 text-base md:text-sm pointer-coarse:text-base")}
           />
         </Field>
 
@@ -639,19 +639,19 @@ export function PatientServicesPage() {
     <div className="w-full min-w-0 max-w-none space-y-3">
       <PageHeader
         pageAction={subscriptionPaused ? undefined : tariffMissing ? (
-          <Button variant="outline" className="min-h-11 sm:min-h-9" data-testid="portal-services-request-locked" onClick={() => setTariffLockOpen(true)}>
-            <LockKeyhole className="size-4" aria-hidden="true" />{t.services_request_title}
+          <Button variant="outline" className="h-auto min-h-11 whitespace-normal text-center sm:min-h-9 pointer-coarse:min-h-11" data-testid="portal-services-request-locked" onClick={() => setTariffLockOpen(true)}>
+            <LockKeyhole className="size-4 shrink-0" aria-hidden="true" />{t.services_request_title}
           </Button>
-        ) : <Button className="min-h-11 sm:min-h-9" onClick={() => setRequestOpen(true)}><Plus className="size-4" />{t.services_request_title}</Button>}
+        ) : <Button className="h-auto min-h-11 whitespace-normal text-center sm:min-h-9 pointer-coarse:min-h-11" onClick={() => setRequestOpen(true)}><Plus className="size-4 shrink-0" />{t.services_request_title}</Button>}
         title={t.services_title}
         actions={<>
           {/* Subscriptions have no menu entry of their own (owner 2026-11-28). */}
-          <StaffLink to="/subscriptions" data-testid="portal-services-subscriptions-link" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:border-ring hover:bg-muted sm:h-9 sm:min-h-0">
+          <StaffLink to="/subscriptions" data-testid="portal-services-subscriptions-link" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground hover:border-ring hover:bg-muted sm:h-9 sm:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11">
             {t.nav_my_subscriptions}
           </StaffLink>
           <Button
             variant="outline"
-            className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
+            className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9 pointer-coarse:min-h-11")}
             onClick={() => {
               clearApiCache("/me/concierge-services");
               setVersion((value) => value + 1);

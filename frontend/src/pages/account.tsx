@@ -100,12 +100,12 @@ export function AccountPage() {
         {/* Staff reach the legal notice from their account (owner 2026-11-12); the portal and
             the lead cabinet keep their own sidebar link. */}
         {leadCabinet ? null : (
-          <div className="flex flex-wrap gap-2 px-1 text-sm text-muted-foreground sm:gap-x-4 sm:gap-y-1 sm:text-xs">
+          <div className="flex flex-wrap gap-2 px-1 text-sm text-muted-foreground lg:gap-x-4 lg:gap-y-1 lg:text-xs">
             {/* The patient portal has no menu entries for these two (owner 2026-11-28). */}
             {user?.role === "patient" ? (
-              <StaffLink to="/privacy" data-testid="account-privacy-link" className="inline-flex min-h-11 items-center rounded-lg px-2 underline underline-offset-2 hover:bg-muted/50 hover:text-foreground sm:min-h-0 sm:px-0">{t.nav_my_privacy}</StaffLink>
+              <StaffLink to="/privacy" data-testid="account-privacy-link" className="inline-flex min-h-11 items-center rounded-lg px-2 underline underline-offset-2 hover:bg-muted/50 hover:text-foreground lg:min-h-0 lg:px-0 pointer-coarse:min-h-11 pointer-coarse:px-2">{t.nav_my_privacy}</StaffLink>
             ) : null}
-            <StaffLink to="/legal" className="inline-flex min-h-11 items-center rounded-lg px-2 underline underline-offset-2 hover:bg-muted/50 hover:text-foreground sm:min-h-0 sm:px-0">{t.nav_legal_notice}</StaffLink>
+            <StaffLink to="/legal" className="inline-flex min-h-11 items-center rounded-lg px-2 underline underline-offset-2 hover:bg-muted/50 hover:text-foreground lg:min-h-0 lg:px-0 pointer-coarse:min-h-11 pointer-coarse:px-2">{t.nav_legal_notice}</StaffLink>
           </div>
         )}
       </div>
@@ -522,12 +522,12 @@ function ProfileSection() {
         {saved ? <SuccessBanner>{l("account_profile_saved")}</SuccessBanner> : null}
         <div className={`grid gap-3 rounded-lg border border-border bg-muted/30 p-3${portalUser ? "" : " sm:grid-cols-2"}`}>
           <Field label={l("account_profile_email")} htmlFor="account-email">
-            <Input id="account-email" value={profile?.email ?? ""} readOnly title={profile?.email || undefined} className="h-11 text-ellipsis rounded-lg border-border bg-muted/40 px-3 text-base text-foreground md:h-9 md:text-sm" />
+            <Input id="account-email" value={profile?.email ?? ""} readOnly title={profile?.email || undefined} className="h-11 text-ellipsis rounded-lg border-border bg-muted/40 px-3 text-base text-foreground lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base" />
           </Field>
           {/* A raw role code means nothing to a lead, parent or patient. */}
           {portalUser ? null : (
             <Field label={l("account_profile_role")} htmlFor="account-role">
-              <Input id="account-role" value={profile?.role ? (roleNames[`role_${profile.role}`] ?? profile.role) : ""} readOnly disabled className="h-11 rounded-lg border-transparent bg-transparent px-3 text-base text-foreground disabled:opacity-100 md:h-9 md:text-sm" />
+              <Input id="account-role" value={profile?.role ? (roleNames[`role_${profile.role}`] ?? profile.role) : ""} readOnly disabled className="h-11 rounded-lg border-transparent bg-transparent px-3 text-base text-foreground disabled:opacity-100 lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base" />
             </Field>
           )}
         </div>
@@ -538,7 +538,7 @@ function ProfileSection() {
               value={name}
               maxLength={200}
               autoComplete="name"
-              className="h-11 rounded-lg bg-field text-base md:h-9 md:text-sm"
+              className="h-11 rounded-lg bg-field text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
               onChange={(event) => setName(event.target.value)}
             />
           </Field>
@@ -552,7 +552,7 @@ function ProfileSection() {
               // A neutral hint, lighter than a value: a full sample number read as a stored one
               // (QA 2026-11-10, A-4).
               placeholder="+49 …"
-              className="h-11 rounded-lg bg-field text-base placeholder:text-muted-foreground/60 md:h-9 md:text-sm"
+              className="h-11 rounded-lg bg-field text-base placeholder:text-muted-foreground/60 lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
               onChange={(event) => setPhone(event.target.value)}
             />
           </Field>
@@ -560,6 +560,7 @@ function ProfileSection() {
             <SelectField
               aria-label={l("account_profile_language")}
               value={language}
+              className="md:h-11 md:text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
               options={
                 leadCabinet
                   ? LEAD_CABINET_LANGUAGE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))
@@ -578,8 +579,8 @@ function ProfileSection() {
           </Field>
         </div>
         <div className="flex justify-end border-t border-border/70 pt-3">
-          <Button type="submit" size="sm" className="min-h-11 w-full rounded-lg gap-1.5 text-sm sm:h-8 sm:min-h-0 sm:w-auto sm:text-xs" disabled={busy || profile === null}>
-            <Save className="size-4 sm:size-3.5" aria-hidden="true" />
+          <Button type="submit" size="sm" className="min-h-11 w-full rounded-lg gap-1.5 text-sm sm:w-auto lg:h-8 lg:min-h-0 lg:text-xs pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={busy || profile === null}>
+            <Save className="size-4 lg:size-3.5" aria-hidden="true" />
             {l("account_profile_save")}
           </Button>
         </div>
@@ -662,7 +663,7 @@ export function ChangePasswordForm({
             id="account-password-current"
             type="password"
             autoComplete="current-password"
-            className="h-11 rounded-lg bg-field text-base md:h-9 md:text-sm"
+            className="h-11 rounded-lg bg-field text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
             value={currentPassword}
             onChange={(event) => setCurrentPassword(event.target.value)}
           />
@@ -672,7 +673,7 @@ export function ChangePasswordForm({
             id="account-password-new"
             type="password"
             autoComplete="new-password"
-            className="h-11 rounded-lg bg-field text-base md:h-9 md:text-sm"
+            className="h-11 rounded-lg bg-field text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
             value={newPassword}
             onChange={(event) => setNewPassword(event.target.value)}
           />
@@ -682,7 +683,7 @@ export function ChangePasswordForm({
             id="account-password-confirm"
             type="password"
             autoComplete="new-password"
-            className="h-11 rounded-lg bg-field text-base md:h-9 md:text-sm"
+            className="h-11 rounded-lg bg-field text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
             value={confirmPassword}
             onChange={(event) => setConfirmPassword(event.target.value)}
           />
@@ -693,8 +694,8 @@ export function ChangePasswordForm({
         <p>{l("account_password_policy_hint")}</p>
       </div>
       <div className="flex justify-end border-t border-border/70 pt-3">
-        <Button type="submit" size="sm" className="min-h-11 w-full rounded-lg gap-1.5 text-sm sm:h-8 sm:min-h-0 sm:w-auto sm:text-xs" disabled={busy}>
-          <KeyRound className="size-4 sm:size-3.5" aria-hidden="true" />
+        <Button type="submit" size="sm" className="min-h-11 w-full rounded-lg gap-1.5 text-sm sm:w-auto lg:h-8 lg:min-h-0 lg:text-xs pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={busy}>
+          <KeyRound className="size-4 lg:size-3.5" aria-hidden="true" />
           {l("account_password_submit")}
         </Button>
       </div>
@@ -758,7 +759,7 @@ function SessionsSection({ version }: { version: number }) {
       title={l("account_sessions_title")}
       icon={Monitor}
       accessory={
-        <Button type="button" variant="outline" size="sm" className="min-h-10 rounded-lg gap-1.5 text-xs sm:h-8 sm:min-h-0" disabled={busy} onClick={() => void logoutEverywhere()}>
+        <Button type="button" variant="outline" size="sm" className="min-h-11 rounded-lg gap-1.5 text-xs lg:h-8 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={busy} onClick={() => void logoutEverywhere()}>
           <LogOut className="size-3.5" aria-hidden="true" />
           {l("account_sessions_logout_all")}
         </Button>
@@ -803,11 +804,11 @@ function SessionsSection({ version }: { version: number }) {
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="min-h-11 w-full rounded-lg gap-1.5 bg-card text-sm sm:h-8 sm:min-h-0 sm:w-fit sm:text-xs"
+                  className="min-h-11 w-full rounded-lg gap-1.5 bg-card text-sm sm:w-fit lg:h-8 lg:min-h-0 lg:text-xs pointer-coarse:h-auto pointer-coarse:min-h-11"
                   disabled={busy}
                   onClick={() => void revoke(session)}
                 >
-                  <LogOut className="size-4 sm:size-3.5" aria-hidden="true" />
+                  <LogOut className="size-4 lg:size-3.5" aria-hidden="true" />
                   {session.is_current ? l("account_sessions_end_current") : l("account_sessions_revoke")}
                 </Button>
               </li>

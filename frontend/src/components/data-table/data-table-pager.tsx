@@ -74,13 +74,13 @@ export function DataTablePager({
           type="button"
           variant="outline"
           size="icon-sm"
-          className="size-7 rounded-md"
+          className="size-10 min-h-10 min-w-10 rounded-md pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-8 lg:pointer-fine:min-h-8 lg:pointer-fine:min-w-8"
           disabled={pageIndex === 0}
           aria-label={previousLabel}
           title={previousLabel}
           onClick={() => onPageChange(Math.max(0, pageIndex - 1))}
         >
-          <ChevronLeft className="size-3.5" />
+          <ChevronLeft className="size-4 lg:pointer-fine:size-3.5" />
         </Button>
         <span className="min-w-12 text-center font-mono text-xs font-medium tabular-nums text-foreground">
           {pageIndex + 1} / {totalPages}
@@ -89,13 +89,13 @@ export function DataTablePager({
           type="button"
           variant="outline"
           size="icon-sm"
-          className="size-7 rounded-md"
+          className="size-10 min-h-10 min-w-10 rounded-md pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-8 lg:pointer-fine:min-h-8 lg:pointer-fine:min-w-8"
           disabled={pageIndex >= totalPages - 1}
           aria-label={nextLabel}
           title={nextLabel}
           onClick={() => onPageChange(Math.min(totalPages - 1, pageIndex + 1))}
         >
-          <ChevronRight className="size-3.5" />
+          <ChevronRight className="size-4 lg:pointer-fine:size-3.5" />
         </Button>
       </div>
     </div>

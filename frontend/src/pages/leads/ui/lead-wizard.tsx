@@ -9485,7 +9485,7 @@ ${serviceCommentLines.join("\n")}`
     // Nothing is left to save or to show: only the notice and the way out.
     return (
       <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onOpenChange(false); }}>
-        <DialogContent className="max-w-md" data-testid="lead-wizard-purged">
+        <DialogContent className="sm:max-w-md" data-testid="lead-wizard-purged">
           <DialogHeader>
             <DialogTitle>{leadPurgedTitle(lang === "de" ? "de" : "ru")}</DialogTitle>
             <DialogDescription>{leadPurgedText(lang === "de" ? "de" : "ru")}</DialogDescription>
@@ -9692,7 +9692,7 @@ ${serviceCommentLines.join("\n")}`
         overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
         showOverlay={!documentPreview}
         showCloseButton={!saveInProgress}
-        className="flex h-[94vh] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-clip rounded-lg p-0 [&_dt]:font-mono [&_[data-wizard-field-label]]:font-mono sm:h-[min(96vh,68rem)] sm:w-[91vw] sm:max-w-[91vw] sm:pb-0"
+        className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] max-w-none flex-col gap-0 overflow-clip rounded-lg p-0 [&_dt]:font-mono [&_[data-wizard-field-label]]:font-mono sm:h-[min(calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)),68rem)] sm:w-[91vw] sm:max-w-[91vw] sm:pb-0"
       >
         <DialogTitle className="sr-only">{tx("Оформление обращения", "Lead-Aufnahme")}</DialogTitle>
         <LeadWizardHeader
@@ -13422,7 +13422,7 @@ ${serviceCommentLines.join("\n")}`
           </fieldset>
         </main>
         {draft ? (
-          <footer className="shrink-0 border-t border-border bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
+          <footer className="shrink-0 border-t border-border bg-card px-4 py-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5">
             {error || autosaveStatus === "error" ? (
               <div role="alert" className="mb-3 flex max-h-28 items-start gap-2 overflow-y-auto rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
@@ -14212,7 +14212,7 @@ ${serviceCommentLines.join("\n")}`
         allowImplicitDismissal
         onOpenChange={setServiceReportOpen}
       >
-        <DialogContent className="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
+        <DialogContent className="flex max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
           <DialogHeader className="border-b border-border/70 px-4 py-3 pr-14">
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
@@ -14452,7 +14452,7 @@ ${serviceCommentLines.join("\n")}`
             </div>
           ) : null}
 
-          <DialogFooter className="mx-0 mb-0 border-t border-border bg-card px-4 py-2">
+          <DialogFooter className="mx-0 mb-0 border-t border-border bg-card px-4 py-2 pb-[max(0.5rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]">
             <Button type="button" onClick={() => setServiceReportOpen(false)}>
               {tx("Закрыть", "Schließen")}
             </Button>
@@ -14466,7 +14466,7 @@ ${serviceCommentLines.join("\n")}`
           if (!nextOpen) setDeleteServiceLine(null);
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{tx("Удалить позицию заказа?", "Auftragsposition entfernen?")}</DialogTitle>
             <DialogDescription>
@@ -14514,7 +14514,7 @@ ${serviceCommentLines.join("\n")}`
         }}
       >
         <DialogContent
-          className="flex h-[90vh] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden rounded-lg p-0 duration-0 data-closed:animate-none data-open:animate-none sm:h-[min(88vh,52rem)] sm:w-[min(96vw,84rem)] sm:max-w-[84rem]"
+          className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] max-w-none flex-col gap-0 overflow-hidden rounded-lg p-0 duration-0 data-closed:animate-none data-open:animate-none sm:h-[min(calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)),52rem)] sm:w-[min(calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)),84rem)] sm:max-w-[84rem]"
         >
           <DialogHeader className="shrink-0 border-b border-border px-4 py-3 pr-14 sm:px-5 sm:pr-14">
             <div className="flex min-w-0 items-center justify-between gap-3">
@@ -14535,11 +14535,11 @@ ${serviceCommentLines.join("\n")}`
                 <div className="flex shrink-0 items-center gap-1">
                   {previewPage ? (
                     <div className="mr-2 flex items-center gap-1" data-testid="lead-document-preview-pager">
-                      <Button type="button" variant="outline" size="icon-sm" title={tx("Предыдущий", "Vorheriges")} aria-label={tx("Предыдущий", "Vorheriges")} disabled={isBusy} onClick={() => pagePreview(-1)}>
+                      <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" title={tx("Предыдущий", "Vorheriges")} aria-label={tx("Предыдущий", "Vorheriges")} disabled={isBusy} onClick={() => pagePreview(-1)}>
                         <ChevronLeft aria-hidden="true" className="size-3.5" />
                       </Button>
                       <span className="min-w-12 text-center text-xs tabular-nums text-muted-foreground">{previewPage.index + 1} / {previewPage.total}</span>
-                      <Button type="button" variant="outline" size="icon-sm" title={tx("Следующий", "Nächstes")} aria-label={tx("Следующий", "Nächstes")} disabled={isBusy} onClick={() => pagePreview(1)}>
+                      <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" title={tx("Следующий", "Nächstes")} aria-label={tx("Следующий", "Nächstes")} disabled={isBusy} onClick={() => pagePreview(1)}>
                         <ChevronRight aria-hidden="true" className="size-3.5" />
                       </Button>
                     </div>
@@ -14720,7 +14720,7 @@ ${serviceCommentLines.join("\n")}`
           setDeleteError("");
         }}
       >
-        <DialogContent className="min-w-0 max-w-md overflow-hidden">
+        <DialogContent className="min-w-0 overflow-hidden sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{tx("Удалить файл?", "Datei löschen?")}</DialogTitle>
             <DialogDescription className="min-w-0 break-all [overflow-wrap:anywhere]">
@@ -14854,7 +14854,7 @@ ${serviceCommentLines.join("\n")}`
           if (!nextOpen && busy !== "not_qualified") setNotQualifiedReason(null);
         }}
       >
-        <DialogContent className="max-w-md" data-testid="lead-not-qualified-dialog">
+        <DialogContent className="sm:max-w-md" data-testid="lead-not-qualified-dialog">
           <DialogHeader>
             <DialogTitle>{tx("Обращение не подходит?", "Lead nicht geeignet?")}</DialogTitle>
           </DialogHeader>
@@ -14922,7 +14922,7 @@ ${serviceCommentLines.join("\n")}`
         </DialogContent>
       </Dialog>
       <Dialog open={archiveConfirmOpen} onOpenChange={setArchiveConfirmOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{tx("Переместить обращение в архив?", "Lead archivieren?")}</DialogTitle>
             {leadFailureReasonLabel(lead?.failed_outcome?.reason, tx) ? (

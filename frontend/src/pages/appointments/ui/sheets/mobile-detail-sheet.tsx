@@ -43,7 +43,7 @@ export function MobileDetailSheet({
                 icon={CalendarDays}
                 title={title}
                 headerClassName="px-4 py-3"
-                bodyClassName="flex min-h-0 flex-1 items-center justify-center space-y-4 px-5 py-4 text-muted-foreground"
+                bodyClassName="flex min-h-0 flex-1 items-center justify-center space-y-4 px-5 pt-4 pb-[max(1.25rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] text-muted-foreground"
               >
                 <div className="flex items-center justify-center">
                   <LoaderCircle className="mr-2 size-4 animate-spin" />

@@ -8,7 +8,11 @@ const attachmentMimeTypes: Record<string, string> = {
   xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   dcm: "application/dicom",
 };
-export const CHAT_ATTACHMENT_ACCEPT = Object.keys(attachmentMimeTypes).map((extension) => `.${extension}`).join(",");
+const uniqueAttachmentMimeTypes = Array.from(new Set(Object.values(attachmentMimeTypes)));
+export const CHAT_ATTACHMENT_ACCEPT = [
+  ...uniqueAttachmentMimeTypes,
+  ...Object.keys(attachmentMimeTypes).map((extension) => `.${extension}`),
+].join(",");
 export type PendingChatAttachment = { id: string; file: File };
 
 export function chatAttachmentMime(filename: string) {
@@ -40,5 +44,5 @@ export function downloadChatAttachment(blob: Blob, filename: string) {
   document.body.append(anchor);
   anchor.click();
   anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

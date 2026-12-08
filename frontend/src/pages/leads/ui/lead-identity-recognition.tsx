@@ -120,11 +120,14 @@ function Rows<Field extends string>({
   const scanLabel = tx("На скане", "Im Scan");
   const currentLabel = tx("сейчас в форме", "im Formular");
   const unverified = tx("Не подтверждено проверкой", "Nicht durch eine Prüfung bestätigt");
-  const columns = "grid-cols-[1rem_minmax(0,1fr)_minmax(0,1fr)] @min-[30rem]:grid-cols-[1rem_minmax(0,1.05fr)_minmax(0,1fr)_minmax(0,1fr)]";
+  const columns = "grid-cols-1 sm:grid-cols-3";
   return (
     <div className="@container min-w-0 rounded-lg border border-border">
-      <div aria-hidden="true" className={cn("hidden items-center gap-x-2 rounded-t-lg bg-muted/45 px-2.5 py-1.5 text-xs font-medium text-muted-foreground @min-[30rem]:grid", columns)}>
-        <span /><span>{tx("Поле", "Feld")}</span><span>{scanLabel}</span><span>{tx("В форме", "Im Formular")}</span>
+      <div aria-hidden="true" className="hidden items-center gap-x-2 rounded-t-lg bg-muted/45 px-2.5 py-1.5 text-xs font-medium text-muted-foreground sm:grid sm:grid-cols-[1rem_minmax(0,1fr)]">
+        <span />
+        <div className="grid grid-cols-3 gap-x-2">
+          <span>{tx("Поле", "Feld")}</span><span>{scanLabel}</span><span>{tx("В форме", "Im Formular")}</span>
+        </div>
       </div>
       <ul className="divide-y divide-border">
         {rows.map((row) => {
@@ -133,7 +136,7 @@ function Rows<Field extends string>({
           const needsCheck = !row.verified && row.state !== "same";
           return (
             <li key={row.field} data-testid={`${testId}-${row.field}`} data-state={row.state}>
-              <label className={cn("grid items-start gap-x-2 gap-y-1 px-2.5 py-2 text-[13px] leading-5 [overflow-wrap:anywhere]", columns, takeable && "cursor-pointer hover:bg-muted/40 has-checked:bg-muted/35")}>
+              <label className={cn("grid grid-cols-[1rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1 px-2.5 py-2 text-[13px] leading-5 [overflow-wrap:anywhere]", takeable && "cursor-pointer hover:bg-muted/40 has-checked:bg-muted/35")}>
                 {takeable ? (
                   <input
                     type="checkbox"
@@ -146,19 +149,21 @@ function Rows<Field extends string>({
                 ) : (
                   <span aria-hidden="true" className="inline-block w-4" />
                 )}
-                <span className="col-span-2 font-medium text-foreground @min-[30rem]:col-span-1">{row.label}</span>
-                <span className="col-start-2 min-w-0 @min-[30rem]:col-start-auto">
-                  <span className="block text-xs text-muted-foreground @min-[30rem]:sr-only">{scanLabel}: </span>
-                  <span className="font-semibold text-foreground">{row.proposed}</span>
-                  {needsCheck && <span title={unverified}><ShieldAlert aria-hidden className="ms-1 inline size-3.5 align-text-bottom text-amber-700" /></span>}
-                </span>
-                <span id={noteId} className="min-w-0 text-muted-foreground">
-                  <span aria-hidden className="block text-xs @min-[30rem]:hidden">{tx("В форме", "Im Formular")}</span>
-                  <span className="sr-only">{currentLabel}: </span>
-                  {row.state === "same" ? (
-                    <span className="inline-flex items-baseline gap-1 text-emerald-700"><Check aria-hidden className="size-3 shrink-0 self-center" />{row.current === row.proposed ? tx("совпадает", "stimmt überein") : row.current}</span>
-                  ) : row.current || <span aria-label={tx("Не заполнено", "Nicht ausgefüllt")}>—</span>}
-                </span>
+                <div className={cn("grid min-w-0 gap-x-2 gap-y-1", columns)}>
+                  <span className="min-w-0 font-medium text-foreground">{row.label}</span>
+                  <span className="min-w-0">
+                    <span className="block text-xs text-muted-foreground sm:sr-only">{scanLabel}: </span>
+                    <span className="font-semibold text-foreground">{row.proposed}</span>
+                    {needsCheck && <span title={unverified}><ShieldAlert aria-hidden className="ms-1 inline size-3.5 align-text-bottom text-amber-700" /></span>}
+                  </span>
+                  <span id={noteId} className="min-w-0 text-muted-foreground">
+                    <span aria-hidden className="block text-xs sm:hidden">{tx("В форме", "Im Formular")}</span>
+                    <span className="sr-only">{currentLabel}: </span>
+                    {row.state === "same" ? (
+                      <span className="inline-flex items-baseline gap-1 text-emerald-700"><Check aria-hidden className="size-3 shrink-0 self-center" />{row.current === row.proposed ? tx("совпадает", "stimmt überein") : row.current}</span>
+                    ) : row.current || <span aria-label={tx("Не заполнено", "Nicht ausgefüllt")}>—</span>}
+                  </span>
+                </div>
               </label>
             </li>
           );

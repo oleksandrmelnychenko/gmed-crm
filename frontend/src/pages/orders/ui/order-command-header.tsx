@@ -466,7 +466,7 @@ export function OrderCommandHeader({
           <nav
             aria-label={tx("Этапы заказа", "Auftragsphasen")}
             data-testid="order-lifecycle-stepper"
-            className="-mx-4 mt-3 overflow-x-auto overscroll-x-contain border-t border-border/70 [scrollbar-width:thin] max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden"
+            className="-mx-4 mt-3 overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] border-t border-border/70 [scrollbar-width:thin] max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden"
           >
             <div className="flex w-max min-w-full justify-center px-3 py-2 max-sm:w-full max-sm:px-2">
               <div className="t-tabs lead-wizard-step-tabs" role="tablist">
@@ -526,7 +526,10 @@ export function OrderCommandHeader({
               </div>
             </div>
             <p aria-hidden className="pb-2 text-center text-xs font-medium text-foreground sm:hidden">
-              {phaseLabel(orderDetail.phase)}
+              {phaseLabel(
+                LIFECYCLE_PHASES.find((phase) => PHASE_TARGET_SECTION[phase] === activeSection) ??
+                  orderDetail.phase,
+              )}
             </p>
           </nav>
         ) : (
@@ -586,9 +589,9 @@ export function OrderCommandHeader({
                           type="button"
                           data-testid="order-inline-blocker-chip"
                           onClick={() => onOpenBlocker(reason)}
-                          className="group inline-flex max-w-full items-center gap-1 rounded-full border border-amber-300/90 bg-amber-50 px-2.5 py-1 text-left text-xs font-medium text-amber-950 transition-colors hover:border-amber-400 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                          className="group inline-flex min-h-8 max-w-full items-center gap-1 rounded-full border border-amber-300/90 bg-amber-50 px-2.5 py-1 text-left text-xs font-medium text-amber-950 transition-colors hover:border-amber-400 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
                         >
-                          <span className="truncate">{localizedBlockingReason(reason)}</span>
+                          <span className="max-sm:whitespace-normal max-sm:break-words sm:truncate">{localizedBlockingReason(reason)}</span>
                           <ChevronRight
                             aria-hidden
                             className="size-3 shrink-0 text-amber-700 transition-transform group-hover:translate-x-0.5 dark:text-amber-300"
@@ -600,7 +603,7 @@ export function OrderCommandHeader({
                           type="button"
                           data-testid="order-inline-blockers-toggle"
                           onClick={() => setBlockersExpanded((current) => !current)}
-                          className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                          className="inline-flex min-h-8 items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
                         >
                           {blockersExpanded ? (
                             <>

@@ -211,6 +211,8 @@ describe("PatientMedicationTable", () => {
     );
 
     expect(html).toContain("<table");
+    expect(html).toContain("lg:hidden");
+    expect(html).toContain("hidden overflow-x-auto lg:block");
     // BMP Medikationsplan columns
     expect(html).toContain("ACT-Bedeutung");
     expect(html).toContain("Handelsname");

@@ -174,8 +174,8 @@ function LinkedDocumentsSheet({
       </AppointmentPreviewSheet>
 
       <Dialog open={Boolean(preview)} onOpenChange={(nextOpen) => !nextOpen && closePreview()}>
-        <DialogContent className="flex h-[86vh] w-[94vw] max-w-none flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1500px]">
-          <DialogHeader className="border-b border-border/70 px-5 py-4">
+        <DialogContent className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-auto max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:w-[min(94vw,1500px)] sm:max-w-[1500px]">
+          <DialogHeader className="shrink-0 border-b border-border/70 px-4 py-3 pr-14 sm:px-5 sm:py-4">
             <DialogTitle className="truncate text-base">
               <SectionHeading icon={FileSearch}>{preview?.title ?? t.documents_preview}</SectionHeading>
             </DialogTitle>
@@ -186,7 +186,7 @@ function LinkedDocumentsSheet({
               <div className="flex flex-wrap items-center gap-2 pt-2">
                 <DocumentSignatureAction documentId={preview.id} title={preview.title} />
                 <DetachDocumentButton
-                  className="size-8 rounded-lg"
+                  className="size-10 rounded-lg pointer-coarse:size-11 lg:pointer-fine:size-8"
                   documentId={preview.id}
                   title={preview.title}
                   list={items.map((item) => ({
@@ -198,12 +198,12 @@ function LinkedDocumentsSheet({
               </div>
             ) : null}
           </DialogHeader>
-          <div className="min-h-0 flex-1 bg-muted p-3">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]">
             {preview ? (
               <DocumentPreviewSurface
                 preview={preview}
                 title={preview.title || t.documents_preview}
-                className="h-full min-h-[560px] w-full"
+                className="h-full min-h-[260px] w-full"
               />
             ) : null}
           </div>

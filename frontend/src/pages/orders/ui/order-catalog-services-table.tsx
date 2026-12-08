@@ -89,7 +89,8 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
       sortable: false,
       required: true,
       pinned: "left",
-      width: 420,
+      minWidth: 220,
+      width: 300,
       render: (line) => {
         const catalogService = line.agencyServiceId
           ? catalogById.get(line.agencyServiceId)
@@ -132,14 +133,14 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
           tx,
         );
         return (
-          <div className="grid min-w-0 grid-cols-[3rem_4.25rem] items-center justify-end gap-1">
+          <div className="grid min-w-0 grid-cols-[auto_4.25rem] items-center justify-end gap-1">
             <Input
               name={`service_quantity_${line.id}`}
               autoComplete="off"
               inputMode="decimal"
               aria-label={`${tx("Объём", "Umfang")} (${unit}): ${line.description}`}
               title={`${tx("Объём", "Umfang")}: ${line.quantity || "0"} ${unit}`}
-              className="h-7 w-12 shrink-0 rounded-md bg-field px-2 text-right font-mono text-xs tabular-nums"
+              className="h-9 w-16 shrink-0 rounded-md bg-field px-2 text-right font-mono text-base tabular-nums pointer-coarse:text-base lg:h-7 lg:w-12 lg:text-xs"
               value={line.quantity}
               disabled={disabled || locked(line)}
               onChange={(event) => {
@@ -212,7 +213,7 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
                 </span>
               ) : undefined}
               disabled={disabled || locked(line)}
-              className="h-8 min-w-0 bg-field font-mono text-xs tabular-nums [&>span]:text-right"
+              className="min-h-9 min-w-0 bg-field font-mono text-xs tabular-nums pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0 [&>span]:text-right"
               title={selectedPrice ? servicePriceChoiceLabel(selectedPrice) : tx("Выбрать тариф", "Tarif auswählen")}
               searchPlaceholder={tx("Найти тариф…", "Tarif suchen…")}
               onChange={(event) => onPriceChange(
@@ -280,7 +281,7 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
             aria-invalid={invalid || undefined}
             placeholder="0"
             className={cn(
-              "h-7 w-16 rounded-md bg-field px-2 text-right font-mono text-xs tabular-nums",
+              "h-9 w-20 rounded-md bg-field px-2 text-right font-mono text-base tabular-nums pointer-coarse:text-base lg:h-7 lg:w-16 lg:text-xs",
               invalid && "border-destructive",
             )}
             value={value}
@@ -309,7 +310,7 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
                 aria-label={`${tx("Налоговый профиль", "Steuerprofil")}: ${line.description}`}
                 value={line.taxProfileId ?? ""}
                 onChange={(event) => onTaxProfileChange(line, choices.find((profile) => profile.id === event.target.value) ?? null)}
-                className="h-6 min-w-0 max-w-36 rounded-md px-1.5 text-[11px]"
+                className="min-h-9 min-w-0 max-w-44 rounded-md px-2 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-0 lg:max-w-36 lg:px-1.5 lg:text-[11px]"
               >
                 <option value="">{tx("По каталогу", "Standard des Katalogs")}</option>
                 {choices.map((profile) => <option key={profile.id} value={profile.id}>{taxProfileShortLabel(profile, lang)}</option>)}
@@ -382,7 +383,7 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        className="size-7 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        className="size-9 text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:size-11 lg:pointer-fine:size-7"
                         disabled={disabled || locked(line)}
                         title={locked(line) ? tx("Услуга заказа: меняется в заказе", "Auftragsleistung: im Auftrag ändern") : tx("Удалить услугу", "Leistung entfernen")}
                         aria-label={`${tx("Удалить услугу", "Leistung entfernen")}: ${line.description}`}

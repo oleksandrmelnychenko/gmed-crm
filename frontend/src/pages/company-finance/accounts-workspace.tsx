@@ -707,7 +707,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
         <span className="inline-flex w-full items-center justify-end font-semibold">
           {money(row.amount)}
           {!readOnly && row.transaction_type === "transfer" && !transferRows.some((item) => item.reverses_transfer_id === row.id) ? (
-            <Button type="button" size="icon-xs" variant="ghost" className="ml-2" aria-label={text.reverse} title={text.reverse} data-action="write" onClick={(event) => { event.stopPropagation(); openReverseTransferDialog(row); }}><Undo2 /></Button>
+            <Button type="button" size="icon-xs" variant="ghost" className="ml-2 size-9 pointer-coarse:size-11 lg:pointer-fine:size-6" aria-label={text.reverse} title={text.reverse} data-action="write" onClick={(event) => { event.stopPropagation(); openReverseTransferDialog(row); }}><Undo2 /></Button>
           ) : null}
         </span>
       ),
@@ -731,7 +731,7 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
         <span className={cn("inline-flex w-full items-center justify-end font-semibold", row.direction === "inflow" ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
           {row.direction === "inflow" ? "+" : "−"} {money(row.amount)}
           {!readOnly && row.transaction_type === "adjustment" && !payload.adjustments.some((item) => item.reverses_adjustment_id === row.id) ? (
-            <Button type="button" size="icon-xs" variant="ghost" className="ml-2" aria-label={text.reverse} title={text.reverse} data-action="write" onClick={(event) => { event.stopPropagation(); openReverseAdjustmentDialog(row); }}><Undo2 /></Button>
+            <Button type="button" size="icon-xs" variant="ghost" className="ml-2 size-9 pointer-coarse:size-11 lg:pointer-fine:size-6" aria-label={text.reverse} title={text.reverse} data-action="write" onClick={(event) => { event.stopPropagation(); openReverseAdjustmentDialog(row); }}><Undo2 /></Button>
           ) : null}
         </span>
       ),
@@ -808,21 +808,21 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
               </p>
               {readOnly ? null : (
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <Button type="button" size="xs" variant="outline" data-action="write" disabled={!account.is_active} onClick={() => openAdjustDialog(account)}>
+                  <Button type="button" size="xs" variant="outline" className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" data-action="write" disabled={!account.is_active} onClick={() => openAdjustDialog(account)}>
                     {text.addAdjustment}
                   </Button>
                   <div className="flex shrink-0 items-center gap-0.5">
                     {!account.is_default && account.is_active ? (
-                      <Button type="button" size="xs" variant="ghost" className="mr-1" data-action="write" disabled={defaultBusyId === account.id} onClick={() => void handleMakeDefault(account)}>
+                      <Button type="button" size="xs" variant="ghost" className="mr-1 min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" data-action="write" disabled={defaultBusyId === account.id} onClick={() => void handleMakeDefault(account)}>
                         {defaultBusyId === account.id ? <RefreshCw className="animate-spin" /> : null}
                         {text.makeDefault}
                       </Button>
                     ) : null}
-                    <Button type="button" size="icon-xs" variant="ghost" data-action="write" aria-label={text.edit} title={text.edit} onClick={() => openEditDialog(account)}>
+                    <Button type="button" size="icon-xs" variant="ghost" className="size-9 pointer-coarse:size-11 lg:pointer-fine:size-6" data-action="write" aria-label={text.edit} title={text.edit} onClick={() => openEditDialog(account)}>
                       <Pencil />
                     </Button>
                     {!account.is_default ? (
-                      <Button type="button" size="icon-xs" variant="ghost" className="text-destructive hover:text-destructive" data-action="write" aria-label={text.delete} title={text.delete} onClick={() => { setDeleteError(null); setDeleteAccount(account); }}>
+                      <Button type="button" size="icon-xs" variant="ghost" className="size-9 text-destructive hover:text-destructive pointer-coarse:size-11 lg:pointer-fine:size-6" data-action="write" aria-label={text.delete} title={text.delete} onClick={() => { setDeleteError(null); setDeleteAccount(account); }}>
                         <Trash2 />
                       </Button>
                     ) : null}
@@ -834,9 +834,9 @@ export function CompanyAccountsWorkspace({ payload, currency, locale, money, onC
         })}
       </div>
 
-      <DataTableSurface toolbarStart={<SectionHeading icon={ArrowRightLeft}>{text.internalTransfers}</SectionHeading>} rows={transferRows} columns={transferColumns} rowId={(row) => row.id} storageKey="company-finance-transfers" defaultDensity="compact" defaultSort={[{ field: "date", dir: "desc" }]} emptyState={text.noTransfers} pagination={{ pageSize: 25 }} />
+      <DataTableSurface toolbarStart={<SectionHeading icon={ArrowRightLeft}>{text.internalTransfers}</SectionHeading>} rows={transferRows} columns={transferColumns} rowId={(row) => row.id} storageKey="company-finance-transfers" defaultDensity="compact" defaultSort={[{ field: "date", dir: "desc" }]} mobilePrimaryColumnId="reference" mobileDetailColumnIds={["date", "source", "target", "amount", "author"]} emptyState={text.noTransfers} pagination={{ pageSize: 25 }} />
 
-      <DataTableSurface toolbarStart={<SectionHeading icon={History}>{text.history}</SectionHeading>} rows={payload.adjustments} columns={adjustmentColumns} rowId={(row) => row.id} storageKey="company-finance-adjustments" defaultDensity="compact" defaultSort={[{ field: "date", dir: "desc" }]} emptyState={text.noAdjustments} pagination={{ pageSize: 25 }} />
+      <DataTableSurface toolbarStart={<SectionHeading icon={History}>{text.history}</SectionHeading>} rows={payload.adjustments} columns={adjustmentColumns} rowId={(row) => row.id} storageKey="company-finance-adjustments" defaultDensity="compact" defaultSort={[{ field: "date", dir: "desc" }]} mobilePrimaryColumnId="reason" mobileDetailColumnIds={["date", "account", "operation", "amount", "author"]} emptyState={text.noAdjustments} pagination={{ pageSize: 25 }} />
 
       <Dialog open={transferOpen} onOpenChange={(open) => { if (!open) closeTransferDialog(); }}>
         <DialogContent className="sm:max-w-lg">

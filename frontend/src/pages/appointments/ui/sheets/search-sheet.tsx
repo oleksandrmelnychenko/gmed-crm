@@ -102,7 +102,7 @@ function SearchSheet({
             type="button"
             variant="outline"
             size="sm"
-            className="h-8 rounded-lg"
+            className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
             onClick={onReset}
           >
             {t.common_reset}
@@ -110,7 +110,7 @@ function SearchSheet({
           <Button
             type="button"
             size="sm"
-            className="h-8 rounded-lg"
+            className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
             onClick={() => onOpenChange(false)}
           >
             {t.common_cancel}
@@ -129,7 +129,7 @@ function SearchSheet({
           }
           placeholder={withEllipsis(tr.common_search)}
           autoComplete="off"
-          className={inputClass}
+          className={`${inputClass} text-base lg:text-sm pointer-coarse:text-base`}
         />
       </Field>
       <Field label={t.appointments_type}>

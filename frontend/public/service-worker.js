@@ -1,5 +1,12 @@
-const CACHE_NAME = "gmed-app-shell-v1";
-const APP_SHELL = ["/", "/favicon.svg", "/manifest.webmanifest"];
+const CACHE_NAME = "gmed-app-shell-v2";
+const APP_SHELL = [
+  "/",
+  "/favicon.svg",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/badge-72.png",
+  "/manifest.webmanifest",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
@@ -20,14 +27,20 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) {
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname === "/api" ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/auth" ||
+    url.pathname.startsWith("/auth/")
+  ) {
     return;
   }
 
   event.respondWith(
     fetch(request)
       .then(async (response) => {
-        if (response.ok) {
+        if (response.ok && response.type === "basic") {
           const copy = response.clone();
           const cache = await caches.open(CACHE_NAME);
           await cache.put(request, copy);
@@ -54,8 +67,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title || "GMED", {
       body: payload.body || "",
-      icon: "/favicon.svg",
-      badge: "/favicon.svg",
+      icon: "/icon-192.png",
+      badge: "/badge-72.png",
       tag: payload.tag || "gmed-portal-update",
       data: { url: payload.url || "/" },
     }),

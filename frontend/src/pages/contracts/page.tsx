@@ -2212,6 +2212,8 @@ function useContractsPageContent() {
             columns={agencyServiceColumns}
             rowId={(row) => row.id}
             defaultDensity="compact"
+            mobilePrimaryColumnId="service_name"
+            mobileDetailColumnIds={["unit_price", "unit_label", "vat_rate", "is_active", "description", "updated_at"]}
             dictionary={t as unknown as Record<string, string>}
             loading={agencyServicesLoading}
             activeRowId={agencyServiceForm.id || null}
@@ -2221,8 +2223,8 @@ function useContractsPageContent() {
                 <h2 className="flex h-8 shrink-0 items-center self-end text-[13px] font-semibold tracking-tight text-foreground">
                   <SectionHeading icon={BookOpen}>{text.agencyServiceTitle}</SectionHeading>
                 </h2>
-                <span aria-hidden className="mx-1 mb-2 h-4 w-px shrink-0 self-end bg-border" />
-                <ToolbarField label={t.common_search} className="min-w-[220px] flex-1 sm:max-w-sm">
+                <span aria-hidden className="mx-1 mb-2 hidden h-4 w-px shrink-0 self-end bg-border sm:block" />
+                <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[220px] sm:max-w-sm">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
@@ -2236,12 +2238,12 @@ function useContractsPageContent() {
                         search: event.target.value,
                       }))
                     }
-                    className={cn(shellInputClassName, "h-8 rounded-md bg-field pl-8 text-xs")}
+                    className={cn(shellInputClassName, "h-9 rounded-md bg-field pl-8 text-base pointer-coarse:text-base lg:h-8 lg:text-xs")}
                     placeholder={text.agencyServiceSearchPlaceholder}
                   />
                 </div>
                 </ToolbarField>
-                <ToolbarField label={t.users_status}>
+                <ToolbarField label={t.users_status} className="w-full sm:w-auto">
                 <NativeComboboxSelect
                   value={agencyServiceFilters.activeOnly || "__all__"}
                   onChange={(event) =>
@@ -2253,7 +2255,7 @@ function useContractsPageContent() {
                           : "",
                     }))
                   }
-                  className={cn(selectClassName, "h-8 rounded-md w-[180px] min-w-[180px] bg-field text-xs")}
+                  className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[180px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                 >
                   <option value="true">{text.activeOnly}</option>
                   <option value="__all__">{text.allStatuses}</option>
@@ -2264,6 +2266,7 @@ function useContractsPageContent() {
                   type="button"
                   variant="ghost"
                   size="sm"
+                  className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                   onClick={() => setAgencyServiceFilters(DEFAULT_AGENCY_SERVICE_FILTERS)}
                 >
                   <X className="size-3.5" />
@@ -2311,6 +2314,8 @@ function useContractsPageContent() {
                 columns={contractTableColumns}
                 rowId={(row) => row.id}
                 defaultDensity="compact"
+                mobilePrimaryColumnId="contract_number"
+                mobileDetailColumnIds={["patient_name", "status", "signed_at", "terminated_at", "updated_at"]}
                 dictionary={t as unknown as Record<string, string>}
                 loading={contractsLoading}
                 activeRowId={selectedContractId || null}
@@ -2320,8 +2325,8 @@ function useContractsPageContent() {
                     <h2 className="flex h-8 shrink-0 items-center self-end text-[13px] font-semibold tracking-tight text-foreground">
                       <SectionHeading icon={Files}>{text.contractsTab}</SectionHeading>
                     </h2>
-                    <span aria-hidden className="mx-1 mb-2 h-4 w-px shrink-0 self-end bg-border" />
-                    <ToolbarField label={t.common_search} className="min-w-[220px] flex-1 sm:max-w-sm">
+                    <span aria-hidden className="mx-1 mb-2 hidden h-4 w-px shrink-0 self-end bg-border sm:block" />
+                    <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[220px] sm:max-w-sm">
                     <div className="relative">
                       <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                       <Input
@@ -2332,12 +2337,12 @@ function useContractsPageContent() {
                         onChange={(event) =>
                           setContractFilters((current) => ({ ...current, search: event.target.value }))
                         }
-                        className={cn(shellInputClassName, "h-8 rounded-md bg-field pl-8 text-xs")}
+                        className={cn(shellInputClassName, "h-9 rounded-md bg-field pl-8 text-base pointer-coarse:text-base lg:h-8 lg:text-xs")}
                         placeholder={t.common_search}
                       />
                     </div>
                     </ToolbarField>
-                    <ToolbarField label={t.contracts_patient}>
+                    <ToolbarField label={t.contracts_patient} className="w-full sm:w-auto">
                     <NativeComboboxSelect
                       value={contractFilters.patientId || "__all__"}
                       onChange={(event) => {
@@ -2345,7 +2350,7 @@ function useContractsPageContent() {
                         setContractFilters((current) => ({ ...current, patientId }));
                         syncQuery({ patient: patientId || null });
                       }}
-                      className={cn(selectClassName, "h-8 rounded-md w-[240px] min-w-[240px] bg-field text-xs")}
+                      className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[240px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                     >
                       <option value="__all__">
                         {t.revenue_filter_all_patients}
@@ -2357,7 +2362,7 @@ function useContractsPageContent() {
                       ))}
                     </NativeComboboxSelect>
                     </ToolbarField>
-                    <ToolbarField label={t.users_status}>
+                    <ToolbarField label={t.users_status} className="w-full sm:w-auto">
                     <NativeComboboxSelect
                       value={contractFilters.status || "__all__"}
                       onChange={(event) =>
@@ -2369,7 +2374,7 @@ function useContractsPageContent() {
                               : "",
                         }))
                       }
-                      className={cn(selectClassName, "h-8 rounded-md w-[170px] min-w-[170px] bg-field text-xs")}
+                      className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[170px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                     >
                       <option value="__all__">{t.providers_all}</option>
                       {CONTRACT_STATUSES.map((status) => (
@@ -2383,6 +2388,7 @@ function useContractsPageContent() {
                       type="button"
                       variant="ghost"
                       size="sm"
+                      className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                       onClick={() => {
                         setContractFilters({
                           ...DEFAULT_CONTRACT_FILTERS,
@@ -2442,6 +2448,8 @@ function useContractsPageContent() {
                 columns={quoteTableColumns}
                 rowId={(row) => row.id}
                 defaultDensity="compact"
+                mobilePrimaryColumnId="quote_number"
+                mobileDetailColumnIds={["patient_name", "order_number", "status", "total_gross", "paid_amount", "valid_until", "updated_at"]}
                 dictionary={t as unknown as Record<string, string>}
                 loading={quotesLoading}
                 activeRowId={selectedQuoteId || null}
@@ -2451,8 +2459,8 @@ function useContractsPageContent() {
                   <h2 className="flex h-8 shrink-0 items-center self-end text-[13px] font-semibold tracking-tight text-foreground">
                     <SectionHeading icon={FileText}>{text.quotesTab}</SectionHeading>
                   </h2>
-                  <span aria-hidden className="mx-1 mb-2 h-4 w-px shrink-0 self-end bg-border" />
-                  <ToolbarField label={t.common_search} className="min-w-[220px] flex-1 sm:max-w-sm">
+                  <span aria-hidden className="mx-1 mb-2 hidden h-4 w-px shrink-0 self-end bg-border sm:block" />
+                  <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[220px] sm:max-w-sm">
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                     <Input
@@ -2463,12 +2471,12 @@ function useContractsPageContent() {
                       onChange={(event) =>
                         setQuoteFilters((current) => ({ ...current, search: event.target.value }))
                       }
-                      className={cn(shellInputClassName, "h-8 rounded-md bg-field pl-8 text-xs")}
+                      className={cn(shellInputClassName, "h-9 rounded-md bg-field pl-8 text-base pointer-coarse:text-base lg:h-8 lg:text-xs")}
                       placeholder={t.common_search}
                     />
                   </div>
                   </ToolbarField>
-                  <ToolbarField label={t.contracts_patient}>
+                  <ToolbarField label={t.contracts_patient} className="w-full sm:w-auto">
                   <NativeComboboxSelect
                     value={quoteFilters.patientId || "__all__"}
                     onChange={(event) => {
@@ -2487,7 +2495,7 @@ function useContractsPageContent() {
                       }));
                       syncQuery({ patient: patientId || null, order: null });
                     }}
-                    className={cn(selectClassName, "w-[260px] min-w-[260px]")}
+                    className={cn(selectClassName, "min-h-9 w-full min-w-0 pointer-coarse:min-h-11 sm:w-[260px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                   >
                     <option value="__all__">
                       {t.revenue_filter_all_patients}
@@ -2499,7 +2507,7 @@ function useContractsPageContent() {
                     ))}
                   </NativeComboboxSelect>
                   </ToolbarField>
-                  <ToolbarField label={t.orders_title}>
+                  <ToolbarField label={t.orders_title} className="w-full sm:w-auto">
                   <NativeComboboxSelect
                     value={quoteFilters.orderId || "__all__"}
                     onChange={(event) => {
@@ -2507,7 +2515,7 @@ function useContractsPageContent() {
                       setQuoteFilters((current) => ({ ...current, orderId }));
                       syncQuery({ order: orderId || null });
                     }}
-                    className={cn(selectClassName, "w-[260px] min-w-[260px]")}
+                    className={cn(selectClassName, "min-h-9 w-full min-w-0 pointer-coarse:min-h-11 sm:w-[260px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                   >
                     <option value="__all__">
                       {t.revenue_filter_all_orders}
@@ -2519,7 +2527,7 @@ function useContractsPageContent() {
                     ))}
                   </NativeComboboxSelect>
                   </ToolbarField>
-                  <ToolbarField label={t.users_status}>
+                  <ToolbarField label={t.users_status} className="w-full sm:w-auto">
                   <NativeComboboxSelect
                     value={quoteFilters.status || "__all__"}
                     onChange={(event) =>
@@ -2531,7 +2539,7 @@ function useContractsPageContent() {
                             : "",
                       }))
                     }
-                    className={cn(selectClassName, "w-[180px] min-w-[180px]")}
+                    className={cn(selectClassName, "min-h-9 w-full min-w-0 pointer-coarse:min-h-11 sm:w-[180px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                   >
                     <option value="__all__">{t.providers_all}</option>
                     {QUOTE_FILTER_STATUSES.map((status) => (
@@ -2545,6 +2553,7 @@ function useContractsPageContent() {
                     type="button"
                     variant="ghost"
                     size="sm"
+                    className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                     onClick={() => {
                       setQuoteFilters({
                         ...DEFAULT_QUOTE_FILTERS,
@@ -3290,7 +3299,7 @@ function useContractsPageContent() {
                           {text.quoteExpired(formatDate(quoteDetail.valid_until, locale, t.common_not_set))}
                         </ShellBanner>
                       ) : null}
-                      <div className="grid gap-4 sm:grid-cols-3">
+                      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                         <Field label={t.users_status}>
                           <NativeComboboxSelect
                             value={quoteStatusForm.status}
@@ -3333,7 +3342,7 @@ function useContractsPageContent() {
                             readOnly
                           />
                         </Field>
-                        <Field label={t.finance_quote_printed_notes} className="sm:col-span-3">
+                        <Field label={t.finance_quote_printed_notes} className="sm:col-span-2 lg:col-span-3">
                           <textarea
                             className={textareaClassName}
                             value={quoteStatusForm.notes}
@@ -3344,13 +3353,13 @@ function useContractsPageContent() {
                           />
                         </Field>
                       </div>
-                      <div className="flex items-center justify-between gap-3 pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 pb-[max(0.25rem,var(--safe-area-bottom))]">
                         {(["draft", "rejected", "expired"] as string[]).includes(quoteDetail.status)
                         && !quoteDetail.superseded_quotes?.length ? (
                           <Button
                             type="button"
                             variant="destructive"
-                            className="h-9 rounded-lg px-3.5"
+                            className="min-h-9 rounded-lg px-3.5 pointer-coarse:min-h-11"
                             onClick={() => setQuoteDeleteConfirmOpen(true)}
                             disabled={quoteDeleteBusy || !permissions.canManageQuote}
                           >
@@ -3360,7 +3369,7 @@ function useContractsPageContent() {
                         ) : <span />}
                         <Button
                           type="button"
-                          className="h-9 rounded-lg px-3.5"
+                          className="min-h-9 rounded-lg px-3.5 pointer-coarse:min-h-11"
                           onClick={() => void handleSaveQuoteStatus()}
                           disabled={quoteStatusBusy || !permissions.canManageQuote || !quoteStatusDirty || quoteSuperseded}
                         >
@@ -3379,6 +3388,18 @@ function useContractsPageContent() {
                         columns={quoteLineItemColumns}
                         rowId={(row) => row.id}
                         defaultDensity="compact"
+                        mobilePrimaryColumnId="description"
+                        mobileDetailColumnIds={[
+                          "quantity",
+                          "unit_price",
+                          "discount_percent",
+                          "vat_rate",
+                          "line_net",
+                          "line_vat",
+                          "line_gross",
+                          "passthrough",
+                          "notes",
+                        ]}
                         dictionary={t as unknown as Record<string, string>}
                         rowAccent={(row) => (row.is_cost_passthrough ? "bg-amber-500" : null)}
                         emptyState={<EmptyState title={text.noLineItems} description={text.noLineItemsDescription} />}
@@ -3395,6 +3416,18 @@ function useContractsPageContent() {
                         columns={quoteVersionColumns}
                         rowId={(row) => row.id}
                         defaultDensity="compact"
+                        mobilePrimaryColumnId="version_number"
+                        mobileDetailColumnIds={[
+                          "status",
+                          "total_gross",
+                          "paid_amount",
+                          "valid_until",
+                          "paid_at",
+                          "line_item_count",
+                          "change_reason",
+                          "created_by_name",
+                          "created_at",
+                        ]}
                         dictionary={t as unknown as Record<string, string>}
                         loading={quoteVersionsLoading}
                         emptyState={<EmptyState title={text.noVersions} description={text.noVersionsDescription} />}
@@ -3463,7 +3496,7 @@ function ContractsPager({
           type="button"
           variant="outline"
           size="icon-sm"
-          className="size-7 rounded-md"
+          className="size-9 rounded-md pointer-coarse:size-11 lg:pointer-fine:size-7"
           disabled={pageIndex === 0}
           aria-label={previousLabel}
           title={previousLabel}
@@ -3478,7 +3511,7 @@ function ContractsPager({
           type="button"
           variant="outline"
           size="icon-sm"
-          className="size-7 rounded-md"
+          className="size-9 rounded-md pointer-coarse:size-11 lg:pointer-fine:size-7"
           disabled={pageIndex >= totalPages - 1}
           aria-label={nextLabel}
           title={nextLabel}

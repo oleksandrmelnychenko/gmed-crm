@@ -397,7 +397,7 @@ function BusinessDomain({
       <p className={cn("mt-1 text-[22px] font-semibold leading-none tracking-tight tabular-nums", status === "danger" ? "text-rose-700" : status === "warning" ? "text-orange-700" : "text-foreground")}>{value}</p>
       <div className="mt-3 h-[54px] min-w-0">{chart}</div>
       <div className="mt-2 min-h-10 border-t border-border pt-2 text-xs leading-4 text-muted-foreground">{detail}</div>
-      <button type="button" onClick={onClick} className="mt-auto inline-flex items-center gap-1 self-start pt-2 text-xs font-medium text-[var(--brand)] hover:underline">
+      <button type="button" onClick={onClick} className="mt-auto inline-flex items-center gap-1 self-start pt-2 text-xs font-medium text-[var(--brand)] hover:underline pointer-coarse:min-h-11">
         {action}
         <ArrowRight className="size-3" />
       </button>
@@ -504,7 +504,7 @@ export function ExecutiveBusinessMap({
             <h1 className="text-[24px] font-semibold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere]">{greeting}</h1>
             <p className="mt-1 text-[12px] text-muted-foreground first-letter:uppercase">{date}</p>
           </div>
-          <button type="button" onClick={() => go("/reports")} className="inline-flex items-center gap-1 pt-1 text-[13px] font-medium text-[var(--brand)] hover:underline">
+          <button type="button" onClick={() => go("/reports")} className="inline-flex items-center gap-1 pt-1 text-[13px] font-medium text-[var(--brand)] hover:underline pointer-coarse:min-h-11">
             {copy.allMetrics}
             <ArrowRight className="size-3" />
           </button>
@@ -598,7 +598,7 @@ export function ExecutiveBusinessMap({
               );
             })}
           </div>
-          <button type="button" onClick={() => go("/task-manager")} className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[var(--brand)] hover:underline">{copy.openAll}<ArrowRight className="size-3" /></button>
+          <button type="button" onClick={() => go("/task-manager")} className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[var(--brand)] hover:underline pointer-coarse:min-h-11">{copy.openAll}<ArrowRight className="size-3" /></button>
         </aside>
       </section>
 
@@ -610,15 +610,15 @@ export function ExecutiveBusinessMap({
               <h2><SectionHeading icon={ArrowLeftRight}>{copy.cashMovement}</SectionHeading></h2>
               <p className="mt-1 text-xs text-muted-foreground">{copy.cashHint}</p>
             </div>
-            <button type="button" onClick={() => go("/company-finance")} className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand)] hover:underline">{copy.moneyAction}<ArrowRight className="size-3" /></button>
+            <button type="button" onClick={() => go("/company-finance")} className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand)] hover:underline pointer-coarse:min-h-11">{copy.moneyAction}<ArrowRight className="size-3" /></button>
           </div>
           <div className="mt-2 h-[178px] min-w-0">
             <Suspense fallback={null}><ExecutiveCashChart data={cashData} locale={locale} labels={{ inflow: copy.inflow, outflow: copy.outflow, net: copy.net }} /></Suspense>
           </div>
-          <div className="grid grid-cols-3 divide-x divide-border border-t border-border pt-3 text-center">
-            <div><p className="text-[10px] text-muted-foreground">{copy.inflow}</p><p className="mt-1 text-[12px] font-semibold tabular-nums text-emerald-700">{money.format(safeNumber(finance?.cash_inflow))}</p></div>
-            <div><p className="text-[10px] text-muted-foreground">{copy.outflow}</p><p className="mt-1 text-[12px] font-semibold tabular-nums text-rose-700">{money.format(safeNumber(finance?.cash_outflow))}</p></div>
-            <div><p className="text-[10px] text-muted-foreground">{copy.net}</p><p className="mt-1 text-[12px] font-semibold tabular-nums text-foreground">{money.format(netCashFlow)}</p></div>
+          <div className="grid grid-cols-1 divide-y divide-border border-t border-border pt-3 text-center min-[420px]:grid-cols-3 min-[420px]:divide-x min-[420px]:divide-y-0">
+            <div className="min-w-0 py-2 first:pt-0 last:pb-0 min-[420px]:px-2 min-[420px]:py-0"><p className="text-[10px] text-muted-foreground">{copy.inflow}</p><p className="mt-1 break-words text-[12px] font-semibold tabular-nums text-emerald-700">{money.format(safeNumber(finance?.cash_inflow))}</p></div>
+            <div className="min-w-0 py-2 first:pt-0 last:pb-0 min-[420px]:px-2 min-[420px]:py-0"><p className="text-[10px] text-muted-foreground">{copy.outflow}</p><p className="mt-1 break-words text-[12px] font-semibold tabular-nums text-rose-700">{money.format(safeNumber(finance?.cash_outflow))}</p></div>
+            <div className="min-w-0 py-2 first:pt-0 last:pb-0 min-[420px]:px-2 min-[420px]:py-0"><p className="text-[10px] text-muted-foreground">{copy.net}</p><p className="mt-1 break-words text-[12px] font-semibold tabular-nums text-foreground">{money.format(netCashFlow)}</p></div>
           </div>
         </div>
         <div className="staff-overview-card min-w-0 p-4">
@@ -626,7 +626,7 @@ export function ExecutiveBusinessMap({
             <div className="min-w-0">
               <h2><SectionHeading icon={CalendarClock}>{copy.milestones}</SectionHeading></h2>
             </div>
-            <button type="button" onClick={() => go("/appointments")} className="shrink-0 text-xs font-medium text-[var(--brand)] hover:underline">{copy.calendar}</button>
+            <button type="button" onClick={() => go("/appointments")} className="inline-flex shrink-0 items-center text-xs font-medium text-[var(--brand)] hover:underline pointer-coarse:min-h-11">{copy.calendar}</button>
           </div>
           <div className="mt-3 divide-y divide-border">
             {upcoming.length === 0 ? <p className="py-8 text-[12px] text-muted-foreground">{copy.noEvents}</p> : upcoming.slice(0, 5).map((appointment) => (

@@ -659,7 +659,7 @@ function MedicationCandidateEditor({
           <textarea
             value={normalizedValue("hinweis")}
             disabled={disabled}
-            className="min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring"
+            className="min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-base lg:text-sm pointer-coarse:text-base outline-none focus:border-ring focus:ring-2 focus:ring-ring"
             onFocus={onFocus}
             onChange={(event) => update("hinweis", event.target.value)}
           />
@@ -671,7 +671,7 @@ function MedicationCandidateEditor({
           <textarea
             value={normalizedValue("grund")}
             disabled={disabled}
-            className="min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring"
+            className="min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-base lg:text-sm pointer-coarse:text-base outline-none focus:border-ring focus:ring-2 focus:ring-ring"
             onFocus={onFocus}
             onChange={(event) => update("grund", event.target.value)}
           />
@@ -2263,7 +2263,7 @@ export function ClinicalDocumentImportSheet({
                                           value={typeof candidate.normalized.interpretation_note === "string" ? candidate.normalized.interpretation_note : ""}
                                           disabled={snapshotReadOnly || !candidate.selected}
                                           maxLength={4000}
-                                          className="min-h-20 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-sm leading-5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:text-foreground disabled:opacity-100"
+                                          className="min-h-20 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-base lg:text-sm pointer-coarse:text-base leading-5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:text-foreground disabled:opacity-100"
                                           placeholder={tx(
                                             "Пороговые значения, группы риска и пояснения лаборатории",
                                             "Grenzwerte, Risikogruppen und Laborhinweise",
@@ -2283,7 +2283,7 @@ export function ClinicalDocumentImportSheet({
                                       value={candidate.value}
                                       disabled={snapshotReadOnly || !candidate.selected}
                                       className={cn(
-                                        "max-h-[55vh] w-full overflow-y-auto resize-y rounded-lg border-0 bg-transparent px-3 py-2.5 text-sm font-medium leading-6 text-foreground outline-none disabled:cursor-default disabled:text-foreground disabled:opacity-100",
+                                        "max-h-[calc(var(--vvh,100dvh)*0.55)] w-full overflow-y-auto resize-y rounded-lg border-0 bg-transparent px-3 py-2.5 text-base lg:text-sm pointer-coarse:text-base font-medium leading-6 text-foreground outline-none disabled:cursor-default disabled:text-foreground disabled:opacity-100",
                                         candidate.target === "diagnosis"
                                           ? "min-h-14 resize-none"
                                           : active ? "min-h-44" : "min-h-32",
@@ -3237,7 +3237,7 @@ export function ClinicalDocumentImportSheet({
                       <textarea
                         readOnly
                         value={selectedSourcePage.text}
-                        className="min-h-[560px] max-h-[72vh] w-full resize-y rounded-xl border border-border/70 bg-muted/70 p-5 font-mono text-[13px] leading-6 text-foreground outline-none selection:bg-accent focus:border-ring focus:ring-2 focus:ring-ring"
+                        className="min-h-[16rem] max-h-[calc(var(--vvh,100dvh)*0.72)] w-full resize-y rounded-xl border border-border/70 bg-muted/70 p-4 font-mono text-base leading-6 text-foreground outline-none selection:bg-accent focus:border-ring focus:ring-2 focus:ring-ring sm:min-h-[24rem] sm:p-5 lg:min-h-[560px] lg:text-[13px] pointer-coarse:text-base"
                         onSelect={(event) => {
                           if (!reviewReady) return;
                           const field = event.currentTarget;

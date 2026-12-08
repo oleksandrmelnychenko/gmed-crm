@@ -928,7 +928,7 @@ function useSopsPageContent() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-8 rounded-lg px-2.5"
+                  className="min-h-10 rounded-lg px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                   onClick={() => openReview(row)}
                 >
                   {text.actionOpenReview}
@@ -951,12 +951,15 @@ function useSopsPageContent() {
             description={text.libraryDescription}
             count={visibleItems.length}
             accessory={
-              <div className="flex min-w-[240px] items-center gap-2">
+              <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:min-w-[240px]">
                 <Input
                   data-readonly="exempt"
                   value={librarySearch}
                   onChange={(event) => setLibrarySearch(event.target.value)}
-                  className={shellInputClassName}
+                  className={cn(
+                    shellInputClassName,
+                    "h-10 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm",
+                  )}
                   placeholder={text.librarySearchPlaceholder}
                 />
               </div>
@@ -967,16 +970,19 @@ function useSopsPageContent() {
               columns={libraryColumns}
               rowId={(row) => row.id}
               density="compact"
+              rowsGrowWithContent
+              mobilePrimaryColumnId="title"
+              mobileDetailColumnIds={["status", "category", "revision", "ack", "updated", "author"]}
               activeRowId={selectedItemId || null}
               onRowClick={(row) => setSelectedItemId(row.id)}
               rowActions={(row) => (
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
                   {row.can_edit ? (
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-8 rounded-lg px-2.5"
+                      className="min-h-10 rounded-lg px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                       onClick={() => openEdit(row)}
                     >
                       {text.actionEdit}
@@ -987,7 +993,7 @@ function useSopsPageContent() {
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-8 rounded-lg px-2.5"
+                      className="min-h-10 rounded-lg px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                       disabled={actionBusyId === `request-ack:${row.id}`}
                       onClick={() => void requestAck(row)}
                     >
@@ -1001,7 +1007,7 @@ function useSopsPageContent() {
                     <Button
                       type="button"
                       size="sm"
-                      className="h-8 rounded-lg px-2.5"
+                      className="min-h-10 rounded-lg px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                       disabled={actionBusyId === `ack:${row.id}`}
                       onClick={() => void acknowledge(row)}
                     >
@@ -1016,7 +1022,7 @@ function useSopsPageContent() {
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-8 rounded-lg px-2.5"
+                      className="min-h-10 rounded-lg px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                       onClick={() => openReview(row)}
                     >
                       {text.actionOpenReview}
@@ -1024,7 +1030,7 @@ function useSopsPageContent() {
                   ) : null}
                 </div>
               )}
-              rowActionsWidth={420}
+              rowActionsWidth={340}
               emptyState={
                 <EmptyState
                   title={text.libraryEmptyTitle}
@@ -1063,7 +1069,10 @@ function useSopsPageContent() {
           if (!open) setSelectedItemId("");
         }}
       >
-        <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-3xl">
+        <SheetContent
+          side="right"
+          className="w-full border-l border-border p-0 data-[side=right]:sm:max-w-[min(92vw,42rem)] data-[side=right]:md:max-w-[min(88vw,48rem)] data-[side=right]:lg:max-w-3xl"
+        >
           <AdminSheetScaffold
             icon={BookOpen}
             title={selectedItem ? selectedItem.title : text.detailTitle}
@@ -1112,11 +1121,11 @@ function useSopsPageContent() {
                         ) : null}
                       </div>
                     </div>
-                    <div className="flex flex-col justify-between gap-3 border-l border-dashed border-border pl-4">
+                    <div className="flex flex-col justify-between gap-2 border-t border-dashed border-border pt-3 md:gap-3 md:border-t-0 md:border-l md:pt-0 md:pl-4">
                       <span className="text-[10px] text-muted-foreground">
                         {text.columns.updated}
                       </span>
-                      <div className="text-right">
+                      <div className="md:text-right">
                         <p className="text-xs font-medium leading-5 text-foreground">
                           {formatDate(selectedItem.updated_at, t)}
                         </p>
@@ -1235,7 +1244,10 @@ function useSopsPageContent() {
       </Sheet>
 
       <Sheet requireChanges={Boolean(editing)} open={formOpen} onOpenChange={setFormOpen}>
-        <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-3xl">
+        <SheetContent
+          side="right"
+          className="w-full border-l border-border p-0 data-[side=right]:sm:max-w-[min(92vw,42rem)] data-[side=right]:md:max-w-[min(88vw,48rem)] data-[side=right]:lg:max-w-3xl"
+        >
           <form className="flex h-full min-h-0 flex-col" onSubmit={(event) => void submitForm(event)}>
             <AdminSheetScaffold
               icon={NotebookPen}
@@ -1361,7 +1373,7 @@ function useSopsPageContent() {
                       {eligibleUsers.length > 8 ? (
                         <Input
                           type="search"
-                          className="mb-2 h-9 rounded-lg bg-field"
+                          className="mb-2 h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                           value={directUserQuery}
                           placeholder={t.common_search}
                           aria-label={`${text.formDirectUsers}: ${t.common_search}`}
@@ -1431,7 +1443,10 @@ function useSopsPageContent() {
       </Sheet>
 
       <Sheet open={reviewOpen} onOpenChange={setReviewOpen}>
-        <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-2xl">
+        <SheetContent
+          side="right"
+          className="w-full border-l border-border p-0 data-[side=right]:sm:max-w-[min(92vw,40rem)] data-[side=right]:md:max-w-[min(85vw,44rem)] data-[side=right]:lg:max-w-2xl"
+        >
           <form className="flex h-full min-h-0 flex-col" onSubmit={(event) => void submitReview(event)}>
             <AdminSheetScaffold
               icon={ClipboardCheck}

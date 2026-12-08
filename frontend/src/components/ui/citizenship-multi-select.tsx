@@ -86,7 +86,7 @@ export function CitizenshipMultiSelect({
           onClick={() => toggle(code)}
           disabled={disabled}
           className={cn(
-            "inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[13px] font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-muted/40 sm:min-h-8 sm:px-2.5 sm:text-[12px]",
+            "inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[13px] font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-muted/40 sm:min-h-8 sm:px-2.5 sm:text-[12px] pointer-coarse:min-h-11 pointer-coarse:px-3 pointer-coarse:text-[13px] lg:pointer-fine:h-7 lg:pointer-fine:min-h-0",
             disabled && "cursor-default hover:border-border hover:bg-card",
           )}
           title={countryLabel(code, lang)}
@@ -94,14 +94,14 @@ export function CitizenshipMultiSelect({
         >
           <span className="font-mono text-[11px] text-muted-foreground">{code}</span>
           <span className="min-w-0 truncate">{countryLabel(code, lang)}</span>
-          {!disabled ? <X className="size-3.5 shrink-0 sm:size-3" /> : null}
+          {!disabled ? <X className="size-3.5 shrink-0 sm:size-3 pointer-coarse:size-3.5" /> : null}
         </button>
       ))}
       <NativeComboboxSelect
         id={id}
         value=""
         onChange={(event) => toggle(event.target.value)}
-        className="h-10 w-auto min-w-[min(10rem,100%)] flex-1 border-0 bg-transparent px-2 text-base shadow-none hover:bg-transparent focus-visible:ring-0 data-placeholder:text-[var(--control-placeholder,var(--muted-foreground))] md:h-7 md:text-sm"
+        className="h-10 w-auto min-w-[min(10rem,100%)] flex-1 border-0 bg-transparent px-2 text-base shadow-none hover:bg-transparent focus-visible:ring-0 data-placeholder:text-[var(--control-placeholder,var(--muted-foreground))] md:h-7 md:text-sm pointer-coarse:h-auto pointer-coarse:min-h-11 pointer-coarse:text-base"
         aria-invalid={invalid || undefined}
         disabled={disabled || (maxItems !== undefined && selected.length >= maxItems)}
         selectedValues={selected}

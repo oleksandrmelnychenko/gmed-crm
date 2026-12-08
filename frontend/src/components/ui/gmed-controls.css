@@ -102,22 +102,53 @@
   border-color: transparent;
 }
 
-@media (max-width: 639px) {
-  .staff-portal-theme [data-slot="button"]:is([data-size="sm"], [data-size="default"], [data-size="lg"]) { min-height: 40px; }
+.gmed-picker-paper {
+  max-width: calc(100vw - 16px - var(--safe-area-left) - var(--safe-area-right));
+  max-height: calc(var(--vvh, 100dvh) - 16px - var(--safe-area-top) - var(--safe-area-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 639px), (pointer: coarse) and (hover: none) {
+  .staff-portal-theme [data-slot="button"]:is([data-size="sm"], [data-size="default"], [data-size="lg"]) { min-height: 44px; }
   .patient-portal-theme [data-slot="button"]:is([data-size="sm"], [data-size="default"], [data-size="lg"]) { min-height: 44px; }
+  .gmed-picker-paper .MuiPickersLayout-actionBar .MuiButton-root {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 639px) {
   .gmed-picker-paper {
-    max-width: calc(100vw - 16px);
-    overflow-x: auto;
+    overflow-x: hidden;
   }
   .gmed-picker-paper .MuiPickersLayout-root {
     min-width: 0;
     max-width: 100%;
   }
+  .gmed-picker-paper .MuiPickersLayout-contentWrapper {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .gmed-picker-paper .MuiPickersLayout-contentWrapper > .MuiDivider-vertical {
+    width: 100%;
+    height: 1px;
+    border-right-width: 0;
+    border-bottom-width: 1px;
+  }
   .gmed-picker-paper .MuiDateCalendar-root {
     width: min(320px, calc(100vw - 24px));
     max-width: 100%;
+    margin-inline: auto;
   }
-  .gmed-picker-paper .MuiPickersLayout-actionBar .MuiButton-root {
-    min-height: 40px;
+  .gmed-picker-paper .MuiMultiSectionDigitalClock-root,
+  .gmed-picker-paper .MuiDigitalClock-root {
+    width: 100%;
+    justify-content: center;
+    max-height: 196px;
+  }
+  .gmed-picker-paper .MuiMultiSectionDigitalClockSection-root {
+    max-height: 196px;
   }
 }

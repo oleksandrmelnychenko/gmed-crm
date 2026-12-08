@@ -232,14 +232,25 @@ export async function openDocumentPreview(
   popupBlockedMessage: string,
   previewWindow?: Window | null,
 ) {
-  const { blob, contentType, filename } = await fetchDocumentBlob(id, true);
-  const opened = openBlobPreviewWindow(
-    previewWindow ?? null,
-    await safePreviewBlob(blob, contentType, filename ?? undefined),
-  );
-  if (!opened) {
-    if (previewWindow) previewWindow.close();
+  // Open synchronously before awaiting network I/O so iOS Safari/WebKit
+  // preserves the user gesture and does not block the preview tab.
+  const targetWindow = previewWindow ?? window.open("", "_blank");
+  if (!targetWindow) {
     throw new Error(popupBlockedMessage);
+  }
+  try {
+    const { blob, contentType, filename } = await fetchDocumentBlob(id, true);
+    const opened = openBlobPreviewWindow(
+      targetWindow,
+      await safePreviewBlob(blob, contentType, filename ?? undefined),
+    );
+    if (!opened) {
+      targetWindow.close();
+      throw new Error(popupBlockedMessage);
+    }
+  } catch (error) {
+    targetWindow.close();
+    throw error;
   }
 }
 

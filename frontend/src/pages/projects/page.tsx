@@ -1,7 +1,7 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { localizeTaskTitle } from "@/lib/task-labels";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ListTodo, FolderPlus, FolderPen, CalendarDays, CheckCircle2, FolderKanban, LayoutGrid, LoaderCircle, Pencil, Plus, Search, Trash2, UsersRound, Workflow } from "lucide-react";
+import { ArrowLeft, ListTodo, FolderPlus, FolderPen, CalendarDays, CheckCircle2, FolderKanban, LayoutGrid, LoaderCircle, Pencil, Plus, Search, Trash2, UsersRound, Workflow } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
@@ -87,6 +87,7 @@ const copy = {
     rangeError: "Срок не может быть раньше начала проекта.",
     memberSearch: "Найти сотрудника",
     noMemberMatches: "Сотрудники не найдены",
+    backToList: "К списку проектов",
     in_progress: "В работе",
     review: "На проверке",
   },
@@ -146,6 +147,7 @@ const copy = {
     rangeError: "Das Fälligkeitsdatum darf nicht vor dem Projektbeginn liegen.",
     memberSearch: "Mitarbeitende suchen",
     noMemberMatches: "Keine Mitarbeitenden gefunden",
+    backToList: "Zur Projektliste",
     in_progress: "In Arbeit",
     review: "In Prüfung",
   },
@@ -221,6 +223,8 @@ export function ProjectsPage() {
     patientId: string | null;
   } | null>(null);
   const createTaskRequestIdRef = useRef<string | null>(null);
+  const projectListRef = useRef<HTMLElement>(null);
+  const projectDetailRef = useRef<HTMLElement>(null);
   const selectedId = searchParams.get("project");
   const activeProjectIdRef = useRef(selectedId);
   const workflowRequestRef = useRef(0);
@@ -331,10 +335,20 @@ export function ProjectsPage() {
       && (!needle || `${project.name} ${project.description ?? ""} ${project.owner_name}`.toLocaleLowerCase().includes(needle)));
   }, [projects, query, status]);
 
-  function selectProject(project: Project) {
+  function selectProject(project: Project, options?: { scrollToDetail?: boolean }) {
     const next = new URLSearchParams(searchParams);
     next.set("project", project.id);
     setSearchParams(next);
+    if (
+      options?.scrollToDetail &&
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 1279px)").matches
+    ) {
+      requestAnimationFrame(() => {
+        projectDetailRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      });
+    }
   }
 
   function selectWorkflowProject(projectId: string) {
@@ -520,13 +534,13 @@ export function ProjectsPage() {
       </div>
 
       <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(22rem,0.44fr)]">
-        <section className="min-w-0">
+        <section ref={projectListRef} className="min-w-0 scroll-mt-4">
           {filtered.length ? (
             <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
               {filtered.map((project) => {
                 const progress = project.task_total ? Math.round((project.task_completed / project.task_total) * 100) : 0;
                 return (
-                  <button key={project.id} type="button" className={`min-w-0 rounded-xl border bg-card p-3 text-left transition hover:border-ring ${selectedId === project.id ? "border-ring ring-1 ring-ring/20" : ""}`} onClick={() => selectProject(project)}>
+                  <button key={project.id} type="button" className={`min-w-0 rounded-xl border bg-card p-3 text-left transition hover:border-ring ${selectedId === project.id ? "border-ring ring-1 ring-ring/20" : ""}`} onClick={() => selectProject(project, { scrollToDetail: true })}>
                     <div className="flex items-start justify-between gap-2"><Badge variant="outline" className={statusClass(project.status)}>{labels[project.status]}</Badge><Badge variant="outline" className={priorityClass(project.priority)}>{labels[project.priority]}</Badge></div>
                     <h2 className="mt-2 line-clamp-2 text-base font-semibold text-foreground">{project.name}</h2>
                     <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{project.description || "—"}</p>
@@ -540,8 +554,21 @@ export function ProjectsPage() {
           ) : <div className="flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed bg-card p-4 text-center"><FolderKanban className="size-6 text-foreground" /><h2 className="mt-3 font-semibold">{filtersActive ? labels.noMatches : labels.empty}</h2><p className="mt-1 max-w-md text-sm text-muted-foreground">{filtersActive ? labels.noMatchesHint : labels.emptyHint}</p>{filtersActive ? <Button className="mt-4" variant="outline" onClick={() => { setQuery(""); setStatus("all"); }}>{labels.clearFilters}</Button> : canCreate ? <Button className="mt-4" onClick={openCreate}><Plus />{labels.create}</Button> : null}</div>}
         </section>
 
-        <aside className="min-w-0 rounded-xl border bg-card p-3 xl:sticky xl:top-3 xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto">
+        <aside ref={projectDetailRef} className="min-w-0 scroll-mt-4 rounded-xl border bg-card p-3 xl:sticky xl:top-3 xl:max-h-[calc(var(--vvh,100dvh)-7rem)] xl:overflow-y-auto">
           {selected ? <>
+            <div className="mb-3 border-b border-border/60 pb-2 xl:hidden">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                data-testid="project-detail-back-to-list"
+                className="-ml-2 min-h-10 px-2 text-xs text-muted-foreground hover:text-foreground pointer-coarse:min-h-11"
+                onClick={() => projectListRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" })}
+              >
+                <ArrowLeft className="size-4" />
+                {labels.backToList}
+              </Button>
+            </div>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex flex-wrap gap-1.5"><Badge variant="outline" className={statusClass(selected.status)}>{labels[selected.status]}</Badge><Badge variant="outline" className={priorityClass(selected.priority)}>{labels[selected.priority]}</Badge></div>
               {canEditSelected ? <div className="ml-auto flex shrink-0 gap-1">
@@ -621,15 +648,17 @@ function ProjectDialog({ open, editing, assignees, patients, lang, saving, error
   const visibleMembers = filterProjectMemberOptions(assignees, memberQuery, [...memberIds, ownerId]);
   useEffect(() => { if (!open) return; setName(editing?.name ?? ""); setDescription(editing?.description ?? ""); setStatus(editing?.status ?? "planned"); setPriority(editing?.priority ?? "normal"); setOwnerId(editing?.owner_id ?? currentUserId); setPatientId(editing?.patient_id ?? ""); setStartsOn(editing?.starts_on ?? ""); setDueOn(editing?.due_on ?? ""); setMemberIds(editing?.members?.map((member) => member.id) ?? [editing?.owner_id ?? currentUserId].filter(Boolean)); setRangeError(false); setMemberQuery(""); }, [currentUserId, editing, open]);
   async function submit(event: FormEvent) { event.preventDefault(); if (startsOn && dueOn && dueOn < startsOn) { setRangeError(true); return; } setRangeError(false); await onSave({ name: name.trim(), description: description.trim() || null, status, priority, owner_id: ownerId, patient_id: patientId || null, starts_on: startsOn || null, due_on: dueOn || null, member_ids: Array.from(new Set([...memberIds, ownerId])) }); }
-  return <Dialog requireChanges={Boolean(editing)} open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl"><DialogHeader><DialogTitle><SectionHeading icon={editing ? FolderPen : FolderPlus}>{editing ? labels.edit : labels.createTitle}</SectionHeading></DialogTitle></DialogHeader><form onSubmit={(event) => void submit(event)} className="space-y-3">
+  return <Dialog requireChanges={Boolean(editing)} open={open} onOpenChange={onOpenChange}><DialogContent className="flex max-h-[calc(var(--vvh,100dvh)-2rem)] flex-col gap-0 overflow-hidden p-0 sm:w-[calc(100vw-2rem)] sm:max-w-3xl"><DialogHeader className="shrink-0 border-b border-border/70 px-4 py-3 pr-12 sm:px-5 sm:pr-14"><DialogTitle><SectionHeading icon={editing ? FolderPen : FolderPlus}>{editing ? labels.edit : labels.createTitle}</SectionHeading></DialogTitle></DialogHeader><form onSubmit={(event) => void submit(event)} className="flex min-h-0 flex-1 flex-col">
+    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-4 sm:p-5">
     {error ? <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</div> : null}
     <label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.name}<Input required maxLength={255} value={name} placeholder={labels.namePlaceholder} onChange={(event) => setName(event.target.value)} /></label>
-    <label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.description}<textarea className="min-h-24 rounded-md border bg-field px-3 py-2 text-sm text-foreground outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30" maxLength={8000} value={description} placeholder={labels.descriptionPlaceholder} onChange={(event) => setDescription(event.target.value)} /></label>
+    <label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.description}<textarea className="min-h-24 rounded-md border bg-field px-3 py-2 text-base lg:text-sm pointer-coarse:text-base text-foreground outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30" maxLength={8000} value={description} placeholder={labels.descriptionPlaceholder} onChange={(event) => setDescription(event.target.value)} /></label>
     <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.owner}<NativeComboboxSelect value={ownerId} required onChange={(event) => setOwnerId(event.target.value)}>{assignees.map((assignee) => <option key={assignee.id} value={assignee.id}>{staffDisplayName(assignee)}</option>)}</NativeComboboxSelect></label><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.patient}<NativeComboboxSelect value={patientId} onChange={(event) => setPatientId(event.target.value)}><option value="">{labels.noPatient}</option>{patients.map((patient) => <option key={patient.id} value={patient.id}>{[patient.first_name, patient.last_name].filter(Boolean).join(" ") || patient.patient_id}</option>)}</NativeComboboxSelect></label></div>
-    <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.status}<NativeComboboxSelect className="h-9 rounded-md border bg-field px-3 text-sm" value={status} onChange={(event) => setStatus(event.target.value as ProjectStatus)}>{statusOrder.map((value) => <option key={value} value={value}>{labels[value]}</option>)}</NativeComboboxSelect></label><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.priority}<NativeComboboxSelect className="h-9 rounded-md border bg-field px-3 text-sm" value={priority} onChange={(event) => setPriority(event.target.value as ProjectPriority)}>{(["low", "normal", "high", "urgent"] as const).map((value) => <option key={value} value={value}>{labels[value]}</option>)}</NativeComboboxSelect></label></div>
+    <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.status}<NativeComboboxSelect className="h-9 rounded-md border bg-field px-3 text-base lg:text-sm pointer-coarse:text-base" value={status} onChange={(event) => setStatus(event.target.value as ProjectStatus)}>{statusOrder.map((value) => <option key={value} value={value}>{labels[value]}</option>)}</NativeComboboxSelect></label><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.priority}<NativeComboboxSelect className="h-9 rounded-md border bg-field px-3 text-base lg:text-sm pointer-coarse:text-base" value={priority} onChange={(event) => setPriority(event.target.value as ProjectPriority)}>{(["low", "normal", "high", "urgent"] as const).map((value) => <option key={value} value={value}>{labels[value]}</option>)}</NativeComboboxSelect></label></div>
     <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.starts}<Input type="date" value={startsOn} onChange={(event) => { setStartsOn(event.target.value); setRangeError(false); }} /></label><label className="grid gap-1 font-mono text-xs font-medium [&>input]:font-sans [&>textarea]:font-sans [&>select]:font-sans [&>button]:font-sans">{labels.due}<Input type="date" value={dueOn} aria-invalid={rangeError || undefined} aria-describedby={rangeError ? "project-range-error" : undefined} onChange={(event) => { setDueOn(event.target.value); setRangeError(false); }} /></label></div>
     {rangeError ? <p id="project-range-error" role="alert" className="text-sm text-destructive">{labels.rangeError}</p> : null}
     <fieldset className="rounded-lg border p-3"><legend className="px-1 text-sm font-medium">{labels.members}</legend>{assignees.length > PROJECT_MEMBER_SEARCH_FROM ? <div className="relative mb-2"><Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input type="search" className="pl-8" value={memberQuery} placeholder={labels.memberSearch} aria-label={labels.memberSearch} onChange={(event) => setMemberQuery(event.target.value)} /></div> : null}<div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">{visibleMembers.length === 0 ? <p className="px-2 py-1.5 text-sm text-muted-foreground">{labels.noMemberMatches}</p> : null}{visibleMembers.map((assignee) => <label key={assignee.id} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/50"><input type="checkbox" className="size-4 accent-primary" checked={memberIds.includes(assignee.id) || ownerId === assignee.id} disabled={ownerId === assignee.id} onChange={(event) => setMemberIds((current) => event.target.checked ? [...current, assignee.id] : current.filter((id) => id !== assignee.id))} /><span className="truncate">{staffDisplayName(assignee)}</span></label>)}</div></fieldset>
-    <DialogFooter className="sticky -bottom-4 z-10 border-t bg-background/95 pb-1 pt-4 backdrop-blur"><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{labels.cancel}</Button><Button type="submit" disabled={saving || !name.trim() || !ownerId}>{saving ? <LoaderCircle className="animate-spin" /> : null}{labels.save}</Button></DialogFooter>
+    </div>
+    <DialogFooter className="mx-0 mb-0 shrink-0 border-t border-border/70 bg-card px-4 pt-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5"><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{labels.cancel}</Button><Button type="submit" disabled={saving || !name.trim() || !ownerId}>{saving ? <LoaderCircle className="animate-spin" /> : null}{labels.save}</Button></DialogFooter>
   </form></DialogContent></Dialog>;
 }

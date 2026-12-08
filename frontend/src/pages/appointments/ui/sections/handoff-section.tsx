@@ -230,11 +230,11 @@ function AppointmentHandoffSectionContent({
         {canManageReminders ? (
           <>
             <span aria-hidden className="mx-1 h-4 w-px shrink-0 self-center bg-border" />
-            <ToolbarField label={tr.patients_assign_owner} className="w-[240px]">
+            <ToolbarField label={tr.patients_assign_owner} className="w-full sm:w-[240px]">
               <NativeComboboxSelect
                 value={followUpAssigneeId}
                 onChange={(event) => setFollowUpAssigneeId(event.target.value)}
-                className="h-8 w-full rounded-md bg-field text-xs"
+                className="h-8 w-full rounded-md bg-field text-base lg:text-xs pointer-coarse:h-11 pointer-coarse:text-base"
               >
                 <option value="">{tr.common_not_set}</option>
                 {handoffStakeholders

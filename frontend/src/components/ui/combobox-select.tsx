@@ -332,6 +332,7 @@ function ComboboxSelect({
       <ComboboxPrimitive.Trigger
         id={id}
         type="button"
+        data-slot="combobox-trigger"
         disabled={disabled}
         title={title}
         style={style}
@@ -371,18 +372,19 @@ function ComboboxSelect({
         >
           <ComboboxPrimitive.Popup
             data-overlay-interaction-root=""
-            className="relative isolate z-[300] min-w-(--anchor-width) max-w-[min(32rem,calc(100vw-1rem))] overflow-hidden rounded-lg border border-border bg-popover [background-image:linear-gradient(var(--control-popover,var(--popover)),var(--control-popover,var(--popover)))] text-popover-foreground shadow-xl duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+            className="relative isolate z-[300] flex max-h-[var(--available-height)] min-w-(--anchor-width) max-w-[min(32rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] flex-col overflow-hidden rounded-lg border border-border bg-popover [background-image:linear-gradient(var(--control-popover,var(--popover)),var(--control-popover,var(--popover)))] text-popover-foreground shadow-xl duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
           >
-            <div className="flex items-center gap-2 border-b border-border bg-[var(--control-popover,var(--popover))] px-2.5 py-2">
+            <div className="flex shrink-0 items-center gap-2 border-b border-border bg-[var(--control-popover,var(--popover))] px-2.5 py-2">
               <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
               <ComboboxPrimitive.Input data-overlay-dirty-ignore=""
+                data-slot="combobox-search"
                 autoComplete={autoComplete}
                 placeholder={resolvedSearchPlaceholder}
                 className="h-9 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))] md:h-7 md:text-sm"
               />
             </div>
-            {/* Keep a usable scrollable height even when a mobile virtual keyboard shrinks --available-height. */}
-            <ComboboxPrimitive.List className="max-h-[max(9rem,min(18rem,calc(var(--available-height)-3.5rem)))] overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] p-1">
+            {/* Clamp list height strictly within --available-height so the popup never overflows past the viewport top or keyboard. */}
+            <ComboboxPrimitive.List className="max-h-[min(18rem,max(0px,calc(var(--available-height)-3.5rem)))] min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] p-1">
               {(itemValue: string) => {
                 const option = optionsByValue.get(String(itemValue))
 
@@ -404,6 +406,7 @@ function ComboboxSelect({
                   <ComboboxPrimitive.Item
                     key={option.value}
                     value={option.value}
+                    data-slot="combobox-item"
                     disabled={option.disabled}
                     className={cn(
                       "relative flex min-h-11 w-full cursor-pointer select-none items-center gap-2 rounded-md py-2 pr-8 pl-2.5 text-sm outline-none md:min-h-8 md:py-1.5 md:pl-2",

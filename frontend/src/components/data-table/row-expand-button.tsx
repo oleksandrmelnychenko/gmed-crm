@@ -22,7 +22,7 @@ export function RowExpandButton({
       aria-label={label}
       title={label}
       data-testid={testId}
-      className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-foreground shadow-none transition-colors duration-150 outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+      className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-foreground shadow-none transition-colors duration-150 outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 pointer-coarse:size-11 lg:pointer-fine:size-6"
       onClick={(event) => {
         event.stopPropagation();
         onToggle();

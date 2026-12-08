@@ -604,15 +604,15 @@ export function BasketTable({
       mobileDetailColumnIds={["date", "status", "performer", "quantity", "unit_price", "gross", "note", "document"]}
       rowBackground={(item) => (item.patient_billable ? null : "bg-muted/35 text-muted-foreground")}
       toolbarStart={
-        <div className="relative min-w-44 flex-1 sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" />
+        <div className="relative w-full min-w-0 flex-1 sm:min-w-44 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             aria-label={tx("Поиск в корзине", "Im Leistungskorb suchen")}
             placeholder={tx("Поиск по услуге, исполнителю…", "Leistung, Mitarbeiter…")}
-            className="h-8 pl-8 text-xs"
+            className="h-9 pl-8 text-base pointer-coarse:text-base lg:h-8 lg:text-xs"
           />
         </div>
       }
@@ -658,11 +658,11 @@ function SumRow({ label, net, vat, gross, money, muted }: {
   label: string; net?: unknown; vat?: unknown; gross: unknown; money: (value: unknown) => string; muted?: boolean;
 }) {
   return (
-    <div className={cn("grid grid-cols-[1fr_auto_auto_auto] items-baseline gap-x-6 py-1", muted && "text-muted-foreground")}>
-      <dt className="text-xs font-medium">{label}</dt>
-      <dd className={cn(NUMBER, "text-xs")}>{net === undefined ? "" : money(net)}</dd>
-      <dd className={cn(NUMBER, "text-xs")}>{vat === undefined ? "" : money(vat)}</dd>
-      <dd className={cn(NUMBER, "text-sm font-semibold")}>{money(gross)}</dd>
+    <div className={cn("grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-baseline gap-x-2.5 py-1 sm:gap-x-6", muted && "text-muted-foreground")}>
+      <dt className="min-w-0 break-words text-xs font-medium">{label}</dt>
+      <dd className={cn(NUMBER, "text-[11px] sm:text-xs")}>{net === undefined ? "" : money(net)}</dd>
+      <dd className={cn(NUMBER, "text-[11px] sm:text-xs")}>{vat === undefined ? "" : money(vat)}</dd>
+      <dd className={cn(NUMBER, "text-xs font-semibold sm:text-sm")}>{money(gross)}</dd>
     </div>
   );
 }
@@ -670,22 +670,24 @@ function SumRow({ label, net, vat, gross, money, muted }: {
 function BasketSumsFooter({ basket, tx, money }: { basket: OrderBasket; tx: Tx; money: (value: unknown) => string }) {
   const sums = basket.sums;
   return (
-    <dl className="ml-auto w-full max-w-xl rounded-xl border border-border/70 bg-card px-4 py-2" data-testid="basket-sums">
-      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-6 text-[11px] font-medium text-muted-foreground">
-        <span />
-        <span>{tx("Нетто", "Netto")}</span>
-        <span>{tx("НДС", "USt.")}</span>
-        <span>{tx("Брутто", "Brutto")}</span>
-      </div>
-      <SumRow label={tx("Услуги", "Leistungen")} net={sums.services.net} vat={sums.services.vat} gross={sums.services.gross} money={money} />
-      <SumRow label={tx("Возмещение расходов (0 %)", "Kostenübernahme (0 %)")} net={sums.kostenuebernahme.net} vat={sums.kostenuebernahme.vat} gross={sums.kostenuebernahme.gross} money={money} />
-      <SumRow label={`· ${tx("Счёт пациента, оплачен нами", "Rechnung des Patienten, von uns bezahlt")}`} gross={sums.kostenuebernahme_patient_invoice.gross} money={money} muted />
-      <SumRow label={`· ${tx("Субподрядчик", "Subunternehmer")}`} gross={sums.kostenuebernahme_subcontractor.gross} money={money} muted />
-      <div className="border-t border-border/70">
-        <SumRow label={tx("Итого", "Gesamt")} gross={sums.total_gross} money={money} />
-      </div>
-      <SumRow label={tx("Внутренние", "Intern")} net={sums.internal.net} vat={sums.internal.vat} gross={sums.internal.gross} money={money} muted />
-    </dl>
+    <div className="ml-auto w-full max-w-xl overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] rounded-xl border border-border/70 bg-card px-3 py-2 sm:px-4">
+      <dl className="min-w-[18rem]" data-testid="basket-sums">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-2.5 text-[11px] font-medium text-muted-foreground sm:gap-x-6">
+          <span />
+          <span>{tx("Нетто", "Netto")}</span>
+          <span>{tx("НДС", "USt.")}</span>
+          <span>{tx("Брутто", "Brutto")}</span>
+        </div>
+        <SumRow label={tx("Услуги", "Leistungen")} net={sums.services.net} vat={sums.services.vat} gross={sums.services.gross} money={money} />
+        <SumRow label={tx("Возмещение расходов (0 %)", "Kostenübernahme (0 %)")} net={sums.kostenuebernahme.net} vat={sums.kostenuebernahme.vat} gross={sums.kostenuebernahme.gross} money={money} />
+        <SumRow label={`· ${tx("Счёт пациента, оплачен нами", "Rechnung des Patienten, von uns bezahlt")}`} gross={sums.kostenuebernahme_patient_invoice.gross} money={money} muted />
+        <SumRow label={`· ${tx("Субподрядчик", "Subunternehmer")}`} gross={sums.kostenuebernahme_subcontractor.gross} money={money} muted />
+        <div className="border-t border-border/70">
+          <SumRow label={tx("Итого", "Gesamt")} gross={sums.total_gross} money={money} />
+        </div>
+        <SumRow label={tx("Внутренние", "Intern")} net={sums.internal.net} vat={sums.internal.vat} gross={sums.internal.gross} money={money} muted />
+      </dl>
+    </div>
   );
 }
 
@@ -868,37 +870,45 @@ export function BasketInvoiceColumns({
         {open.length === 0 ? <p className="text-xs text-muted-foreground">—</p> : null}
         <ul className="space-y-1.5">
           {open.map((item) => (
-            <li key={item.id} className="flex items-start gap-2 rounded-lg border border-border/60 p-2">
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium">{item.description}</div>
-                <div className="text-xs text-muted-foreground">
-                  <span className={NUMBER}>{basketDateLabel(item)}</span>
-                  {" · "}
-                  <span className={NUMBER}>{basketOpenQuantity(item).toLocaleString("de-DE")} × {money(item.unit_price)}</span>
-                  {item.performed_by_name ? ` · ${item.performed_by_name}` : ""}
+            <li key={item.id} className="flex flex-col gap-2 rounded-lg border border-border/60 p-2 sm:flex-row sm:flex-wrap sm:items-start">
+              <div className="flex min-w-0 flex-1 items-start justify-between gap-2 sm:min-w-[12rem]">
+                <div className="min-w-0 flex-1">
+                  <div className="break-words text-sm font-medium sm:truncate">{item.description}</div>
+                  <div className="break-words text-xs text-muted-foreground">
+                    <span className={NUMBER}>{basketDateLabel(item)}</span>
+                    {" · "}
+                    <span className={NUMBER}>{basketOpenQuantity(item).toLocaleString("de-DE")} × {money(item.unit_price)}</span>
+                    {item.performed_by_name ? ` · ${item.performed_by_name}` : ""}
+                  </div>
+                  <ItemChips item={item} tx={tx} de={de} />
                 </div>
-                <ItemChips item={item} tx={tx} de={de} />
+                <span className={cn(NUMBER, "shrink-0 text-sm font-semibold")}>{money(item.on_invoice ? item.open_gross : item.gross)}</span>
               </div>
-              <span className={cn(NUMBER, "text-sm font-semibold")}>{money(item.on_invoice ? item.open_gross : item.gross)}</span>
               {canBill || (canEdit && item.editable) ? (
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-1.5 sm:flex-col sm:items-end sm:gap-1">
                   {canBill ? (
-                    <Button type="button" size="sm" onClick={() => setLines((current) => [...current, invoiceDraftLine(item)])}>
+                    <Button type="button" size="sm" className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" onClick={() => setLines((current) => [...current, invoiceDraftLine(item)])}>
                       {tx("В счёт", "Abrechnen")}
-                      <ArrowRight className="size-3.5" />
+                      <ArrowRight className="size-3.5 shrink-0" />
                     </Button>
                   ) : null}
                   {canBill && item.editable ? (
-                    <Button type="button" size="sm" variant="outline" onClick={() => void markProcessed(item)}>
-                      <Ban className="size-3.5" />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+                      onClick={() => void markProcessed(item)}
+                    >
+                      <Ban className="size-3.5 shrink-0" />
                       {tx("Учтено, не выставлять", "Erfasst, nicht berechnen")}
                     </Button>
                   ) : null}
                   {(item.editable && canEdit) || basketItemRemovable(item, canEdit) ? (
                     <div className="flex flex-wrap items-center justify-end gap-1">
                       {item.editable && canEdit ? (
-                        <Button type="button" size="sm" variant="ghost" onClick={() => onEdit(item)}>
-                          <Pencil className="size-3.5" />
+                        <Button type="button" size="sm" variant="ghost" className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" onClick={() => onEdit(item)}>
+                          <Pencil className="size-3.5 shrink-0" />
                           {tx("Изменить", "Bearbeiten")}
                         </Button>
                       ) : null}
@@ -907,11 +917,11 @@ export function BasketInvoiceColumns({
                           type="button"
                           size="sm"
                           variant="ghost"
-                          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          className="min-h-9 text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
                           data-testid={`basket-remove-item-${item.id}`}
                           onClick={() => onRemove(item)}
                         >
-                          <Trash2 className="size-3.5" />
+                          <Trash2 className="size-3.5 shrink-0" />
                           {tx("Удалить", "Entfernen")}
                         </Button>
                       ) : null}
@@ -926,11 +936,11 @@ export function BasketInvoiceColumns({
           <div className="space-y-1 border-t border-border/60 pt-2">
             <h5 className="text-[11px] font-semibold text-muted-foreground">{tx("Учтено, не выставляется", "Erfasst, nicht berechnet")}</h5>
             {processed.map((item) => (
-              <div key={item.id} className="flex items-center gap-2 text-xs text-muted-foreground opacity-80">
-                <span className="min-w-0 flex-1 truncate">{basketDateLabel(item)} · {item.description}{item.not_billable_reason ? ` · ${item.not_billable_reason}` : ""}</span>
-                <span className={NUMBER}>{money(item.gross)}</span>
+              <div key={item.id} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground opacity-80">
+                <span className="min-w-0 flex-1 break-words sm:truncate">{basketDateLabel(item)} · {item.description}{item.not_billable_reason ? ` · ${item.not_billable_reason}` : ""}</span>
+                <span className={cn(NUMBER, "shrink-0")}>{money(item.gross)}</span>
                 {canBill ? (
-                  <Button type="button" size="xs" variant="ghost" onClick={() => void reopen(item)}>
+                  <Button type="button" size="xs" variant="ghost" className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" onClick={() => void reopen(item)}>
                     {tx("Вернуть", "Zurück")}
                   </Button>
                 ) : null}
@@ -939,7 +949,7 @@ export function BasketInvoiceColumns({
                     type="button"
                     size="icon-sm"
                     variant="ghost"
-                    className="size-6 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    className="size-9 text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:size-11 lg:pointer-fine:size-6"
                     aria-label={tx("Удалить", "Entfernen")}
                     title={tx("Удалить", "Entfernen")}
                     data-testid={`basket-remove-item-${item.id}`}
@@ -978,12 +988,12 @@ export function BasketInvoiceColumns({
                     <ArrowLeft className="size-3.5" />
                   </Button>
                 </div>
-                <div className="grid grid-cols-[5rem_5rem_1fr] gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[5rem_5rem_1fr]">
                   <Input aria-label={tx("Кол-во", "Menge")} className={NUMBER} inputMode="decimal" value={line.quantity}
                     disabled={item.is_cost_passthrough || item.source === "concierge_service"} onChange={(event) => updateLine(line.id, { quantity: event.target.value })} />
                   <Input aria-label={tx("Скидка, %", "Rabatt, %")} className={NUMBER} inputMode="decimal" value={line.discount}
                     disabled={item.is_cost_passthrough || item.quoted || item.on_invoice || item.source === "concierge_service"} onChange={(event) => updateLine(line.id, { discount: event.target.value })} />
-                  <Input aria-label={tx("Примечание", "Hinweis")} maxLength={300} value={line.note}
+                  <Input aria-label={tx("Примечание", "Hinweis")} className="col-span-2 sm:col-span-1" maxLength={300} value={line.note}
                     disabled={item.source === "concierge_service"}
                     placeholder={tx("Примечание", "Hinweis")} onChange={(event) => updateLine(line.id, { note: event.target.value })} />
                 </div>
@@ -999,7 +1009,7 @@ export function BasketInvoiceColumns({
                     <span className="text-muted-foreground">
                       {tx("Остаток", "Rest")} <span className={NUMBER}>{rest.toLocaleString(de ? "de-DE" : "ru-RU")}</span>:
                     </span>
-                    <div role="radiogroup" className="inline-flex rounded-md border border-border/70 p-0.5">
+                    <div role="radiogroup" className="inline-flex flex-wrap rounded-md border border-border/70 p-0.5">
                       {(["open", "not_billable"] as const).map((choice) => (
                         <button
                           key={choice}
@@ -1007,7 +1017,7 @@ export function BasketInvoiceColumns({
                           role="radio"
                           aria-checked={line.remainder === choice}
                           className={cn(
-                            "rounded px-2 py-0.5 font-medium",
+                            "min-h-8 rounded px-2 py-1 font-medium pointer-coarse:min-h-10 lg:pointer-fine:min-h-0 lg:pointer-fine:py-0.5",
                             line.remainder === choice ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/60",
                           )}
                           onClick={() => updateLine(line.id, { remainder: choice })}
@@ -1032,7 +1042,7 @@ export function BasketInvoiceColumns({
             <NativeComboboxSelect
               aria-label={tx("Тип счёта", "Rechnungsart")}
               value={invoiceType}
-              className="h-8 w-44"
+              className="min-h-9 w-full pointer-coarse:min-h-11 sm:w-44 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
               onChange={(event) => setInvoiceType(event.target.value === "final" ? "final" : "interim")}
             >
               <option value="interim">{tx("Промежуточный", "Zwischenrechnung")}</option>

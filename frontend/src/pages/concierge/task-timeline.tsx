@@ -33,16 +33,16 @@ export function TaskTimeline({ tasks, lang, now, onOpen, onStatusChange, availab
     <section className="min-w-0 overflow-hidden rounded-lg bg-card" aria-label={lang === "ru" ? "Таймлайн задач" : "Aufgabenzeitplan"}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
         <div className="flex items-center gap-1">
-          <Button size="icon-sm" variant="ghost" aria-label={labels.previous} onClick={() => setFocus(addTaskCalendarDays(focus, -7))}><ChevronLeft /></Button>
+          <Button size="icon-sm" variant="ghost" className="pointer-coarse:size-11" aria-label={labels.previous} onClick={() => setFocus(addTaskCalendarDays(focus, -7))}><ChevronLeft /></Button>
           <Button size="sm" variant="outline" onClick={() => setFocus(now)}>{labels.today}</Button>
-          <Button size="icon-sm" variant="ghost" aria-label={labels.next} onClick={() => setFocus(addTaskCalendarDays(focus, 7))}><ChevronRight /></Button>
+          <Button size="icon-sm" variant="ghost" className="pointer-coarse:size-11" aria-label={labels.next} onClick={() => setFocus(addTaskCalendarDays(focus, 7))}><ChevronRight /></Button>
         </div>
         <span className="text-sm font-medium">{`${formatAppDate(days[0])} – ${formatAppDate(days[6])}`}</span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]">
         <div className="min-w-[980px]">
-          <div className="grid grid-cols-[230px_minmax(0,1fr)] border-b bg-muted/30 text-xs sm:grid-cols-[360px_minmax(0,1fr)]">
-            <div className="px-3 py-2 font-medium">{labels.task} · {labels.start} — {labels.end}</div>
+          <div className="grid grid-cols-[150px_minmax(0,1fr)] border-b bg-muted/30 text-xs sm:grid-cols-[230px_minmax(0,1fr)] lg:grid-cols-[360px_minmax(0,1fr)]">
+            <div className="sticky left-0 z-10 w-[150px] bg-background px-3 py-2 font-medium shadow-[1px_0_0_var(--border)] sm:w-[230px] lg:w-[360px]">{labels.task} · {labels.start} — {labels.end}</div>
             <div className="grid grid-cols-7">{days.map((day) => <div key={day.toISOString()} className={cn("border-l px-2 py-2 text-center", isSameTaskCalendarDay(day, now) && "bg-accent font-semibold text-accent-foreground")}>
               {appDateTimeFormat(locale, { weekday: "short", day: "2-digit", month: "2-digit" }).format(day)}
             </div>)}</div>
@@ -56,8 +56,8 @@ export function TaskTimeline({ tasks, lang, now, onOpen, onStatusChange, availab
             const columns = span ? taskTimelineColumns(span, days) : null;
             const target = task.status === "in_progress" ? "on_hold" : "in_progress";
             const actionable = !task.archived_at && ["open", "in_progress", "on_hold"].includes(task.status) && availableStatusesForTask(task).includes(target);
-            return <div key={task.id} data-testid={`timeline-row-${task.id}`} className="grid grid-cols-[230px_minmax(0,1fr)] border-b last:border-0 sm:grid-cols-[360px_minmax(0,1fr)]">
-              <div className="flex items-start gap-2 px-3 py-2" style={{ paddingLeft: 12 + Math.min(depth, 5) * 16 }}>
+            return <div key={task.id} data-testid={`timeline-row-${task.id}`} className="grid grid-cols-[150px_minmax(0,1fr)] border-b last:border-0 sm:grid-cols-[230px_minmax(0,1fr)] lg:grid-cols-[360px_minmax(0,1fr)]">
+              <div className="sticky left-0 z-10 flex w-[150px] items-start gap-2 bg-background px-3 py-2 shadow-[1px_0_0_var(--border)] sm:w-[230px] lg:w-[360px]" style={{ paddingLeft: 12 + Math.min(depth, 5) * 16 }}>
                 <button className="min-w-0 flex-1 text-left" onClick={() => onOpen(task)}>
                   <span className="block break-words text-sm font-medium">{depth ? "↳ " : ""}{task.kind === "event" ? <CalendarDays className="mr-1 inline size-3.5" /> : null}{localizeTaskTitle(task.title, lang)}</span>
                   <span className="mt-1 block text-xs text-muted-foreground">{labels.start}: {format(start)}<br />{labels.end}: {format(end)}</span>

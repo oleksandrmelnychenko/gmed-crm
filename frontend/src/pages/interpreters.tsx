@@ -66,8 +66,8 @@ import {
   Section,
   StatusBadge,
   checkboxClass,
-  inputClass,
-  selectClass,
+  inputClass as shellInputClass,
+  selectClass as shellSelectClass,
   textareaClass,
 } from "@/components/ui-shell";
 import { ApiRequestError, apiFetch, downloadApiFile } from "@/lib/api";
@@ -78,6 +78,15 @@ import { useLang } from "@/lib/i18n";
 import { formatCount, type PluralWords } from "@/lib/i18n/plural";
 import { hasCapability } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
+
+const inputClass = cn(
+  shellInputClass,
+  "text-base lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base",
+);
+const selectClass = cn(
+  shellSelectClass,
+  "pointer-coarse:h-11",
+);
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
 import {
   buildInterpreterLanguagesPath,
@@ -1662,7 +1671,7 @@ export function InterpretersPage() {
         >
           <SheetContent
             side="right"
-            className="w-full border-l border-border p-0 sm:max-w-[720px]"
+            className="w-full max-h-[var(--vvh,100dvh)] border-l border-border p-0 data-[side=right]:sm:max-w-[min(94vw,720px)] data-[side=right]:lg:max-w-[720px]"
           >
             {createAccountOpen ? (
               <form
@@ -1701,7 +1710,7 @@ export function InterpretersPage() {
                 {createAccountError}
               </Banner>
             ) : null}
-            <div className="grid gap-3 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
 	              <Field label={copy.name}>
                 <Input
                   className={inputClass}
@@ -1827,20 +1836,20 @@ export function InterpretersPage() {
           toolbarClassName="flex-wrap"
           toolbarStart={(
             <>
-              <ToolbarField label={copy.search} className="min-w-[220px] flex-1 sm:max-w-sm">
+              <ToolbarField label={copy.search} className="w-full min-w-[200px] flex-1 sm:max-w-sm">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
-                    className="h-8 w-full rounded-md bg-field pl-8 text-xs"
+                    className="h-10 w-full rounded-md bg-field pl-8 text-base lg:h-8 lg:text-xs pointer-coarse:h-11 pointer-coarse:text-base"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                     placeholder={copy.search}
                   />
                 </div>
               </ToolbarField>
-              <ToolbarField label={copy.status}>
+              <ToolbarField label={copy.status} className="w-full sm:w-auto">
                 <NativeComboboxSelect
-                  className="h-8 w-[220px] rounded-md bg-field text-xs"
+                  className="h-10 w-full rounded-md bg-field text-base sm:w-[220px] lg:h-8 lg:text-xs pointer-coarse:h-11 pointer-coarse:text-base"
                   value={statusFilter || "__all__"}
                   onChange={(event) =>
                     setStatusFilter(
@@ -1857,9 +1866,9 @@ export function InterpretersPage() {
                   <option value="terminated">{copy.statuses.terminated}</option>
                 </NativeComboboxSelect>
               </ToolbarField>
-              <ToolbarField label={copy.contractType}>
+              <ToolbarField label={copy.contractType} className="w-full sm:w-auto">
                 <NativeComboboxSelect
-                  className="h-8 w-[220px] rounded-md bg-field text-xs"
+                  className="h-10 w-full rounded-md bg-field text-base sm:w-[220px] lg:h-8 lg:text-xs pointer-coarse:h-11 pointer-coarse:text-base"
                   value={contractFilter || "__all__"}
                   onChange={(event) =>
                     setContractFilter(
@@ -1878,7 +1887,7 @@ export function InterpretersPage() {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-8 rounded-lg gap-1 text-[12.5px] text-muted-foreground"
+                  className="min-h-10 rounded-lg gap-1 text-[12.5px] text-muted-foreground pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                   onClick={() => {
                     setSearch("");
                     setStatusFilter("");
@@ -1917,7 +1926,7 @@ export function InterpretersPage() {
         >
           <SheetContent
             side="right"
-            className="w-full border-l border-border p-0 sm:max-w-[920px]"
+            className="w-full max-h-[var(--vvh,100dvh)] border-l border-border p-0 data-[side=right]:sm:max-w-[min(94vw,920px)] data-[side=right]:md:max-w-[min(92vw,920px)] data-[side=right]:lg:max-w-[min(90vw,920px)]"
           >
             {selected ? (
               <form
@@ -1942,7 +1951,7 @@ export function InterpretersPage() {
                         <Button
                           type="button"
                           variant="outline"
-                          className="h-8 rounded-lg"
+                          className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                           onClick={() => setSelectedId("")}
                         >
                           {t.common_close}
@@ -1965,7 +1974,7 @@ export function InterpretersPage() {
                   <div className="space-y-6">
 
 	              <Section icon={ContactRound} title={copy.coreData}>
-	                <div className="grid gap-3 md:grid-cols-3">
+	                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
 	                  <Field label={copy.status}>
                     <NativeComboboxSelect
                       className={selectClass}
@@ -2058,7 +2067,7 @@ export function InterpretersPage() {
                     />
                   </Field>
                   <Field label={profileCopy.contractDates}>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <Input
                         type="date"
                         className={inputClass}
@@ -2148,7 +2157,7 @@ export function InterpretersPage() {
                       <Button
                         type="button"
                         variant="outline"
-                        className="h-8 px-2 text-xs"
+                        className="min-h-10 px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2"
                         onClick={addLanguage}
                       >
                         <Plus className="size-3.5" />
@@ -2241,7 +2250,7 @@ export function InterpretersPage() {
                             <Button
                               type="button"
                               variant="ghost"
-                              className="h-9 px-2 text-xs"
+                              className="min-h-10 px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2"
                               onClick={() => removeLanguage(index)}
                             >
                               <Trash2 className="size-3.5" />
@@ -2299,7 +2308,7 @@ export function InterpretersPage() {
                       <Button
                         type="button"
                         variant="outline"
-                        className="h-8 px-2 text-xs"
+                        className="min-h-10 px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2"
                         onClick={addCredential}
                       >
                         <Plus className="size-3.5" />
@@ -2311,7 +2320,7 @@ export function InterpretersPage() {
                     form.credentials.map((credential, index) => (
                       <div
                         key={credential.formKey}
-                        className="grid gap-3 border-t border-border pt-3 md:grid-cols-4"
+                        className="grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-2 lg:grid-cols-4"
                       >
                         <Field label={profileCopy.type}>
                           <NativeComboboxSelect
@@ -2356,7 +2365,7 @@ export function InterpretersPage() {
                           />
                         </Field>
                         <Field label={profileCopy.validDates}>
-                          <div className="grid grid-cols-2 gap-2">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                             <Input
                               type="date"
                               className={inputClass}
@@ -2385,7 +2394,7 @@ export function InterpretersPage() {
                               <Button
                                 type="button"
                                 variant="outline"
-                                className="h-9 justify-start px-2 text-xs"
+                                className="min-h-10 justify-start px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2"
                                 onClick={() =>
                                   void downloadProfileDocument(
                                     credential.documentId,
@@ -2441,7 +2450,7 @@ export function InterpretersPage() {
                             <Button
                               type="button"
                               variant="ghost"
-                              className="h-9 px-2 text-xs"
+                              className="min-h-10 px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2"
                               onClick={() => removeCredential(index)}
                             >
                               <Trash2 className="size-3.5" />
@@ -2460,7 +2469,7 @@ export function InterpretersPage() {
               </Section>
 
               <Section icon={Scale} title={profileCopy.legalCompliance}>
-                <div className="grid gap-3 md:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <Field label={profileCopy.confidentiality}>
                     <NativeComboboxSelect
                       className={selectClass}
@@ -2490,7 +2499,7 @@ export function InterpretersPage() {
                         <Button
                           type="button"
                           variant="outline"
-                          className="h-9 justify-start px-2 text-xs"
+                          className="min-h-10 justify-start px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2"
                           onClick={() =>
                             void downloadProfileDocument(
                               form.confidentialityDocumentId,
@@ -2562,7 +2571,7 @@ export function InterpretersPage() {
                         <Button
                           type="button"
                           variant="outline"
-                          className="h-9 justify-start px-2 text-xs"
+                          className="min-h-10 justify-start px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2"
                           onClick={() =>
                             void downloadProfileDocument(
                               form.avvDocumentId,
@@ -2631,7 +2640,7 @@ export function InterpretersPage() {
                       : copy.financeEditForbiddenHint}
                   </p>
                 ) : null}
-                <div className="grid gap-3 md:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <Field label={profileCopy.hourlyRate}>
                     <MoneyInput
                       allowZero
@@ -2727,7 +2736,7 @@ export function InterpretersPage() {
               </Section>
 
               <Section icon={ChartNoAxesCombined} title={profileCopy.performanceWorkload}>
-                <div className="grid gap-3 md:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <Field label={profileCopy.weeklyCapacityHours}>
                     <Input
                       type="number"

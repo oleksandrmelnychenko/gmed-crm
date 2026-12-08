@@ -7,6 +7,7 @@ import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import type { ColumnDef } from "./types";
+import { useIsMobileCardView } from "./use-mobile-card-view";
 import { useOutsideClose } from "./use-outside-close";
 import { fixedDropdownStyle, useFixedDropdownPosition } from "./use-fixed-dropdown-position";
 
@@ -33,6 +34,8 @@ export type ColumnVisibilityMenuProps<T> = {
   freezeLabel?: string;
   unfreezeLabel?: string;
   frozenNoteLabel?: string;
+  freezeUnavailable?: boolean;
+  freezeUnavailableLabel?: string;
   className?: string;
 };
 
@@ -56,9 +59,13 @@ export function ColumnVisibilityMenu<T>({
   freezeLabel,
   unfreezeLabel,
   frozenNoteLabel,
+  freezeUnavailable,
+  freezeUnavailableLabel,
   className,
 }: ColumnVisibilityMenuProps<T>) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
+  const isMobileCardView = useIsMobileCardView();
+  const isFreezeUnavailable = freezeUnavailable ?? isMobileCardView;
   const resolvedButtonLabel = buttonLabel ?? t.table_columns;
   const resolvedSearchPlaceholder = searchPlaceholder ?? t.table_columns_search;
   const resolvedResetLabel = resetLabel ?? t.common_reset;
@@ -69,6 +76,11 @@ export function ColumnVisibilityMenu<T>({
   const resolvedFreezeLabel = freezeLabel ?? t.table_columns_freeze;
   const resolvedUnfreezeLabel = unfreezeLabel ?? t.table_columns_unfreeze;
   const resolvedFrozenNoteLabel = frozenNoteLabel ?? t.table_columns_frozen;
+  const resolvedFreezeUnavailableLabel =
+    freezeUnavailableLabel ??
+    (lang === "de"
+      ? "Fixieren nur in Tabellenansicht"
+      : "Закрепление доступно в табличном виде");
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -115,7 +127,7 @@ export function ColumnVisibilityMenu<T>({
   };
 
   const toggleFrozen = (col: ColumnDef<T>) => {
-    if (!onFrozenColumnsChange) return;
+    if (!onFrozenColumnsChange || isFreezeUnavailable) return;
     if (frozenSet.has(col.id)) {
       onFrozenColumnsChange(frozenColumns.filter((id) => id !== col.id));
       return;
@@ -167,7 +179,7 @@ export function ColumnVisibilityMenu<T>({
         <span>
           {resolvedButtonLabel} <span className="tabular-nums text-muted-foreground">({totalVisible} / {totalCols})</span>
         </span>
-        {onFrozenColumnsChange ? (
+        {onFrozenColumnsChange && !isFreezeUnavailable ? (
           <span className="inline-flex items-center gap-0.5 text-muted-foreground">
             <Pin className="size-3" />
             <span className="tabular-nums">{totalFrozen}</span>
@@ -179,19 +191,27 @@ export function ColumnVisibilityMenu<T>({
         <div
           ref={panelRef}
           role="menu"
-          className="animate-menu-in fixed z-[110] flex w-80 flex-col rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
+          className="animate-menu-in fixed z-[110] flex w-80 max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
           style={fixedDropdownStyle(panelPosition)}
         >
           <div className="flex items-center gap-2 border-b border-border p-2">
-            <Search className="size-3.5 text-muted-foreground" />
+            <Search className="size-3.5 shrink-0 text-muted-foreground" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={resolvedSearchPlaceholder}
-              className="h-7 border-0 px-0 text-xs shadow-none focus-visible:ring-0"
+              className="h-9 border-0 px-0 text-base shadow-none focus-visible:ring-0 lg:text-xs pointer-coarse:h-10 pointer-coarse:text-base lg:pointer-fine:h-7"
             />
           </div>
-          <div className="max-h-80 overflow-y-auto p-1">
+          {onFrozenColumnsChange && isFreezeUnavailable ? (
+            <div
+              data-slot="column-freeze-unavailable-note"
+              className="border-b border-border/70 bg-muted/40 px-2.5 py-1.5 text-[11px] leading-4 text-muted-foreground"
+            >
+              {resolvedFreezeUnavailableLabel}
+            </div>
+          ) : null}
+          <div className="max-h-80 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-1">
             {grouped.length === 0 ? (
               <div className="px-3 py-4 text-center text-xs text-muted-foreground">{resolvedNoMatchLabel}</div>
             ) : (
@@ -208,16 +228,19 @@ export function ColumnVisibilityMenu<T>({
                     const isFrozen = frozenSet.has(col.id);
                     const freezeDisabled =
                       !onFrozenColumnsChange ||
+                      isFreezeUnavailable ||
                       (isHidden && !isFrozen) ||
                       (!isFrozen && frozenColumns.length >= maxFrozenColumns);
-                    const freezeTitle = isFrozen
-                      ? `${resolvedUnfreezeLabel} ${col.label}`
-                      : `${resolvedFreezeLabel} ${col.label}`;
+                    const freezeTitle = isFreezeUnavailable
+                      ? `${resolvedFreezeLabel} ${col.label} (${resolvedFreezeUnavailableLabel})`
+                      : isFrozen
+                        ? `${resolvedUnfreezeLabel} ${col.label}`
+                        : `${resolvedFreezeLabel} ${col.label}`;
                     return (
                       <div
                         key={col.id}
                         className={cn(
-                          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+                          "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors lg:pointer-fine:py-1.5",
                           "hover:bg-muted focus-within:bg-muted",
                         )}
                       >
@@ -228,7 +251,7 @@ export function ColumnVisibilityMenu<T>({
                           disabled={col.required}
                           onClick={() => toggle(col)}
                           className={cn(
-                            "flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none",
+                            "flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none pointer-coarse:min-h-11 lg:pointer-fine:min-h-0",
                             col.required && "cursor-not-allowed opacity-60",
                           )}
                         >
@@ -244,7 +267,7 @@ export function ColumnVisibilityMenu<T>({
                           {col.required ? (
                             <span className="text-[10px] text-muted-foreground">{resolvedRequiredNoteLabel}</span>
                           ) : null}
-                          {isFrozen ? (
+                          {isFrozen && !isFreezeUnavailable ? (
                             <span className="text-[10px] text-muted-foreground">{resolvedFrozenNoteLabel}</span>
                           ) : null}
                         </button>
@@ -256,13 +279,13 @@ export function ColumnVisibilityMenu<T>({
                             disabled={freezeDisabled}
                             onClick={() => toggleFrozen(col)}
                             className={cn(
-                              "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground",
+                              "inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-6 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0",
                               "hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-                              isFrozen && "bg-primary/10 text-primary",
+                              isFrozen && !isFreezeUnavailable && "bg-primary/10 text-primary",
                               freezeDisabled && "pointer-events-none opacity-40",
                             )}
                           >
-                            {isFrozen ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+                            {isFrozen ? <PinOff className="size-4 lg:pointer-fine:size-3.5" /> : <Pin className="size-4 lg:pointer-fine:size-3.5" />}
                           </button>
                         ) : null}
                       </div>
@@ -272,16 +295,35 @@ export function ColumnVisibilityMenu<T>({
               ))
             )}
           </div>
-          <div className="flex items-center justify-between gap-1 border-t border-border p-1.5">
-            <Button type="button" variant="ghost" size="xs" onClick={resetToDefault} title={resolvedResetLabel}>
+          <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border p-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+              onClick={resetToDefault}
+              title={resolvedResetLabel}
+            >
               <RotateCcw className="size-3" />
               <span>{resolvedResetLabel}</span>
             </Button>
-            <div className="flex gap-1">
-              <Button type="button" variant="ghost" size="xs" onClick={showAll}>
+            <div className="flex flex-wrap gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+                onClick={showAll}
+              >
                 {resolvedShowAllLabel}
               </Button>
-              <Button type="button" variant="ghost" size="xs" onClick={hideAll}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+                onClick={hideAll}
+              >
                 {resolvedHideAllLabel}
               </Button>
             </div>

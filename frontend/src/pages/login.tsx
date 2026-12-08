@@ -289,6 +289,8 @@ export function LoginPage() {
     return <Navigate to={destinationFor(user)} replace />;
   }
 
+  const mfaOverlayActive = Boolean(totpChallenge || pendingLogin);
+
   return (
     <main className="gmed-login-page">
       <section className="gmed-login-shell">
@@ -298,7 +300,13 @@ export function LoginPage() {
         <p className="gmed-login-tagline">{tr.login_brand_tagline}</p>
 
         <div className="gmed-login-card">
-          <form onSubmit={handleSubmit} className="gmed-login-form" noValidate>
+          <form
+            onSubmit={handleSubmit}
+            className="gmed-login-form"
+            noValidate
+            inert={mfaOverlayActive}
+            aria-hidden={mfaOverlayActive || undefined}
+          >
             <div className="gmed-login-heading">
               <h1>{tr.login_title}</h1>
               <p>{tr.login_sign_in_subtitle}</p>
@@ -391,20 +399,22 @@ export function LoginPage() {
               <ArrowRight aria-hidden="true" />
             </button>
           </form>
-          <p className="gmed-login-legal">
-            <Link to="/legal">{tr.nav_legal_notice}</Link>
-          </p>
+          <div inert={mfaOverlayActive} aria-hidden={mfaOverlayActive || undefined}>
+            <p className="gmed-login-legal">
+              <Link to="/legal">{tr.nav_legal_notice}</Link>
+            </p>
 
-          <a className="gmed-login-home" href="https://gmed-health.com/">
-            <ArrowUpLeft aria-hidden="true" />
-            <span>{tr.login_back_home}</span>
-          </a>
-          <p className="gmed-login-security">{tr.login_confidentiality_notice}</p>
+            <a className="gmed-login-home" href="https://gmed-health.com/">
+              <ArrowUpLeft aria-hidden="true" />
+              <span>{tr.login_back_home}</span>
+            </a>
+            <p className="gmed-login-security">{tr.login_confidentiality_notice}</p>
 
-          <button type="button" onClick={toggleLang} className="gmed-login-language">
-            <Globe aria-hidden="true" />
-            {tr.common_lang_native}
-          </button>
+            <button type="button" onClick={toggleLang} className="gmed-login-language">
+              <Globe aria-hidden="true" />
+              {tr.common_lang_native}
+            </button>
+          </div>
 
           {totpChallenge && (
             <div className="gmed-login-mfa" data-testid="login-totp">
@@ -459,7 +469,7 @@ export function LoginPage() {
                   </div>
                   <h3 className="text-lg font-semibold text-slate-950">{tr.login_mfa_rejected_title}</h3>
                   <p className="max-w-xs text-sm text-slate-500">{tr.login_mfa_rejected_msg}</p>
-                  <Button variant="outline" className="mt-2 min-h-11 rounded-xl sm:min-h-9" onClick={() => setPendingLogin(null)}>
+                  <Button variant="outline" className="mt-2 min-h-11 rounded-xl lg:min-h-9 pointer-coarse:min-h-11" onClick={() => setPendingLogin(null)}>
                     {tr.common_back}
                   </Button>
                 </div>
@@ -474,7 +484,7 @@ export function LoginPage() {
                     <div className="size-2 animate-pulse rounded-full bg-sky-400" />
                     <span className="text-xs text-slate-400">{tr.login_mfa_checking}</span>
                   </div>
-                  <Button variant="ghost" size="sm" className="mt-2 min-h-11 text-slate-400 sm:min-h-8" onClick={() => setPendingLogin(null)}>
+                  <Button variant="ghost" size="sm" className="mt-2 min-h-11 text-slate-400 lg:min-h-8 pointer-coarse:min-h-11" onClick={() => setPendingLogin(null)}>
                     {tr.common_cancel}
                   </Button>
                 </div>

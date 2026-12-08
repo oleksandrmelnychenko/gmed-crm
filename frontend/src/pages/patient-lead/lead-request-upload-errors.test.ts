@@ -11,8 +11,8 @@ function refusal(status: number, body: Record<string, unknown>) {
 }
 
 describe("cabinet uploads (owner 2026-10-24)", () => {
-  it("offers exactly the types the server takes (lead_portal_intake.rs LEAD_UPLOAD_ACCEPT)", () => {
-    expect(LEAD_UPLOAD_ACCEPT).toBe(".pdf,.jpg,.jpeg,.png");
+  it("offers exactly the types the server takes (lead_portal_intake.rs IDENTITY_DOCUMENT_MIME_TYPES + LEAD_UPLOAD_ACCEPT)", () => {
+    expect(LEAD_UPLOAD_ACCEPT).toBe("application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png");
   });
 
   it("says how to send an iPhone photo, that a file is already there, and why a file is refused", () => {

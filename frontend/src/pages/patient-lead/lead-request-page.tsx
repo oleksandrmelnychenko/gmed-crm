@@ -620,7 +620,7 @@ function CabinetLanguageSwitch({ lang, onLang }: { lang: LeadCabinetLang; onLang
           title={option.name}
           lang={option.value}
           className={cn(
-            "min-h-11 min-w-10 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:min-h-7 sm:py-1",
+            "min-h-11 min-w-10 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:min-h-7 sm:py-1 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:py-1.5",
             lang === option.value
               ? "bg-muted font-semibold text-foreground ring-1 ring-inset ring-border"
               : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
@@ -1050,9 +1050,9 @@ function LeadRequestView({
       {/* `overflow-clip`, not `hidden`: a hidden box would be the scroll container of the sticky step footer. */}
       <article ref={topRef} className="patient-request-wizard flex min-w-0 flex-[1_0_auto] flex-col overflow-clip rounded-xl border border-border bg-card" data-testid="lead-request">
         {/* Compact mobile-first header: title + language switch share the top row, deadline & guardian CTA sit neatly below on phones. */}
-        <header className="flex flex-col gap-2 border-b border-border/60 px-3 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4 sm:gap-y-2 sm:px-5 sm:py-3">
+        <header className="lead-request-header flex flex-col gap-2 border-b border-border/60 px-3 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4 sm:gap-y-2 sm:px-5 sm:py-3">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:contents">
-            <h1 className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold leading-tight sm:flex-initial">
+            <h1 className="flex min-w-0 basis-full items-center gap-2 text-base font-semibold leading-tight min-[420px]:basis-0 min-[420px]:flex-1 sm:basis-auto sm:flex-initial">
               {/* "Request for your child" only for a parent of a minor, "the child you represent" for its
                   guardian (Vormund); an adult's representative reads "Request for <name>". */}
               <SectionHeading icon={ClipboardList}>{guardian ? guardianCabinetTitle(text, request, patientName) : text.title}</SectionHeading>
@@ -1222,11 +1222,11 @@ function StepNavBar({
       className="min-w-0 shrink-0 border-b border-border/60 bg-card px-2.5 py-2 sm:px-4 sm:py-2.5"
       data-testid="lead-request-steps"
     >
-      {/* On phones, show step progress + current step name concisely above the scrollable labeled pill strip. */}
-      <div className="mb-2 space-y-1.5 sm:hidden">
+      {/* On phones (and landscape phones), show step progress + current step name concisely above the scrollable labeled pill strip. */}
+      <div className="request-step-mobile-meta mb-2 space-y-1.5 sm:hidden">
         <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground" data-testid="lead-request-step-title">
           <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums">{text.stepOf(position + 1, steps.length)}</span>
-          <span aria-hidden="true">·</span>
+          <span aria-hidden="true">{" · "}</span>
           <SectionHeading icon={STEP_ICONS[current]}>{text.steps[current]}</SectionHeading>
         </p>
         <div aria-hidden="true" className="h-1 w-full overflow-hidden rounded-full bg-muted">

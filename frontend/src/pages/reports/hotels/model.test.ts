@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canAccessStaffRoute } from "@/lib/staff-route-access";
-import { csvAmount, csvDate, decimal, emptyBreakfast, filterHotelStays, groupHotels, hotelsCsv, initialFilters, matchesStaySearch, moneyCents, monthAxisLabel, monthlyCosts, stayCost, stayNights, summarizeBreakfast, summarizeStays, type HotelStay } from "./model";
+import { csvAmount, csvDate, decimal, emptyBreakfast, filterHotelStays, groupHotels, hotelsCsv, initialFilters, matchesStaySearch, moneyCents, monthAxisLabel, monthlyCosts, rankingAxisTickLabel, stayCost, stayNights, summarizeBreakfast, summarizeStays, trendAxisTickLabel, type HotelStay } from "./model";
 
 describe("hotel chart months (QA C2-16)", () => {
   it("names the month with the full year, never 'февр. 26 г.'", () => {
@@ -9,6 +9,17 @@ describe("hotel chart months (QA C2-16)", () => {
     expect(monthAxisLabel("2026-03", "de")).toBe("Mär 2026");
     expect(monthAxisLabel("2026-12", "ru")).toBe("дек 2026");
     expect(monthAxisLabel("bogus", "ru")).toBe("bogus");
+  });
+
+  it("compacts single-year month labels and hotel ranking names on narrow viewports", () => {
+    expect(trendAxisTickLabel("Feb 2026", true, true)).toBe("Feb");
+    expect(trendAxisTickLabel("фев 2026", true, true)).toBe("фев");
+    expect(trendAxisTickLabel("Feb 2026", true, false)).toBe("Feb 2026");
+    expect(trendAxisTickLabel("Feb 2026", false, true)).toBe("Feb 2026");
+
+    expect(rankingAxisTickLabel("Very Long Hotel Name Berlin", true)).toBe("Very Long Ho…");
+    expect(rankingAxisTickLabel("Very Long Hotel Name Berlin", false)).toBe("Very Long Hotel Name …");
+    expect(rankingAxisTickLabel("Hotel Adlon", true)).toBe("Hotel Adlon");
   });
 });
 

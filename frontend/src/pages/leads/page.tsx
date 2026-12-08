@@ -3471,11 +3471,11 @@ function useLeadsPageContent() {
             maxFrozenColumns={LEAD_MAX_FROZEN_COLUMNS}
             toolbarStart={
               <>
-            <ToolbarField label={t.common_search} className="min-w-[220px] flex-1 sm:max-w-sm">
+            <ToolbarField label={t.common_search} className="w-full min-w-0 sm:min-w-[220px] sm:flex-1 sm:max-w-sm">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
-                className={cn(shellInputClassName, "h-8 rounded-md bg-field pl-8 text-xs")}
+                className={cn(shellInputClassName, "h-8 rounded-md bg-field pl-8 text-base lg:text-xs pointer-coarse:text-base")}
                 placeholder={t.common_search}
                 value={filters.search}
                 data-readonly="exempt"
@@ -3492,7 +3492,7 @@ function useLeadsPageContent() {
             </div>
             </ToolbarField>
 
-            <ToolbarField label={t.users_status}>
+            <ToolbarField label={t.users_status} className="w-full sm:w-auto">
             <NativeComboboxSelect
               aria-label={t.users_status}
               value={filters.status || "__all__"}
@@ -3504,7 +3504,7 @@ function useLeadsPageContent() {
                   includeArchived: status === "archived" || status === "deleted" ? "true" : current.includeArchived,
                 }));
               }}
-              className={cn(selectClassName, "h-8 rounded-md w-[190px] bg-field text-xs")}
+              className={cn(selectClassName, "h-8 w-full rounded-md bg-field text-base sm:w-[190px] lg:text-xs pointer-coarse:text-base")}
             >
               <option value="__all__">{t.users_status}</option>
               {STATUS_OPTIONS.map((status) => (
@@ -3515,7 +3515,7 @@ function useLeadsPageContent() {
             </NativeComboboxSelect>
             </ToolbarField>
 
-            <ToolbarField label={t.lead_type}>
+            <ToolbarField label={t.lead_type} className="w-full sm:w-auto">
             <NativeComboboxSelect
               aria-label={t.lead_type}
               value={filters.leadType || "__all__"}
@@ -3523,7 +3523,7 @@ function useLeadsPageContent() {
                 const leadType = event.target.value && event.target.value !== "__all__" ? event.target.value : "";
                 setFilters((current) => ({ ...current, leadType }));
               }}
-              className={cn(selectClassName, "h-8 rounded-md w-[170px] bg-field text-xs")}
+              className={cn(selectClassName, "h-8 w-full rounded-md bg-field text-base sm:w-[170px] lg:text-xs pointer-coarse:text-base")}
             >
               <option value="__all__">{t.lead_type}</option>
               {LEAD_TYPE_OPTIONS.map((type) => (
@@ -3534,7 +3534,7 @@ function useLeadsPageContent() {
             </NativeComboboxSelect>
             </ToolbarField>
 
-            <ToolbarField label={tx("Архив", "Archiv")}>
+            <ToolbarField label={tx("Архив", "Archiv")} className="w-full sm:w-auto">
             <NativeComboboxSelect
               aria-label={tx("Архив", "Archiv")}
               value={filters.includeArchived || "false"}
@@ -3549,7 +3549,7 @@ function useLeadsPageContent() {
                       : current.status,
                 }));
               }}
-              className={cn(selectClassName, "h-8 rounded-md w-[170px] bg-field text-xs")}
+              className={cn(selectClassName, "h-8 w-full rounded-md bg-field text-base sm:w-[170px] lg:text-xs pointer-coarse:text-base")}
             >
               <option value="false">
                 {t.lead_filter_active_leads}
@@ -3625,7 +3625,7 @@ function useLeadsPageContent() {
               if (!open) syncLeadQuery(undefined, { replace: false });
             }}
           >
-            <DialogContent className="flex h-[90dvh] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 sm:h-[min(88vh,52rem)] sm:w-[91vw] sm:max-w-[91vw]">
+            <DialogContent className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 sm:h-[min(calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)),52rem)] sm:w-[91vw] sm:max-w-[91vw]">
               <DialogTitle className="sr-only">
                 {detail
                   ? leadDisplayName(detail, tx)
@@ -3782,8 +3782,8 @@ function useLeadsPageContent() {
       {wizardLeadId !== null || newLeadWizardOpen ? (
         <Suspense
           fallback={(
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[color-mix(in_srgb,var(--overlay,#000)_35%,transparent)] p-2">
-              <div className="flex h-[90vh] w-full items-center justify-center rounded-lg border border-border bg-background shadow-xl sm:h-[min(88vh,52rem)] sm:w-[min(96vw,84rem)]">
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[color-mix(in_srgb,var(--overlay,#000)_35%,transparent)] pt-[max(0.5rem,var(--safe-area-top))] pr-[max(0.5rem,var(--safe-area-right))] pb-[max(0.5rem,var(--safe-area-bottom))] pl-[max(0.5rem,var(--safe-area-left))]">
+              <div className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-full items-center justify-center rounded-lg border border-border bg-background shadow-xl sm:h-[min(calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)),52rem)] sm:w-[min(calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)),84rem)]">
                 <div
                   role="status"
                   aria-label={lang === "de" ? "Lead-Aufnahme" : "Оформление обращения"}
@@ -3861,7 +3861,7 @@ function useLeadsPageContent() {
           if (!open) setPendingConvertLead(null);
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{t.lead_convert_dialog_title}</DialogTitle>
             <DialogDescription>

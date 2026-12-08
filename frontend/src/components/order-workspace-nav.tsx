@@ -226,10 +226,10 @@ export function OrderWorkspaceNavView({
   if (mobile) {
     return (
       <nav aria-label={t.orders_title} data-workspace-rail="order-mobile" className="mb-3 min-w-0 rounded-lg border border-border/70 bg-card p-2 lg:hidden">
-        <StaffLink to={backHref} className="mb-2 inline-flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
+        <StaffLink to={backHref} className="mb-2 inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground pointer-coarse:min-h-11">
           <ArrowLeft aria-hidden className="size-3.5" />{backLabel}
         </StaffLink>
-        <div ref={mobileStripRef} className="flex gap-1 overflow-x-auto pb-1">
+        <div ref={mobileStripRef} className="flex gap-1 overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] pb-1">
           {groupedSections.flatMap(group => group.items).map(item => {
             const isActive = currentSection === item.key;
             const lockedPhase = notReachedPhase(item.key);
@@ -243,7 +243,7 @@ export function OrderWorkspaceNavView({
                 aria-current={isActive ? "page" : undefined}
                 title={lockedPhase ? notReachedTitle(lockedPhase) : undefined}
                 className={cn(
-                  "inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-3 text-xs font-medium",
+                  "inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md px-3 text-xs font-medium pointer-coarse:min-h-11 sm:h-8 sm:min-h-0",
                   lockedPhase && !isActive && "opacity-60",
                 )}
               >

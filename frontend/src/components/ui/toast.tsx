@@ -124,9 +124,10 @@ function ToastCard({ item }: { item: ToastItem }) {
       <p className="flex-1 text-[13px] text-foreground leading-[1.35] pt-0.5">{message}</p>
       <button
         type="button"
+        data-slot="toast-close"
         aria-label={t.common_dismiss}
         onClick={() => remove(item.id)}
-        className="inline-flex size-9 sm:size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex size-10 sm:size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <X aria-hidden="true" className="size-4 sm:size-3.5" />
       </button>

@@ -128,7 +128,7 @@ export function LeadCustodySelect({
           if (!open && saving === null) setChoosing(false);
         }}
       >
-        <DialogContent className="max-w-md" data-testid="lead-custody-sole-dialog">
+        <DialogContent className="sm:max-w-md" data-testid="lead-custody-sole-dialog">
           <DialogHeader>
             <DialogTitle>{tx("Кто из родителей сохраняет опеку?", "Welcher Elternteil behält das Sorgerecht?")}</DialogTitle>
           </DialogHeader>

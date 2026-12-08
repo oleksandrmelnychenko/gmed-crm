@@ -1546,30 +1546,48 @@ async function fetchPortalBlob(path: string) {
   return blob;
 }
 
+const BLOB_REVOKE_DELAY_MS = 60_000;
+
+function isStandalonePwa(): boolean {
+  return (
+    (typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: standalone)").matches) ||
+    Boolean(
+      typeof window !== "undefined" &&
+        (window.navigator as Navigator & { standalone?: boolean }).standalone,
+    )
+  );
+}
+
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename || "document";
+  link.rel = "noopener noreferrer";
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), BLOB_REVOKE_DELAY_MS);
 }
 
-function openBlobPreview(blob: Blob) {
+function openBlobPreview(blob: Blob, previewWindow?: Window | null) {
   // The tab only ever receives a PDF: the type is forced, never sniffed.
-  const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
-  // With "noopener" `window.open` returns null even when the tab opened, so
-  // the tab is opened plainly and detached from this page afterwards.
-  const previewWindow = window.open(url, "_blank");
-  if (!previewWindow) {
-    URL.revokeObjectURL(url);
+  const pdfBlob = new Blob([blob], { type: "application/pdf" });
+  const targetWindow =
+    previewWindow !== undefined ? previewWindow : window.open("", "_blank");
+  if (!targetWindow || targetWindow.closed) {
     throw new Error(portalText("patients_portal_allow_pop_ups_to_preview_the_pdf"));
   }
-  previewWindow.opener = null;
-
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  try {
+    targetWindow.opener = null;
+  } catch {
+    // Detached or sandboxed handles may reject mutating opener.
+  }
+  const url = URL.createObjectURL(pdfBlob);
+  targetWindow.location.href = url;
+  window.setTimeout(() => URL.revokeObjectURL(url), BLOB_REVOKE_DELAY_MS);
 }
 
 export async function downloadPortalDocument(id: string, filename: string) {
@@ -1603,9 +1621,35 @@ export async function downloadPortalCreditNotePdf(
   downloadBlob(blob, `RECHNUNGSKORREKTUR-${documentNumber || creditNoteId}.pdf`);
 }
 
-export async function openPortalInvoicePdf(id: string) {
-  const blob = await fetchPortalBlob(`/me/invoices/${id}/pdf`);
-  openBlobPreview(blob);
+export async function openPortalInvoicePdf(id: string, filename = "invoice.pdf") {
+  if (isStandalonePwa()) {
+    const blob = await fetchPortalBlob(`/me/invoices/${id}/pdf`);
+    downloadBlob(new Blob([blob], { type: "application/pdf" }), filename);
+    return;
+  }
+  // Open the blank tab synchronously inside the click gesture before awaiting
+  // the network response so Safari / iOS WebKit does not block the preview.
+  // With "noopener" `window.open` returns null even when the tab opened, so
+  // detach `opener` after receiving the handle.
+  const previewWindow = window.open("", "_blank");
+  if (!previewWindow) {
+    throw new Error(portalText("patients_portal_allow_pop_ups_to_preview_the_pdf"));
+  }
+  try {
+    previewWindow.opener = null;
+  } catch {
+    // Detached or sandboxed handles may reject mutating opener.
+  }
+  let blob: Blob;
+  try {
+    blob = await fetchPortalBlob(`/me/invoices/${id}/pdf`);
+  } catch (error) {
+    if (!previewWindow.closed) {
+      previewWindow.close();
+    }
+    throw error;
+  }
+  openBlobPreview(blob, previewWindow);
 }
 
 export async function downloadPortalDunningLetter(

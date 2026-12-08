@@ -74,7 +74,7 @@ import {
 } from "./order-patient-invoice-modals";
 
 const PRIMARY_ACTION_CLASS =
-  "h-7 rounded-md bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500";
+  "h-auto min-h-8 max-w-full whitespace-normal rounded-md bg-emerald-600 px-2.5 py-1 text-left text-xs text-white hover:bg-emerald-700 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:py-0 dark:bg-emerald-600 dark:hover:bg-emerald-500";
 
 function SummaryFigure({
   label,
@@ -506,9 +506,9 @@ export function OrderQuotesEmbeddedPanel({
                 className="t-acc px-4 py-3 transition-colors hover:bg-muted/15"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1 space-y-1 pl-[2.625rem]">
+                  <div className="min-w-0 flex-1 space-y-1 pl-3 sm:pl-[2.625rem]">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="m-0 -ml-[2.625rem] min-w-0">
+                      <h4 className="m-0 -ml-3 min-w-0 sm:-ml-[2.625rem]">
                         <button
                           type="button"
                           className="t-acc-head inline-flex min-w-0 items-center gap-1.5 rounded-md text-left text-sm font-semibold text-foreground hover:text-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -566,7 +566,7 @@ export function OrderQuotesEmbeddedPanel({
                 </div>
 
                 {showActions ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-[2.625rem]">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-3 sm:pl-[2.625rem]">
                     {canSend ? (
                       <Button
                         type="button"
@@ -609,7 +609,7 @@ export function OrderQuotesEmbeddedPanel({
 
                 <div className="t-acc-panel" aria-hidden={!expanded} inert={!expanded}>
                   <div className="t-acc-panel-inner">
-                    <div className="mt-2.5 ml-[2.625rem] space-y-2.5 rounded-lg border border-border/60 bg-muted/20 p-3 text-xs">
+                    <div className="mt-2.5 ml-0 space-y-2.5 rounded-lg border border-border/60 bg-muted/20 p-3 text-xs sm:ml-[2.625rem]">
                       <div className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-3">
                         <DetailFact
                           label={tx("Нетто", "Netto")}
@@ -636,8 +636,8 @@ export function OrderQuotesEmbeddedPanel({
                       ) : fullQuote.line_items && fullQuote.line_items.length > 0 ? (
                         <ul className="divide-y divide-border/50 rounded-md border border-border/50 bg-card/70">
                           {fullQuote.line_items.map((line, idx) => (
-                            <li key={idx} className="flex items-baseline justify-between gap-3 px-2.5 py-1.5">
-                              <span className="min-w-0 break-words text-foreground">{line.description}</span>
+                            <li key={idx} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2.5 py-1.5">
+                              <span className="min-w-0 flex-1 break-words whitespace-normal text-foreground">{line.description}</span>
                               <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
                                 {line.quantity} × {formatMoneyAmount(line.unit_price, quoteCurrency)} ={" "}
                                 <strong className="text-foreground">
@@ -1162,9 +1162,9 @@ export function OrderPatientInvoicesPanel({
                 )}
               >
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0 flex-1 space-y-1 pl-[2.625rem]">
+                  <div className="min-w-0 flex-1 space-y-1 pl-3 sm:pl-[2.625rem]">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <h4 className="m-0 -ml-[2.625rem] min-w-0">
+                      <h4 className="m-0 -ml-3 min-w-0 sm:-ml-[2.625rem]">
                         <button
                           type="button"
                           className="t-acc-head inline-flex min-w-0 items-center gap-1.5 rounded-md text-left text-sm font-semibold text-foreground hover:text-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -1214,7 +1214,7 @@ export function OrderPatientInvoicesPanel({
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-start justify-between gap-3 pl-[2.625rem] sm:justify-end sm:pl-4">
+                  <div className="flex shrink-0 items-start justify-between gap-3 pl-3 sm:justify-end sm:pl-4">
                     {!showActionRow ? (
                       <Button
                         type="button"
@@ -1260,7 +1260,7 @@ export function OrderPatientInvoicesPanel({
                 {showActionRow ? (
                   <div
                     data-testid="order-patient-invoice-actions"
-                    className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-[2.625rem]"
+                    className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-3 sm:pl-[2.625rem]"
                   >
                     {isDraft && canManage ? (
                       <Button
@@ -1332,7 +1332,7 @@ export function OrderPatientInvoicesPanel({
 
                 <div className="t-acc-panel" aria-hidden={!expanded} inert={!expanded}>
                   <div className="t-acc-panel-inner">
-                    <div className="mt-2.5 ml-[2.625rem] space-y-2.5 rounded-lg border border-border/60 bg-muted/20 p-3 text-xs">
+                    <div className="mt-2.5 ml-0 space-y-2.5 rounded-lg border border-border/60 bg-muted/20 p-3 text-xs sm:ml-[2.625rem]">
                       <div className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-3 lg:grid-cols-4">
                         <DetailFact
                           label={tx("Нетто", "Netto")}
@@ -1370,8 +1370,8 @@ export function OrderPatientInvoicesPanel({
                       ) : fullInvoice.line_items && fullInvoice.line_items.length > 0 ? (
                         <ul className="divide-y divide-border/50 rounded-md border border-border/50 bg-card/70">
                           {fullInvoice.line_items.map((line, idx) => (
-                            <li key={idx} className="flex items-baseline justify-between gap-3 px-2.5 py-1.5">
-                              <span className="min-w-0 break-words text-foreground">
+                            <li key={idx} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2.5 py-1.5">
+                              <span className="min-w-0 flex-1 break-words whitespace-normal text-foreground">
                                 {line.description}
                               </span>
                               <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">

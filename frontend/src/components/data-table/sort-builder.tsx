@@ -1,5 +1,5 @@
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, GripVertical, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronUp, Plus, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -132,7 +132,7 @@ export function SortBuilder<T>({
           ref={panelRef}
           role="menu"
           data-table-sort-menu
-          className="fixed z-[110] flex w-96 max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
+          className="fixed z-[110] flex w-96 max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
           style={fixedDropdownStyle(panelPosition)}
         >
           {value.length === 0 ? (
@@ -157,11 +157,12 @@ export function SortBuilder<T>({
               ))}
             </div>
           )}
-          <div className="mt-1 flex items-center justify-between gap-1 border-t border-border pt-1.5">
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-1 border-t border-border pt-1.5">
             <Button
               type="button"
               variant="ghost"
               size="xs"
+              className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
               disabled={value.length >= MAX_SORT_STACK || sortable.length <= value.length}
               onClick={addSort}
             >
@@ -169,7 +170,13 @@ export function SortBuilder<T>({
               <span>{resolvedTranslations.addSort}</span>
             </Button>
             {value.length > 0 ? (
-              <Button type="button" variant="ghost" size="xs" onClick={clearAll}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+                onClick={clearAll}
+              >
                 {resolvedTranslations.clearAll}
               </Button>
             ) : null}
@@ -213,31 +220,33 @@ function SortRow<T>({
   };
 
   return (
-    <div className="flex items-center gap-1 rounded-md p-1 hover:bg-muted/50">
-      <div className="flex flex-col">
+    <div className="flex flex-wrap items-center gap-1 rounded-md p-1 hover:bg-muted/50 sm:flex-nowrap">
+      <div className="flex items-center gap-0.5 lg:pointer-fine:flex-col lg:pointer-fine:gap-0">
         <button
           type="button"
           onClick={onMoveUp}
           disabled={!canMoveUp}
           aria-label={translations?.moveUp}
-          className="flex h-3 w-5 items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-30"
+          title={translations?.moveUp}
+          className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:h-3.5 lg:pointer-fine:min-h-0 lg:pointer-fine:w-5 lg:pointer-fine:min-w-0"
         >
-          <GripVertical className="size-3 rotate-90" />
+          <ChevronUp className="size-3.5 lg:pointer-fine:size-3" />
         </button>
         <button
           type="button"
           onClick={onMoveDown}
           disabled={!canMoveDown}
           aria-label={translations?.moveDown}
-          className="flex h-3 w-5 items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-30"
+          title={translations?.moveDown}
+          className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:h-3.5 lg:pointer-fine:min-h-0 lg:pointer-fine:w-5 lg:pointer-fine:min-w-0"
         >
-          <GripVertical className="size-3 rotate-90" />
+          <ChevronDown className="size-3.5 lg:pointer-fine:size-3" />
         </button>
       </div>
       <NativeComboboxSelect
         value={sortKey.field}
         onChange={(e) => onUpdate({ field: e.target.value })}
-        className="h-7 flex-1 rounded-md border border-input bg-field px-2 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/30"
+        className="h-9 min-h-9 min-w-32 flex-1 rounded-md border border-input bg-field px-2 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:text-xs"
       >
         <option value={sortKey.field}>
           {columns.find((c) => c.id === sortKey.field)?.label ?? translations?.unknownValue}
@@ -255,12 +264,12 @@ function SortRow<T>({
         onClick={toggleDir}
         aria-label={dirLabel}
         title={dirLabel}
-        className="inline-flex h-7 w-10 items-center justify-center gap-0.5 rounded-md border border-input bg-field text-xs hover:bg-muted"
+        className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center gap-0.5 rounded-md border border-input bg-field text-xs hover:bg-muted pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:w-10 lg:pointer-fine:min-w-0"
       >
         {sortKey.dir === "asc" ? (
-          <ArrowUp className="size-3" />
+          <ArrowUp className="size-3.5 lg:pointer-fine:size-3" />
         ) : (
-          <ArrowDown className="size-3" />
+          <ArrowDown className="size-3.5 lg:pointer-fine:size-3" />
         )}
       </button>
       <button
@@ -268,9 +277,9 @@ function SortRow<T>({
         onClick={onRemove}
         aria-label={translations?.remove}
         title={translations?.remove}
-        className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0"
       >
-        <X className="size-3" />
+        <X className="size-3.5 lg:pointer-fine:size-3" />
       </button>
     </div>
   );

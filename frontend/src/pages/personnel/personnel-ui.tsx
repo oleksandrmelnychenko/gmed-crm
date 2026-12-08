@@ -119,6 +119,7 @@ export function previewColumn<T>({
         type="button"
         variant="ghost"
         size="icon-sm"
+        className="size-10 min-h-10 min-w-10 pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
         title={label}
         aria-label={`${label}: ${getTitle(row)}`}
         onClick={(event) => {
@@ -154,7 +155,8 @@ export function RowIconAction({
       variant="ghost"
       size="icon-sm"
       className={cn(
-        destructive && "size-7 shrink-0 rounded-md text-destructive hover:bg-destructive/10 hover:text-destructive",
+        "size-10 min-h-10 min-w-10 shrink-0 rounded-md pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7",
+        destructive && "text-destructive hover:bg-destructive/10 hover:text-destructive",
       )}
       title={label}
       aria-label={label}
@@ -237,15 +239,20 @@ export function FilePreviewDialog({
       });
     return () => {
       cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (objectUrl) {
+        const urlToRevoke = objectUrl;
+        window.setTimeout(() => URL.revokeObjectURL(urlToRevoke), 60_000);
+      }
     };
     // `load` is recreated by callers on every render; the file is identified by name.
   }, [open, fileName, mimeType]);
 
+  const isImage = mimeType.startsWith("image/");
+
   return (
     <Dialog open={open} onOpenChange={(next) => (!next ? onClose() : undefined)} allowImplicitDismissal>
-      <DialogContent className="flex h-[86vh] w-[94vw] max-w-none flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1500px]">
-        <DialogHeader className="border-b border-border/70 px-3 py-2">
+      <DialogContent className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:w-[min(92vw,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))] sm:max-w-[1500px] lg:w-[78vw]">
+        <DialogHeader className="shrink-0 border-b border-border/70 px-3 py-2.5">
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 pr-10">
             <div className="min-w-0">
               <DialogTitle className="truncate font-mono text-base" title={fileName}>
@@ -263,7 +270,7 @@ export function FilePreviewDialog({
             <Button
               type="button"
               size="sm"
-              className="h-8 shrink-0 gap-1.5 rounded-lg"
+              className="min-h-10 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
               disabled={!file}
               onClick={() => file && downloadBlob(file.blob, file.filename || fileName)}
             >
@@ -272,37 +279,56 @@ export function FilePreviewDialog({
             </Button>
           </div>
         </DialogHeader>
-        <div className="min-h-0 flex-1 bg-muted p-3">
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] bg-muted p-2 sm:p-3">
           {loading ? (
-            <div className="flex h-full min-h-80 items-center justify-center rounded-lg border border-border bg-card text-sm text-muted-foreground">
+            <div className="flex h-full min-h-48 items-center justify-center rounded-lg border border-border bg-card text-sm text-muted-foreground">
               <LoaderCircle className="mr-2 size-4 animate-spin" />
               {t.common_loading}
             </div>
           ) : error ? (
             <div
               role="alert"
-              className="flex h-full min-h-80 items-center justify-center rounded-lg border border-destructive/30 bg-card p-8 text-center text-sm text-destructive"
+              className="flex h-full min-h-48 items-center justify-center rounded-lg border border-destructive/30 bg-card p-6 text-center text-sm text-destructive"
             >
               {error}
             </div>
           ) : pdfData ? (
             <PdfPreview
               source={pdfData}
-              className="h-full min-h-[560px] w-full overflow-y-auto rounded-lg border border-border bg-muted/40 p-3"
+              className="h-full min-h-0 w-full overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] rounded-lg border border-border bg-muted/40 p-2 sm:p-3"
             />
+          ) : url && isImage ? (
+            <div className="flex min-h-full items-center justify-center rounded-lg border border-border bg-card p-2">
+              <img
+                src={url}
+                alt={fileName || t.personnel_preview}
+                className="max-h-full max-w-full rounded object-contain"
+              />
+            </div>
           ) : url ? (
             <iframe
               title={fileName || t.personnel_preview}
               src={url}
               sandbox=""
-              className="h-full min-h-[560px] w-full rounded-lg border border-border bg-white"
+              className="h-full min-h-[240px] w-full rounded-lg border border-border bg-white"
             />
           ) : file ? (
-            <div className="flex h-full min-h-80 flex-col items-center justify-center rounded-lg border border-border bg-card p-8 text-center">
+            <div className="flex h-full min-h-48 flex-col items-center justify-center rounded-lg border border-border bg-card p-6 text-center">
               <FileWarning className="mb-3 size-8 text-muted-foreground" />
               <p className="max-w-md text-sm text-muted-foreground">{t.personnel_preview_unavailable}</p>
             </div>
           ) : null}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border/70 bg-card px-3 py-2.5 pb-[max(0.625rem,var(--safe-area-bottom))]">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
+            onClick={onClose}
+          >
+            {t.common_close}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>
@@ -367,7 +393,7 @@ export function ReasonDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => (!next ? onClose() : undefined)} dirty={Boolean(reason)}>
-      <DialogContent className="sm:max-w-[460px]">
+      <DialogContent className="max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] pb-[max(1rem,var(--safe-area-bottom))] sm:w-[calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right))] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:max-w-[460px]">
         <DialogHeader>
           <DialogTitle><SectionHeading icon={icon}>{title}</SectionHeading></DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}

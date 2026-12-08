@@ -158,7 +158,7 @@ export function ClinicalRecordSource({
 
       <Dialog open={Boolean(preview)} onOpenChange={(open) => { if (!open) closePreview(); }}>
         <DialogContent
-          className="flex h-[86vh] w-[94vw] max-w-none flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1500px]"
+          className="flex h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] w-auto max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1500px]"
           onClick={(event) => event.stopPropagation()}
         >
           <DialogHeader className="border-b border-border/70 px-5 py-4">
@@ -198,7 +198,7 @@ export function ClinicalRecordSource({
               ) : null}
             </div>
           </DialogHeader>
-          <div className="min-h-0 flex-1 bg-muted p-3">
+          <div className="min-h-0 flex-1 bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]">
             {previewBusy ? (
               <div className="flex h-full min-h-80 items-center justify-center rounded-lg border border-border bg-card text-sm text-muted-foreground">
                 <LoaderCircle className="mr-2 size-4 animate-spin" />
@@ -213,7 +213,7 @@ export function ClinicalRecordSource({
                 preview={preview}
                 page={item.source_page ?? undefined}
                 title={preview.title}
-                className="h-full min-h-[560px] w-full"
+                className="h-full min-h-0 w-full lg:min-h-[560px]"
               />
             ) : preview?.url ? (
               <div className="flex h-full min-h-80 flex-col items-center justify-center rounded-lg border border-border bg-card p-8 text-center">

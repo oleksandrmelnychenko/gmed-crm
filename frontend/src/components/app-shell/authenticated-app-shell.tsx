@@ -131,13 +131,14 @@ function AuthenticatedAppShellContent() {
       });
   };
 
-  const hideMobileTabbar = needsPatient || location.pathname === "/request";
+  const normalizedPath = location.pathname.replace(/\/+$/, "") || "/";
+  const hideMobileTabbar = needsPatient || normalizedPath === "/request";
 
   return (
     <AppShellFrame workspaceRailKind={workspaceRailKind} hideMobileTabbar={hideMobileTabbar}>
       <TwoFactorReminder />
       {user?.role === "patient" && (
-        location.pathname === "/account" || (location.pathname === "/" && !isLeadPortalUser(user))
+        normalizedPath === "/account" || (normalizedPath === "/" && !isLeadPortalUser(user))
       ) && <ChildQuestionnairePanel key={`child-questionnaire-${user.id}`} />}
       {!accountPage && patients.length > 1 ? (
         <PortalPatientSwitcherBanner

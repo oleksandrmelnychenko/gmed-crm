@@ -12,6 +12,7 @@ import {
   Magnet,
   Search,
   UsersRound,
+  X,
 } from "lucide-react";
 
 import { apiFetch } from "@/lib/api";
@@ -256,16 +257,27 @@ export function CommandPalette() {
 
   return (
     <div
-      className="animate-overlay-in fixed inset-0 z-[90] flex items-start justify-center bg-foreground/25 px-4 pt-[12vh]"
+      className="animate-overlay-in fixed inset-0 z-[90] flex items-start justify-center pt-[max(1rem,var(--safe-area-top))] pb-[max(1rem,var(--safe-area-bottom))] pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] lg:pt-[max(4rem,var(--safe-area-top))] pointer-coarse:pt-[max(1rem,var(--safe-area-top))]"
       role="dialog"
       aria-modal="true"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) close();
+      aria-label={t.common_search}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          close();
+        }
       }}
     >
-      <div className="animate-palette-in w-full max-w-[560px] overflow-hidden rounded-lg border border-border/70 bg-card shadow-2xl">
-        <div className="flex items-center gap-2 border-b border-border/70 px-3">
-          <Search className="size-4 shrink-0 text-muted-foreground" />
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={t.common_close}
+        className="fixed inset-0 cursor-default touch-none border-0 bg-foreground/25 p-0"
+        onClick={close}
+      />
+      <div className="animate-palette-in relative z-10 w-full max-w-[560px] overflow-hidden rounded-lg border border-border/70 bg-card shadow-2xl">
+        <div className="flex items-center gap-2 border-b border-border/70 pl-3 pr-1.5">
+          <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <input
             ref={inputRef}
             value={query}
@@ -286,18 +298,27 @@ export function CommandPalette() {
               }
             }}
             placeholder={t.common_search}
-            className="h-11 w-full bg-transparent text-sm text-foreground outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))]"
+            className="h-11 min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))] lg:text-sm pointer-coarse:text-base"
           />
           {busy ? (
-            <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+            <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
           ) : (
-            <kbd className="shrink-0 rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            <kbd className="hidden shrink-0 rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground lg:inline pointer-coarse:hidden">
               Esc
             </kbd>
           )}
+          <button
+            type="button"
+            onClick={close}
+            aria-label={t.common_close}
+            title={t.common_close}
+            className="inline-flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none lg:pointer-fine:size-8 pointer-coarse:size-11"
+          >
+            <X aria-hidden="true" className="size-4" />
+          </button>
         </div>
 
-        <div className="max-h-[46vh] overflow-y-auto overscroll-contain p-1.5">
+        <div className="max-h-[min(28rem,calc(var(--vvh,100dvh)-9rem-var(--safe-area-top)-var(--safe-area-bottom)))] overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] p-1.5">
           {items.length === 0 ? (
             <div className="px-3 py-8 text-center text-sm text-muted-foreground">
               {query.trim().length < 2 ? t.common_search : t.common_no_results}
@@ -317,7 +338,7 @@ export function CommandPalette() {
                   <button
                     type="button"
                     className={cn(
-                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left",
+                      "flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left lg:min-h-0 pointer-coarse:min-h-11",
                       index === clampedActiveIndex
                         ? "bg-[var(--brand)]/10 text-foreground"
                         : "text-foreground hover:bg-muted/60",
@@ -326,6 +347,7 @@ export function CommandPalette() {
                     onClick={() => openItem(item)}
                   >
                     <SectionIcon
+                      aria-hidden="true"
                       className={cn(
                         "size-3.5 shrink-0",
                         index === clampedActiveIndex ? "text-[var(--brand)]" : "text-muted-foreground",
@@ -340,7 +362,7 @@ export function CommandPalette() {
                       </span>
                     ) : null}
                     {index === clampedActiveIndex ? (
-                      <CornerDownLeft className="size-3 shrink-0 text-muted-foreground" />
+                      <CornerDownLeft aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
                     ) : null}
                   </button>
                 </div>

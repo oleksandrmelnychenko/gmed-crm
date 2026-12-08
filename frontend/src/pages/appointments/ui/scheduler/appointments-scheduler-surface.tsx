@@ -81,10 +81,28 @@ export function AppointmentsSchedulerSurface({
     </Suspense>
   ) : null;
 
+  const searchLayer = searchSheet.shouldRender ? (
+    <Suspense
+      fallback={
+        <AppointmentPreviewSheetLoadingState
+          icon={Search}
+          open={searchSheet.open}
+          onOpenChange={searchSheet.onOpenChange}
+          title={searchSheet.loadingTitle}
+          maxWidthClassName="sm:max-w-[460px]"
+          loadingLabel={searchSheet.loadingLabel}
+        />
+      }
+    >
+      <LazySearchSheet {...searchSheet} />
+    </Suspense>
+  ) : null;
+
   if (useMobileAgenda) {
     return (
       <>
         <InterpreterMobileAgenda {...mobileAgenda} />
+        {searchLayer}
         {queueLayer}
       </>
     );
@@ -93,24 +111,7 @@ export function AppointmentsSchedulerSurface({
   return (
     <DesktopSchedulerShell
       filtersDialog={<DesktopSchedulerFiltersDialog {...filtersDialog} />}
-      searchSheet={
-        searchSheet.shouldRender ? (
-          <Suspense
-            fallback={
-              <AppointmentPreviewSheetLoadingState
-                icon={Search}
-                open={searchSheet.open}
-                onOpenChange={searchSheet.onOpenChange}
-                title={searchSheet.loadingTitle}
-                maxWidthClassName="sm:max-w-[460px]"
-                loadingLabel={searchSheet.loadingLabel}
-              />
-            }
-          >
-            <LazySearchSheet {...searchSheet} />
-          </Suspense>
-        ) : null
-      }
+      searchSheet={searchLayer}
       queueSheet={queueLayer}
       toolbar={<DesktopSchedulerToolbar {...toolbar} />}
       calendarSurface={<DesktopCalendarSurface {...calendarSurface} />}

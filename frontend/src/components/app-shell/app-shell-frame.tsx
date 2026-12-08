@@ -8,7 +8,7 @@ import { useAppearanceTheme } from "@/lib/use-appearance-theme";
 import { useLang } from "@/lib/i18n";
 import { useNavState } from "@/lib/nav-state";
 import { isLeadPortalUser, pageLabelKeyForPath } from "@/lib/staff-route-access";
-import { syncNativeChrome } from "@/lib/mobile/runtime";
+import { isDarkHexColor, syncNativeChrome } from "@/lib/mobile/runtime";
 import { cn } from "@/lib/utils";
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 import { leadShellNavLabel, leadShellText } from "@/pages/patient-lead/lead-shell-text";
@@ -112,18 +112,26 @@ export function AppShellFrame({ children, workspaceRailKind, hideMobileTabbar = 
       const surface = theme.id === DEFAULT_THEME.id && !controls?.surface
         ? (dark ? "#232631" : "#ffffff")
         : customSurface;
-      void syncNativeChrome({ backgroundColor: surface, dark });
+      const effectiveDark = surface ? isDarkHexColor(surface) : dark;
+      void syncNativeChrome({ backgroundColor: surface, dark: effectiveDark });
     };
     syncChrome();
     const observer = new MutationObserver(syncChrome);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      const rootDark = document.documentElement.classList.contains("dark");
+      void syncNativeChrome({
+        backgroundColor: rootDark ? "#232631" : "#ffffff",
+        dark: rootDark,
+      });
+    };
   }, [controls?.surface, theme.colors.surface, theme.id]);
 
   return (
     <div
       data-portal-mode={portalMode}
-      className={cn("flex h-dvh min-h-0 min-w-0 flex-col overflow-x-clip bg-background", themeScope && "gmed-theme", themeScope)}
+      className={cn("flex h-full min-h-0 min-w-0 flex-col overflow-x-clip bg-background", themeScope && "gmed-theme", themeScope)}
       style={themeScope ? themeVariables as CSSProperties : undefined}
     >
       <a
@@ -138,7 +146,7 @@ export function AppShellFrame({ children, workspaceRailKind, hideMobileTabbar = 
         {!collapsed ? (
           <button
             type="button"
-            className="fixed inset-0 z-40 bg-foreground/25 lg:hidden"
+            className="fixed inset-0 z-40 touch-none bg-foreground/25 lg:hidden"
             aria-label={toggleSidebarLabel}
             onClick={close}
           />

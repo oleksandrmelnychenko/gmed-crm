@@ -1197,11 +1197,11 @@ function useAdminCompliancePageContent() {
                     placeholder={t.compliance_patient_uuid_placeholder}
                     value={patientInput}
                     onChange={(event) => setPatientInput(event.target.value)}
-                    className="h-9 rounded-lg bg-field"
+                    className="h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                   />
                 </Field>
                 <div className="flex items-end">
-                  <Button type="submit" className="h-8 rounded-lg px-3 text-xs">
+                  <Button type="submit" className="min-h-10 rounded-lg px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8">
                     {uiText("compliance_load_patient", lang)}
                   </Button>
                 </div>
@@ -1221,7 +1221,7 @@ function useAdminCompliancePageContent() {
                 </div>
                 <Button
                   type="button"
-                  className="h-8 rounded-lg px-3 text-xs"
+                  className="min-h-10 rounded-lg px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                   data-testid="compliance-create-request"
                   disabled={privacyCreateBusy || !patientReady}
                   onClick={() => {
@@ -1281,7 +1281,7 @@ function useAdminCompliancePageContent() {
                 </div>
                 <Button
                   type="button"
-                  className="h-8 rounded-lg px-3 text-xs"
+                  className="min-h-10 rounded-lg px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                   disabled={!patientReady}
                   onClick={() => void doExport()}
                 >
@@ -1343,11 +1343,14 @@ function useAdminCompliancePageContent() {
               if (!open) setPrivacySheetPatient(null);
             }}
           >
-            <DialogContent overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]" className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-[720px]">
+            <DialogContent
+              overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
+              className="flex max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] min-w-0 flex-col overflow-hidden p-0 pb-[var(--safe-area-bottom)] pl-[var(--safe-area-left)] pr-[var(--safe-area-right)] sm:w-[calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right))] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:max-w-[720px] sm:pb-0 sm:pl-0 sm:pr-0"
+            >
               <AdminSheetScaffold
                 icon={FilePlus2}
                 headerClassName="border-b border-border bg-card py-3"
-                bodyClassName="bg-muted/35 p-4"
+                bodyClassName="bg-muted/35 p-4 pb-[max(1rem,var(--safe-area-bottom))]"
                 title={t.compliance_create_request}
                 description={privacySheetPatient?.label ?? ""}
               >
@@ -1369,7 +1372,7 @@ function useAdminCompliancePageContent() {
                       onChange={(event) =>
                         setPrivacyRequestType((event.target.value ?? "") as PrivacyRequestType | "")
                       }
-                      className="h-9 w-full rounded-lg bg-field"
+                      className="h-10 w-full rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                     >
                       <option value="">{uiText("privacy_request_type_choose", lang)}</option>
                       {PRIVACY_REQUEST_TYPE_VALUES.map((value) => (
@@ -1386,7 +1389,7 @@ function useAdminCompliancePageContent() {
                       onChange={(event) =>
                         setPrivacyRequestSource((event.target.value ?? "") as PrivacyRequestSource | "")
                       }
-                      className="h-9 w-full rounded-lg bg-field"
+                      className="h-10 w-full rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                     >
                       <option value="">{uiText("privacy_source_choose", lang)}</option>
                       <option value="patient_request">{uiText("privacy_source_option_patient", lang)}</option>
@@ -1405,7 +1408,7 @@ function useAdminCompliancePageContent() {
                   </Field>
                   <Button
                     type="button"
-                    className="h-8 rounded-lg text-xs"
+                    className="min-h-10 rounded-lg text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                     disabled={privacyCreateBusy || !privacyRequestType || !privacyRequestSource}
                     onClick={() => void handleCreatePrivacyRequest()}
                   >
@@ -1420,12 +1423,15 @@ function useAdminCompliancePageContent() {
             open={Boolean(reviewSheetRecord)}
             onOpenChange={(open) => !open && setReviewSheetRecord(null)}
           >
-            <DialogContent overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]" className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-[720px]">
+            <DialogContent
+              overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
+              className="flex max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] min-w-0 flex-col overflow-hidden p-0 pb-[var(--safe-area-bottom)] pl-[var(--safe-area-left)] pr-[var(--safe-area-right)] sm:w-[calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right))] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:max-w-[720px] sm:pb-0 sm:pl-0 sm:pr-0"
+            >
               {reviewSheetRecord ? (
                 <AdminSheetScaffold
                 icon={ClipboardCheck}
                 headerClassName="border-b border-border bg-card py-3"
-                bodyClassName="bg-muted/35 p-4"
+                bodyClassName="bg-muted/35 p-4 pb-[max(1rem,var(--safe-area-bottom))]"
                   title={t.compliance_privacy_review_queue}
                   description={patientLabel(
                     reviewSheetRecord.patient_pid,
@@ -1545,10 +1551,10 @@ function useAdminCompliancePageContent() {
                                 })}
                               </span>
                             </div>
-                            <label className="flex items-start gap-2 text-xs text-foreground">
+                            <label className="flex min-h-10 items-start gap-2.5 text-xs text-foreground pointer-coarse:min-h-11 lg:pointer-fine:min-h-0">
                               <input
                                 type="checkbox"
-                                className="mt-0.5"
+                                className="mt-0.5 size-4 shrink-0 accent-primary"
                                 checked={restrictDuringBusinessHold}
                                 onChange={(event) => setRestrictDuringBusinessHold(event.target.checked)}
                               />
@@ -1576,7 +1582,7 @@ function useAdminCompliancePageContent() {
                             key={action}
                             type="button"
                             variant="outline"
-                            className="h-8 rounded-lg text-xs"
+                            className="min-h-10 rounded-lg text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                             disabled={privacyActionBusy !== null || !reasonGiven}
                             onClick={async () => {
                               const ok = await handleReviewPrivacyRequest(
@@ -1624,7 +1630,7 @@ function useAdminCompliancePageContent() {
                       <div className="flex flex-wrap gap-2">
                         <Button
                           type="button"
-                          className="h-8 rounded-lg text-xs"
+                          className="min-h-10 rounded-lg text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                           disabled={privacyActionBusy !== null || retentionBlocksErasure}
                           onClick={async () => {
                             const ok = await handleReviewPrivacyRequest(
@@ -1644,7 +1650,7 @@ function useAdminCompliancePageContent() {
                         <Button
                           type="button"
                           variant="outline"
-                          className="h-8 rounded-lg text-xs"
+                          className="min-h-10 rounded-lg text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                           disabled={privacyActionBusy !== null}
                           onClick={async () => {
                             const ok = await handleReviewPrivacyRequest(
@@ -1664,7 +1670,7 @@ function useAdminCompliancePageContent() {
                         <Button
                           type="button"
                           variant="outline"
-                          className="h-8 rounded-lg text-xs"
+                          className="min-h-10 rounded-lg text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                           disabled={privacyActionBusy !== null || !reasonGiven}
                           onClick={async () => {
                             const ok = await handleReviewPrivacyRequest(
@@ -1700,7 +1706,7 @@ function useAdminCompliancePageContent() {
                             ? "destructive"
                             : "outline"
                         }
-                        className="h-8 rounded-lg text-xs"
+                        className="min-h-10 rounded-lg text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                         disabled={
                           privacyActionBusy !== null || identityMissing || retentionBlocksErasure
                         }

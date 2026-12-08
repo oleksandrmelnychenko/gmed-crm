@@ -197,6 +197,15 @@ export function monthAxisLabel(month: string, lang: "de" | "ru") {
   return name && year ? `${name} ${year}` : month;
 }
 
+export function trendAxisTickLabel(label: string, compact: boolean, singleYear: boolean) {
+  return compact && singleYear ? label.replace(/\s+\d{4}$/, "") : label;
+}
+
+export function rankingAxisTickLabel(name: string, compact: boolean) {
+  const maxLength = compact ? 13 : 22;
+  return name.length > maxLength ? `${name.slice(0, maxLength - 1)}…` : name;
+}
+
 /** An amount in German notation for the CSV ("9.999.999,99"), as the screens show it (QA C-06). */
 export function csvAmount(value: bigint | string | null | undefined) {
   const cents = typeof value === "bigint" ? value : moneyCents(value ?? null);

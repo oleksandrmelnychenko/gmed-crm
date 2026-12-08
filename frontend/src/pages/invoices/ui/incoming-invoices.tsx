@@ -15,7 +15,7 @@ import { apiFetch } from "@/lib/api";
 import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
-import { openDocumentPreview } from "@/pages/documents/data/document-api";
+import { fetchDocumentBlob, openDocumentPreview } from "@/pages/documents/data/document-api";
 import { fetchCompanyFinancialAccounts } from "@/pages/company-finance/data";
 import { ProviderSettlementDialog } from "@/pages/company-finance/provider-settlement-dialog";
 import { useFinanceAutoRefresh } from "@/pages/company-finance/use-finance-auto-refresh";
@@ -37,6 +37,30 @@ type IncomingInvoice = CompanyProviderLiability & {
   order_service_billed?: boolean;
 };
 type Props = { canManage: boolean; patientId: string; orderId: string; reloadToken: number; onChanged: () => void };
+
+function isStandalonePwa(): boolean {
+  return (
+    (typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: standalone)").matches) ||
+    Boolean(
+      typeof window !== "undefined" &&
+        (window.navigator as Navigator & { standalone?: boolean }).standalone,
+    )
+  );
+}
+
+async function downloadIncomingInvoiceDocument(documentId: string, fallbackName: string) {
+  const { blob, filename } = await fetchDocumentBlob(documentId, true);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename || `${fallbackName || "invoice"}.pdf`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
 
 export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, onChanged }: Props) {
   const { lang } = useLang();
@@ -98,12 +122,25 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
 
   async function preview(row: IncomingInvoice) {
     if (!row.source_document_id || opening) return;
-    const popup = window.open("", "_blank");
-    if (!popup) { setError(tx("Разрешите открытие документа в новой вкладке.", "Erlauben Sie das Öffnen des Dokuments in einem neuen Tab.")); return; }
+    const standalonePwa = isStandalonePwa();
+    const popup = standalonePwa ? null : window.open("", "_blank");
+    if (!standalonePwa && !popup) {
+      setError(tx("Разрешите открытие документа в новой вкладке.", "Erlauben Sie das Öffnen des Dokuments in einem neuen Tab."));
+      return;
+    }
+    if (popup) popup.opener = null;
     setOpening(row.id);
-    try { await openDocumentPreview(row.source_document_id, loadFailed, popup); }
-    catch { popup.close(); setError(tx("Не удалось открыть оригинал счёта.", "Das Rechnungsoriginal konnte nicht geöffnet werden.")); }
-    finally { setOpening(null); }
+    try {
+      if (standalonePwa) {
+        await downloadIncomingInvoiceDocument(row.source_document_id, row.external_invoice_number);
+      } else {
+        await openDocumentPreview(row.source_document_id, loadFailed, popup);
+      }
+    } catch {
+      popup?.close();
+      setError(tx("Не удалось открыть оригинал счёта.", "Das Rechnungsoriginal konnte nicht geöffnet werden."));
+    }
+    setOpening(null);
   }
   // One money style app-wide ("1.400,00 €"), not the UI locale's.
   const money = (amount: string, currency: string) => formatMoneyAmount(amount, currency);
@@ -208,8 +245,8 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
       toolbarStart={<>
         <span className="flex h-8 shrink-0 items-center"><AdminSectionTitle icon={FileInput}>{tx("Входящие счета", "Eingangsrechnungen")}</AdminSectionTitle></span>
         <span aria-hidden="true" className="mx-1 hidden h-4 w-px shrink-0 bg-border sm:inline-block" />
-        <div className="relative min-w-48 flex-1 sm:max-w-xs"><Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input className="h-8 rounded-md bg-field pl-8 text-xs" type="search" aria-label={tx("Поиск входящих счетов", "Eingangsrechnungen suchen")} placeholder={tx("Номер, поставщик или пациент", "Nummer, Lieferant oder Patient")} value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} /></div>
-        <Button type="button" variant="outline" size="sm" className="h-8" disabled={busy} onClick={() => setRefresh(value => value + 1)}><RefreshCw className="size-3.5" />{tx("Обновить", "Aktualisieren")}</Button>
+        <div className="relative w-full min-w-0 flex-1 sm:min-w-48 sm:max-w-xs"><Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input className="h-9 rounded-md bg-field pl-8 text-base pointer-coarse:text-base lg:h-8 lg:text-xs" type="search" aria-label={tx("Поиск входящих счетов", "Eingangsrechnungen suchen")} placeholder={tx("Номер, поставщик или пациент", "Nummer, Lieferant oder Patient")} value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} /></div>
+        <Button type="button" variant="outline" size="sm" className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" disabled={busy} onClick={() => setRefresh(value => value + 1)}><RefreshCw className="size-3.5" />{tx("Обновить", "Aktualisieren")}</Button>
       </>}
       toolbarAfter={<DataTablePager pageIndex={page} pageSize={25} totalRows={total} totalPages={Math.max(1, Math.ceil(total / 25))} previousLabel={tx("Назад", "Zurück")} nextLabel={tx("Далее", "Weiter")} onPageChange={setPage} />}
       emptyState={tx("Входящих счетов пока нет", "Noch keine Eingangsrechnungen")}
@@ -224,13 +261,13 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
           staffGo(`/patients/${row.patient_id}?tab=billing`);
         }
       }}
-      rowActionsWidth={canManage ? 124 : 44} rowActions={row => <div className="flex items-center justify-end gap-1.5">
-        {row.source_document_id ? <Button type="button" size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground" disabled={Boolean(opening)} title={tx("Оригинал счёта", "Rechnungsoriginal")} aria-label={`${tx("Оригинал счёта", "Rechnungsoriginal")}: ${row.external_invoice_number}`} onClick={() => void preview(row)}>{opening === row.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <Eye className="size-3.5" />}</Button> : null}
-        {canManage && !["cancelled", "expected"].includes(row.status) ? <Button type="button" size="xs" variant="outline" className={row.paid_by === "unpaid" ? "h-6 border-primary/35 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:border-primary hover:bg-primary hover:text-primary-foreground" : "h-6 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"} disabled={paymentBusy} onClick={() => { setPaymentError(null); setPaidOn(appDateKey()); setPaidOnRefused(false); setPaymentChoice(row); }}>{tx("Оплата", "Zahlung")}</Button> : null}
+      rowActionsWidth={canManage ? 124 : 44} rowActions={row => <div className="flex flex-wrap items-center justify-end gap-1.5">
+        {row.source_document_id ? <Button type="button" size="icon-xs" variant="ghost" className="size-9 text-muted-foreground hover:text-foreground pointer-coarse:size-11 lg:pointer-fine:size-6" disabled={Boolean(opening)} title={tx("Оригинал счёта", "Rechnungsoriginal")} aria-label={`${tx("Оригинал счёта", "Rechnungsoriginal")}: ${row.external_invoice_number}`} onClick={() => void preview(row)}>{opening === row.id ? <LoaderCircle className="size-3.5 animate-spin" /> : <Eye className="size-3.5" />}</Button> : null}
+        {canManage && !["cancelled", "expected"].includes(row.status) ? <Button type="button" size="xs" variant="outline" className={row.paid_by === "unpaid" ? "min-h-9 border-primary/35 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:border-primary hover:bg-primary hover:text-primary-foreground pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-0" : "min-h-9 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-0"} disabled={paymentBusy} onClick={() => { setPaymentError(null); setPaidOn(appDateKey()); setPaidOnRefused(false); setPaymentChoice(row); }}>{tx("Оплата", "Zahlung")}</Button> : null}
       </div>} />
     <ProviderSettlementDialog liability={selected} accounts={accounts} locale={locale} onClose={() => setSelected(null)} onChanged={() => { setRefresh(value => value + 1); onChanged(); }} />
     <Dialog open={Boolean(paymentChoice)} onOpenChange={(open) => { if (!open && !paymentBusy) { setPaymentError(null); setPaymentChoice(null); } }}>
-      <DialogContent className="gap-0 overflow-hidden rounded-xl p-0 sm:max-w-xl sm:pb-0">
+      <DialogContent className="flex max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-xl sm:pb-0">
         <DialogHeader className="shrink-0 gap-1.5 border-b border-border/70 bg-muted/20 px-4 py-3.5 pr-12 sm:px-5 sm:pr-14">
           <DialogTitle className="flex min-w-0 items-center gap-2 text-base">
             <SectionHeading icon={HandCoins}>{tx("Оплата входящего счёта", "Zahlung der Eingangsrechnung")}</SectionHeading>
@@ -239,14 +276,14 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
             {paymentChoice ? <><span className="font-mono font-medium text-foreground">{paymentChoice.external_invoice_number}</span><span aria-hidden>·</span><span className="min-w-0 break-words">{paymentChoice.provider_name || "—"}</span></> : null}
           </DialogDescription>
         </DialogHeader>
-        {paymentChoice ? <div className="space-y-4 p-4 sm:p-5">
+        {paymentChoice ? <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-4 sm:p-5">
           {paymentError ? <Banner tone="error">{paymentError}</Banner> : null}
           {paymentChoice.status === "received" ? <Banner tone="warning"><div className="flex flex-wrap items-center justify-between gap-3"><span>{tx("Сначала подтвердите реквизиты входящего счёта.", "Prüfen Sie zuerst die Eingangsrechnung.")}</span><Button type="button" size="sm" variant="outline" disabled={paymentBusy} onClick={() => void approvePaymentChoice(paymentChoice)}>{paymentBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}{tx("Подтвердить счёт", "Rechnung freigeben")}</Button></div></Banner> : null}
           {!canMarkInvoicePaidByPatient(paymentChoice) ? <Banner tone="warning">{tx("Это расход компании без привязки к пациенту. Его можно оплатить только через GMED.", "Dies ist eine Unternehmensausgabe ohne Patientenzuordnung. Sie kann nur über GMED bezahlt werden.")}</Banner> : null}
           {canMarkInvoicePaidByPatient(paymentChoice) && paymentChoice.paid_by !== "agency" ? (
             <label className="block space-y-1.5 text-xs font-medium text-muted-foreground">
               <span>{paymentChoice.paid_by === "patient" ? tx("Дата отмены оплаты пациентом", "Datum der Rücknahme (Patientenzahlung)") : tx("Дата оплаты пациентом", "Zahlungsdatum (Patient)")}</span>
-              <GuardedDateInput key={paymentChoice.id} className="h-9 rounded-md bg-background text-sm text-foreground" max={appDateKey()} value={paidOn} disabled={paymentBusy} onRefusedChange={setPaidOnRefused} onChange={(event) => { setPaidOn(event.target.value); setPaymentError(null); }} />
+              <GuardedDateInput key={paymentChoice.id} className="h-9 rounded-md bg-background text-base text-foreground pointer-coarse:text-base lg:text-sm" max={appDateKey()} value={paidOn} disabled={paymentBusy} onRefusedChange={setPaidOnRefused} onChange={(event) => { setPaidOn(event.target.value); setPaymentError(null); }} />
             </label>
           ) : null}
           <fieldset className="space-y-2">
@@ -268,8 +305,8 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
             </div>
           </fieldset>
         </div> : null}
-        <div className="flex shrink-0 justify-end border-t border-border/70 bg-muted/20 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
-          <Button type="button" variant="outline" size="sm" className="h-9 w-full rounded-md sm:h-8 sm:w-auto" disabled={paymentBusy} onClick={() => { setPaymentError(null); setPaymentChoice(null); }}>
+        <div className="flex shrink-0 justify-end border-t border-border/70 bg-muted/20 px-4 py-3 pb-[max(0.75rem,var(--safe-area-bottom))] sm:px-5">
+          <Button type="button" variant="outline" size="sm" className="min-h-9 w-full rounded-md pointer-coarse:min-h-11 sm:w-auto lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" disabled={paymentBusy} onClick={() => { setPaymentError(null); setPaymentChoice(null); }}>
             {tx("Закрыть", "Schließen")}
           </Button>
         </div>

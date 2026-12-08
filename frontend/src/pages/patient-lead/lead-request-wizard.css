@@ -110,8 +110,14 @@
   color: white;
 }
 
-/* Prevent iOS Safari auto-zoom on all form inputs inside the lead cabinet below md (768px). */
-@media (max-width: 767px) {
+.patient-request-wizard :is(input, textarea, select, [role="combobox"], [data-cabinet-section], [data-field]) {
+  scroll-margin-top: 1rem;
+  scroll-margin-bottom: calc(7rem + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+/* Prevent iOS Safari auto-zoom on all form inputs inside the lead cabinet below md (768px)
+   and on coarse-pointer touchscreens (phone landscape >=768px, tablets). */
+@media (max-width: 767px), (pointer: coarse) and (hover: none) {
   .patient-request-wizard :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]), textarea, select, [role="combobox"]) {
     font-size: max(16px, 1rem);
   }
@@ -127,13 +133,8 @@
   }
 }
 
-/* Mobile-first phone ergonomics (<640px): reclaim horizontal width, single-row scrollable
-   labeled pill stepper, and >=44px touch targets with Safari-safe scrolling. */
-@media (max-width: 639px) {
-  :is(.patient-portal-theme, html) #main-content:has(.patient-request-wizard) {
-    padding: 8px max(8px, var(--safe-area-right, env(safe-area-inset-right, 0px))) 0 max(8px, var(--safe-area-left, env(safe-area-inset-left, 0px)));
-  }
-
+/* Touch target ergonomics on narrow screens and touch devices (incl. phone landscape & iPad). */
+@media (max-width: 639px), (pointer: coarse) and (hover: none) {
   .patient-request-wizard :is(button, a, label) {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
@@ -150,6 +151,26 @@
 
   .patient-request-wizard [data-slot="button"] {
     min-height: 44px;
+  }
+
+  .request-step-tab {
+    min-height: 44px;
+  }
+}
+
+/* Mobile-first phone ergonomics (<640px and landscape phones): reclaim horizontal/vertical
+   space with a single-row scrollable labeled pill stepper and Safari-safe scrolling. */
+@media (max-width: 639px), (max-height: 520px) and (pointer: coarse) {
+  :is(.patient-portal-theme, html) #main-content:has(.patient-request-wizard) {
+    padding: 8px max(8px, var(--safe-area-right, env(safe-area-inset-right, 0px))) 0 max(8px, var(--safe-area-left, env(safe-area-inset-left, 0px)));
+  }
+
+  .patient-request-wizard [data-testid="lead-request-steps"] {
+    padding: 6px 10px;
+  }
+
+  .request-step-mobile-meta {
+    display: block;
   }
 
   .request-step-list {
@@ -190,5 +211,51 @@
     flex: 0 0 15px;
     width: 15px;
     height: 15px;
+  }
+}
+
+@media (min-width: 640px) and (max-height: 520px) and (pointer: coarse) {
+  :is(.patient-portal-theme, html) #main-content:has(.patient-request-wizard) {
+    padding-top: 4px;
+  }
+
+  .patient-request-wizard > .lead-request-header {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    gap: 4px 12px;
+  }
+
+  .patient-request-wizard [data-testid="lead-request-steps"] {
+    padding: 4px 10px;
+  }
+
+  .request-step-mobile-meta {
+    display: none;
+  }
+
+  .request-step-list {
+    padding-bottom: 0;
+  }
+
+  .patient-request-wizard [data-testid="lead-request-step"] {
+    padding-top: 6px;
+  }
+
+  .patient-request-wizard .lead-step-footer-inner {
+    padding-top: 4px;
+    padding-bottom: max(4px, var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+
+  .patient-request-wizard .lead-step-footer-status {
+    margin-bottom: 2px;
+  }
+}
+
+@media (max-width: 359px) {
+  .request-step-tab {
+    max-width: calc(100vw - 3rem);
+    white-space: normal;
+    line-height: 16px;
+    text-align: left;
   }
 }

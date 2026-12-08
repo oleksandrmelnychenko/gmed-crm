@@ -253,11 +253,11 @@ import { numberValidityProps } from "@/lib/number-validity";
 const selectClassName = shellSelectClassName;
 const formSelectClassName = cn(
   shellInputClassName,
-  "w-full border border-input px-2.5 py-1 text-sm font-normal text-foreground hover:bg-card focus-visible:ring-2 focus-visible:ring-ring/25"
+  "w-full border border-input px-2.5 py-1 text-base lg:text-sm pointer-coarse:text-base font-normal text-foreground hover:bg-card focus-visible:ring-2 focus-visible:ring-ring/25"
 );
 const availabilityTimeInputClassName = cn(
   shellInputClassName,
-  "h-9 min-w-0 px-2 text-sm tabular-nums [color-scheme:light] [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-70"
+  "h-9 min-w-0 px-2 text-base lg:text-sm pointer-coarse:text-base tabular-nums [color-scheme:light] [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-70"
 );
 const providerDetailSectionClassName =
   "bg-card p-3";
@@ -1201,7 +1201,7 @@ function WeeklyAvailabilityEditor({
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="h-8 w-8"
+              className="h-8 w-8 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
               onClick={() => copyDayToAll(row)}
               disabled={disabled || !row.enabled || row.intervals.length === 0}
               title={copyDayLabel}
@@ -1215,7 +1215,7 @@ function WeeklyAvailabilityEditor({
               {weeklyAvailabilityIntervalItems(row).map(({ interval, intervalIndex, key }) => {
                 return (
                   <div key={key} className="grid w-full gap-1.5 sm:w-[18rem]">
-                    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_28px] items-end gap-2">
+                    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2">
                       <label className="flex min-w-0 flex-col gap-0.5 text-[10px] font-medium leading-tight text-muted-foreground">
                         {fromLabel}
                         <Input
@@ -1248,7 +1248,7 @@ function WeeklyAvailabilityEditor({
                         type="button"
                         variant="outline"
                         size="icon-sm"
-                        className="h-9 w-7 rounded-lg bg-background"
+                        className="h-9 w-7 rounded-lg bg-background pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                         onClick={() => removeInterval(row.day, intervalIndex)}
                         disabled={disabled}
                         title={t.common_remove}
@@ -1263,7 +1263,7 @@ function WeeklyAvailabilityEditor({
                         updateInterval(row.day, intervalIndex, "comment", event.target.value)
                       }
                       onBlur={commitCurrentDraft}
-                      className="h-8 w-full rounded-lg bg-field px-2 text-xs"
+                      className="h-8 w-full rounded-lg bg-field px-2 text-base lg:text-xs pointer-coarse:text-base"
                       disabled={disabled}
                       placeholder={commentLabel}
                       aria-label={`${weeklyAvailabilityDayLabel(row.day, lang)} ${commentLabel}`}
@@ -3876,7 +3876,7 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
                   }
                 }}
                 placeholder={t.common_search}
-                className="h-10 w-full rounded-md bg-field pl-8 text-xs sm:h-8"
+                className="h-10 w-full rounded-md bg-field pl-8 text-base sm:h-8 lg:text-xs pointer-coarse:text-base"
               />
             </div>
             </ToolbarField>
@@ -4021,7 +4021,7 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
                       }
                       disabled={!filters.taxonomyAttributeKey}
                       placeholder={t.common_value}
-                      className="h-8 w-[160px] rounded-md bg-field text-xs"
+                      className="h-8 w-full rounded-md bg-field text-base sm:w-[160px] lg:text-xs pointer-coarse:text-base"
                     />
                     </ToolbarField>
                   )}

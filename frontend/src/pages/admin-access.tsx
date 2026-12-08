@@ -30,8 +30,10 @@ import {
   AdminTableCard,
 } from "@/components/admin-page-patterns";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
+import { ToolbarField } from "@/components/data-table/toolbar-field";
 import type { ColumnDef } from "@/components/data-table/types";
 import { Button } from "@/components/ui/button";
+import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import {
@@ -228,6 +230,14 @@ function nextAccessLevel(current: string): string {
   return ACCESS_CYCLE[(idx + 1) % ACCESS_CYCLE.length];
 }
 
+export function shouldConfirmAccessPolicyChange(): boolean {
+  if (typeof window === "undefined") return false;
+  const coarsePointer =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
+  return coarsePointer || window.innerWidth < 1024;
+}
+
 function accessTone(level: string, locked: boolean) {
   if (locked) return "neutral" as const;
   switch (level) {
@@ -284,8 +294,15 @@ function resolveAdminAccessStateAction<T>(action: SetStateAction<T>, current: T)
 }
 
 function useAdminAccessPageContent() {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const tr = t as unknown as Record<string, string>;
+  const [roleFilter, setRoleFilter] = useState<string>("all");
+  const [pendingPolicyChange, setPendingPolicyChange] = useState<{
+    role: string;
+    field: string;
+    currentLevel: string;
+    nextLevel: string;
+  } | null>(null);
 
   const [accessState, dispatchAccessState] = useReducer(
     adminAccessReducer,
@@ -435,6 +452,28 @@ function useAdminAccessPageContent() {
     }
   }, [fieldLabel, loadPolicies, policies, roleLabel, t]);
 
+  const requestUpdatePolicy = useCallback(
+    (role: string, field: string) => {
+      const existing = policies.find(
+        (item) => item.role === role && item.field_name === field,
+      );
+      if (!existing || existing.is_system_locked) return;
+
+      if (shouldConfirmAccessPolicyChange()) {
+        setPendingPolicyChange({
+          role,
+          field,
+          currentLevel: existing.access_level,
+          nextLevel: nextAccessLevel(existing.access_level),
+        });
+        return;
+      }
+
+      void updatePolicy(role, field);
+    },
+    [policies, updatePolicy],
+  );
+
   // The reset rewrites the whole matrix: it is asked first and confirmed by a
   // toast (QA 2026-11-12 E-2); the server writes the audit row.
   const [confirmReset, setConfirmReset] = useState(false);
@@ -453,6 +492,16 @@ function useAdminAccessPageContent() {
     }
   }, [loadPolicies, t.admin_system_access_reset_done, t.common_error]);
 
+  const visibleRoleKeys = useMemo(
+    () => (roleFilter === "all" ? [...ROLE_KEYS] : ROLE_KEYS.filter((role) => role === roleFilter)),
+    [roleFilter],
+  );
+
+  const mobileRoleDetailIds = useMemo(
+    () => visibleRoleKeys.map((role) => `role:${role}`),
+    [visibleRoleKeys],
+  );
+
   const accessColumns = useMemo<ColumnDef<AccessMatrixRow>[]>(() => [
     {
       id: "field",
@@ -465,7 +514,7 @@ function useAdminAccessPageContent() {
       render: (row) => (
         <button
           type="button"
-          className="block min-w-0 text-left"
+          className="inline-flex min-h-10 min-w-0 items-center text-left pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
           onClick={(event) => {
             event.stopPropagation();
             setSelectedField(row.field);
@@ -475,7 +524,7 @@ function useAdminAccessPageContent() {
         </button>
       ),
     },
-    ...ROLE_KEYS.map<ColumnDef<AccessMatrixRow>>((role) => ({
+    ...visibleRoleKeys.map<ColumnDef<AccessMatrixRow>>((role) => ({
       id: `role:${role}`,
       label: roleLabel(role),
       accessor: (row) => {
@@ -499,24 +548,25 @@ function useAdminAccessPageContent() {
         const cfg = LEVEL_CONFIG[level] ?? LEVEL_CONFIG.hidden;
         const Icon = locked ? Lock : cfg.icon;
         const busy = saveBusyToken === `${role}:${row.field}`;
+        const label = levelLabel(role, level, locked);
 
         return (
-          <div className="flex justify-center">
+          <div className="flex justify-center [[data-slot=data-table-mobile-list]_&]:block">
             <button
               type="button"
-              aria-label={levelLabel(role, level, locked)}
+              aria-label={`${roleLabel(role)}: ${label}`}
               title={
                 locked
-                  ? levelLabel(role, level, true)
-                  : `${levelLabel(role, level, false)} - ${t.admin_system_click_to_change}`
+                  ? `${row.label} · ${roleLabel(role)}: ${label}`
+                  : `${row.label} · ${roleLabel(role)}: ${label} - ${t.admin_system_click_to_change}`
               }
               disabled={locked || busy}
               onClick={(event) => {
                 event.stopPropagation();
-                void updatePolicy(role, row.field);
+                requestUpdatePolicy(role, row.field);
               }}
               className={cn(
-                "inline-flex size-6 items-center justify-center rounded-full border transition-colors",
+                "inline-flex size-10 min-h-10 min-w-10 items-center justify-center rounded-full border transition-colors pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7 [[data-slot=data-table-mobile-list]_&]:h-auto [[data-slot=data-table-mobile-list]_&]:w-full [[data-slot=data-table-mobile-list]_&]:justify-start [[data-slot=data-table-mobile-list]_&]:gap-1.5 [[data-slot=data-table-mobile-list]_&]:rounded-lg [[data-slot=data-table-mobile-list]_&]:px-2.5 [[data-slot=data-table-mobile-list]_&]:py-1.5 [[data-slot=data-table-mobile-list]_&]:text-left",
                 cfg.buttonClass,
                 locked
                   ? "cursor-not-allowed opacity-75"
@@ -524,10 +574,13 @@ function useAdminAccessPageContent() {
               )}
             >
               {busy ? (
-                <LoaderCircle className="size-3 animate-spin" />
+                <LoaderCircle className="size-3.5 shrink-0 animate-spin lg:pointer-fine:size-3" />
               ) : (
-                <Icon className="size-3" />
+                <Icon className="size-3.5 shrink-0 lg:pointer-fine:size-3" />
               )}
+              <span className="hidden min-w-0 truncate text-[11px] font-medium [[data-slot=data-table-mobile-list]_&]:inline">
+                {label}
+              </span>
             </button>
           </div>
         );
@@ -536,10 +589,11 @@ function useAdminAccessPageContent() {
   ], [
     levelLabel,
     policies,
+    requestUpdatePolicy,
     roleLabel,
     saveBusyToken,
     t,
-    updatePolicy,
+    visibleRoleKeys,
   ]);
 
   // Policies save immediately. An in-flight request is busy, not a local draft.
@@ -608,7 +662,7 @@ function useAdminAccessPageContent() {
               <Button
                 type="button"
                 variant="outline"
-                className="h-9 rounded-lg gap-1.5 bg-card px-3.5"
+                className="min-h-10 rounded-lg gap-1.5 bg-card px-3.5 pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-9"
                 disabled={loading}
                 onClick={() => void loadPolicies()}
               >
@@ -618,7 +672,7 @@ function useAdminAccessPageContent() {
               <Button
                 type="button"
                 variant="default"
-                className="h-9 rounded-lg gap-1.5 px-3.5"
+                className="min-h-10 rounded-lg gap-1.5 px-3.5 pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-9"
                 disabled={resetBusy}
                 onClick={() => setConfirmReset(true)}
               >
@@ -644,12 +698,37 @@ function useAdminAccessPageContent() {
                   rows={accessRows}
                   columns={accessColumns}
                   defaultDensity="compact"
+                  rowsGrowWithContent
                   dictionary={tr}
                   defaultFrozenColumns={["field"]}
+                  mobilePrimaryColumnId="field"
+                  mobileDetailColumnIds={mobileRoleDetailIds}
+                  toolbarStart={(
+                    <ToolbarField
+                      label={lang === "de" ? "Rolle" : "Роль"}
+                      className="w-full min-w-0 sm:w-[220px]"
+                    >
+                      <NativeComboboxSelect
+                        value={roleFilter}
+                        aria-label={lang === "de" ? "Rolle" : "Роль"}
+                        onChange={(event) => setRoleFilter(event.target.value ?? "all")}
+                        className="h-10 w-full rounded-md bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-xs"
+                      >
+                        <option value="all">
+                          {lang === "de" ? "Alle Rollen (9)" : "Все роли (9)"}
+                        </option>
+                        {ROLE_KEYS.map((role) => (
+                          <option key={role} value={role}>
+                            {roleLabel(role)}
+                          </option>
+                        ))}
+                      </NativeComboboxSelect>
+                    </ToolbarField>
+                  )}
                   rowId={(row) => row.field}
                   activeRowId={selectedField}
                   onRowClick={(row) => setSelectedField(row.field)}
-                  tableClassName="min-h-[560px]"
+                  tableClassName="md:min-h-[560px]"
                 />
 
                 <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
@@ -678,7 +757,10 @@ function useAdminAccessPageContent() {
         onOpenChange={handleDetailOpenChange}
         dirty={false}
       >
-        <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-[720px]">
+        <SheetContent
+          side="right"
+          className="w-full border-l border-border p-0 data-[side=right]:sm:max-w-[min(92vw,38rem)] data-[side=right]:md:max-w-[min(85vw,44rem)] data-[side=right]:lg:max-w-[720px]"
+        >
           <AdminSheetScaffold
             icon={KeyRound}
             title={selectedField ? fieldLabel(selectedField) : t.access_title}
@@ -687,7 +769,7 @@ function useAdminAccessPageContent() {
                 <Button
                   type="button"
                   variant="outline"
-                  className="h-9 rounded-lg"
+                  className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-9"
                   onClick={() => handleDetailOpenChange(false)}
                   disabled={Boolean(saveBusyToken)}
                 >
@@ -739,29 +821,32 @@ function useAdminAccessPageContent() {
                         key={role}
                         className="rounded-lg border border-border/50 bg-card/60 p-3"
                       >
-                        <div className="flex items-center justify-between gap-3">
-                          <p className="text-[13px] font-semibold text-foreground">
+                        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+                          <p className="min-w-0 text-[13px] font-semibold text-foreground">
                             {roleLabel(role)}
                           </p>
                           <Button
                             type="button"
                             size="sm"
                             variant="outline"
-                            className={cn("h-8 rounded-lg gap-1.5", config.buttonClass)}
+                            className={cn(
+                              "h-auto min-h-10 max-w-full rounded-lg gap-1.5 px-3 py-1.5 text-left whitespace-normal pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8 lg:pointer-fine:py-0",
+                              config.buttonClass,
+                            )}
                             disabled={locked || busy}
                             title={
                               locked
                                 ? levelLabel(role, level, true)
                                 : `${t.admin_system_click_to_change} → ${levelLabel(role, nextLevel ?? level, false)}`
                             }
-                            onClick={() => void updatePolicy(role, selectedField)}
+                            onClick={() => requestUpdatePolicy(role, selectedField)}
                           >
                             {busy ? (
-                              <LoaderCircle className="size-3.5 animate-spin" />
+                              <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
                             ) : (
-                              <Icon className="size-3.5" />
+                              <Icon className="size-3.5 shrink-0" />
                             )}
-                            {levelLabel(role, level, locked)}
+                            <span>{levelLabel(role, level, locked)}</span>
                           </Button>
                         </div>
                       </div>
@@ -780,6 +865,25 @@ function useAdminAccessPageContent() {
           </AdminSheetScaffold>
         </SheetContent>
       </Sheet>
+      <DirtyDismissConfirmDialog
+        open={pendingPolicyChange !== null}
+        title={lang === "de" ? "Zugriffsrecht ändern?" : "Изменить право доступа?"}
+        message={
+          pendingPolicyChange
+            ? `${roleLabel(pendingPolicyChange.role)} · ${fieldLabel(pendingPolicyChange.field)}: ${accessCellText(t, pendingPolicyChange.role, pendingPolicyChange.currentLevel, false)} → ${accessCellText(t, pendingPolicyChange.role, pendingPolicyChange.nextLevel, false)}`
+            : ""
+        }
+        cancelLabel={t.common_cancel}
+        confirmLabel={t.common_confirm}
+        confirmDisabled={Boolean(saveBusyToken)}
+        onCancel={() => setPendingPolicyChange(null)}
+        onConfirm={() => {
+          if (!pendingPolicyChange) return;
+          const target = pendingPolicyChange;
+          setPendingPolicyChange(null);
+          void updatePolicy(target.role, target.field);
+        }}
+      />
       <DirtyDismissConfirmDialog
         open={confirmReset}
         destructive

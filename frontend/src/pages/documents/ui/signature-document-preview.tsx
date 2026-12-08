@@ -208,17 +208,17 @@ function PdfPreview({ documentId, packageDocuments, onReady, onRetry }: Props & 
     </nav> : null}
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-border/70 bg-card px-2 py-1.5">
       <div className="flex items-center gap-1">
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={tx("Предыдущая страница", "Vorherige Seite")} disabled={!pdfs || pageNumber === 1 || Boolean(error)} onClick={() => goToPage(pageNumber - 1)}><ChevronLeft className="size-4" /></Button>
+        <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" aria-label={tx("Предыдущая страница", "Vorherige Seite")} disabled={!pdfs || pageNumber === 1 || Boolean(error)} onClick={() => goToPage(pageNumber - 1)}><ChevronLeft className="size-4" /></Button>
         <span aria-live="polite" className="min-w-12 text-center text-xs tabular-nums">{pdfs ? `${pageNumber} / ${pageCount}` : "—"}</span>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={tx("Следующая страница", "Nächste Seite")} disabled={!pdfs || pageNumber === pageCount || Boolean(error)} onClick={() => goToPage(pageNumber + 1)}><ChevronRight className="size-4" /></Button>
+        <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" aria-label={tx("Следующая страница", "Nächste Seite")} disabled={!pdfs || pageNumber === pageCount || Boolean(error)} onClick={() => goToPage(pageNumber + 1)}><ChevronRight className="size-4" /></Button>
       </div>
       <div className="flex items-center gap-1">
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={tx("Уменьшить", "Verkleinern")} disabled={!pdfs || zoom <= MIN_ZOOM || Boolean(error)} onClick={() => setZoom(value => Math.max(MIN_ZOOM, Number((value - ZOOM_STEP).toFixed(2))))}><Minus className="size-4" /></Button>
-        <Button type="button" variant="ghost" size="sm" title={tx("Подогнать по ширине", "An Breite anpassen")} disabled={!pdfs || Boolean(error)} onClick={() => setZoom(1)}>{zoom === 1 ? tx("По ширине", "Seitenbreite") : `${Math.round(zoom * 100)}%`}</Button>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={tx("Увеличить", "Vergrößern")} disabled={!pdfs || zoom >= MAX_ZOOM || Boolean(error)} onClick={() => setZoom(value => Math.min(MAX_ZOOM, Number((value + ZOOM_STEP).toFixed(2))))}><Plus className="size-4" /></Button>
+        <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" aria-label={tx("Уменьшить", "Verkleinern")} disabled={!pdfs || zoom <= MIN_ZOOM || Boolean(error)} onClick={() => setZoom(value => Math.max(MIN_ZOOM, Number((value - ZOOM_STEP).toFixed(2))))}><Minus className="size-4" /></Button>
+        <Button type="button" variant="ghost" size="sm" className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" title={tx("Подогнать по ширине", "An Breite anpassen")} disabled={!pdfs || Boolean(error)} onClick={() => setZoom(1)}>{zoom === 1 ? tx("По ширине", "Seitenbreite") : `${Math.round(zoom * 100)}%`}</Button>
+        <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" aria-label={tx("Увеличить", "Vergrößern")} disabled={!pdfs || zoom >= MAX_ZOOM || Boolean(error)} onClick={() => setZoom(value => Math.min(MAX_ZOOM, Number((value + ZOOM_STEP).toFixed(2))))}><Plus className="size-4" /></Button>
       </div>
     </div>
-    <div ref={viewportRef} className="relative h-[420px] min-h-[300px] overflow-auto lg:h-auto lg:min-h-0 lg:flex-1">
+    <div ref={viewportRef} className="relative h-[min(22rem,calc(var(--vvh,100dvh)*0.45))] min-h-[12rem] overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] lg:h-auto lg:min-h-0 lg:flex-1">
       <div ref={pageRef} className="flex w-max min-w-full flex-col items-center gap-4 p-4" />
       <p id={textId} className="sr-only">{pageText}</p>
       {rendering || error ? <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-muted/30 p-5 text-center text-xs leading-5 text-muted-foreground">

@@ -907,7 +907,7 @@ export function ConciergeExpenseReviewPanel({
               key={value}
               type="button"
               size="sm"
-              className="h-8 rounded-md px-2.5 text-xs"
+              className="min-h-9 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
               variant="ghost" data-workspace-tab aria-pressed={statusFilter === value}
               onClick={() => setStatusFilter(value)}
             >
@@ -917,7 +917,7 @@ export function ConciergeExpenseReviewPanel({
         </div>
         <Input
           type="search"
-          className="h-8 min-w-0 flex-1 rounded-md bg-field text-xs sm:ml-auto sm:max-w-sm"
+          className="h-9 min-w-0 flex-1 rounded-md bg-field text-base pointer-coarse:text-base sm:ml-auto sm:max-w-sm lg:h-8 lg:text-xs"
           placeholder={text.search}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -980,10 +980,10 @@ export function ConciergeExpenseReviewPanel({
         dirty={selected && selected.status !== "pending_review" ? false : undefined}
         onOpenChange={(open) => { if (!open) closeExpense(); }}
       >
-        <DialogContent className="flex max-h-[94vh] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 sm:w-[min(96vw,72rem)] sm:max-w-[72rem]">
+        <DialogContent className="flex max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:w-[min(96vw,72rem)] sm:max-w-[72rem]">
           {selected ? (
             <>
-              <DialogHeader className="border-b border-border bg-muted/20 px-4 py-4 pr-14 sm:px-5">
+              <DialogHeader className="shrink-0 border-b border-border bg-muted/20 px-4 py-4 pr-14 sm:px-5">
                 <div className="flex min-w-0 items-start gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -994,7 +994,7 @@ export function ConciergeExpenseReviewPanel({
                 </div>
               </DialogHeader>
 
-              <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-3 pb-[max(0.75rem,var(--safe-area-bottom))] sm:p-4 sm:pb-[max(1rem,var(--safe-area-bottom))]">
                 <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(20rem,.95fr)]">
                   <div className="min-w-0 space-y-4">
                     <section className="min-w-0 rounded-lg border border-border/70 bg-muted/20 p-3">
@@ -1007,11 +1007,11 @@ export function ConciergeExpenseReviewPanel({
                             </p>
                           </div>
                           <div className="flex w-full gap-2 sm:w-auto">
-                            <Button type="button" size="sm" variant="outline" className="min-w-0 flex-1 sm:flex-none" disabled={previewBusy} onClick={() => void loadReceiptPreview()}>
+                            <Button type="button" size="sm" variant="outline" className="min-h-9 min-w-0 flex-1 pointer-coarse:min-h-11 sm:flex-none lg:pointer-fine:min-h-0" disabled={previewBusy} onClick={() => void loadReceiptPreview()}>
                               {previewBusy ? <Loader2 className="size-4 animate-spin" /> : <Eye className="size-4" />}
                               {text.preview}
                             </Button>
-                            <Button type="button" size="sm" variant="outline" className="min-w-0 flex-1 sm:flex-none" onClick={() => void downloadReceipt()}>
+                            <Button type="button" size="sm" variant="outline" className="min-h-9 min-w-0 flex-1 pointer-coarse:min-h-11 sm:flex-none lg:pointer-fine:min-h-0" onClick={() => void downloadReceipt()}>
                               <Download className="size-4" />
                               {text.download}
                             </Button>
@@ -1027,9 +1027,9 @@ export function ConciergeExpenseReviewPanel({
                       {preview ? (
                         <div className="mt-3 min-w-0 overflow-hidden rounded-md border border-border bg-background">
                           {preview.contentType.startsWith("image/") ? (
-                            <img src={preview.url} alt={preview.filename} className="max-h-[34rem] w-full object-contain" />
+                            <img src={preview.url} alt={preview.filename} className="max-h-[min(22rem,42dvh)] w-full object-contain lg:max-h-[min(34rem,calc(var(--vvh,100dvh)-16rem))]" />
                           ) : preview.pdfData ? (
-                            <PdfPreview source={preview.pdfData} className="h-[28rem] w-full overflow-y-auto bg-muted/40 p-3 sm:h-[34rem]" />
+                            <PdfPreview source={preview.pdfData} className="h-[min(22rem,42dvh)] w-full overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] bg-muted/40 p-3 lg:h-[min(34rem,calc(var(--vvh,100dvh)-16rem))]" />
                           ) : (
                             <p className="px-4 py-10 text-center text-sm text-muted-foreground">{text.previewUnavailable}</p>
                           )}
@@ -1100,7 +1100,7 @@ export function ConciergeExpenseReviewPanel({
                                 {!selected.order_id ? <span className="font-normal text-muted-foreground">{text.orderOptional}</span> : null}
                               </span>
                               <NativeComboboxSelect
-                                className={cn(shellSelectClassName, "mt-1 h-9 w-full min-w-0 rounded-md bg-field text-xs")}
+                                className={cn(shellSelectClassName, "mt-1 min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-0")}
                                 value={form.orderId}
                                 disabled={Boolean(selected.order_id) || mutationBusy !== null}
                                 onChange={(event) => setForm((current) => ({ ...current, orderId: event.target.value, orderLeistungId: "" }))}
@@ -1115,7 +1115,7 @@ export function ConciergeExpenseReviewPanel({
                             <label className="block text-xs font-medium">
                               {text.orderService}
                               <NativeComboboxSelect
-                                className={cn(shellSelectClassName, "mt-1 h-9 w-full min-w-0 rounded-md bg-field text-xs")}
+                                className={cn(shellSelectClassName, "mt-1 min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-0")}
                                 value={form.orderLeistungId}
                                 disabled={!form.orderId || Boolean(selected.order_leistung_id) || mutationBusy !== null}
                                 onChange={(event) => setForm((current) => ({ ...current, orderLeistungId: event.target.value }))}
@@ -1139,7 +1139,7 @@ export function ConciergeExpenseReviewPanel({
                               <label className="block text-xs font-medium">
                                 {text.paidOn} <span className="text-destructive">*</span>
                                 <GuardedDateInput
-                                  className="mt-1 h-9 bg-field text-xs"
+                                  className="mt-1 h-9 bg-field text-base pointer-coarse:text-base lg:text-xs"
                                   min={selected.expense_date}
                                   max={today}
                                   value={form.paidOn}
@@ -1150,14 +1150,14 @@ export function ConciergeExpenseReviewPanel({
                               </label>
                               <label className="block text-xs font-medium">
                                 {text.financialAccount} <span className="text-destructive">*</span>
-                                <NativeComboboxSelect className={cn(shellSelectClassName, "mt-1 h-9 w-full min-w-0 rounded-md bg-field text-xs")} value={form.financialAccountId} disabled={mutationBusy !== null} onChange={(event) => setForm((current) => ({ ...current, financialAccountId: event.target.value }))}>
+                                <NativeComboboxSelect className={cn(shellSelectClassName, "mt-1 min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-0")} value={form.financialAccountId} disabled={mutationBusy !== null} onChange={(event) => setForm((current) => ({ ...current, financialAccountId: event.target.value }))}>
                                   <option value="">{text.selectAccount}</option>
                                   {availableAccounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>)}
                                 </NativeComboboxSelect>
                               </label>
                               <label className="block text-xs font-medium">
                                 {text.paymentMethod} <span className="text-destructive">*</span>
-                                <NativeComboboxSelect className={cn(shellSelectClassName, "mt-1 h-9 w-full min-w-0 rounded-md bg-field text-xs")} value={form.paymentMethod} disabled={mutationBusy !== null} onChange={(event) => setForm((current) => ({ ...current, paymentMethod: event.target.value as ExpensePostForm["paymentMethod"] }))}>
+                                <NativeComboboxSelect className={cn(shellSelectClassName, "mt-1 min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-0")} value={form.paymentMethod} disabled={mutationBusy !== null} onChange={(event) => setForm((current) => ({ ...current, paymentMethod: event.target.value as ExpensePostForm["paymentMethod"] }))}>
                                   <option value="bank_transfer">{text.bankTransfer}</option>
                                   <option value="cash">{text.cash}</option>
                                   <option value="card">{text.card}</option>
@@ -1166,7 +1166,7 @@ export function ConciergeExpenseReviewPanel({
                               </label>
                               <label className="block min-w-0 text-xs font-medium">
                                 {text.paymentReference} <span className="text-destructive">*</span>
-                                <Input className="mt-1 h-9 min-w-0 bg-field text-xs" maxLength={500} value={form.paymentReference} disabled={mutationBusy !== null} onChange={(event) => setForm((current) => ({ ...current, paymentReference: event.target.value }))} />
+                                <Input className="mt-1 h-9 min-w-0 bg-field text-base pointer-coarse:text-base lg:text-xs" maxLength={500} value={form.paymentReference} disabled={mutationBusy !== null} onChange={(event) => setForm((current) => ({ ...current, paymentReference: event.target.value }))} />
                               </label>
                             </div>
                           </section>
@@ -1179,7 +1179,7 @@ export function ConciergeExpenseReviewPanel({
                         {successMessage ? <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-300">{successMessage}</div> : null}
 
                         <div className="grid min-w-0 gap-3 rounded-lg border border-border/70 bg-card p-3">
-                          <Button type="button" className="w-full" data-action="write" disabled={readOnly || !decisionReady || postValidation.length > 0 || (selected.paid_by === "agency" && paidOnRefused) || mutationBusy !== null} onClick={() => void postExpense()}>
+                          <Button type="button" className="min-h-10 w-full pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" data-action="write" disabled={readOnly || !decisionReady || postValidation.length > 0 || (selected.paid_by === "agency" && paidOnRefused) || mutationBusy !== null} onClick={() => void postExpense()}>
                             {mutationBusy === "post" ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
                             {text.approve}
                           </Button>
@@ -1187,7 +1187,7 @@ export function ConciergeExpenseReviewPanel({
                             <label className="block text-xs font-medium">
                               {text.rejectReason} <span className="text-destructive">*</span>
                               <textarea
-                                className="mt-1 min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50"
+                                className="mt-1 min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:text-base lg:text-sm"
                                 maxLength={2000}
                                 placeholder={text.rejectPlaceholder}
                                 value={rejectReason}
@@ -1195,7 +1195,7 @@ export function ConciergeExpenseReviewPanel({
                                 onChange={(event) => setRejectReason(event.target.value)}
                               />
                             </label>
-                            <Button type="button" variant="destructive" className="mt-2 w-full" data-action="write" disabled={readOnly || !decisionReady || !validateExpenseRejection(rejectReason) || mutationBusy !== null} onClick={() => void rejectExpense()}>
+                            <Button type="button" variant="destructive" className="mt-2 min-h-10 w-full pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" data-action="write" disabled={readOnly || !decisionReady || !validateExpenseRejection(rejectReason) || mutationBusy !== null} onClick={() => void rejectExpense()}>
                               {mutationBusy === "reject" ? <Loader2 className="size-4 animate-spin" /> : <XCircle className="size-4" />}
                               {text.reject}
                             </Button>
@@ -1228,7 +1228,7 @@ export function ConciergeExpenseReviewPanel({
                           <label className="block text-xs font-medium">
                             {text.reverseDate} <span className="text-destructive">*</span>
                             <GuardedDateInput
-                              className="mt-1 h-9 bg-field text-xs"
+                              className="mt-1 h-9 bg-field text-base pointer-coarse:text-base lg:text-xs"
                               min={selected.expense_date}
                               max={today}
                               value={reversedOn}
@@ -1240,7 +1240,7 @@ export function ConciergeExpenseReviewPanel({
                           <label className="block text-xs font-medium">
                             {text.reverseReason} <span className="text-destructive">*</span>
                             <textarea
-                              className="mt-1 min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50"
+                              className="mt-1 min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:text-base lg:text-sm"
                               maxLength={2000}
                               placeholder={text.reversePlaceholder}
                               value={reverseReason}

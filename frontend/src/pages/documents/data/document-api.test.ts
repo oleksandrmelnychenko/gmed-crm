@@ -136,6 +136,27 @@ describe("document preview API", () => {
     await expect(openDocumentPreview("document-4", "blocked")).rejects.toThrow("blocked");
   });
 
+  it("opens the preview tab synchronously before awaiting fetch and closes it if fetch fails", async () => {
+    const opened = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
+    const openSpy = vi.fn(() => opened);
+    vi.stubGlobal("window", { open: openSpy, setTimeout: vi.fn() });
+    let rejectFetch!: (reason?: unknown) => void;
+    apiFetchFileMock.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          rejectFetch = reject;
+        }),
+    );
+
+    const pending = openDocumentPreview("document-5", "blocked");
+    expect(openSpy).toHaveBeenCalledWith("", "_blank");
+    expect(opened.close).not.toHaveBeenCalled();
+
+    rejectFetch(new Error("network down"));
+    await expect(pending).rejects.toThrow("network down");
+    expect(opened.close).toHaveBeenCalledOnce();
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     createObjectUrlSpy.mockRestore();

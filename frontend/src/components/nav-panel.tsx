@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { ChevronDown, LogOut, LockKeyhole, X } from "lucide-react";
 import { GmedWordmark } from "@/components/gmed-wordmark";
@@ -160,21 +160,69 @@ export function NavPanel() {
     }
   };
 
+  const navRef = useRef<HTMLElement>(null);
+  const mobileDrawerOpen = compactViewport && !collapsed;
+
+  const closeAndRestoreFocus = () => {
+    close();
+    const trigger = document.querySelector<HTMLElement>('[data-testid="portal-menu-button"]');
+    trigger?.focus();
+  };
+
   useEffect(() => {
-    if (!compactViewport || collapsed) return;
+    if (!mobileDrawerOpen) return;
+
+    const mainContent = document.getElementById("main-content") as (HTMLElement & { inert: boolean }) | null;
+    const tabbar = document.querySelector<HTMLElement>(".patient-mobile-tabbar") as (HTMLElement & { inert: boolean }) | null;
+    const hadMainInert = Boolean(mainContent?.inert);
+    const hadTabbarInert = Boolean(tabbar?.inert);
+
+    if (mainContent && !hadMainInert) mainContent.inert = true;
+    if (tabbar && !hadTabbarInert) tabbar.inert = true;
+
+    const active = document.activeElement;
+    if (!active || !navRef.current?.contains(active)) {
+      const closeButton = navRef.current?.querySelector<HTMLElement>('[data-testid="mobile-nav-close"]');
+      closeButton?.focus({ preventScroll: true });
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      close();
-      const trigger = document.querySelector<HTMLElement>('[data-testid="portal-menu-button"]');
-      trigger?.focus();
+      if (event.key === "Escape") {
+        close();
+        const trigger = document.querySelector<HTMLElement>('[data-testid="portal-menu-button"]');
+        trigger?.focus();
+        return;
+      }
+      if (event.key === "Tab" && navRef.current) {
+        const focusables = Array.from(
+          navRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not(:disabled), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => el.offsetParent !== null && !el.closest("[hidden]"));
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [close, collapsed, compactViewport]);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      if (mainContent && !hadMainInert) mainContent.inert = false;
+      if (tabbar && !hadTabbarInert) tabbar.inert = false;
+    };
+  }, [close, mobileDrawerOpen]);
 
   return (
     <>
     <nav
+      ref={navRef}
       aria-label={navAriaLabel}
       inert={compactViewport && collapsed}
       className={cn(
@@ -193,7 +241,7 @@ export function NavPanel() {
         </div>
         <button
           type="button"
-          onClick={close}
+          onClick={closeAndRestoreFocus}
           aria-label={closeDrawerLabel}
           title={closeDrawerLabel}
           data-testid="mobile-nav-close"
@@ -281,7 +329,7 @@ export function NavPanel() {
           aria-busy={shellPending || undefined}
           className={cn(
             "flex items-center rounded-lg text-sidebar-foreground/85 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring motion-reduce:transition-none",
-            collapsed ? "justify-center size-11 mx-auto" : "gap-3 w-full px-3 py-2.5 max-lg:min-h-11 text-sm",
+            collapsed ? "justify-center size-11 mx-auto" : "gap-3 w-full px-3 py-2.5 max-lg:min-h-11 pointer-coarse:min-h-11 text-sm",
           )}
         >
           <LogOut aria-hidden="true" className={cn("shrink-0", collapsed ? "size-5" : "size-[18px]")} />
@@ -345,7 +393,7 @@ function StaffNavGroups({
                 setClosedSections((current) => open ? [...new Set([...current, section])] : current.filter((item) => item !== section));
                 if (activeSection === section) setManuallyClosedLocation(open ? location : null);
               }}
-              className="navigation-section-label flex min-h-8 w-full items-center justify-between rounded-lg px-3 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
+              className="navigation-section-label flex min-h-8 w-full items-center justify-between rounded-lg px-3 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring max-lg:min-h-11 pointer-coarse:min-h-11"
             >
               {sectionLabel(section, tr, translations)}
               <ChevronDown aria-hidden="true" className={cn("navigation-section-chevron size-3.5 transition-transform motion-reduce:transition-none", !open && "-rotate-90")} />
@@ -479,10 +527,10 @@ function NavGroup({
             className={cn(
               "relative flex items-center rounded-lg text-left text-sm text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring motion-reduce:transition-none",
               collapsed
-                ? "mx-auto size-10 justify-center"
+                ? "mx-auto size-10 pointer-coarse:size-11 justify-center"
                 : wraps
-                  ? "gap-3 px-3 py-2 min-h-9 max-lg:min-h-11 max-lg:py-2.5"
-                  : "gap-3 px-3 h-9 max-lg:h-auto max-lg:min-h-11 max-lg:py-2.5",
+                  ? "gap-3 px-3 py-2 min-h-9 max-lg:min-h-11 max-lg:py-2.5 pointer-coarse:min-h-11 pointer-coarse:py-2.5"
+                  : "gap-3 px-3 h-9 max-lg:h-auto max-lg:min-h-11 max-lg:py-2.5 pointer-coarse:h-auto pointer-coarse:min-h-11 pointer-coarse:py-2.5",
             )}
           >
             <Icon aria-hidden="true" strokeWidth={1.6} className={cn("shrink-0", collapsed ? "size-5" : "size-[18px]")} />
@@ -504,10 +552,10 @@ function NavGroup({
               cn(
                 "relative flex items-center rounded-lg text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring motion-reduce:transition-none",
                 collapsed
-                  ? "justify-center size-10 mx-auto"
+                  ? "justify-center size-10 pointer-coarse:size-11 mx-auto"
                   : wraps
-                    ? "gap-3 px-3 py-2 min-h-9 max-lg:min-h-11 max-lg:py-2.5"
-                    : "gap-3 px-3 h-9 max-lg:h-auto max-lg:min-h-11 max-lg:py-2.5",
+                    ? "gap-3 px-3 py-2 min-h-9 max-lg:min-h-11 max-lg:py-2.5 pointer-coarse:min-h-11 pointer-coarse:py-2.5"
+                    : "gap-3 px-3 h-9 max-lg:h-auto max-lg:min-h-11 max-lg:py-2.5 pointer-coarse:h-auto pointer-coarse:min-h-11 pointer-coarse:py-2.5",
                 isActive
                   ? "bg-muted text-foreground font-semibold before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-r-full before:bg-[var(--brand)]"
                   : "text-sidebar-foreground/90 hover:text-sidebar-foreground hover:bg-sidebar-accent/60",

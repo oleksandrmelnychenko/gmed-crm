@@ -7,7 +7,7 @@ import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/di
 import { cn } from "@/lib/utils";
 
 export const conciergeDialogContentClassName =
-  "grid max-h-[calc(100dvh-1rem)] w-auto max-w-none grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-xl p-0 motion-reduce:animate-none! [&_input]:!text-foreground [&_select]:!text-foreground [&_textarea]:!text-foreground [&_input:disabled]:!opacity-100 [&_select:disabled]:!opacity-100 [&_textarea:disabled]:!opacity-100 sm:max-h-[90vh] sm:w-full sm:max-w-5xl";
+  "grid max-h-[calc(var(--vvh,100dvh)-1rem)] w-auto max-w-none grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-xl p-0 motion-reduce:animate-none! [&_input]:!text-foreground [&_select]:!text-foreground [&_textarea]:!text-foreground [&_input:disabled]:!opacity-100 [&_select:disabled]:!opacity-100 [&_textarea:disabled]:!opacity-100 sm:max-h-[calc(var(--vvh,100dvh)-2rem)] sm:w-[calc(100vw-2rem)] sm:max-w-5xl";
 
 export function ConciergeDialogHeader({
   icon,
@@ -47,7 +47,7 @@ export function ConciergeDialogBody({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("min-h-0 overflow-y-auto p-3", className)}>
+    <div className={cn("min-h-0 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]", className)}>
       {children}
     </div>
   );
@@ -55,7 +55,7 @@ export function ConciergeDialogBody({
 
 export function ConciergeDialogFooter({ children }: { children: ReactNode }) {
   return (
-    <div className="flex flex-col-reverse gap-2 border-t border-border/70 bg-card px-3 py-2.5 sm:flex-row sm:items-center sm:justify-end">
+    <div className="flex flex-col-reverse gap-2 border-t border-border/70 bg-card px-3 pt-2.5 pb-[max(0.625rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:flex-row sm:items-center sm:justify-end">
       {children}
     </div>
   );

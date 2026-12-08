@@ -111,7 +111,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
             <Button
               type="button"
               variant="outline"
-              className="h-9 rounded-lg"
+              className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-9"
               disabled={busy || !identityMethod}
               onClick={() => void record("verify_identity", identityMethod)}
             >
@@ -133,7 +133,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
             <input
               aria-label={t.compliance_steps_extension_reason}
               placeholder={t.compliance_steps_extension_reason}
-              className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 text-xs"
+              className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-xs"
               maxLength={2000}
               value={extensionReason}
               onChange={(event) => setExtensionReason(event.target.value)}
@@ -141,7 +141,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
             <Button
               type="button"
               variant="outline"
-              className="h-9 rounded-lg"
+              className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-9"
               disabled={busy || extensionReason.trim().length < MIN_EXTENSION_REASON}
               onClick={() => void record("extend_deadline", undefined, extensionReason.trim())}
             >
@@ -176,7 +176,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
             <Button
               type="button"
               variant="outline"
-              className="h-9 rounded-lg"
+              className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-9"
               disabled={busy || !notifyChannel}
               onClick={() => void record("notify_subject", notifyChannel)}
             >
@@ -211,7 +211,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
             <input
               aria-label={t.compliance_steps_recipients_note}
               placeholder={t.compliance_steps_recipients_note}
-              className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 text-xs"
+              className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-xs"
               maxLength={2000}
               value={recipientsNote}
               onChange={(event) => setRecipientsNote(event.target.value)}
@@ -219,7 +219,7 @@ export function PrivacyRequestSteps({ requestId, status, facts, t, readOnly = fa
             <Button
               type="button"
               variant="outline"
-              className="h-9 rounded-lg"
+              className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-9"
               disabled={busy || !recipientsChannel}
               onClick={() => void record("notify_recipients", recipientsChannel, recipientsNote.trim())}
             >

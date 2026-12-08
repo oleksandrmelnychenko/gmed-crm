@@ -2119,12 +2119,14 @@ function usePatientDetailPageContent() {
     if (!id) return;
     const chosenFormat = format ?? patientLabelFormatRef.current;
 
-    // The tab is opened before the request so the pop-up blocker lets it
-    // through; it shows the server PDF (the browser's viewer prints and saves
-    // it). With "noopener" `window.open` returns null even when the tab
-    // opened, so the tab is opened plainly and detached from this page.
-    const printWindow = window.open("", "_blank");
-    if (printWindow) printWindow.opener = null;
+    // The tab is opened synchronously before the async request so iOS Safari
+    // and desktop pop-up blockers let it through; in standalone PWA mode we
+    // skip opening a blank tab and trigger a direct download instead.
+    const isStandalonePwa =
+      (typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches) ||
+      Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
+    const tab = isStandalonePwa ? null : window.open("", "_blank");
+    if (tab) tab.opener = null;
 
     setPatientLabelBusy(true);
     setTabActionError("");
@@ -2132,16 +2134,22 @@ function usePatientDetailPageContent() {
     try {
       const { blob, filename } = await fetchPatientLabelPdf(id, chosenFormat);
       const pdf = blob.type === "application/pdf" ? blob : new Blob([blob], { type: "application/pdf" });
-      if (printWindow && !printWindow.closed) {
+      if (tab && !tab.closed) {
         const url = URL.createObjectURL(pdf);
-        printWindow.location.href = url;
-        window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
-        toast.info(l("patients_label_opened"));
+        try {
+          tab.location.replace(url);
+          window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+          toast.info(l("patients_label_opened"));
+        } catch {
+          URL.revokeObjectURL(url);
+          tab.close();
+          downloadBlob(pdf, filename || `etikett-${chosenFormat}.pdf`);
+        }
       } else {
         downloadBlob(pdf, filename || `etikett-${chosenFormat}.pdf`);
       }
     } catch (error) {
-      printWindow?.close();
+      tab?.close();
       setTabActionError(
         error instanceof Error ? error.message : t.common_failed_create
       );

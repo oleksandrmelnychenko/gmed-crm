@@ -51,6 +51,7 @@ import { ProviderTaxonomyCascadeSelect } from "@/pages/providers/ui/provider-tax
 import { countryNameForDisplay } from "@/components/ui/country-select";
 import { fetchReportsExport, fetchReportsWorkspace } from "./data/reports-api";
 import {
+  REPORTS_TABLE_MOBILE_DETAIL_COLUMNS,
   formatChange,
   formatDays,
   formatHours,
@@ -62,6 +63,7 @@ import {
   leadCountryLabel,
   roleCanOpenReports,
   serviceTypeLabel,
+  triggerBlobDownload,
 } from "./model/report-model";
 
 type ReportSummary = {
@@ -1642,14 +1644,7 @@ function useReportsPageContent() {
         text.exportError,
         selectedTaxonomyNodeId,
       );
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, filename);
     } catch (err) {
       dispatchReportsState({
         type: "patch",
@@ -1684,7 +1679,7 @@ function useReportsPageContent() {
       <PageHeader
         title={text.workspaceTitle}
         actions={
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <>
             <ProviderTaxonomyCascadeSelect
               value={selectedTaxonomyNodeId}
               nodes={taxonomyNodes}
@@ -1693,22 +1688,22 @@ function useReportsPageContent() {
               allLabel={taxonomyAllLabel}
               aria-label={taxonomySelectLabel}
               disabled={taxonomyLoading || taxonomyNodes.length === 0}
-              containerClassName="max-w-[calc(100vw-2rem)]"
+              containerClassName="w-full min-w-0 max-sm:col-span-full lg:w-auto lg:max-w-[calc(100vw-2rem)]"
               selectClassName={cn(
                 shellSelectClassName,
-                "h-9 min-w-[200px] bg-card text-[13px]",
+                "h-11 w-full min-w-0 bg-card text-base lg:h-9 lg:w-auto lg:min-w-[200px] lg:text-[13px] pointer-coarse:h-11 pointer-coarse:text-base",
               )}
               onChange={setSelectedTaxonomyNodeId}
             />
             <Button
               variant="outline"
-              className="h-9 rounded-lg"
+              className="h-11 rounded-lg max-sm:col-span-full lg:h-9 pointer-coarse:min-h-11"
               onClick={() => dispatchReportsState({ type: "bump-version" })}
             >
               {refreshing ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
               {text.refresh}
             </Button>
-          </div>
+          </>
         }
       />
 
@@ -1723,16 +1718,16 @@ function useReportsPageContent() {
         <>
           {allowedSections.has("billing_kpis") && data.billing_kpis ? (
             <section className={reportPanel}>
-              <div className="flex items-start justify-between gap-4">
-                <div>
+              <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-4">
+                <div className="min-w-0">
                   <h2 className={tokens.text.sectionTitle}><SectionHeading icon={ReceiptText}>{text.billing.title}</SectionHeading></h2>
                 </div>
-                <Badge variant="secondary">
+                <Badge variant="secondary" className="h-auto max-w-full whitespace-normal text-left">
                   {text.billing.trackedInvoices(data.billing_kpis.tracked_invoice_count)}
                 </Badge>
               </div>
               <div className="mt-3 grid gap-2.5 xl:grid-cols-3">
-                <div className="grid gap-1.5 rounded-xl bg-card p-3">
+                <div className="grid min-w-0 gap-1.5 rounded-xl bg-card p-3">
                   {metricCard(text.billing.invoices30d, data.billing_kpis.invoices_30d, Wallet, {
                     borderless: true,
                     connector: true,
@@ -1751,7 +1746,7 @@ function useReportsPageContent() {
                     { borderless: true, connector: true, hideIcon: true },
                   )}
                 </div>
-                <div className="grid gap-1.5 rounded-xl bg-card p-3">
+                <div className="grid min-w-0 gap-1.5 rounded-xl bg-card p-3">
                   {metricCard(
                     text.billing.dunningShare,
                     formatPercent(data.billing_kpis.dunning_rate_pct, text.noBaseline),
@@ -1771,7 +1766,7 @@ function useReportsPageContent() {
                     { borderless: true, connector: true, hideIcon: true },
                   )}
                 </div>
-                <div className="grid gap-1.5 rounded-xl bg-card p-3">
+                <div className="grid min-w-0 gap-1.5 rounded-xl bg-card p-3">
                   {metricCard(
                     text.billing.averageInvoiceGross,
                     formatMoneyMetric(data.billing_kpis.avg_invoice_gross, locale),
@@ -1797,16 +1792,16 @@ function useReportsPageContent() {
 
           {allowedSections.has("sales_kpis") && data.sales_kpis ? (
             <section className={reportPanel}>
-              <div className="flex items-start justify-between gap-4">
-                <div>
+              <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-4">
+                <div className="min-w-0">
                   <h2 className={tokens.text.sectionTitle}><SectionHeading icon={BarChart3}>{text.sales.title}</SectionHeading></h2>
                 </div>
-                <Badge variant="secondary">
+                <Badge variant="secondary" className="h-auto max-w-full whitespace-normal text-left">
                   {text.sales.leadCountries(data.sales_kpis.active_lead_country_count)}
                 </Badge>
               </div>
               <div className="mt-3 grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(280px,0.65fr)]">
-                <div className="grid gap-1 rounded-xl bg-card p-2.5">
+                <div className="grid min-w-0 gap-1 rounded-xl bg-card p-2.5">
                   {metricCard(text.sales.newLeads30d, data.sales_kpis.new_leads_30d, Activity, {
                     borderless: true,
                     connector: true,
@@ -1835,10 +1830,10 @@ function useReportsPageContent() {
                     { borderless: true, connector: true, hideIcon: true },
                   )}
                 </div>
-                <article className="relative overflow-hidden rounded-xl px-4 py-2.5">
-                  <div className="relative flex items-center justify-between gap-3">
-                    <h3><SectionHeading icon={Globe2}>{text.sales.topLeadCountries90d}</SectionHeading></h3>
-                    <Badge variant="outline" className="rounded-full bg-card/70">
+                <article className="relative min-w-0 overflow-hidden rounded-xl bg-card px-3 py-2.5 sm:px-4">
+                  <div className="relative flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="min-w-0"><SectionHeading icon={Globe2}>{text.sales.topLeadCountries90d}</SectionHeading></h3>
+                    <Badge variant="outline" className="shrink-0 rounded-full bg-card/70">
                       {data.sales_kpis.top_countries.length}
                     </Badge>
                   </div>
@@ -1849,32 +1844,40 @@ function useReportsPageContent() {
                     );
 
                     return (
-                      <div className="relative mt-2.5">
-                        <div className="grid min-h-[148px] grid-cols-[repeat(auto-fit,minmax(34px,1fr))] items-end gap-2 pb-2">
-                          {data.sales_kpis.top_countries.map((item) => (
+                      <div className="relative mt-2.5 space-y-2.5">
+                        {data.sales_kpis.top_countries.map((item) => {
+                          const countryLabel = leadCountryLabel(item, lang, text.sales.countryNotSpecified);
+                          const barWidthPct = Math.max(
+                            6,
+                            Math.round((item.lead_count / maxLeadCount) * 100),
+                          );
+
+                          return (
                             <div
                               key={`${item.country ?? item.label ?? "unspecified"}-${item.lead_count}`}
-                              className="flex min-w-0 flex-col items-center gap-1.5"
+                              className="min-w-0 space-y-1"
                               data-testid="lead-country-bar"
                             >
-                              <span className="text-xs font-semibold tabular-nums text-foreground">
-                                {item.lead_count}
-                              </span>
-                              <span
-                                className="w-full rounded-t-md bg-[var(--brand)]/65"
-                                style={{
-                                  height: `${Math.max(14, Math.round((item.lead_count / maxLeadCount) * 112))}px`,
-                                }}
-                              />
-                              <span
-                                className="max-w-full truncate text-[11px] text-muted-foreground"
-                                title={leadCountryLabel(item, lang, text.sales.countryNotSpecified)}
-                              >
-                                {leadCountryLabel(item, lang, text.sales.countryNotSpecified)}
-                              </span>
+                              <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                                <span
+                                  className="min-w-0 break-words text-xs text-muted-foreground"
+                                  title={countryLabel}
+                                >
+                                  {countryLabel}
+                                </span>
+                                <span className="shrink-0 text-xs font-semibold tabular-nums text-foreground">
+                                  {item.lead_count}
+                                </span>
+                              </div>
+                              <div className="h-2 w-full overflow-hidden rounded-full bg-muted/60">
+                                <div
+                                  className="h-full rounded-full bg-[var(--brand)]/70"
+                                  style={{ width: `${barWidthPct}%` }}
+                                />
+                              </div>
                             </div>
-                          ))}
-                        </div>
+                          );
+                        })}
                       </div>
                     );
                   })() : (
@@ -1891,11 +1894,11 @@ function useReportsPageContent() {
             <>
               {forecastSections.has("quote_pipeline") && forecasting.quote_pipeline ? (
                 <section className={reportPanel}>
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
+                  <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-4">
+                    <div className="min-w-0">
                       <h2 className={tokens.text.sectionTitle}><SectionHeading icon={Funnel}>{text.forecast.pipelineTitle}</SectionHeading></h2>
                     </div>
-                    <Badge variant="secondary">
+                    <Badge variant="secondary" className="h-auto max-w-full whitespace-normal text-left">
                       {text.forecast.quotes(forecasting.quote_pipeline.open_quotes)}
                     </Badge>
                   </div>
@@ -1918,6 +1921,8 @@ function useReportsPageContent() {
                       rows={forecasting.quote_pipeline.by_status}
                       columns={forecastQuotePipelineColumns}
                       rowId={(row) => row.status}
+                      mobilePrimaryColumnId="status"
+                      mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.forecastQuotePipeline}
                       emptyState={tableEmpty(text.countsOnly)}
                     />
                   </div>
@@ -1976,14 +1981,14 @@ function useReportsPageContent() {
 
               {forecastSections.has("clinic_capacity") && forecasting.clinic_capacity ? (
                 <section className={reportPanel}>
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
+                  <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-4">
+                    <div className="min-w-0">
                       <h2 className={tokens.text.sectionTitle}><SectionHeading icon={CalendarRange}>{text.forecast.clinicCapacityTitle}</SectionHeading></h2>
                       <p className={cn("mt-1", tokens.text.muted)}>
                         {text.forecast.clinicCapacityDescription}
                       </p>
                     </div>
-                    <Badge variant="secondary">
+                    <Badge variant="secondary" className="h-auto max-w-full whitespace-normal text-left">
                       {text.forecast.clinicCapacityBadge(forecasting.clinic_capacity.active_clinics, forecasting.clinic_capacity.appointments_next_30d_total)}
                     </Badge>
                   </div>
@@ -1992,6 +1997,8 @@ function useReportsPageContent() {
                       rows={forecasting.clinic_capacity.clinics}
                       columns={forecastClinicCapacityColumns}
                       rowId={(row) => row.provider_id}
+                      mobilePrimaryColumnId="clinic"
+                      mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.forecastClinicCapacity}
                       emptyState={tableEmpty(text.countsOnly)}
                     />
                   </div>
@@ -2012,6 +2019,7 @@ function useReportsPageContent() {
                   <Button
                     variant="outline"
                     size="sm"
+                    className="pointer-coarse:min-h-11"
                     disabled={exportingSection === "clinics"}
                     onClick={() => void exportSection("clinics")}
                   >
@@ -2020,18 +2028,21 @@ function useReportsPageContent() {
                   </Button>
                 }
               >
-                <div className="p-3">
+                <div className="px-0 py-1 sm:p-3">
                   <DataTable
                     rows={data.clinics}
                     columns={clinicColumns}
                     rowId={(row) => row.provider_id}
+                    mobilePrimaryColumnId="clinic"
+                    mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.clinics}
                     activeRowId={detail?.kind === "clinic" ? detail.row.provider_id : null}
                     onRowClick={(row) => setDetail({ kind: "clinic", row })}
                     rowActions={(row) => (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-end gap-2">
                         <Button
                           variant={selectedClinicId === row.provider_id ? "default" : "outline"}
                           size="sm"
+                          className="h-auto min-h-7 whitespace-normal py-1 pointer-coarse:min-h-10"
                           onClick={() =>
                             setSelectedClinicId((current) =>
                               current === row.provider_id ? "" : row.provider_id,
@@ -2041,7 +2052,7 @@ function useReportsPageContent() {
                           {selectedClinicId === row.provider_id ? text.clearDrillDown : text.drillIntoDoctors}
                         </Button>
                         <StaffLink to={`/providers/${row.provider_id}?return_to=/reports`}>
-                          <Button variant="outline" size="sm">{text.openProvider}</Button>
+                          <Button variant="outline" size="sm" className="pointer-coarse:min-h-10">{text.openProvider}</Button>
                         </StaffLink>
                       </div>
                     )}
@@ -2063,6 +2074,7 @@ function useReportsPageContent() {
                   <Button
                     variant="outline"
                     size="sm"
+                    className="pointer-coarse:min-h-11"
                     disabled={exportingSection === "service_types"}
                     onClick={() => void exportSection("service_types")}
                   >
@@ -2071,11 +2083,13 @@ function useReportsPageContent() {
                   </Button>
                 }
               >
-                <div className="p-3">
+                <div className="px-0 py-1 sm:p-3">
                   <DataTable
                     rows={data.service_types}
                     columns={serviceTypeColumns}
                     rowId={(row) => row.service_type}
+                    mobilePrimaryColumnId="service_type"
+                    mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.serviceTypes}
                     emptyState={tableEmpty(text.serviceTypeReport.empty)}
                   />
                 </div>
@@ -2093,6 +2107,7 @@ function useReportsPageContent() {
                   <Button
                     variant="outline"
                     size="sm"
+                    className="pointer-coarse:min-h-11"
                     disabled={exportingSection === "medical_providers"}
                     onClick={() => void exportSection("medical_providers")}
                   >
@@ -2101,14 +2116,16 @@ function useReportsPageContent() {
                   </Button>
                 }
               >
-                <div className="p-3">
+                <div className="px-0 py-1 sm:p-3">
                   <DataTable
                     rows={data.medical_providers}
                     columns={medicalProviderColumns}
                     rowId={(row) => row.provider_id}
+                    mobilePrimaryColumnId="provider"
+                    mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.medicalProviders}
                     rowActions={(row) => (
                       <StaffLink to={`/providers/${row.provider_id}?return_to=/reports`}>
-                        <Button variant="outline" size="sm">{text.openProvider}</Button>
+                        <Button variant="outline" size="sm" className="pointer-coarse:min-h-10">{text.openProvider}</Button>
                       </StaffLink>
                     )}
                     rowActionsWidth={140}
@@ -2126,13 +2143,14 @@ function useReportsPageContent() {
                 description={text.providerCosts.description}
                 count={visibleProviderCosts.length}
                 accessory={
-                  <div className="flex items-center gap-2">
+                  <div className="flex max-w-full flex-wrap items-center gap-2">
                     {selectedClinic ? (
-                      <Badge variant="outline">{selectedClinic.name}</Badge>
+                      <Badge variant="outline" className="h-auto max-w-full whitespace-normal break-words text-left">{selectedClinic.name}</Badge>
                     ) : null}
                     <Button
                       variant="outline"
                       size="sm"
+                      className="pointer-coarse:min-h-11"
                       disabled={exportingSection === "provider_costs"}
                       onClick={() => void exportSection("provider_costs")}
                     >
@@ -2142,11 +2160,13 @@ function useReportsPageContent() {
                   </div>
                 }
               >
-                <div className="p-3">
+                <div className="px-0 py-1 sm:p-3">
                   <DataTable
                     rows={visibleProviderCosts}
                     columns={providerCostColumns}
                     rowId={(row) => `${row.provider_id}-${row.service_label}`}
+                    mobilePrimaryColumnId="service"
+                    mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.providerCosts}
                     activeRowId={
                       detail?.kind === "provider_cost"
                         ? `${detail.row.provider_id}-${detail.row.service_label}`
@@ -2155,7 +2175,7 @@ function useReportsPageContent() {
                     onRowClick={(row) => setDetail({ kind: "provider_cost", row })}
                     rowActions={(row) => (
                       <StaffLink to={`/providers/${row.provider_id}?return_to=/reports`}>
-                        <Button variant="outline" size="sm">{text.openProvider}</Button>
+                        <Button variant="outline" size="sm" className="pointer-coarse:min-h-10">{text.openProvider}</Button>
                       </StaffLink>
                     )}
                     rowActionsWidth={140}
@@ -2176,6 +2196,7 @@ function useReportsPageContent() {
                   <Button
                     variant="outline"
                     size="sm"
+                    className="pointer-coarse:min-h-11"
                     disabled={exportingSection === "non_medical_providers"}
                     onClick={() => void exportSection("non_medical_providers")}
                   >
@@ -2184,14 +2205,16 @@ function useReportsPageContent() {
                   </Button>
                 }
               >
-                <div className="p-3">
+                <div className="px-0 py-1 sm:p-3">
                   <DataTable
                     rows={data.non_medical_providers}
                     columns={nonMedicalProviderColumns}
                     rowId={(row) => row.provider_id}
+                    mobilePrimaryColumnId="provider"
+                    mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.nonMedicalProviders}
                     rowActions={(row) => (
                       <StaffLink to={`/providers/${row.provider_id}?return_to=/reports`}>
-                        <Button variant="outline" size="sm">{text.openProvider}</Button>
+                        <Button variant="outline" size="sm" className="pointer-coarse:min-h-10">{text.openProvider}</Button>
                       </StaffLink>
                     )}
                     rowActionsWidth={140}
@@ -2212,6 +2235,7 @@ function useReportsPageContent() {
                   <Button
                     variant="outline"
                     size="sm"
+                    className="pointer-coarse:min-h-11"
                     disabled={exportingSection === "countries"}
                     onClick={() => void exportSection("countries")}
                   >
@@ -2220,11 +2244,13 @@ function useReportsPageContent() {
                   </Button>
                 }
               >
-                <div className="p-3">
+                <div className="px-0 py-1 sm:p-3">
                   <DataTable
                     rows={data.countries}
                     columns={countryColumns}
                     rowId={(row) => row.country}
+                    mobilePrimaryColumnId="country"
+                    mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.countries}
                     emptyState={tableEmpty(text.countries.empty)}
                   />
                 </div>
@@ -2239,13 +2265,14 @@ function useReportsPageContent() {
                 description={text.doctors.description}
                 count={visibleDoctors.length}
                 accessory={
-                  <div className="flex items-center gap-2">
+                  <div className="flex max-w-full flex-wrap items-center gap-2">
                     {selectedClinic ? (
-                      <Badge variant="outline">{selectedClinic.name}</Badge>
+                      <Badge variant="outline" className="h-auto max-w-full whitespace-normal break-words text-left">{selectedClinic.name}</Badge>
                     ) : null}
                     <Button
                       variant="outline"
                       size="sm"
+                      className="pointer-coarse:min-h-11"
                       disabled={exportingSection === "doctors"}
                       onClick={() => void exportSection("doctors")}
                     >
@@ -2255,16 +2282,18 @@ function useReportsPageContent() {
                   </div>
                 }
               >
-                <div className="p-3">
+                <div className="px-0 py-1 sm:p-3">
                   <DataTable
                     rows={visibleDoctors}
                     columns={doctorColumns}
                     rowId={(row) => row.doctor_id}
+                    mobilePrimaryColumnId="doctor"
+                    mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.doctors}
                     activeRowId={detail?.kind === "doctor" ? detail.row.doctor_id : null}
                     onRowClick={(row) => setDetail({ kind: "doctor", row })}
                     rowActions={(row) => (
                       <StaffLink to={`/providers/${row.provider_id}?return_to=/reports`}>
-                        <Button variant="outline" size="sm">{text.openProvider}</Button>
+                        <Button variant="outline" size="sm" className="pointer-coarse:min-h-10">{text.openProvider}</Button>
                       </StaffLink>
                     )}
                     rowActionsWidth={140}
@@ -2282,7 +2311,7 @@ function useReportsPageContent() {
             >
               <div className="flex flex-wrap gap-2 p-3">
                 {data.allowed_sections.map((item) => (
-                  <Badge key={item} variant="secondary">
+                  <Badge key={item} variant="secondary" className="h-auto max-w-full whitespace-normal text-left">
                     {sectionLabel(item)}
                   </Badge>
                 ))}
@@ -2294,10 +2323,14 @@ function useReportsPageContent() {
           </section>
 
           <Sheet open={Boolean(detail)} onOpenChange={(open) => !open && setDetail(null)}>
-            <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-2xl">
+            <SheetContent
+              side="right"
+              className="h-[var(--vvh,100dvh)] max-h-[var(--vvh,100dvh)] w-full border-l border-border p-0 sm:h-auto sm:max-h-[calc(var(--vvh,100dvh)-1.5rem)] data-[side=right]:sm:max-w-[min(92vw,42rem)] data-[side=right]:md:max-w-[min(85vw,42rem)] data-[side=right]:lg:max-w-2xl"
+            >
               {detail ? (
                 <AdminSheetScaffold
                   icon={detail.kind === "clinic" ? Hospital : detail.kind === "doctor" ? ContactRound : Coins}
+                  bodyClassName="pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]"
                   title={
                     detail.kind === "clinic"
                       ? detail.row.name
@@ -2317,31 +2350,31 @@ function useReportsPageContent() {
                     <>
                       <AdminTableCard icon={Hospital} title={text.clinicReport.title}>
                         <div className="grid gap-2.5 p-3 sm:grid-cols-2">
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.services}</p>
-                            <p className="mt-1 text-sm font-medium text-foreground">{providerTypeLabel(detail.row.provider_type)}</p>
+                            <p className="mt-1 break-words text-sm font-medium text-foreground">{providerTypeLabel(detail.row.provider_type)}</p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.countries.title}</p>
-                            <p className="mt-1 text-sm font-medium text-foreground">
+                            <p className="mt-1 break-words text-sm font-medium text-foreground">
                               {reportLocation(detail.row.address_city, detail.row.address_country, lang) || text.locationNotSet}
                             </p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.patients90d}</p>
                             <p className="mt-1 text-sm font-medium text-foreground">{detail.row.active_patients_90d}</p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.appointments90d}</p>
                             <p className="mt-1 text-sm font-medium text-foreground">{detail.row.appointments_90d}</p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.deliveredItems}</p>
                             <p className="mt-1 text-sm font-medium text-foreground">{detail.row.delivered_items}</p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.summary.deliveredServiceVolume}</p>
-                            <p className="mt-1 text-sm font-medium text-foreground">
+                            <p className="mt-1 break-words text-sm font-medium text-foreground">
                               {detail.row.gross_service_volume ? formatMoney(detail.row.gross_service_volume, locale) : text.countsOnly}
                             </p>
                           </div>
@@ -2350,6 +2383,7 @@ function useReportsPageContent() {
                       <div className="flex flex-wrap gap-2">
                         <Button
                           variant={selectedClinicId === detail.row.provider_id ? "default" : "outline"}
+                          className="h-auto min-h-9 whitespace-normal py-2 max-sm:min-h-11 pointer-coarse:min-h-11"
                           onClick={() =>
                             setSelectedClinicId((current) =>
                               current === detail.row.provider_id ? "" : detail.row.provider_id,
@@ -2359,7 +2393,7 @@ function useReportsPageContent() {
                           {selectedClinicId === detail.row.provider_id ? text.clearDrillDown : text.drillIntoDoctors}
                         </Button>
                         <StaffLink to={`/providers/${detail.row.provider_id}?return_to=/reports`}>
-                          <Button variant="outline">{text.openProvider}</Button>
+                          <Button variant="outline" className="h-auto min-h-9 whitespace-normal py-2 max-sm:min-h-11 pointer-coarse:min-h-11">{text.openProvider}</Button>
                         </StaffLink>
                       </div>
                     </>
@@ -2369,29 +2403,29 @@ function useReportsPageContent() {
                     <>
                       <AdminTableCard icon={ContactRound} title={text.doctors.title}>
                         <div className="grid gap-2.5 p-3 sm:grid-cols-2">
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.medicalProviders.title}</p>
-                            <p className="mt-1 text-sm font-medium text-foreground">{detail.row.provider_name}</p>
+                            <p className="mt-1 break-words text-sm font-medium text-foreground">{detail.row.provider_name}</p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.specialties}</p>
-                            <p className="mt-1 text-sm font-medium text-foreground">
+                            <p className="mt-1 break-words text-sm font-medium text-foreground">
                               {reportDoctorSpecialtyLabel(detail.row, lang, text.unknown)}
                             </p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.patients90d}</p>
                             <p className="mt-1 text-sm font-medium text-foreground">{detail.row.active_patients_90d}</p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.appointments90d}</p>
                             <p className="mt-1 text-sm font-medium text-foreground">{detail.row.appointments_90d}</p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.feedbackCount}</p>
                             <p className="mt-1 text-sm font-medium text-foreground">{detail.row.feedback_count}</p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.followupCompletion}</p>
                             <p className="mt-1 text-sm font-medium text-foreground">
                               {formatPercent(detail.row.followup_completion_rate, text.noBaseline)}
@@ -2400,7 +2434,7 @@ function useReportsPageContent() {
                         </div>
                       </AdminTableCard>
                       <StaffLink to={`/providers/${detail.row.provider_id}?return_to=/reports`}>
-                        <Button variant="outline">{text.openProvider}</Button>
+                        <Button variant="outline" className="h-auto min-h-9 whitespace-normal py-2 max-sm:min-h-11 pointer-coarse:min-h-11">{text.openProvider}</Button>
                       </StaffLink>
                     </>
                   ) : null}
@@ -2409,33 +2443,33 @@ function useReportsPageContent() {
                     <>
                       <AdminTableCard icon={Coins} title={text.providerCosts.title}>
                         <div className="grid gap-2.5 p-3 sm:grid-cols-2">
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.medicalProviders.title}</p>
-                            <p className="mt-1 text-sm font-medium text-foreground">{detail.row.provider_name}</p>
+                            <p className="mt-1 break-words text-sm font-medium text-foreground">{detail.row.provider_name}</p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.samples}</p>
                             <p className="mt-1 text-sm font-medium text-foreground">{detail.row.sample_count}</p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.latestVsFirst}</p>
                             <p className="mt-1 text-sm font-medium text-foreground">
                               {formatChange(detail.row.change_pct, text.noBaseline)}
                             </p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.average}</p>
-                            <p className="mt-1 text-sm font-medium text-foreground">
+                            <p className="mt-1 break-words text-sm font-medium text-foreground">
                               {formatMoneyMetric(detail.row.avg_unit_gross, locale)}
                             </p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.min}</p>
                             <p className="mt-1 text-sm font-medium text-foreground">
                               {formatReportDate(detail.row.first_recorded_at, locale, text.unknown)}
                             </p>
                           </div>
-                          <div className="p-3">
+                          <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.latest}</p>
                             <p className="mt-1 text-sm font-medium text-foreground">
                               {formatReportDate(detail.row.last_recorded_at, locale, text.unknown)}
@@ -2447,7 +2481,7 @@ function useReportsPageContent() {
                         <AdminTableCard icon={Funnel} title={text.forecast.pipelineTitle}>
                           <div className="flex flex-wrap gap-2 p-3">
                             {detail.row.trend_points.map((point) => (
-                              <Badge key={`${detail.row.provider_id}-${detail.row.service_label}-${point.month}`} variant="secondary">
+                              <Badge key={`${detail.row.provider_id}-${detail.row.service_label}-${point.month}`} variant="secondary" className="h-auto max-w-full whitespace-normal text-left">
                                 {point.month}: {formatMoneyMetric(point.avg_unit_gross, locale)}
                               </Badge>
                             ))}
@@ -2455,7 +2489,7 @@ function useReportsPageContent() {
                         </AdminTableCard>
                       ) : null}
                       <StaffLink to={`/providers/${detail.row.provider_id}?return_to=/reports`}>
-                        <Button variant="outline">{text.openProvider}</Button>
+                        <Button variant="outline" className="h-auto min-h-9 whitespace-normal py-2 max-sm:min-h-11 pointer-coarse:min-h-11">{text.openProvider}</Button>
                       </StaffLink>
                     </>
                   ) : null}

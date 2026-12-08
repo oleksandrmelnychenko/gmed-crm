@@ -196,16 +196,50 @@ export function revealCabinetTarget({ element, field }: FoundCabinetTarget) {
   // wrapper) cannot be scrolled to: its control, or the field around it, is.
   const hidden = !hasBox(element) || (element.matches("input, select, textarea") && !takesFocus(element));
   const shown = hidden ? control ?? fieldBoxOf(element) ?? element : element;
-  const scroll = () => shown.scrollIntoView?.({ block: field ? "center" : "start", behavior: reduced ? "auto" : "smooth" });
+  const behavior: ScrollBehavior = reduced ? "auto" : "smooth";
+  const scroll = () => {
+    const main = shown.closest<HTMLElement>("#main-content");
+    const stickyFooter = shown
+      .closest(".patient-request-wizard")
+      ?.querySelector<HTMLElement>("[data-cabinet-step-footer]");
+    const vv = window.visualViewport;
+    if (main && main.clientHeight > 0 && typeof shown.getBoundingClientRect === "function") {
+      const mainRect = main.getBoundingClientRect();
+      const targetRect = shown.getBoundingClientRect();
+      const footerHeight = stickyFooter ? stickyFooter.getBoundingClientRect().height : 0;
+      const visibleTop = Math.max(mainRect.top, vv?.offsetTop ?? 0) + 12;
+      const visibleBottom =
+        Math.min(mainRect.bottom, vv ? vv.offsetTop + vv.height : window.innerHeight) -
+        footerHeight -
+        16;
+      if (field && visibleBottom > visibleTop) {
+        if (targetRect.top < visibleTop) {
+          main.scrollBy?.({ top: targetRect.top - visibleTop, behavior });
+          return;
+        }
+        if (targetRect.bottom > visibleBottom) {
+          main.scrollBy?.({ top: targetRect.bottom - visibleBottom, behavior });
+          return;
+        }
+        return;
+      }
+    }
+    shown.scrollIntoView?.({ block: field ? "nearest" : "start", behavior });
+  };
   control?.focus({ preventScroll: true });
   scroll();
   if (!field) return;
   // A date field that takes the focus hands it on to its day a moment later, and that stops a
-  // scroll under way (the field then stayed where it was): the scroll starts again then.
+  // scroll under way (the field then stayed where it was): the scroll starts again then, and also
+  // re-adjusts if a mobile virtual keyboard resizes visualViewport right after focus.
   if (control) {
     const again = () => { if (shown.isConnected) scroll(); };
     document.addEventListener("focusin", again);
-    window.setTimeout(() => document.removeEventListener("focusin", again), 400);
+    window.visualViewport?.addEventListener("resize", again);
+    window.setTimeout(() => {
+      document.removeEventListener("focusin", again);
+      window.visualViewport?.removeEventListener("resize", again);
+    }, 500);
   }
   shown.classList.add(...RING);
   window.setTimeout(() => shown.classList.remove(...RING), 1600);

@@ -38,7 +38,10 @@ export function DetachDocumentButton({
       size="icon-sm"
       title={label}
       aria-label={label}
-      className={cn("shrink-0", className)}
+      className={cn(
+        "shrink-0 min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0",
+        className,
+      )}
       disabled={disabled}
       data-testid="document-preview-detach"
       onClick={() => {
@@ -46,7 +49,7 @@ export function DetachDocumentButton({
         onDetached?.();
       }}
     >
-      <PictureInPicture2 aria-hidden="true" className="size-3.5" />
+      <PictureInPicture2 aria-hidden="true" className="size-4 lg:pointer-fine:size-3.5" />
     </Button>
   );
 }

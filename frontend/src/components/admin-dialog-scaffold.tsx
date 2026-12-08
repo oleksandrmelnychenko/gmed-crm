@@ -36,17 +36,20 @@ export function AdminDialogScaffold({
         <DialogTitle className="text-[15px] font-semibold">{icon ? <SectionHeading icon={icon}>{title}</SectionHeading> : title}</DialogTitle>
         {description ? <DialogDescription className="text-xs">{description}</DialogDescription> : null}
       </DialogHeader>
-      <div className={cn("min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] bg-muted px-3 py-3 sm:px-4", !footer && "pb-[max(0.75rem,env(safe-area-inset-bottom))]", bodyClassName)}>
+      <div className={cn("min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] bg-muted px-3 py-3 sm:px-4", bodyClassName)}>
         {children}
       </div>
-      {footer ? <div className="shrink-0 border-t border-border/50 bg-card pb-[env(safe-area-inset-bottom)]">{footer}</div> : null}
+      {footer ? <div className="shrink-0 border-t border-border/50 bg-card">{footer}</div> : null}
     </>
   );
 
   return (
     <DialogContent
       overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
-      className={cn("flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:pb-0", maxWidthClassName)}
+      className={cn(
+        "flex max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:w-[calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right))] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))]",
+        maxWidthClassName,
+      )}
       data-testid={testId}
     >
       {onSubmit ? <form onSubmit={onSubmit} noValidate={noValidate} className="flex min-h-0 flex-1 flex-col">{content}</form> : content}

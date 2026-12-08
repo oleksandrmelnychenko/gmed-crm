@@ -233,4 +233,31 @@ describe("ProviderPeopleCatalog", () => {
     expect(html).not.toContain("Кардиология");
     expect(html).not.toContain("Cardiology");
   });
+
+  it("renders a responsive toolbar grid without a rigid 1040px overflow width", () => {
+    const html = renderToStaticMarkup(
+      <ProviderPeopleCatalog
+        filters={{
+          fachbereich: "",
+          gender: "",
+          insuranceProvider: "",
+          patientId: "",
+          personType: "",
+          providerId: "",
+          providerType: "",
+          role: "",
+          search: "",
+          specialization: "",
+          taxonomyNodeId: "",
+        }}
+        rows={[doctorRow()]}
+        onFiltersChange={() => undefined}
+        onOpenPerson={() => undefined}
+        onOpenProvider={() => undefined}
+      />,
+    );
+
+    expect(html).not.toContain("min-w-[1040px]");
+    expect(html).toContain("xl:grid-cols-[220px_repeat(5,minmax(150px,1fr))]");
+  });
 });

@@ -801,13 +801,13 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
             <span className="block text-[10px] font-medium text-muted-foreground">
               {lang === "de" ? "Vorauszahlung (nicht verrechnet)" : "Предоплата (не зачтена)"}
             </span>
-            <span className="flex items-center gap-2 text-sm font-semibold tabular-nums text-emerald-700">
+            <span className="flex flex-wrap items-center gap-2 text-sm font-semibold tabular-nums text-emerald-700">
               {formatMoney(String(availablePrepayment), accountStatement?.currency)}
               {hasCapability(currentUser, "invoices.create") ? (
                 <>
                   <StaffLink
                     to={`/invoices?create=1&patient=${encodeURIComponent(id ?? "")}&invoice_type=final`}
-                    className="rounded-md border border-emerald-300 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
+                    className="inline-flex items-center rounded-md border border-emerald-300 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 pointer-coarse:min-h-11 pointer-coarse:px-3 pointer-coarse:text-xs"
                     title={
                       lang === "de"
                         ? "Schlussrechnung erstellen: die Vorauszahlung wird bei der Ausgabe verrechnet"
@@ -819,7 +819,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
                   <StaffLink
                     to={`/invoices?create=1&patient=${encodeURIComponent(id ?? "")}&invoice_type=interim`}
                     data-testid="patient-header-interim-invoice"
-                    className="rounded-md border border-border px-1.5 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted"
+                    className="inline-flex items-center rounded-md border border-border px-1.5 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted pointer-coarse:min-h-11 pointer-coarse:px-3 pointer-coarse:text-xs"
                   >
                     {lang === "de" ? "Zwischenrechnung" : "Промежуточный"}
                   </StaffLink>
@@ -1326,8 +1326,8 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
       {repeatIntakeOpen ? (
         <Suspense
           fallback={(
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[color-mix(in_srgb,var(--overlay,#000)_35%,transparent)] p-2">
-              <div className="flex h-[90vh] w-full items-center justify-center rounded-lg border border-border bg-background shadow-xl sm:h-[min(88vh,52rem)] sm:w-[min(96vw,84rem)]">
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[color-mix(in_srgb,var(--overlay,#000)_35%,transparent)] pt-[max(0.5rem,var(--safe-area-top))] pr-[max(0.5rem,var(--safe-area-right))] pb-[max(0.5rem,var(--safe-area-bottom))] pl-[max(0.5rem,var(--safe-area-left))]">
+              <div className="flex h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] w-full items-center justify-center rounded-lg border border-border bg-background shadow-xl sm:h-[min(calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)),52rem)] sm:w-[min(calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)),84rem)]">
                 <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
                   <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
                   {lang === "de" ? "Anfrage wird geladen…" : "Загрузка обращения…"}

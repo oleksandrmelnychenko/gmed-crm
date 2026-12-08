@@ -127,7 +127,11 @@ function ConsentRevokeDialog({
   const valid = channel !== "" && reason.trim().length >= 10;
   return (
     <Dialog open={consentType !== null} onOpenChange={(next) => (!next ? onClose() : undefined)} dirty={Boolean(reason || channel)}>
-      <DialogContent overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]" className="sm:max-w-[560px]" data-testid="consent-revoke-dialog">
+      <DialogContent
+        overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
+        className="max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] pb-[max(1rem,var(--safe-area-bottom))] sm:w-[calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right))] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:max-w-[560px]"
+        data-testid="consent-revoke-dialog"
+      >
         <DialogHeader>
           <DialogTitle>
             <SectionHeading icon={ShieldMinus}>{l("consents_revoke_title")}: {consentType ? typeLabel(consentType) : ""}</SectionHeading>

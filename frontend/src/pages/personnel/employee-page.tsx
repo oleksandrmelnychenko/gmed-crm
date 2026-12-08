@@ -264,8 +264,8 @@ export function PersonnelEmployeePage() {
             <Section icon={DatabaseBackup} title={t.personnel_import_section} accessory={<CountBadge>{importable.length}</CountBadge>}>
               <div className="grid gap-2 md:grid-cols-2">
                 {importable.map((document) => (
-                  <ListItem key={document.document_id} className="flex items-center justify-between gap-3 py-2.5">
-                    <div className="min-w-0">
+                  <ListItem key={document.document_id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0 flex-1">
                       <ArchiveName name={document.original_file_name || document.title} />
                       <p className="mt-0.5 truncate text-xs text-muted-foreground">
                         {document.title}
@@ -276,7 +276,7 @@ export function PersonnelEmployeePage() {
                       type="button"
                       variant="default"
                       size="sm"
-                      className="h-7 shrink-0 gap-1.5 rounded-md px-2 text-xs"
+                      className="min-h-10 shrink-0 gap-1.5 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-7 lg:pointer-fine:px-2"
                       onClick={() => setArchiveMode({ kind: "profile", employeeId, document })}
                     >
                       <FileInput className="size-3.5" />

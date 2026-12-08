@@ -239,7 +239,7 @@ export function CabinetPersonActions({ target, tx }: { target: CabinetPersonEdit
               <label htmlFor="person-cabinet-reason" className={labelClass}>{tx("Причина", "Grund")}</label>
               <textarea id="person-cabinet-reason" rows={2} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)}
                 placeholder={mode === "delete" ? tx("Например: клиент отозвал по телефону 29.10.", "Z. B.: Kunde hat am 29.10. telefonisch widerrufen.") : tx("Например: клиент сообщил новый номер.", "Z. B.: Kunde hat eine neue Nummer mitgeteilt.")}
-                className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+                className="w-full rounded-lg border border-input bg-card px-3 py-2 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring lg:text-sm pointer-coarse:text-base" />
             </div>
             {error ? <p role="alert" className="sm:col-span-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</p> : null}
           </div>

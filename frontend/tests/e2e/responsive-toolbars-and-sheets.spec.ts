@@ -4,8 +4,8 @@ import { startClockAt } from "./helpers";
 // Layout checks of the global browser QA of 2026-11-11 (mocked API, synthetic
 // data): B-14 — the list toolbars wrap, so «Фильтр», «Сортировка» and
 // «Колонки» stay on screen at common desktop widths; B-05 — the appointment
-// sheet at tablet width (384 px) stacks its fields, so date and times are
-// readable.
+// sheet at tablet width (768 px) breaks date and times across rows instead of
+// clipping them.
 
 const USER_ID = "a0000000-0000-0000-0000-0000000000f1";
 const PATIENT_ID = "b0000000-0000-0000-0000-0000000000f1";
@@ -107,9 +107,10 @@ test("B-05: the new-appointment sheet at 768 px shows the whole date and times",
     nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.textContent),
   );
   expect(cut).toEqual([]);
-  // One field per row in the narrow sheet: date, start and end lie below each other.
+  expect(await sheet.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  // At 768 px the tablet sheet (up to 640 px wide) wraps date/start/end across 2 rows (@lg:grid-cols-2) with zero clipping.
   const tops = await fields.evaluateAll((nodes) => nodes.slice(0, 3).map((node) => Math.round(node.getBoundingClientRect().top)));
-  expect(new Set(tops).size).toBe(3);
+  expect(new Set(tops).size).toBe(2);
 });
 
 test("B-05: the new-appointment sheet at 1440 px keeps date and times in one row", async ({ page }) => {

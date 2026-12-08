@@ -30,6 +30,8 @@ type LegalNotice = Partial<Record<
 
 const cardClass = "space-y-3 rounded-xl border border-border/50 bg-card p-3.5 sm:p-4";
 const headingClass = "flex items-center gap-2 text-[13px] font-semibold tracking-tight text-foreground";
+const contactLinkClass =
+  "inline-flex max-w-full min-h-11 items-center py-1 underline underline-offset-2 hover:text-primary lg:inline lg:min-h-0 lg:py-0 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:py-1";
 
 function telHref(phone: string): string {
   const digits = phone.replace(/[^\d+]/g, "");
@@ -123,7 +125,7 @@ export function LegalNoticePage() {
             <>
               <br />
               {l("legal_phone")}:{" "}
-              <a href={telHref(notice.agency_phone)} className="underline underline-offset-2 hover:text-primary">
+              <a href={telHref(notice.agency_phone)} className={contactLinkClass}>
                 {notice.agency_phone}
               </a>
             </>
@@ -132,7 +134,7 @@ export function LegalNoticePage() {
             <>
               <br />
               {l("legal_email")}:{" "}
-              <a href={`mailto:${notice.agency_email}`} className="underline underline-offset-2 hover:text-primary">
+              <a href={`mailto:${notice.agency_email}`} className={contactLinkClass}>
                 {notice.agency_email}
               </a>
             </>
@@ -141,7 +143,7 @@ export function LegalNoticePage() {
             <>
               <br />
               {websiteHref ? (
-                <a href={websiteHref} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-primary">
+                <a href={websiteHref} target="_blank" rel="noopener noreferrer" className={contactLinkClass}>
                   {notice.agency_website}
                 </a>
               ) : (
@@ -189,7 +191,7 @@ export function LegalNoticePage() {
   }
   return (
     <main className="h-dvh overflow-x-clip overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] outline-none" tabIndex={0} data-testid="legal-public-scroll">
-      <div className="mx-auto w-full max-w-4xl space-y-3 pt-[max(1rem,var(--safe-area-top))] pb-[max(1.5rem,var(--safe-area-bottom))] pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] text-[13px] text-foreground sm:px-6" data-testid="legal-notice">
+      <div className="mx-auto w-full max-w-4xl space-y-3 pt-[max(1rem,var(--safe-area-top))] pb-[max(1.5rem,var(--safe-area-bottom))] pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] text-[13px] text-foreground sm:pl-[max(1.5rem,var(--safe-area-left))] sm:pr-[max(1.5rem,var(--safe-area-right))]" data-testid="legal-notice">
       <header className="space-y-3 pb-1">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <img src="/gmed-logo.png" alt="GMED" className="h-8 w-auto object-contain" />
@@ -202,9 +204,9 @@ export function LegalNoticePage() {
               event.preventDefault();
               window.history.back();
             } : undefined}
-            className={`${buttonVariants({ variant: "outline", size: "sm" })} min-h-11 rounded-lg bg-field px-3.5 text-sm sm:h-8 sm:min-h-0 sm:px-2.5 sm:text-xs`}
+            className={`${buttonVariants({ variant: "outline", size: "sm" })} min-h-11 rounded-lg bg-field px-3.5 text-sm lg:h-8 lg:min-h-0 lg:px-2.5 lg:text-xs pointer-coarse:h-auto pointer-coarse:min-h-11`}
           >
-            <ArrowLeft aria-hidden="true" className="size-4 sm:size-3.5" />{user ? signedInBack : l("legal_back")}
+            <ArrowLeft aria-hidden="true" className="size-4 lg:size-3.5" />{user ? signedInBack : l("legal_back")}
           </a>
         </div>
         <h1 className="text-xl font-semibold tracking-tight">{title}</h1>

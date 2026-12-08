@@ -4026,10 +4026,16 @@ function useOrdersPageContent() {
           groupLabels={orderColumnGroupLabels}
           loading={loading}
           maxFrozenColumns={ORDER_MAX_FROZEN_COLUMNS}
+          mobilePrimaryColumnId="order_number"
+          mobileDetailColumnIds={
+            permissions.readsOnlyOrderPart
+              ? ["patient", "phase", "status", "created_at"]
+              : ["patient", "total_estimated", "phase", "status", "created_at"]
+          }
           toolbarClassName="items-end gap-2.5 bg-muted/[0.14] px-4 py-3 sm:flex-wrap sm:overflow-x-visible"
           toolbarStart={
             <div className="flex min-w-0 flex-1 flex-wrap items-end gap-x-2 gap-y-2.5">
-              <ToolbarField label={t.common_search} className="w-full min-w-[200px] flex-1 sm:w-auto sm:max-w-xs">
+              <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[200px] sm:max-w-xs">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
@@ -4051,12 +4057,12 @@ function useOrdersPageContent() {
                       }
                     }}
                     placeholder={t.search_placeholder}
-                    className={cn(shellInputClassName, "h-8 rounded-md bg-field pl-8 text-xs")}
+                    className={cn(shellInputClassName, "h-9 rounded-md bg-field pl-8 text-base pointer-coarse:text-base lg:h-8 lg:text-xs")}
                   />
                 </div>
               </ToolbarField>
 
-              <ToolbarField label={t.orders_patient} className="w-full min-w-[180px] flex-1 sm:w-auto sm:max-w-[260px]">
+              <ToolbarField label={t.orders_patient} className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px] sm:max-w-[260px]">
                 <NativeComboboxSelect
                   value={filters.patientId || "__all__"}
                   onChange={(event) => {
@@ -4064,7 +4070,7 @@ function useOrdersPageContent() {
                     setFilters((current) => ({ ...current, patientId }));
                     syncQuery({ patient: patientId || null });
                   }}
-                  className={cn(selectClassName, "h-8 rounded-md w-full bg-field text-xs")}
+                  className={cn(selectClassName, "min-h-9 w-full rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                 >
                   <option value="__all__">{t.orders_all_patients}</option>
                   {patients.map((patient) => (
@@ -4075,7 +4081,7 @@ function useOrdersPageContent() {
                 </NativeComboboxSelect>
               </ToolbarField>
 
-              <ToolbarField label={t.orders_phase} className="w-[160px]">
+              <ToolbarField label={t.orders_phase} className="w-full sm:w-[160px]">
                 <NativeComboboxSelect
                   value={filters.phase || "__all__"}
                   onChange={(event) =>
@@ -4087,7 +4093,7 @@ function useOrdersPageContent() {
                           : "",
                     }))
                   }
-                  className={cn(selectClassName, "h-8 rounded-md w-full bg-field text-xs")}
+                  className={cn(selectClassName, "min-h-9 w-full rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                 >
                   <option value="__all__">{t.orders_phase}</option>
                   {ORDER_PHASES.map((phase) => (
@@ -4098,7 +4104,7 @@ function useOrdersPageContent() {
                 </NativeComboboxSelect>
               </ToolbarField>
 
-              <ToolbarField label={t.users_status} className="w-[140px]">
+              <ToolbarField label={t.users_status} className="w-full sm:w-[140px]">
                 <NativeComboboxSelect
                   value={filters.status || "__all__"}
                   onChange={(event) =>
@@ -4110,7 +4116,7 @@ function useOrdersPageContent() {
                           : "",
                     }))
                   }
-                  className={cn(selectClassName, "h-8 rounded-md w-full bg-field text-xs")}
+                  className={cn(selectClassName, "min-h-9 w-full rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                 >
                   <option value="__all__">{t.users_status}</option>
                   {ORDER_STATUSES.map((status) => (
@@ -4127,7 +4133,7 @@ function useOrdersPageContent() {
                   variant="outline"
                   size="sm"
                   aria-expanded={providerFiltersShown}
-                  className="h-8 rounded-md bg-field px-2.5"
+                  className="min-h-9 rounded-md bg-field px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                   onClick={() => setMoreFiltersOpen((open) => !open)}
                 >
                   <SlidersHorizontal className="size-3.5" />
@@ -4148,13 +4154,13 @@ function useOrdersPageContent() {
                   />
                 </Button>
               )}
-              <div className="flex h-8 items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                   {assignedToMe ? (
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-8 rounded-md bg-field px-2.5"
+                      className="min-h-9 rounded-md bg-field px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                       data-testid="orders-assigned-to-me-filter"
                       title={lang === "de" ? "Filter entfernen" : "Снять фильтр"}
                       onClick={() => syncQuery({ assigned: null })}
@@ -4167,7 +4173,7 @@ function useOrdersPageContent() {
                     type="button"
                     variant="outline"
                     size="icon-sm"
-                    className="size-8 shrink-0 rounded-md bg-field"
+                    className="size-9 shrink-0 rounded-md bg-field pointer-coarse:size-11 lg:pointer-fine:size-8"
                     title={t.orders_refresh}
                     aria-label={t.orders_refresh}
                     onClick={triggerReload}
@@ -4178,7 +4184,7 @@ function useOrdersPageContent() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8 rounded-md bg-field px-2.5"
+                    className="min-h-9 rounded-md bg-field px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                     disabled={!anyQuickFilterActive}
                     onClick={() => {
                       setFilters(DEFAULT_FILTERS);
@@ -4204,7 +4210,7 @@ function useOrdersPageContent() {
               <div className="flex flex-wrap items-end gap-x-2 gap-y-2.5 border-b border-border/70 bg-muted/[0.14] px-4 pb-3 pt-1">
               <ToolbarField
                 label={`${t.common_provider} / ${t.providers_category}`}
-                className="w-full min-w-[320px] flex-1 lg:max-w-2xl"
+                className="w-full min-w-0 flex-1 sm:min-w-[260px] lg:max-w-2xl"
               >
                 <ProviderSelectWithTaxonomyFilter
                   value={filters.providerId}
@@ -4215,9 +4221,9 @@ function useOrdersPageContent() {
                   providerPlaceholder={t.common_provider}
                   taxonomyPlaceholder={t.providers_category}
                   taxonomyAllLabel={t.providers_category}
-                  containerClassName="grid w-full grid-cols-2 gap-2"
-                  taxonomySelectClassName={cn(selectClassName, "h-8 rounded-md min-w-0 bg-field text-xs")}
-                  providerSelectClassName={cn(selectClassName, "h-8 rounded-md min-w-0 bg-field text-xs")}
+                  containerClassName="grid w-full grid-cols-1 gap-2 sm:grid-cols-2"
+                  taxonomySelectClassName={cn(selectClassName, "min-h-9 min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
+                  providerSelectClassName={cn(selectClassName, "min-h-9 min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                   providerLabel={(provider) =>
                     `${provider.name}${provider.address_city ? ` (${provider.address_city})` : ""}`
                   }
@@ -4239,7 +4245,7 @@ function useOrdersPageContent() {
                 />
               </ToolbarField>
 
-              <ToolbarField label={t.orders_filter_doctor} className="w-full min-w-[200px] flex-1 lg:max-w-xs">
+              <ToolbarField label={t.orders_filter_doctor} className="w-full min-w-0 flex-1 sm:min-w-[200px] lg:max-w-xs">
                 <NativeComboboxSelect
                   value={filters.doctorId || "__all__"}
                   onChange={(event) => {
@@ -4248,7 +4254,7 @@ function useOrdersPageContent() {
                     syncQuery({ doctor: doctorId || null });
                   }}
                   disabled={!filters.providerId}
-                  className={cn(selectClassName, "h-8 rounded-md w-full bg-field text-xs")}
+                  className={cn(selectClassName, "min-h-9 w-full rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                 >
                   <option value="__all__">{t.orders_filter_doctor}</option>
                   {filterDoctorOptions.map((doctor) => (

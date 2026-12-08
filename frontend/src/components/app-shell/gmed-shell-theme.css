@@ -85,15 +85,34 @@
 }
 
 /* Keep touch targets usable; compact sizing is for pointer-driven tables. */
-@media (pointer: coarse) {
-  .gmed-theme :is([data-slot="data-table"], table, [data-slot="data-table-pager"]) [data-slot="button"][data-size^="icon"],
+@media (max-width: 639px), (pointer: coarse) {
+  .gmed-theme :is([data-slot="data-table"], table) [data-slot="button"][data-size^="icon"],
   .gmed-theme [data-slot="row-expand-button"] {
-    width: 32px;
-    height: 32px;
-    min-width: 32px;
-    min-height: 32px;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
   }
-  .patient-portal-theme :is([data-slot="data-table"], table, [data-slot="data-table-pager"]) [data-slot="button"][data-size^="icon"],
+  .gmed-theme [data-slot="data-table-pager"] [data-slot="button"][data-size^="icon"] {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
+@media (pointer: coarse) {
+  .gmed-theme .app-navigation :is(a, button) {
+    min-height: 44px;
+    height: auto;
+  }
+  .gmed-theme [data-slot="data-table-pager"] [data-slot="button"][data-size^="icon"] {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .patient-portal-theme :is([data-slot="data-table"], table) [data-slot="button"][data-size^="icon"],
   .patient-portal-theme [data-slot="row-expand-button"] {
     width: 40px;
     height: 40px;

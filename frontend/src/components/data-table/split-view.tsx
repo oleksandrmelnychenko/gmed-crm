@@ -53,23 +53,25 @@ export function SplitView({
         {active ? (
           <aside
             aria-label={resolvedPaneLabel}
-            className="flex shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
+            className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-card pr-[var(--safe-area-right)]"
             style={{ width: paneWidth }}
           >
             {onClose ? (
-              <div className="flex items-center justify-end border-b border-border px-2 py-1">
+              <div className="flex shrink-0 items-center justify-end border-b border-border px-2 py-1">
                 <button
                   type="button"
                   onClick={onClose}
                   aria-label={resolvedCloseLabel}
                   title={resolvedCloseLabel}
-                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="inline-flex size-10 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:size-11"
                 >
-                  <X className="size-3.5" />
+                  <X className="size-4" />
                 </button>
               </div>
             ) : null}
-            <div className="flex-1 overflow-y-auto">{pane}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] pb-[max(0.75rem,var(--safe-area-bottom))]">
+              {pane}
+            </div>
           </aside>
         ) : null}
       </div>
@@ -80,32 +82,34 @@ export function SplitView({
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
       {children}
       {active ? (
-        <div className="fixed inset-0 z-40 flex items-stretch justify-end">
+        <div className="fixed inset-0 z-40 flex max-h-[var(--vvh,100dvh)] items-stretch justify-end">
           <button
             type="button"
             aria-label={resolvedCloseLabel}
-            className="absolute inset-0 bg-foreground/20"
+            className="absolute inset-0 touch-none bg-foreground/20"
             onClick={() => onClose?.()}
           />
           <aside
             aria-label={resolvedPaneLabel}
             role="dialog"
-            className="relative flex w-full max-w-md flex-col overflow-hidden border-l border-border bg-card shadow-2xl sm:max-w-lg"
+            className="relative flex min-h-0 w-full max-w-md flex-col overflow-hidden border-l border-border bg-card pt-[var(--safe-area-top)] pl-[var(--safe-area-left)] pr-[var(--safe-area-right)] shadow-2xl sm:max-w-lg sm:pl-0"
           >
             {onClose ? (
-              <div className="flex items-center justify-end border-b border-border px-2 py-1">
+              <div className="flex shrink-0 items-center justify-end border-b border-border px-2 py-1.5">
                 <button
                   type="button"
                   onClick={onClose}
                   aria-label={resolvedCloseLabel}
                   title={resolvedCloseLabel}
-                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="inline-flex size-10 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:size-11"
                 >
-                  <X className="size-3.5" />
+                  <X className="size-4" />
                 </button>
               </div>
             ) : null}
-            <div className="flex-1 overflow-y-auto">{pane}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] pb-[max(0.75rem,var(--safe-area-bottom))]">
+              {pane}
+            </div>
           </aside>
         </div>
       ) : null}

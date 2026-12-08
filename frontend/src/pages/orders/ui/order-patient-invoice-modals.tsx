@@ -4,6 +4,7 @@ import {
   Banknote,
   CheckCircle2,
   Download,
+  ExternalLink,
   FileSearch,
   LoaderCircle,
   Trash2,
@@ -66,16 +67,59 @@ function formatEditableAmount(value: unknown): string {
   return num.toFixed(2).replace(".", ",");
 }
 
-export async function downloadOrderInvoicePdf(invoiceId: string, invoiceNumber?: string | null) {
-  const blob = await fetchInvoicePdfBlob(invoiceId);
+function isStandalonePwa(): boolean {
+  return (
+    (typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: standalone)").matches) ||
+    Boolean(
+      typeof window !== "undefined" &&
+        (window.navigator as Navigator & { standalone?: boolean }).standalone,
+    )
+  );
+}
+
+function triggerBlobDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = invoiceNumber ? `${invoiceNumber}.pdf` : `invoice-${invoiceId.slice(0, 8)}.pdf`;
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function downloadOrderInvoicePdf(invoiceId: string, invoiceNumber?: string | null) {
+  const filename = invoiceNumber ? `${invoiceNumber}.pdf` : `invoice-${invoiceId.slice(0, 8)}.pdf`;
+  const blob = await fetchInvoicePdfBlob(invoiceId);
+  triggerBlobDownload(blob, filename);
+}
+
+export async function openOrderInvoicePdf(invoiceId: string, invoiceNumber?: string | null) {
+  const filename = invoiceNumber ? `${invoiceNumber}.pdf` : `invoice-${invoiceId.slice(0, 8)}.pdf`;
+  const tab = isStandalonePwa() ? null : window.open("", "_blank");
+  if (tab) tab.opener = null;
+  try {
+    const blob = await fetchInvoicePdfBlob(invoiceId);
+    const pdf = blob.type === "application/pdf" ? blob : new Blob([blob], { type: "application/pdf" });
+    if (tab && !tab.closed) {
+      const url = URL.createObjectURL(pdf);
+      try {
+        tab.location.replace(url);
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } catch {
+        URL.revokeObjectURL(url);
+        tab.close();
+        triggerBlobDownload(pdf, filename);
+      }
+    } else {
+      triggerBlobDownload(pdf, filename);
+    }
+  } catch (error) {
+    tab?.close();
+    throw error;
+  }
 }
 
 /**
@@ -699,10 +743,10 @@ export function OrderInvoicePdfPreviewDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="flex h-[90vh] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden rounded-lg p-0 duration-0 data-closed:animate-none data-open:animate-none sm:h-[min(88vh,52rem)] sm:w-[min(96vw,84rem)] sm:max-w-[84rem]">
-        <DialogHeader className="border-b border-border px-4 py-3 pr-14 sm:px-5 sm:pr-14">
-          <div className="flex min-w-0 items-center justify-between gap-3">
-            <div className="min-w-0">
+      <DialogContent className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden rounded-lg p-0 duration-0 data-closed:animate-none data-open:animate-none sm:h-[min(calc(var(--vvh,100dvh)-2rem),52rem)] sm:w-[min(96vw,84rem)] sm:max-w-[84rem]">
+        <DialogHeader className="shrink-0 border-b border-border px-4 py-3 pr-14 sm:px-5 sm:pr-14">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:gap-3">
+            <div className="min-w-0 flex-1">
               <DialogTitle className="truncate text-base">
                 <SectionHeading icon={FileSearch}>
                   {preview?.title || tx("Предпросмотр PDF", "PDF-Vorschau")}
@@ -711,25 +755,46 @@ export function OrderInvoicePdfPreviewDialog({
               <DialogDescription className="truncate">application/pdf</DialogDescription>
             </div>
             {preview ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 shrink-0 gap-1.5 rounded-lg"
-                onClick={() =>
-                  void downloadOrderInvoicePdf(preview.invoiceId, preview.invoiceNumber).catch(
-                    (cause: unknown) =>
-                      setDownloadError(
-                        cause instanceof Error
-                          ? cause.message
-                          : tx("Не удалось скачать PDF.", "PDF konnte nicht heruntergeladen werden."),
-                      ),
-                  )
-                }
-              >
-                <Download className="size-3.5" />
-                {tx("Скачать PDF", "PDF herunterladen")}
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-9 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
+                  onClick={() =>
+                    void openOrderInvoicePdf(preview.invoiceId, preview.invoiceNumber).catch(
+                      (cause: unknown) =>
+                        setDownloadError(
+                          cause instanceof Error
+                            ? cause.message
+                            : tx("Не удалось открыть PDF.", "PDF konnte nicht geöffnet werden."),
+                        ),
+                    )
+                  }
+                >
+                  <ExternalLink className="size-3.5" />
+                  {tx("В новой вкладке", "In neuem Tab")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-9 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
+                  onClick={() =>
+                    void downloadOrderInvoicePdf(preview.invoiceId, preview.invoiceNumber).catch(
+                      (cause: unknown) =>
+                        setDownloadError(
+                          cause instanceof Error
+                            ? cause.message
+                            : tx("Не удалось скачать PDF.", "PDF konnte nicht heruntergeladen werden."),
+                        ),
+                    )
+                  }
+                >
+                  <Download className="size-3.5" />
+                  {tx("Скачать PDF", "PDF herunterladen")}
+                </Button>
+              </div>
             ) : null}
           </div>
           {downloadError ? (
@@ -738,11 +803,11 @@ export function OrderInvoicePdfPreviewDialog({
             </div>
           ) : null}
         </DialogHeader>
-        <div className="min-h-0 flex-1 bg-muted p-3">
+        <div className="min-h-0 flex-1 bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]">
           {preview ? (
             <PdfPreview
               source={preview.data}
-              className="h-full overflow-y-auto rounded-lg border border-border bg-muted/40 p-3"
+              className="h-full overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] rounded-lg border border-border bg-muted/40 p-3"
             />
           ) : null}
         </div>

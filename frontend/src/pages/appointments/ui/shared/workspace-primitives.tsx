@@ -187,9 +187,9 @@ export function AppointmentPreviewSheet({
           description={description}
           headerClassName={cn("px-4 py-3", headerClassName)}
           bodyClassName={cn(
-            "min-h-0 overscroll-y-contain",
+            "min-h-0 overscroll-y-contain [-webkit-overflow-scrolling:touch]",
             bodyClassName,
-            "space-y-4 px-5 py-4",
+            "space-y-4 px-5 pt-4 pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]",
           )}
         >
           {children}

@@ -322,6 +322,7 @@ function useChatPageContent() {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const messageSearchInputRef = useRef<HTMLInputElement>(null);
   const [phoneWorkspaceHeight, setPhoneWorkspaceHeight] = useState<number | null>(null);
+  const [composerNeedsSafeArea, setComposerNeedsSafeArea] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const sendLockRef = useRef(false);
   const afterRescueRef = useRef<(job: E2ERescueJob) => void>(() => undefined);
@@ -366,48 +367,63 @@ function useChatPageContent() {
     const node = workspaceRef.current;
     const main = node?.closest("main");
     if (!node || !main || typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(max-width: 767px)");
+    const narrowMedia = window.matchMedia("(max-width: 767px)");
+    const touchViewportMedia = window.matchMedia("(max-width: 767px), (pointer: coarse)");
     const fit = () => {
-      if (!media.matches) {
+      if (narrowMedia.matches && !activePeer) {
         setPhoneWorkspaceHeight(null);
+        setComposerNeedsSafeArea(false);
         return;
       }
+      if (main.clientHeight <= 0) return;
       const mainRect = main.getBoundingClientRect();
       const nodeRect = node.getBoundingClientRect();
       const paddingBottom = Number.parseFloat(getComputedStyle(main).paddingBottom) || 0;
       const offsetInMain = nodeRect.top - mainRect.top + main.scrollTop;
       const mainAvailable = Math.floor(main.clientHeight - offsetInMain - paddingBottom);
-      if (window.visualViewport) {
+      const tabbar = document.querySelector<HTMLElement>('[data-testid="patient-mobile-tabbar"]');
+      const tabbarVisible = Boolean(tabbar && tabbar.getBoundingClientRect().height > 0);
+      if (touchViewportMedia.matches && window.visualViewport) {
         const vv = window.visualViewport;
         const vvBottom = vv.offsetTop + vv.height;
-        const keyboardOpen = vvBottom < mainRect.bottom - 16;
+        const keyboardOpen =
+          vvBottom < mainRect.bottom - 16 || window.innerHeight - vv.height > 130;
         const effectiveBottom = Math.min(mainRect.bottom, vvBottom);
         // When the virtual keyboard is open, safe-area-bottom sits beneath the keyboard rather than above it.
         const bottomInset = keyboardOpen ? 8 : paddingBottom;
         const viewportAvailable = Math.floor(effectiveBottom - nodeRect.top - bottomInset);
-        const nextHeight = keyboardOpen ? viewportAvailable : Math.min(mainAvailable, viewportAvailable);
-        setPhoneWorkspaceHeight(Math.max(220, nextHeight));
+        const nextHeight = keyboardOpen
+          ? viewportAvailable
+          : Math.min(mainAvailable, viewportAvailable);
+        const minHeight = vv.height < 420 || window.innerHeight < 420 ? 160 : 220;
+        setPhoneWorkspaceHeight(Math.max(minHeight, nextHeight));
+        setComposerNeedsSafeArea(!tabbarVisible && !keyboardOpen);
         return;
       }
-      setPhoneWorkspaceHeight(Math.max(240, mainAvailable));
+      const minHeight = window.innerHeight < 420 ? 160 : 240;
+      setPhoneWorkspaceHeight(Math.max(minHeight, mainAvailable));
+      setComposerNeedsSafeArea(!tabbarVisible);
     };
     fit();
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
     if (observer) {
       observer.observe(main);
+      if (main.parentElement) observer.observe(main.parentElement);
       for (const child of Array.from(main.children)) observer.observe(child);
     }
     const vv = window.visualViewport;
     window.addEventListener("resize", fit);
     vv?.addEventListener("resize", fit);
     vv?.addEventListener("scroll", fit);
-    media.addEventListener?.("change", fit);
+    narrowMedia.addEventListener?.("change", fit);
+    touchViewportMedia.addEventListener?.("change", fit);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", fit);
       vv?.removeEventListener("resize", fit);
       vv?.removeEventListener("scroll", fit);
-      media.removeEventListener?.("change", fit);
+      narrowMedia.removeEventListener?.("change", fit);
+      touchViewportMedia.removeEventListener?.("change", fit);
     };
   }, [activePeer]);
 
@@ -1491,7 +1507,12 @@ function useChatPageContent() {
     <div
       ref={workspaceRef}
       style={phoneWorkspaceHeight ? { height: phoneWorkspaceHeight } : undefined}
-      className="flex h-[calc(100dvh-5.5rem)] min-h-[320px] overflow-hidden rounded-xl border bg-card shadow-sm sm:h-[calc(100dvh-8rem)] sm:rounded-2xl"
+      className={cn(
+        "flex overflow-hidden rounded-xl border bg-card shadow-sm sm:rounded-2xl",
+        phoneWorkspaceHeight
+          ? "min-h-0"
+          : "h-[calc(100dvh-5.5rem)] min-h-[240px] sm:h-[calc(100dvh-8rem)] sm:min-h-[320px]",
+      )}
       data-testid="chat-workspace"
     >
       {/* ── Left: Conversations ── */}
@@ -1512,7 +1533,7 @@ function useChatPageContent() {
             aria-expanded={showNewChat}
             aria-controls="chat-new-peer-picker"
             title={t.chat_new}
-            className="flex size-11 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-9"
+            className="flex size-11 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-9 pointer-coarse:size-11"
           >
             <MessageSquarePlus className="size-[18px]" />
           </button>
@@ -1527,7 +1548,7 @@ function useChatPageContent() {
               aria-label={t.common_search}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-11 rounded-lg pl-9 text-base md:h-9 md:text-sm"
+              className="h-11 rounded-lg pl-9 text-base md:h-9 md:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
             />
           </div>
         </div>
@@ -1544,7 +1565,7 @@ function useChatPageContent() {
               aria-label={t.chat_search_users}
               value={userSearch}
               onChange={(e) => setUserSearch(e.target.value)}
-              className="h-11 rounded-lg text-base md:h-8 md:text-sm"
+              className="h-11 rounded-lg text-base md:h-8 md:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
             />
             <div
               className="max-h-56 space-y-0.5 overflow-y-auto [-webkit-overflow-scrolling:touch] sm:max-h-40"
@@ -1556,7 +1577,7 @@ function useChatPageContent() {
               ) : userError ? (
                 <div className="flex flex-col items-center gap-2 py-4 text-center">
                   <p className="text-xs text-destructive">{t.common_error}</p>
-                  <Button type="button" variant="outline" size="sm" className="min-h-10 sm:min-h-0" onClick={() => void loadUsers()}>
+                  <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-0 pointer-coarse:min-h-11" onClick={() => void loadUsers()}>
                     {t.common_refresh}
                   </Button>
                 </div>
@@ -1570,7 +1591,7 @@ function useChatPageContent() {
                   role="option"
                   aria-selected={activePeer === u.id}
                   onClick={() => openConversation(u.id, u.name, u.role)}
-                  className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted sm:min-h-0 sm:py-1.5"
+                  className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted sm:min-h-0 sm:py-1.5 pointer-coarse:min-h-11 pointer-coarse:py-2"
                 >
                   <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary sm:size-7 sm:text-[10px]">
                     {initials(u.name)}
@@ -1743,7 +1764,7 @@ function useChatPageContent() {
                   }
                 }}
                 className={cn(
-                  "flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden",
+                  "flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden [@media(max-height:520px)]:flex",
                   (mobileSearchOpen || Boolean(messageSearch)) && "bg-muted text-foreground",
                 )}
               >
@@ -1751,7 +1772,7 @@ function useChatPageContent() {
               </button>
             </div>
 
-            <div className={cn("shrink-0 border-b px-3 py-2 sm:px-5", mobileSearchOpen || Boolean(messageSearch) ? "block" : "hidden md:block")}>
+            <div className={cn("shrink-0 border-b px-3 py-2 sm:px-5", mobileSearchOpen || Boolean(messageSearch) ? "block" : "hidden md:block [@media(max-height:520px)]:hidden")}>
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground sm:size-3.5" />
                 <Input
@@ -1760,14 +1781,14 @@ function useChatPageContent() {
                   onChange={(event) => setMessageSearch(event.target.value)}
                   placeholder={t.chat_search_messages}
                   aria-label={t.chat_search_messages}
-                  className="h-11 rounded-lg pl-9 pr-10 text-base md:h-9 md:pr-3 md:text-sm"
+                  className="h-11 rounded-lg pl-9 pr-10 text-base md:h-9 md:pr-3 md:text-sm pointer-coarse:h-11 pointer-coarse:pr-11 pointer-coarse:text-base"
                 />
                 {messageSearch ? (
                   <button
                     type="button"
                     aria-label={t.common_close}
                     onClick={() => setMessageSearch("")}
-                    className="absolute right-0.5 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground md:size-8"
+                    className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground md:size-8 pointer-coarse:size-11"
                   >
                     <X className="size-4" />
                   </button>
@@ -1931,7 +1952,7 @@ function useChatPageContent() {
                           <span className="text-destructive">{t.chat_message_failed}</span>
                           <button
                             type="button"
-                            className="inline-flex min-h-9 items-center gap-1 rounded px-2 py-1 font-medium text-foreground hover:bg-muted sm:min-h-0 sm:px-1 sm:py-0.5"
+                            className="inline-flex min-h-11 items-center gap-1 rounded px-2 py-1 font-medium text-foreground hover:bg-muted sm:min-h-0 sm:px-1 sm:py-0.5 pointer-coarse:min-h-11 pointer-coarse:px-2"
                             onClick={() => void retryTextMessage(m)}
                             disabled={sending}
                           >
@@ -1954,13 +1975,13 @@ function useChatPageContent() {
                       {mine && m.delivery_state !== "sending" ? (
                         <button
                           type="button"
-                          className="inline-flex size-10 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive max-sm:-my-2 sm:size-7"
+                          className="inline-flex size-11 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive sm:size-7 pointer-coarse:size-11"
                           onClick={() => setDeleteTarget(m)}
                           disabled={deletingMessageId === m.id}
                           aria-label={t.chat_message_delete}
                           title={t.chat_message_delete}
                         >
-                          <Trash2 className="size-3.5 sm:size-3" />
+                          <Trash2 className="size-3.5 sm:size-3 pointer-coarse:size-3.5" />
                         </button>
                       ) : null}
                     </div>
@@ -1975,7 +1996,7 @@ function useChatPageContent() {
             ) : null}
             {showScrollToLatest ? (
               <div className="absolute bottom-3 right-3 z-10">
-                <Button type="button" variant="outline" size="sm" className="min-h-10 bg-card shadow-sm sm:min-h-0" onClick={() => {
+                <Button type="button" variant="outline" size="sm" className="min-h-11 bg-card shadow-sm sm:min-h-0 pointer-coarse:min-h-11" onClick={() => {
                   const container = messagesScrollRef.current;
                   if (container) container.scrollTop = container.scrollHeight;
                   scrollToBottomRef.current = true;
@@ -2031,7 +2052,7 @@ function useChatPageContent() {
                   }}
                   disabled={sending}
                   aria-label={lang === "de" ? "Patient für diese Nachricht" : "Пациент для этого сообщения"}
-                  className="h-10 min-w-[180px] max-w-xs flex-1 rounded-lg border border-input bg-card px-2.5 text-base md:h-8 md:text-xs"
+                  className="h-11 min-w-[180px] max-w-xs flex-1 rounded-lg border border-input bg-card px-2.5 text-base md:h-8 md:text-xs pointer-coarse:h-11 pointer-coarse:text-base"
                 >
                   <option value="">
                     {lang === "de" ? "Patient auswählen…" : "Выберите пациента…"}
@@ -2054,12 +2075,17 @@ function useChatPageContent() {
             <form onSubmit={handleSend} onPaste={(event) => {
               const files = Array.from(event.clipboardData.files);
               if (files.length) { event.preventDefault(); addPendingFiles(files); }
-            }} className="flex shrink-0 flex-wrap items-end gap-1.5 border-t bg-card px-2 pt-2 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom)))] sm:gap-2 sm:px-3 sm:py-2">
+            }} className={cn(
+              "flex shrink-0 flex-wrap items-end gap-1 border-t bg-card px-2 pt-2 sm:gap-2 sm:px-3 sm:pt-2",
+              composerNeedsSafeArea
+                ? "pb-[max(0.5rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]"
+                : "pb-2",
+            )}>
               <input
                 ref={fileInputRef}
                 type="file"
                 accept={CHAT_ATTACHMENT_ACCEPT}
-                className="hidden"
+                className="sr-only"
                 multiple
                 onChange={(event) => {
                   addPendingFiles(Array.from(event.target.files ?? []));
@@ -2078,7 +2104,7 @@ function useChatPageContent() {
               </button>
               <label
                 className={cn(
-                  "relative flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                  "relative flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-within:ring-2 focus-within:ring-ring",
                   messageTimerSeconds > 0 && "text-foreground",
                 )}
                 title={`${t.chat_message_timer}: ${messageTimerLabel}`}
@@ -2087,10 +2113,11 @@ function useChatPageContent() {
                 {messageTimerSeconds > 0 ? (
                   <span className="absolute right-1 top-1 size-1.5 rounded-full bg-[var(--dot,var(--heading-marker))]" />
                 ) : null}
-                <NativeComboboxSelect
+                {/* eslint-disable-next-line no-restricted-syntax -- Intentional native <select> overlay for mobile OS wheel picker without searchable combobox keyboard hijack */}
+                <select
                   value={messageTimerSeconds}
                   onChange={(event) => setMessageTimerSeconds(Number(event.target.value))}
-                  className="absolute inset-0 cursor-pointer text-base opacity-0"
+                  className="absolute inset-0 size-full cursor-pointer text-base opacity-0"
                   aria-label={t.chat_message_timer}
                   disabled={sending}
                 >
@@ -2107,7 +2134,7 @@ function useChatPageContent() {
                               : t.chat_message_timer_off}
                     </option>
                   ))}
-                </NativeComboboxSelect>
+                </select>
               </label>
               <textarea
                 ref={composerRef}
@@ -2115,7 +2142,9 @@ function useChatPageContent() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(event) => {
+                  const isCoarsePointer = Boolean(window.matchMedia?.("(pointer: coarse)").matches);
                   if (
+                    !isCoarsePointer &&
                     event.key === "Enter" &&
                     !event.shiftKey &&
                     !event.nativeEvent.isComposing
@@ -2130,20 +2159,20 @@ function useChatPageContent() {
                 maxLength={10_000}
                 aria-label={t.chat_type_message}
                 aria-describedby="chat-composer-keyboard-hint"
-                className="min-h-11 max-h-28 min-w-0 flex-1 resize-none rounded-xl border border-input bg-transparent px-3 py-2.5 text-base leading-5 outline-none placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:min-h-10 md:py-2 md:text-sm"
+                className="min-h-11 max-h-28 min-w-0 flex-1 resize-none rounded-xl border border-input bg-transparent px-2.5 py-2.5 text-base leading-5 outline-none placeholder:truncate placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:px-3 md:min-h-10 md:py-2 md:text-sm pointer-coarse:min-h-11 pointer-coarse:py-2.5 pointer-coarse:text-base"
               />
               <button
                 type="submit"
                 disabled={sending || needsPatientSelection || (!input.trim() && !pendingFiles.length)}
                 aria-label={t.chat_send}
                 title={t.chat_send}
-                className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 sm:size-10"
+                className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 sm:size-10 pointer-coarse:size-11"
               >
                 {sending ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}
               </button>
               <p
                 id="chat-composer-keyboard-hint"
-                className="hidden basis-full pr-1 text-right text-[10px] text-muted-foreground sm:block"
+                className="hidden basis-full pr-1 text-right text-[10px] text-muted-foreground sm:block pointer-coarse:hidden [@media(max-height:520px)]:hidden"
               >
                 {t.chat_composer_keyboard_hint}
               </p>

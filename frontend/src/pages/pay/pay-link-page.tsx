@@ -20,6 +20,13 @@ import {
 
 const GMED_WEBSITE = "https://gmed-health.com";
 
+const LOADING_TEXT = {
+  de: "Wird geladen…",
+  en: "Loading…",
+  ru: "Загрузка…",
+  uk: "Завантаження…",
+} as const;
+
 /** `/pay/:token`: the QR code on an invoice leads here (owner 2026-11-28). */
 export function PayLinkPage() {
   const { token = "" } = useParams();
@@ -136,19 +143,20 @@ export function PayLinkPage() {
 
   const message = info ? payLinkMessage(info, lang) : null;
   return (
-    <div lang={lang} className="flex h-dvh flex-col overflow-y-auto overscroll-contain bg-background text-foreground [-webkit-overflow-scrolling:touch]" data-testid="pay-link-page">
+    <div lang={lang} className="flex h-dvh flex-col overflow-x-clip overflow-y-auto overscroll-contain bg-background text-foreground [-webkit-overflow-scrolling:touch]" data-testid="pay-link-page">
       <header className="shrink-0 border-b border-border bg-card pt-[var(--safe-area-top,env(safe-area-inset-top))]">
-        <div className="mx-auto flex w-full max-w-xl items-center px-4 py-3">
+        <div className="mx-auto flex w-full max-w-xl items-center py-3 pl-[max(1rem,var(--safe-area-left,env(safe-area-inset-left)))] pr-[max(1rem,var(--safe-area-right,env(safe-area-inset-right)))]">
           <GmedWordmark className="h-6 w-auto text-[#04060c] dark:text-foreground" />
           <span className="sr-only">GMED</span>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-xl flex-1 px-4 py-6 pb-[max(2rem,var(--safe-area-bottom,env(safe-area-inset-bottom)))] sm:py-8">
+      <main className="mx-auto w-full max-w-xl flex-1 pt-6 pb-[max(2rem,var(--safe-area-bottom,env(safe-area-inset-bottom)))] pl-[max(1rem,var(--safe-area-left,env(safe-area-inset-left)))] pr-[max(1rem,var(--safe-area-right,env(safe-area-inset-right)))] sm:pt-8">
         <div className="space-y-5 rounded-2xl border border-border bg-card px-4 py-5 shadow-sm sm:px-5 sm:py-6">
           <h1 className="text-xl font-semibold leading-tight">{text.title}</h1>
           {!info && !problem ? (
             <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
               <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+              <span className="sr-only">{LOADING_TEXT[lang]}</span>
             </p>
           ) : null}
           {info ? (
@@ -189,7 +197,7 @@ export function PayLinkPage() {
             <Button
               type="button"
               variant="outline"
-              className="min-h-11 w-full gap-2 sm:h-10 sm:min-h-0 sm:w-auto"
+              className="min-h-11 w-full gap-2 sm:w-auto lg:h-10 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11"
               disabled={checkingStatus}
               onClick={() => void checkStatus()}
               data-testid="pay-link-check-status"
@@ -203,7 +211,7 @@ export function PayLinkPage() {
             </Button>
           ) : null}
           {info?.state === "payable" ? (
-            <Button type="button" className="min-h-11 w-full gap-2 sm:h-10 sm:min-h-0 sm:w-auto" disabled={busy} onClick={() => void pay()} data-testid="pay-link-pay">
+            <Button type="button" className="min-h-11 w-full gap-2 sm:w-auto lg:h-10 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={busy} onClick={() => void pay()} data-testid="pay-link-pay">
               {busy ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : <CreditCard aria-hidden="true" className="size-4" />}
               {text.pay}
             </Button>
@@ -211,11 +219,11 @@ export function PayLinkPage() {
           {info && info.state !== "payable" ? (
             <div className="flex flex-col gap-2 border-t border-border/60 pt-4 sm:flex-row sm:items-center">
               {/* The cabinet's invoices; without a session the login page comes first. */}
-              <a href="/invoices" className={cn(buttonVariants({ variant: "default" }), "min-h-11 w-full gap-2 sm:h-10 sm:min-h-0 sm:w-auto")} data-testid="pay-link-cabinet">
+              <a href="/invoices" className={cn(buttonVariants({ variant: "default" }), "min-h-11 w-full gap-2 sm:w-auto lg:h-10 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11")} data-testid="pay-link-cabinet">
                 <ReceiptText aria-hidden="true" className="size-4" />
                 {text.toCabinet}
               </a>
-              <a href={GMED_WEBSITE} className={cn(buttonVariants({ variant: "outline" }), "min-h-11 w-full gap-2 sm:h-10 sm:min-h-0 sm:w-auto")}>
+              <a href={GMED_WEBSITE} className={cn(buttonVariants({ variant: "outline" }), "min-h-11 w-full gap-2 sm:w-auto lg:h-10 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11")}>
                 <Globe aria-hidden="true" className="size-4" />
                 {text.toWebsite}
               </a>

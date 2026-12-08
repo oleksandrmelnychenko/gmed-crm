@@ -27,4 +27,28 @@ describe("DocumentTemplateBindingFields", () => {
     expect(markup).toContain("Дополнительные получатели данных");
     expect(markup).toContain("Место подписания");
   });
+
+  it("renders responsive mobile cards alongside the desktop table for service lines with 16px mobile inputs", () => {
+    const markup = renderToStaticMarkup(
+      <LocalizationProvider dateAdapter={AdapterDayjs}>
+        <DocumentTemplateBindingFields
+          fields={DOCUMENT_BINDING_FIELDS.cost_estimate}
+          bindings={{
+            service_lines_text: JSON.stringify([
+              { description: "Beratung", line_total: "150,00 EUR" },
+            ]),
+          }}
+          lang="de"
+          templateId="cost_estimate"
+          onChange={vi.fn()}
+        />
+      </LocalizationProvider>,
+    );
+
+    expect(markup).toContain('data-testid="service-lines-mobile-cards"');
+    expect(markup).toContain("lg:hidden");
+    expect(markup).toContain("hidden overflow-x-auto rounded-md border border-border lg:block");
+    expect(markup).toContain("text-base");
+    expect(markup).toContain("Beratung");
+  });
 });

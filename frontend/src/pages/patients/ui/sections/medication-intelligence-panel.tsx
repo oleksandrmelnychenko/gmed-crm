@@ -444,65 +444,125 @@ function MedicationsTable({
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[720px] border-collapse text-left">
-        <thead className="bg-muted/20 text-[10px] font-semibold text-muted-foreground">
-          <tr>
-            <th className="px-3.5 py-2 font-semibold">{tx("Препарат", "Medikament")}</th>
-            <th className="px-3.5 py-2 font-semibold">{tx("ACT-значение", "ACT-Bedeutung")}</th>
-            <th className="px-3.5 py-2 font-semibold">ATC</th>
-            <th className="px-3.5 py-2 font-semibold">PZN</th>
-            <th className="px-3.5 py-2 font-semibold">{tx("Страна", "Land")}</th>
-            <th className="px-3.5 py-2 font-semibold">{tx("Идентификация", "Identität")}</th>
-            <th className="px-3.5 py-2 font-semibold">G-BA</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border/60">
-          {data.medications.map((medication) => (
-            <tr key={medication.id} className="hover:bg-muted/15">
-              <td className="px-3.5 py-2.5">
-                <p className="text-[13px] font-medium text-foreground">{medication.name || "—"}</p>
-                {medication.status ? (
-                  <p className="mt-0.5 text-[10px] text-muted-foreground">
-                    {medicationStatusLabel(medication.status, tx)}
-                  </p>
-                ) : null}
-              </td>
-              <td className="px-3.5 py-2.5 text-xs text-foreground">{medication.substance ?? "—"}</td>
-              <td className="px-3.5 py-2.5 font-mono text-xs text-muted-foreground">{medication.atc_code ?? "—"}</td>
-              <td className="px-3.5 py-2.5 font-mono text-xs text-muted-foreground">{medication.pzn ?? "—"}</td>
-              <td className="px-3.5 py-2.5 text-xs text-muted-foreground">{medication.country_code ?? "—"}</td>
-              <td className="px-3.5 py-2.5">
-                <MedicationIdentityAction
-                  compact
-                  medication={medication}
-                  permissions={data.identity_permissions}
-                  language={lang}
-                  onIdentify={onIdentifyMedication
-                    ? () => onIdentifyMedication(medication.id)
-                    : undefined}
-                />
-              </td>
-              <td className="px-3.5 py-2.5">
-                {onOpenBenefitEvidence && (medication.pzn || medication.atc_code) ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-8 rounded-md text-[11px]"
-                    onClick={() => onOpenBenefitEvidence(medication.id)}
-                  >
-                    <FileSearch aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
-                    {tx("Точная оценка", "Exakte Bewertung")}
-                  </Button>
-                ) : (
-                  <span className="text-xs text-muted-foreground">—</span>
-                )}
-              </td>
+    <div>
+      <div className="divide-y divide-border/60 md:hidden">
+        {data.medications.map((medication) => (
+          <div key={medication.id} className="space-y-2.5 p-3">
+            <div className="min-w-0">
+              <p className="break-words text-[13px] font-medium text-foreground">{medication.name || "—"}</p>
+              {medication.status ? (
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  {medicationStatusLabel(medication.status, tx)}
+                </p>
+              ) : null}
+            </div>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+              <div className="col-span-2 min-w-0">
+                <dt className="text-[10px] font-semibold text-muted-foreground">
+                  {tx("ACT-значение", "ACT-Bedeutung")}
+                </dt>
+                <dd className="mt-0.5 break-words text-foreground">{medication.substance ?? "—"}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold text-muted-foreground">ATC</dt>
+                <dd className="mt-0.5 break-all font-mono text-muted-foreground">{medication.atc_code ?? "—"}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold text-muted-foreground">PZN</dt>
+                <dd className="mt-0.5 break-all font-mono text-muted-foreground">{medication.pzn ?? "—"}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold text-muted-foreground">{tx("Страна", "Land")}</dt>
+                <dd className="mt-0.5 text-muted-foreground">{medication.country_code ?? "—"}</dd>
+              </div>
+            </dl>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <MedicationIdentityAction
+                compact
+                medication={medication}
+                permissions={data.identity_permissions}
+                language={lang}
+                onIdentify={onIdentifyMedication
+                  ? () => onIdentifyMedication(medication.id)
+                  : undefined}
+              />
+              {onOpenBenefitEvidence && (medication.pzn || medication.atc_code) ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-9 rounded-md text-xs pointer-coarse:min-h-11"
+                  onClick={() => onOpenBenefitEvidence(medication.id)}
+                >
+                  <FileSearch aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
+                  {tx("Точная оценка", "Exakte Bewertung")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="hidden overflow-x-auto md:block">
+        <table className="w-full min-w-[720px] border-collapse text-left">
+          <thead className="bg-muted/20 text-[10px] font-semibold text-muted-foreground">
+            <tr>
+              <th className="px-3.5 py-2 font-semibold">{tx("Препарат", "Medikament")}</th>
+              <th className="px-3.5 py-2 font-semibold">{tx("ACT-значение", "ACT-Bedeutung")}</th>
+              <th className="px-3.5 py-2 font-semibold">ATC</th>
+              <th className="px-3.5 py-2 font-semibold">PZN</th>
+              <th className="px-3.5 py-2 font-semibold">{tx("Страна", "Land")}</th>
+              <th className="px-3.5 py-2 font-semibold">{tx("Идентификация", "Identität")}</th>
+              <th className="px-3.5 py-2 font-semibold">G-BA</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-border/60">
+            {data.medications.map((medication) => (
+              <tr key={medication.id} className="hover:bg-muted/15">
+                <td className="px-3.5 py-2.5">
+                  <p className="text-[13px] font-medium text-foreground">{medication.name || "—"}</p>
+                  {medication.status ? (
+                    <p className="mt-0.5 text-[10px] text-muted-foreground">
+                      {medicationStatusLabel(medication.status, tx)}
+                    </p>
+                  ) : null}
+                </td>
+                <td className="px-3.5 py-2.5 text-xs text-foreground">{medication.substance ?? "—"}</td>
+                <td className="px-3.5 py-2.5 font-mono text-xs text-muted-foreground">{medication.atc_code ?? "—"}</td>
+                <td className="px-3.5 py-2.5 font-mono text-xs text-muted-foreground">{medication.pzn ?? "—"}</td>
+                <td className="px-3.5 py-2.5 text-xs text-muted-foreground">{medication.country_code ?? "—"}</td>
+                <td className="px-3.5 py-2.5">
+                  <MedicationIdentityAction
+                    compact
+                    medication={medication}
+                    permissions={data.identity_permissions}
+                    language={lang}
+                    onIdentify={onIdentifyMedication
+                      ? () => onIdentifyMedication(medication.id)
+                      : undefined}
+                  />
+                </td>
+                <td className="px-3.5 py-2.5">
+                  {onOpenBenefitEvidence && (medication.pzn || medication.atc_code) ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-8 rounded-md text-[11px] pointer-coarse:min-h-11"
+                      onClick={() => onOpenBenefitEvidence(medication.id)}
+                    >
+                      <FileSearch aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
+                      {tx("Точная оценка", "Exakte Bewertung")}
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">—</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

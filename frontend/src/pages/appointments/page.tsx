@@ -1976,6 +1976,25 @@ function useStaffAppointmentsPageContent() {
             activeOperationalScope,
             onApplyOperationalScope: applyOperationalScope,
             onResetQuickScopes: resetQuickScopes,
+            filtersLabel: appointmentText("appointments_filters"),
+            activeFilterCount:
+              [
+                filters.status,
+                filters.appointmentType,
+                filters.carePathKind,
+                filters.patientId,
+                filters.providerId,
+                filters.providerTaxonomyNodeId,
+                filters.doctorId,
+                filters.ownerUserId,
+                filters.interpreterId,
+              ].filter(Boolean).length +
+              (Boolean(filters.dateFrom || filters.dateTo) &&
+              !(filters.dateFrom === todayDate && filters.dateTo === todayDate) &&
+              !(filters.dateFrom === weekStart && filters.dateTo === weekEnd)
+                ? 1
+                : 0),
+            onOpenFilters: openSearchModal,
             queueLabel: canReviewAppointmentRequests
               ? appointmentRequests.length > 0
                 ? `${appointmentText("appointments_queue")} (${appointmentRequests.length})`

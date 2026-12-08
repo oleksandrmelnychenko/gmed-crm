@@ -479,7 +479,7 @@ function Input({
             "& .MuiPickersInputBase-input": {
               padding: "0.25rem 0.625rem",
               fontSize: "0.875rem",
-              "@media (max-width: 767px)": {
+              "@media (max-width: 767px), (pointer: coarse)": {
                 fontSize: "1rem",
               },
             },
@@ -490,8 +490,17 @@ function Input({
               // text caret; the blinking caret in the empty leading section shows as a
               // stray "cursor before the field" (notably in Edge). Suppress it.
               caretColor: "transparent",
-              "@media (max-width: 767px)": {
+              "@media (max-width: 767px), (pointer: coarse)": {
                 fontSize: "1rem",
+              },
+            },
+            "@media (pointer: coarse)": {
+              height: "auto",
+              minHeight: "2.75rem",
+              fontSize: "1rem",
+              "&&& .MuiIconButton-root": {
+                minWidth: "2.75rem",
+                minHeight: "2.75rem",
               },
             },
           },
@@ -526,15 +535,58 @@ function Input({
     const pickerPaperSlot = {
       className: "gmed-picker-paper",
       sx: {
-        maxWidth: "calc(100vw - 16px)",
+        maxWidth: "calc(100vw - 16px - var(--safe-area-left) - var(--safe-area-right))",
+        maxHeight: "calc(var(--vvh, 100dvh) - 16px - var(--safe-area-top) - var(--safe-area-bottom))",
         overflowX: "auto",
+        overflowY: "auto",
+        overscrollBehavior: "contain",
+        WebkitOverflowScrolling: "touch",
+        "@media (max-width: 639px)": {
+          overflowX: "hidden",
+          "& .MuiDateCalendar-root": {
+            width: "min(320px, calc(100vw - 24px))",
+            maxWidth: "100%",
+            marginInline: "auto",
+          },
+          "& .MuiPickersLayout-contentWrapper": {
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "stretch",
+          },
+          "& .MuiPickersLayout-contentWrapper > .MuiDivider-vertical": {
+            width: "100%",
+            height: "1px",
+            borderRightWidth: 0,
+            borderBottomWidth: "1px",
+          },
+          "& .MuiMultiSectionDigitalClock-root, & .MuiDigitalClock-root": {
+            width: "100%",
+            justifyContent: "center",
+            maxHeight: "196px",
+          },
+          "& .MuiMultiSectionDigitalClockSection-root": {
+            maxHeight: "196px",
+          },
+        },
       },
     }
     const pickerPopperSlot = {
+      sx: { zIndex: 300 },
       modifiers: [
         {
+          name: "flip",
+          options: {
+            padding: 8,
+            fallbackPlacements: ["bottom-end", "top-start", "top-end", "right-start", "left-start"],
+          },
+        },
+        {
           name: "preventOverflow",
-          options: { padding: 8 },
+          options: {
+            padding: 8,
+            altAxis: true,
+            tether: false,
+          },
         },
       ],
     }

@@ -120,7 +120,7 @@ function RecordActions({
         type="button"
         variant="outline"
         size="sm"
-        className="h-8 gap-1.5 rounded-lg px-2.5"
+        className="min-h-10 gap-1.5 rounded-lg px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
         onClick={() =>
           onOpen({ id: record.document_id, fileName: record.document_file_name, mimeType: record.document_mime_type })
         }
@@ -133,7 +133,7 @@ function RecordActions({
           type="button"
           variant="outline"
           size="sm"
-          className="h-8 gap-1.5 rounded-lg px-2.5"
+          className="min-h-10 gap-1.5 rounded-lg px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
           onClick={() =>
             onOpen({
               id: record.signed_document_id ?? "",
@@ -151,7 +151,7 @@ function RecordActions({
           type="button"
           size="sm"
           data-action="write"
-          className="h-8 gap-1.5 rounded-lg px-2.5"
+          className="min-h-10 gap-1.5 rounded-lg px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
           disabled={busy}
           onClick={() => onUpload(record)}
         >
@@ -191,92 +191,99 @@ export function GwgTrainingTable({
     );
   }
   return (
-    <div className="overflow-x-auto rounded-lg border border-border/70 bg-card">
-      <table className="w-full min-w-[880px] border-collapse text-left text-sm">
-        <thead>
-          <tr className="border-b border-border/70 bg-muted/40 text-xs text-muted-foreground">
-            <th className="px-3 py-2 font-medium">{t.sops_gwg_column_employee}</th>
-            <th className="px-3 py-2 font-medium">{t.sops_gwg_column_position}</th>
-            <th className="px-3 py-2 font-medium">{t.sops_gwg_column_last}</th>
-            <th className="px-3 py-2 font-medium">{t.sops_gwg_column_status}</th>
-            <th className="px-3 py-2" />
-          </tr>
-        </thead>
-        <tbody>
-          {employees.map((employee) => {
-            const last = employee.records[0];
-            return (
-              <tr
-                key={employee.employee_id}
-                data-testid="gwg-training-row"
-                className="border-b border-border/50 align-top last:border-b-0"
-              >
-                <td className="px-3 py-2.5">
-                  <div className="font-medium text-foreground">{employee.display_name}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {t.sops_gwg_employment_start}: {dateOrDash(employee.employment_start)}
-                  </div>
-                </td>
-                <td className="px-3 py-2.5 text-xs text-foreground">
+    <div className="lg:overflow-x-auto lg:overscroll-x-contain lg:[-webkit-overflow-scrolling:touch] lg:rounded-lg lg:border lg:border-border/70 lg:bg-card">
+      <div className="hidden lg:grid lg:min-w-[880px] lg:grid-cols-[minmax(180px,1.2fr)_minmax(130px,0.9fr)_minmax(160px,1fr)_minmax(160px,1fr)_minmax(240px,1.3fr)] lg:border-b lg:border-border/70 lg:bg-muted/40 lg:text-xs lg:text-muted-foreground">
+        <div className="px-3 py-2 font-medium">{t.sops_gwg_column_employee}</div>
+        <div className="px-3 py-2 font-medium">{t.sops_gwg_column_position}</div>
+        <div className="px-3 py-2 font-medium">{t.sops_gwg_column_last}</div>
+        <div className="px-3 py-2 font-medium">{t.sops_gwg_column_status}</div>
+        <div className="px-3 py-2" />
+      </div>
+      <ul className="space-y-2.5 lg:min-w-[880px] lg:space-y-0 lg:divide-y lg:divide-border/50">
+        {employees.map((employee) => {
+          const last = employee.records[0];
+          return (
+            <li
+              key={employee.employee_id}
+              data-testid="gwg-training-row"
+              className="rounded-xl border border-border/70 bg-card p-3 text-sm shadow-xs lg:grid lg:grid-cols-[minmax(180px,1.2fr)_minmax(130px,0.9fr)_minmax(160px,1fr)_minmax(160px,1fr)_minmax(240px,1.3fr)] lg:items-start lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none"
+            >
+              <div className="min-w-0 lg:px-3 lg:py-2.5">
+                <div className="font-medium text-foreground">{employee.display_name}</div>
+                <div className="text-xs text-muted-foreground">
+                  {t.sops_gwg_employment_start}: {dateOrDash(employee.employment_start)}
+                </div>
+              </div>
+              <div className="mt-2.5 grid grid-cols-1 gap-2.5 border-t border-border/60 pt-2.5 sm:grid-cols-3 lg:contents">
+                <div className="min-w-0 text-xs text-foreground lg:px-3 lg:py-2.5">
+                  <span className="mb-0.5 block text-[11px] font-medium text-muted-foreground lg:hidden">
+                    {t.sops_gwg_column_position}
+                  </span>
                   {last?.position || employee.default_position || "—"}
-                </td>
-                <td className="px-3 py-2.5 text-xs">
+                </div>
+                <div className="min-w-0 text-xs lg:px-3 lg:py-2.5">
+                  <span className="mb-0.5 block text-[11px] font-medium text-muted-foreground lg:hidden">
+                    {t.sops_gwg_column_last}
+                  </span>
                   <div className="text-foreground">{dateOrDash(employee.last_instructed_on)}</div>
                   {employee.next_due_on ? (
                     <div className="text-muted-foreground">
                       {formatUiText(t.sops_gwg_next_due, { date: dateOrDash(employee.next_due_on) })}
                     </div>
                   ) : null}
-                </td>
-                <td className="px-3 py-2.5">
+                </div>
+                <div className="min-w-0 lg:px-3 lg:py-2.5">
+                  <span className="mb-1 block text-[11px] font-medium text-muted-foreground lg:hidden">
+                    {t.sops_gwg_column_status}
+                  </span>
                   <div className="flex flex-wrap gap-1.5">
                     <StatusBadge status={employee.status} t={t} />
                     {employee.due ? <DueBadge t={t} /> : null}
                   </div>
-                </td>
-                <td className="px-3 py-2.5">
-                  <div className="flex flex-wrap justify-end gap-1.5">
-                    {canWrite ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={employee.due ? "default" : "outline"}
-                        data-action="write"
-                        className="h-8 rounded-lg px-2.5"
-                        onClick={() => onConduct(employee)}
-                      >
-                        {t.sops_gwg_action_conduct}
-                      </Button>
-                    ) : null}
-                    {last ? (
-                      <RecordActions
-                        record={last}
-                        t={t}
-                        canWrite={canWrite}
-                        busy={busyRecordId === last.id}
-                        onOpen={onOpen}
-                        onUpload={onUpload}
-                      />
-                    ) : null}
-                    {employee.records.length > 1 ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 gap-1.5 rounded-lg px-2.5"
-                        onClick={() => onHistory(employee)}
-                      >
-                        <History aria-hidden className="size-3.5" />
-                        {t.sops_gwg_action_history}
-                      </Button>
-                    ) : null}
-                  </div>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                </div>
+              </div>
+              <div className="mt-3 border-t border-border/60 pt-2.5 lg:mt-0 lg:border-t-0 lg:px-3 lg:py-2.5">
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {canWrite ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={employee.due ? "default" : "outline"}
+                      data-action="write"
+                      className="min-h-10 rounded-lg px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
+                      onClick={() => onConduct(employee)}
+                    >
+                      {t.sops_gwg_action_conduct}
+                    </Button>
+                  ) : null}
+                  {last ? (
+                    <RecordActions
+                      record={last}
+                      t={t}
+                      canWrite={canWrite}
+                      busy={busyRecordId === last.id}
+                      onOpen={onOpen}
+                      onUpload={onUpload}
+                    />
+                  ) : null}
+                  {employee.records.length > 1 ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="min-h-10 gap-1.5 rounded-lg px-2.5 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
+                      onClick={() => onHistory(employee)}
+                    >
+                      <History aria-hidden className="size-3.5" />
+                      {t.sops_gwg_action_history}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -711,7 +718,10 @@ function GwgTrainingManager() {
       />
 
       <Sheet open={Boolean(formFor && form)} onOpenChange={(open) => (!open ? setFormFor(null) : undefined)}>
-        <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-2xl">
+        <SheetContent
+          side="right"
+          className="w-full border-l border-border p-0 data-[side=right]:sm:max-w-[min(92vw,40rem)] data-[side=right]:md:max-w-[min(85vw,44rem)] data-[side=right]:lg:max-w-2xl"
+        >
           {formFor && form ? (
             <form className="flex h-full min-h-0 flex-col" onSubmit={(event) => void submit(event)}>
               <AdminSheetScaffold
@@ -751,7 +761,10 @@ function GwgTrainingManager() {
       </Sheet>
 
       <Sheet open={Boolean(historyEmployee)} onOpenChange={(open) => (!open ? setHistoryFor(null) : undefined)}>
-        <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-2xl">
+        <SheetContent
+          side="right"
+          className="w-full border-l border-border p-0 data-[side=right]:sm:max-w-[min(92vw,40rem)] data-[side=right]:md:max-w-[min(85vw,44rem)] data-[side=right]:lg:max-w-2xl"
+        >
           {historyEmployee ? (
             <AdminSheetScaffold icon={History} title={`${t.sops_gwg_history_title}: ${historyEmployee.display_name}`}>
               <RecordList

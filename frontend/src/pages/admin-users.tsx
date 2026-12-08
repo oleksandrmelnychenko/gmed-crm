@@ -212,7 +212,7 @@ function OneTimePasswordReveal({
         <Button
           type="button"
           variant="outline"
-          className="h-9 gap-1.5 rounded-lg bg-card px-3.5"
+          className="min-h-10 gap-1.5 rounded-lg bg-card px-3.5 pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-9"
           onClick={() => void copy()}
         >
           {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
@@ -567,7 +567,6 @@ function useAdminUsersPageContent() {
         accessor: (user) => user.email,
         searchable: true,
         required: true,
-        pinned: "left",
         width: 280,
         render: (user) => (
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-foreground">
@@ -1121,7 +1120,7 @@ function useAdminUsersPageContent() {
             <Button
               type="button"
               variant="outline"
-              className="h-9 rounded-lg gap-1.5 bg-card px-3.5"
+              className="min-h-10 rounded-lg gap-1.5 bg-card px-3.5 pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-9"
               onClick={loadUsers}
             >
               <RefreshCw className="size-3.5" />
@@ -1129,7 +1128,7 @@ function useAdminUsersPageContent() {
             </Button>
             <Button
               type="button"
-              className="h-9 rounded-lg gap-1.5 px-3.5"
+              className="min-h-10 rounded-lg gap-1.5 px-3.5 pointer-coarse:min-h-11 lg:pointer-fine:h-9 lg:pointer-fine:min-h-9"
               onClick={() => setShowCreate(true)}
             >
               <Plus className="size-3.5" />
@@ -1152,7 +1151,11 @@ function useAdminUsersPageContent() {
                 footer={(
                   // One way out: nothing is left to cancel or to save here.
                   <SheetActionsFooter>
-                    <Button type="button" className="h-8 rounded-lg" onClick={closeCreateSheet}>
+                    <Button
+                      type="button"
+                      className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
+                      onClick={closeCreateSheet}
+                    >
                       {t.users_done}
                     </Button>
                   </SheetActionsFooter>
@@ -1187,11 +1190,11 @@ function useAdminUsersPageContent() {
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-1.5">
                       <Label className={fieldLabelClass}>{t.users_name}</Label>
-                      <Input required placeholder={t.users_name_placeholder} value={newName} onChange={(e) => setNewName(e.target.value)} className="h-9 rounded-lg bg-field" />
+                      <Input required placeholder={t.users_name_placeholder} value={newName} onChange={(e) => setNewName(e.target.value)} className="h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm" />
                     </div>
                     <div className="space-y-1.5">
                       <Label className={fieldLabelClass}>{t.users_email}</Label>
-                      <Input type="email" required placeholder={t.users_email_placeholder} value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className="h-9 rounded-lg bg-field" />
+                      <Input type="email" required placeholder={t.users_email_placeholder} value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className="h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm" />
                       <EmailDomainWarning email={newEmail} lang={lang} />
                     </div>
                   </div>
@@ -1234,7 +1237,7 @@ function useAdminUsersPageContent() {
                           setCreateError(null);
                         }}
                         className={cn(
-                          "flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors",
+                          "flex min-h-10 items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors pointer-coarse:min-h-11 lg:pointer-fine:min-h-9",
                           newPasswordMode === mode
                             ? "border-[var(--brand)] bg-[var(--brand)]/5 text-foreground"
                             : "border-border/70 bg-card text-muted-foreground hover:text-foreground",
@@ -1268,11 +1271,11 @@ function useAdminUsersPageContent() {
                                 setNewPassword(e.target.value);
                                 setCreateError(null);
                               }}
-                              className={cn("h-9 rounded-lg bg-field pr-10", newPasswordError && "border-rose-400 ring-2 ring-rose-100")}
+                              className={cn("h-10 rounded-lg bg-field pr-11 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:pr-9 lg:pointer-fine:text-sm", newPasswordError && "border-rose-400 ring-2 ring-rose-100")}
                             />
                             <button
                               type="button"
-                              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                              className="absolute right-0.5 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground pointer-coarse:size-11 lg:pointer-fine:right-1.5 lg:pointer-fine:size-7"
                               aria-label={newPasswordVisible ? t.login_hide_password : t.login_show_password}
                               onClick={() => setNewPasswordVisible((visible) => !visible)}
                             >
@@ -1305,7 +1308,7 @@ function useAdminUsersPageContent() {
                               setNewPasswordConfirm(e.target.value);
                               setCreateError(null);
                             }}
-                            className={cn("h-9 rounded-lg bg-field", newPasswordMismatch && "border-rose-400 ring-2 ring-rose-100")}
+                            className={cn("h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm", newPasswordMismatch && "border-rose-400 ring-2 ring-rose-100")}
                           />
                           {newPasswordMismatch ? (
                             <p className="text-xs text-rose-600">
@@ -1382,11 +1385,11 @@ function useAdminUsersPageContent() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label className={fieldLabelClass}>{t.users_name}</Label>
-                    <Input value={euName} onChange={(e) => setEuName(e.target.value)} className="h-9 rounded-lg bg-field" />
+                    <Input value={euName} onChange={(e) => setEuName(e.target.value)} className="h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm" />
                   </div>
                   <div className="space-y-1.5">
                     <Label className={fieldLabelClass}>{t.users_email}</Label>
-                    <Input type="email" value={euEmail} onChange={(e) => setEuEmail(e.target.value)} className="h-9 rounded-lg bg-field" />
+                    <Input type="email" value={euEmail} onChange={(e) => setEuEmail(e.target.value)} className="h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm" />
                     <EmailDomainWarning email={euEmail} lang={lang} />
                   </div>
                 </div>
@@ -1406,17 +1409,17 @@ function useAdminUsersPageContent() {
                 </div>
               </AdminFormSection>
               <AdminFormSection icon={Monitor} title={t.users_sessions}>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
                   <dt className="text-muted-foreground">{t.users_last_login}</dt>
-                  <dd className="tabular-nums text-foreground">
+                  <dd className="min-w-0 break-words tabular-nums text-foreground">
                     {editUser?.last_login_at
                       ? formatDateTime(editUser.last_login_at)
                       : t.users_never_logged_in}
                   </dd>
                   <dt className="text-muted-foreground">{t.users_sessions}</dt>
-                  <dd className="tabular-nums text-foreground">{editUser?.active_sessions ?? 0}</dd>
+                  <dd className="min-w-0 tabular-nums text-foreground">{editUser?.active_sessions ?? 0}</dd>
                   <dt className="text-muted-foreground">{t.users_totp}</dt>
-                  <dd className="text-foreground">
+                  <dd className="min-w-0 text-foreground">
                     {editUser?.totp_enrolled ? t.users_totp_enrolled : t.users_totp_missing}
                   </dd>
                   {editUser?.locked_until && isAdminUserLocked(editUser) ? (
@@ -1505,11 +1508,11 @@ function useAdminUsersPageContent() {
                         setEditError(null);
                         setPasswordResetSuccess(false);
                       }}
-                      className={cn("h-9 rounded-lg bg-field pr-10", euPasswordError && "border-rose-400 ring-2 ring-rose-100")}
+                      className={cn("h-10 rounded-lg bg-field pr-11 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:pr-9 lg:pointer-fine:text-sm", euPasswordError && "border-rose-400 ring-2 ring-rose-100")}
                     />
                     <button
                       type="button"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      className="absolute right-0.5 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground pointer-coarse:size-11 lg:pointer-fine:right-1.5 lg:pointer-fine:size-7"
                       aria-label={euPasswordVisible ? t.login_hide_password : t.login_show_password}
                       onClick={() => setEuPasswordVisible((visible) => !visible)}
                     >
@@ -1543,7 +1546,7 @@ function useAdminUsersPageContent() {
                         setPasswordResetSuccess(false);
                       }}
                       className={cn(
-                        "h-9 rounded-lg bg-field",
+                        "h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm",
                         euPasswordMismatch && "border-rose-400 ring-2 ring-rose-100",
                       )}
                     />
@@ -1641,22 +1644,31 @@ function useAdminUsersPageContent() {
             onFilteredCountChange={setTableFilteredCount}
             pagination={{ pageSize: DEFAULT_DATA_TABLE_PAGE_SIZE, resetKey: search }}
             columns={columns}
+            mobilePrimaryColumnId="name"
+            mobileDetailColumnIds={[
+              "email",
+              "role",
+              "status",
+              "totp",
+              "last_login_at",
+              "active_sessions",
+            ]}
             toolbarStart={
-              <ToolbarField label={t.common_search} className="min-w-[220px] flex-1 sm:max-w-sm">
+              <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:min-w-[220px] sm:max-w-sm">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   placeholder={t.common_search}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="h-8 w-full rounded-md bg-field pl-8 text-xs"
+                  className="h-10 w-full rounded-md bg-field pl-8 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-xs"
                 />
               </div>
               </ToolbarField>
             }
             defaultDensity="compact"
             rowsGrowWithContent
-            defaultFrozenColumns={["name", "email"]}
+            defaultFrozenColumns={["name"]}
             defaultSort={[{ field: "created_at", dir: "desc" }]}
             dictionary={tr}
             emptyState={
@@ -1676,13 +1688,13 @@ function useAdminUsersPageContent() {
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      className="size-7 rounded-full text-muted-foreground hover:bg-amber-50 hover:text-amber-700"
+                      className="size-10 min-h-10 min-w-10 rounded-full text-muted-foreground hover:bg-amber-50 hover:text-amber-700 pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
                       disabled={unlockingUserId === user.id || !actions.canUnlock}
                       onClick={() => void unlockUser(user)}
                       aria-label={t.users_unlock}
                       title={t.users_unlock}
                     >
-                      <Unlock className="size-3.5" />
+                      <Unlock className="size-4 lg:pointer-fine:size-3.5" />
                     </Button>
                   ) : null}
                   {user.active_sessions > 0 ? (
@@ -1690,33 +1702,33 @@ function useAdminUsersPageContent() {
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      className="size-7 rounded-full text-muted-foreground hover:bg-amber-50 hover:text-amber-700"
+                      className="size-10 min-h-10 min-w-10 rounded-full text-muted-foreground hover:bg-amber-50 hover:text-amber-700 pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
                       disabled={revokingUserId === user.id || !actions.canRevokeSessions}
                       onClick={() => setConfirmRevokeSessions(user)}
                       aria-label={t.users_revoke_sessions}
                       title={t.users_revoke_sessions}
                     >
-                      <LogOut className="size-3.5" />
+                      <LogOut className="size-4 lg:pointer-fine:size-3.5" />
                     </Button>
                   ) : null}
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="size-7 rounded-full text-muted-foreground hover:text-foreground"
+                    className="size-10 min-h-10 min-w-10 rounded-full text-muted-foreground hover:text-foreground pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
                     disabled={!actions.canEdit}
                     onClick={() => openEdit(user)}
                     aria-label={t.patients_edit}
                     title={actions.canEdit ? t.patients_edit : t.users_ceo_managed_by_ceo_only}
                   >
-                    <Pencil className="size-3.5" />
+                    <Pencil className="size-4 lg:pointer-fine:size-3.5" />
                   </Button>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
                     className={cn(
-                      "size-7 rounded-full text-muted-foreground",
+                      "size-10 min-h-10 min-w-10 rounded-full text-muted-foreground pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-7 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7",
                       user.is_active
                         ? "hover:bg-rose-50 hover:text-rose-600"
                         : "hover:bg-emerald-50 hover:text-emerald-700",
@@ -1730,16 +1742,16 @@ function useAdminUsersPageContent() {
                     title={user.is_active ? t.users_deactivate : t.users_activate}
                   >
                     {user.is_active ? (
-                      <UserRoundX className="size-3.5" />
+                      <UserRoundX className="size-4 lg:pointer-fine:size-3.5" />
                     ) : (
-                      <UserRoundCheck className="size-3.5" />
+                      <UserRoundCheck className="size-4 lg:pointer-fine:size-3.5" />
                     )}
                   </Button>
                 </>
               );
             }}
-            rowActionsWidth={136}
-            tableClassName="min-h-[420px]"
+            rowActionsWidth={148}
+            tableClassName="md:min-h-[420px]"
             footer={({ filteredCount, totalCount }) => (
               <span className="tabular-nums">
                 {filteredCount === totalCount

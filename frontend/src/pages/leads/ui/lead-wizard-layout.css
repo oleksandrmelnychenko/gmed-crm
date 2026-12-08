@@ -157,6 +157,34 @@
   #lead-wizard-step-panel .wizard-review-list > button {
     flex-wrap: wrap;
     gap: 4px 8px;
-    min-height: 40px;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .trusted-contact-editor-body [data-wizard-field] > span:first-child button[aria-haspopup="dialog"] {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .trusted-contact-editor-body :is(input:not([type="checkbox"]), [role="combobox"]) {
+    min-height: 44px;
+    height: auto;
+    font-size: 16px;
+  }
+
+  .trusted-contact-editor-body [data-testid="trusted-contact-scope"] label {
+    min-height: 44px;
+  }
+
+  .trusted-contact-editor-body textarea,
+  #lead-wizard-step-panel textarea {
+    font-size: 16px;
+  }
+
+  #lead-wizard-step-panel .wizard-review-list > button {
+    min-height: 44px;
   }
 }

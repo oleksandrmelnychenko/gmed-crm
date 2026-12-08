@@ -222,7 +222,7 @@ export function PayerCodeStep({
           <Button
             type="button"
             variant="link"
-            className="h-auto min-h-10 px-0 py-1.5 text-sm sm:min-h-0 sm:py-0"
+            className="h-auto min-h-11 px-0 py-1.5 text-sm lg:min-h-0 lg:py-0 pointer-coarse:min-h-11 pointer-coarse:py-1.5"
             disabled={busy !== null || seconds > 0}
             onClick={() => void send()}
             data-testid="payer-link-resend"
@@ -233,14 +233,14 @@ export function PayerCodeStep({
       ) : (
         <div className="flex flex-col items-start gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4">
           {/* A code mailed less than a minute ago and used since: the next one waits out the minute. */}
-          <Button type="button" className="min-h-11 w-full gap-2 px-4 sm:h-10 sm:min-h-0 sm:w-auto" disabled={busy !== null || seconds > 0} onClick={() => void send()} data-testid="payer-link-send-code">
+          <Button type="button" className="min-h-11 w-full gap-2 px-4 sm:w-auto lg:h-10 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={busy !== null || seconds > 0} onClick={() => void send()} data-testid="payer-link-send-code">
             {busy === "send" ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
             {busy === "send" ? text.sendingCode : seconds > 0 ? text.resendIn(seconds) : text.sendCode}
           </Button>
           <Button
             type="button"
             variant="link"
-            className="h-auto min-h-10 px-0 py-1.5 text-sm sm:min-h-0 sm:py-0"
+            className="h-auto min-h-11 px-0 py-1.5 text-sm lg:min-h-0 lg:py-0 pointer-coarse:min-h-11 pointer-coarse:py-1.5"
             disabled={busy !== null}
             onClick={() => showCodeField(null)}
             data-testid="payer-link-have-code"

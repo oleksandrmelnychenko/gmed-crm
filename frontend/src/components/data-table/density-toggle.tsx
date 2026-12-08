@@ -65,7 +65,7 @@ export function DensityToggle({
             data-density-value={option.value}
             onClick={() => onChange(option.value)}
             className={cn(
-              "inline-flex h-6 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors",
+              "inline-flex min-h-9 min-w-9 items-center justify-center rounded-md text-muted-foreground transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-0 lg:pointer-fine:w-7 lg:pointer-fine:min-w-0",
               "hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
               selected && "bg-foreground text-background shadow-sm hover:bg-foreground hover:text-background",
             )}

@@ -75,7 +75,7 @@ function OwnerCard({
   const input = (field: OwnerField, maxLength: number, inputMode?: "decimal") => (
     <Input
       id={id(field)}
-      className={cn(inputClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+      className={cn(inputClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
       autoComplete="off"
       maxLength={maxLength}
       inputMode={inputMode}
@@ -97,7 +97,7 @@ function OwnerCard({
     <fieldset className="space-y-3 rounded-lg border border-border px-3 py-3" data-testid={`payer-link-owner-${index}`}>
       <div className="flex items-center justify-between gap-2">
         <legend className="text-sm font-medium">{text.ownerHeading(index + 1)}</legend>
-        <Button type="button" variant="ghost" size="sm" className="min-h-10 gap-1 px-2.5 text-xs sm:h-8 sm:min-h-0" onClick={onRemove}>
+        <Button type="button" variant="ghost" size="sm" className="min-h-11 gap-1 px-2.5 text-xs lg:h-8 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11" onClick={onRemove}>
           <Trash2 aria-hidden="true" className="size-3.5" />
           {text.removeOwner}
         </Button>
@@ -110,7 +110,7 @@ function OwnerCard({
           <Input
             key={`owner-${index}-dob-${lang}`}
             id={id("date_of_birth")}
-            className={cn(inputClass, "min-h-11 w-full min-w-0 max-w-full text-base md:min-h-9 md:text-sm")}
+            className={cn(inputClass, "h-11 w-full min-w-0 max-w-full text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
             type="date"
             autoComplete="off"
             pickerLang={asLeadCabinetLang(lang) ?? undefined}
@@ -140,7 +140,7 @@ function OwnerCard({
           <CountrySelect
             value={owner.country || null}
             lang={lang}
-            className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+            className={cn(selectClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
             aria-label={text.ownerFields.country}
             onChange={(code) => onChange("country", code ?? "")}
           />,
@@ -172,7 +172,7 @@ export function OwnersStep({ context }: { context: StepContext }) {
     <div className="space-y-4" data-testid="payer-link-step-owners">
       <p className="text-sm leading-6 text-muted-foreground">{text.ownersIntro}</p>
       {beneficialOwnersRequired(context.payerType) ? null : <p className="text-xs text-muted-foreground">{text.ownersOptional}</p>}
-      <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-border bg-muted/10 px-3 py-3 text-sm sm:min-h-0">
+      <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-border bg-muted/10 px-3 py-3 text-sm lg:min-h-0 pointer-coarse:min-h-11">
         <input
           type="checkbox"
           id={fieldId("beneficial_owners_none")}
@@ -211,7 +211,7 @@ export function OwnersStep({ context }: { context: StepContext }) {
           <Button
             type="button"
             variant="outline"
-            className="min-h-11 w-full gap-1.5 sm:h-9 sm:min-h-0 sm:w-auto"
+            className="min-h-11 w-full gap-1.5 sm:w-auto lg:h-9 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11"
             disabled={owners.length >= MAX_OWNERS}
             onClick={() => setOwners([...owners, emptyOwner()])}
           >
@@ -289,7 +289,7 @@ export function FundsStep({
         <div className="mt-2 grid gap-1.5 sm:grid-cols-2 sm:gap-2 lg:grid-cols-3">
           {/* The server's list for the payer type: a company does not earn a salary. */}
           {context.fundsSources.map((source) => (
-            <label key={source} className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 text-sm leading-snug hover:bg-muted/40 sm:min-h-0 sm:px-0 sm:py-0">
+            <label key={source} className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 text-sm leading-snug hover:bg-muted/40 lg:min-h-0 lg:px-0 lg:py-0 pointer-coarse:min-h-11 pointer-coarse:px-2 pointer-coarse:py-2">
               <input
                 type="checkbox"
                 // Named by the visible text, never by the raw value «on» (labels audit 2026-10-26, S1).
@@ -352,7 +352,7 @@ export function PaymentStep({ context, suggestion }: { context: StepContext; sug
         <Field context={context} field="payment_method">
           <NativeComboboxSelect
             {...controlProps(form, "payment_method")}
-            className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+            className={cn(selectClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
             value={draft.payment_method}
             // A method no longer offered (cryptocurrency, "other") keeps its label until it is changed.
             missingValueLabel={isRemovedPaymentMethod(draft.payment_method) ? text.paymentMethods[draft.payment_method] : undefined}
@@ -375,7 +375,7 @@ export function PaymentStep({ context, suggestion }: { context: StepContext; sug
           <Field context={context} field="payment_method_details">
             <Input
               {...controlProps(form, "payment_method_details")}
-              className={cn(inputClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+              className={cn(inputClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
               autoComplete="off"
               maxLength={200}
               value={draft.payment_method_details}
@@ -390,7 +390,7 @@ export function PaymentStep({ context, suggestion }: { context: StepContext; sug
               <CountrySelect
                 value={draft.account_country || null}
                 lang={lang}
-                className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+                className={cn(selectClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
                 aria-label={text.fields.account_country}
                 onChange={(code) => form.set("account_country", code ?? "")}
               />
@@ -398,7 +398,7 @@ export function PaymentStep({ context, suggestion }: { context: StepContext; sug
             <Field context={context} field="account_holder">
               <Input
                 {...controlProps(form, "account_holder")}
-                className={cn(inputClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+                className={cn(inputClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
                 autoComplete="off"
                 maxLength={200}
                 value={draft.account_holder}
@@ -408,7 +408,7 @@ export function PaymentStep({ context, suggestion }: { context: StepContext; sug
             <Field context={context} field="bank_name">
               <Input
                 {...controlProps(form, "bank_name")}
-                className={cn(inputClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+                className={cn(inputClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
                 autoComplete="off"
                 maxLength={200}
                 value={draft.bank_name}
@@ -432,8 +432,8 @@ export function PaymentStep({ context, suggestion }: { context: StepContext; sug
         <Field context={context} field="via_third_party_details">
           <textarea
             {...controlProps(form, "via_third_party_details")}
-            // 16 px on phones: a smaller text makes iOS zoom into the field.
-            className={cn(textareaClass, "text-base md:text-sm")}
+            // 16 px on touch devices and small/medium viewports: smaller text triggers iOS auto-zoom.
+            className={cn(textareaClass, "text-base lg:text-sm pointer-coarse:text-base")}
             rows={3}
             maxLength={2000}
             autoComplete="off"

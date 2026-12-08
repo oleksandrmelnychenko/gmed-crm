@@ -33,6 +33,7 @@ import {
   Tag,
   BadgeEuro,
   ChevronDown,
+  ChevronUp,
   CornerDownRight,
   GripVertical,
   Pencil,
@@ -1074,7 +1075,7 @@ function useFinanceCatalogPageContent() {
       scrollTableWhileDragging(drag.scroller, event.clientY);
       const hit = document.elementFromPoint(event.clientX, event.clientY);
       const targetId = hit
-        ?.closest('[role="row"]')
+        ?.closest('[role="row"], article')
         ?.querySelector<HTMLElement>("[data-agency-service-order]")
         ?.dataset.agencyServiceOrder;
       if (!targetId || targetId === drag.id) return;
@@ -1101,6 +1102,10 @@ function useFinanceCatalogPageContent() {
         return;
       }
       saveCatalogOrder(drag.list, drag.origin);
+    },
+    moveBy(serviceId: string, delta: -1 | 1) {
+      if (!catalogReorderEnabled || catalogDragRef.current) return;
+      saveCatalogOrder(moveCatalogItemBy(agencyServices, serviceId, delta), agencyServices);
     },
     keyDown(event: KeyboardEvent<HTMLButtonElement>, serviceId: string) {
       // The row opens the edit sheet on Enter/Space; the handle never does.
@@ -1686,7 +1691,7 @@ function useFinanceCatalogPageContent() {
         render: (row) => row.kind === "package" ? (
             <button
               type="button"
-              className="flex w-fit items-center gap-1.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+              className="flex min-h-8 w-fit items-center gap-1.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
               aria-expanded={expandedPackages.has(row.rowId)}
               disabled={row.childCount === 0}
               onClick={(event) => {
@@ -1873,27 +1878,59 @@ function useFinanceCatalogPageContent() {
               width: 40,
               render: (row: AgencyServiceTableRow) =>
                 row.kind === "service" ? (
-                  <button
-                    type="button"
-                    data-agency-service-order={row.rowId}
-                    aria-label={t.finance_catalog_reorder}
-                    title={t.finance_catalog_reorder}
-                    aria-disabled={!catalogReorderEnabled}
-                    className={cn(
-                      "flex size-6 touch-none items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
-                      catalogReorderEnabled
-                        ? "cursor-grab hover:text-foreground active:cursor-grabbing"
-                        : "cursor-not-allowed opacity-35",
-                      draggingServiceId === row.rowId && "cursor-grabbing text-foreground",
-                    )}
-                    onClick={(event) => event.stopPropagation()}
-                    onPointerDown={(event) =>
-                      catalogOrderHandlersRef.current.pointerDown(event, row.rowId)
-                    }
-                    onKeyDown={(event) => catalogOrderHandlersRef.current.keyDown(event, row.rowId)}
-                  >
-                    <GripVertical className="size-3.5" />
-                  </button>
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      data-agency-service-order={row.rowId}
+                      aria-label={t.finance_catalog_reorder}
+                      title={t.finance_catalog_reorder}
+                      aria-disabled={!catalogReorderEnabled}
+                      className={cn(
+                        "flex size-9 touch-none items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 pointer-coarse:size-11 md:size-6 lg:pointer-fine:size-6",
+                        catalogReorderEnabled
+                          ? "cursor-grab hover:text-foreground active:cursor-grabbing"
+                          : "cursor-not-allowed opacity-35",
+                        draggingServiceId === row.rowId && "cursor-grabbing text-foreground",
+                      )}
+                      onClick={(event) => event.stopPropagation()}
+                      onPointerDown={(event) =>
+                        catalogOrderHandlersRef.current.pointerDown(event, row.rowId)
+                      }
+                      onKeyDown={(event) => catalogOrderHandlersRef.current.keyDown(event, row.rowId)}
+                    >
+                      <GripVertical className="size-3.5" />
+                    </button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      className="size-9 pointer-coarse:size-11 md:hidden"
+                      disabled={!catalogReorderEnabled}
+                      aria-label={`${t.finance_catalog_reorder} ↑`}
+                      title={`${t.finance_catalog_reorder} ↑`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        catalogOrderHandlersRef.current.moveBy(row.rowId, -1);
+                      }}
+                    >
+                      <ChevronUp className="size-4" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      className="size-9 pointer-coarse:size-11 md:hidden"
+                      disabled={!catalogReorderEnabled}
+                      aria-label={`${t.finance_catalog_reorder} ↓`}
+                      title={`${t.finance_catalog_reorder} ↓`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        catalogOrderHandlersRef.current.moveBy(row.rowId, 1);
+                      }}
+                    >
+                      <ChevronDown className="size-4" />
+                    </Button>
+                  </div>
                 ) : null,
             } satisfies ColumnDef<AgencyServiceTableRow>,
           ]
@@ -1967,7 +2004,7 @@ function useFinanceCatalogPageContent() {
           return (
             <button
               type="button"
-              className="flex w-fit items-center gap-1.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+              className="flex min-h-8 w-fit items-center gap-1.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
               aria-expanded={expandedAgencyServices.has(row.rowId)}
               disabled={priceCount === 0}
               onClick={(event) => {
@@ -2915,6 +2952,8 @@ function useFinanceCatalogPageContent() {
         columns={taxProfileColumns}
         dictionary={t as unknown as Record<string, string>}
         rowId={(profile) => profile.id}
+        mobilePrimaryColumnId="name"
+        mobileDetailColumnIds={["vat_rate", "category", "status", "description"]}
         emptyState={<EmptyCell>{t.finance_catalog_empty_tax_profiles}</EmptyCell>}
         toolbarStart={
           <>
@@ -2922,11 +2961,11 @@ function useFinanceCatalogPageContent() {
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--dot,var(--brand))]" />
               {t.finance_catalog_tax_profiles}
             </span>
-            <span aria-hidden className="mx-1 mb-2 h-4 w-px shrink-0 self-end bg-border" />
+            <span aria-hidden className="mx-1 mb-2 hidden h-4 w-px shrink-0 self-end bg-border sm:block" />
             {canManageTaxProfiles ? (
               <Button
                 type="button"
-                className="h-8 rounded-md px-3"
+                className="min-h-9 rounded-md px-3 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                 onClick={openCreateTaxProfile}
               >
                 <Plus className="size-4" />
@@ -2944,7 +2983,7 @@ function useFinanceCatalogPageContent() {
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="size-7 rounded-full text-muted-foreground hover:text-foreground"
+                  className="size-9 rounded-full text-muted-foreground hover:text-foreground pointer-coarse:size-11 lg:pointer-fine:size-7"
                   onClick={() => openEditTaxProfile(profile)}
                   aria-label={t.finance_catalog_edit}
                   title={t.finance_catalog_edit}
@@ -2970,7 +3009,11 @@ function useFinanceCatalogPageContent() {
             : null
         }
         mobilePrimaryColumnId="service"
-        mobileDetailColumnIds={["prices", "unit_price", "gross", "unit"]}
+        mobileDetailColumnIds={
+          canManageTaxProfiles
+            ? ["prices", "unit_price", "gross", "unit", "vat", "status", "order_actions"]
+            : ["prices", "unit_price", "gross", "unit", "vat", "status"]
+        }
         activeRowId={agencyServiceFormOpen ? agencyServiceForm.id : null}
         onRowClick={
           canManageTaxProfiles
@@ -2991,18 +3034,18 @@ function useFinanceCatalogPageContent() {
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--dot,var(--brand))]" />
               {t.revenue_agency_service_catalog_items}
             </span>
-            <span aria-hidden className="mx-1 mb-2 h-4 w-px shrink-0 self-end bg-border" />
+            <span aria-hidden className="mx-1 mb-2 hidden h-4 w-px shrink-0 self-end bg-border sm:block" />
             {canManageTaxProfiles ? (
               <Button
                 type="button"
-                className="h-8 rounded-md px-3"
+                className="min-h-9 rounded-md px-3 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                 onClick={openCreateAgencyService}
               >
                 <Plus className="size-4" />
                 {t.revenue_agency_service_new_title}
               </Button>
             ) : null}
-            <ToolbarField label={t.common_search} className="min-w-[220px] flex-1 sm:max-w-sm">
+            <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[220px] sm:max-w-sm">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
@@ -3015,7 +3058,7 @@ function useFinanceCatalogPageContent() {
                         (event.target as HTMLInputElement).blur();
                       }
                     }}
-                    className={cn(inputClass, "h-8 rounded-md bg-field pl-8 text-xs")}
+                    className={cn(inputClass, "h-9 rounded-md bg-field pl-8 text-base pointer-coarse:text-base lg:h-8 lg:text-xs")}
                     placeholder={t.common_search}
                     aria-label={t.common_search}
                   />
@@ -3026,6 +3069,7 @@ function useFinanceCatalogPageContent() {
                 type="button"
                 variant="ghost"
                 size="sm"
+                className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                 onClick={() => setCatalogSearch("")}
               >
                 <X className="size-3.5" />
@@ -3055,7 +3099,7 @@ function useFinanceCatalogPageContent() {
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="size-7 rounded-full text-muted-foreground hover:text-foreground"
+                  className="size-9 rounded-full text-muted-foreground hover:text-foreground pointer-coarse:size-11 lg:pointer-fine:size-7"
                   onClick={(event) => {
                     event.stopPropagation();
                     if (row.kind === "price" && row.version) {
@@ -3081,6 +3125,8 @@ function useFinanceCatalogPageContent() {
         dictionary={t as unknown as Record<string, string>}
         rowId={(row) => row.rowId}
         expandRow={expandPackageRow}
+        mobilePrimaryColumnId="name"
+        mobileDetailColumnIds={["prices", "items", "net", "vat", "gross", "status"]}
         emptyState={<EmptyCell>{t.finance_catalog_empty_packages}</EmptyCell>}
         toolbarStart={
           <>
@@ -3088,12 +3134,12 @@ function useFinanceCatalogPageContent() {
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--dot,var(--brand))]" />
               {t.finance_catalog_service_package_catalog}
             </span>
-            <span aria-hidden className="mx-1 mb-2 h-4 w-px shrink-0 self-end bg-border" />
+            <span aria-hidden className="mx-1 mb-2 hidden h-4 w-px shrink-0 self-end bg-border sm:block" />
             {canManageTaxProfiles ? (
               <Button
                 type="button"
                 size="sm"
-                className="h-8 rounded-md px-3 text-sm"
+                className="min-h-9 rounded-md px-3 text-sm pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                 onClick={openCreatePackage}
               >
                 <Plus className="size-4" />
@@ -3114,7 +3160,7 @@ function useFinanceCatalogPageContent() {
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        className="size-7 rounded-full text-muted-foreground hover:text-foreground"
+                        className="size-9 rounded-full text-muted-foreground hover:text-foreground pointer-coarse:size-11 lg:pointer-fine:size-7"
                         onClick={() => {
                           if (!row.pkg) return;
                           if (row.kind === "price" && row.priceVersion) {
@@ -3141,6 +3187,8 @@ function useFinanceCatalogPageContent() {
         columns={vatMappingColumns}
         dictionary={t as unknown as Record<string, string>}
         rowId={(row) => row.catalog_id}
+        mobilePrimaryColumnId="service"
+        mobileDetailColumnIds={["vat_rate", "vat_source", "tax_profile"]}
         emptyState={<EmptyCell>{t.finance_catalog_empty_mapping}</EmptyCell>}
         tableClassName="max-h-[560px]"
         toolbarStart={
@@ -3149,7 +3197,7 @@ function useFinanceCatalogPageContent() {
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--dot,var(--brand))]" />
               {t.finance_catalog_agency_service_vat_mapping}
             </span>
-            <span aria-hidden className="mx-1 mb-2 h-4 w-px shrink-0 self-end bg-border" />
+            <span aria-hidden className="mx-1 mb-2 hidden h-4 w-px shrink-0 self-end bg-border sm:block" />
           </>
         }
         toolbarAfter={
@@ -3174,19 +3222,19 @@ function useFinanceCatalogPageContent() {
         }}
       >
         <DialogContent
-          className="z-[70] max-h-[calc(100dvh-20px)] gap-0 overflow-hidden p-0 sm:max-w-2xl sm:pb-0"
+          className="z-[70] flex max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl sm:pb-0"
           overlayClassName="z-[69]"
         >
-          <DialogHeader className="border-b border-border px-5 py-4">
+          <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
             <DialogTitle>
               <SectionHeading icon={BadgeEuro}>{priceVersionForm.versionId ? t.finance_catalog_edit_price_version : t.finance_catalog_add_price_version}</SectionHeading>
             </DialogTitle>
           </DialogHeader>
           <form
-            className="flex min-h-0 flex-col overflow-y-auto"
+            className="flex min-h-0 flex-1 flex-col overflow-hidden"
             onSubmit={handleSavePriceVersion}
           >
-            <div className="space-y-4 p-5">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-5">
                 {priceVersionForm.error ? (
                   <Banner tone="error" withIcon>
                     {priceVersionForm.error}
@@ -3331,13 +3379,13 @@ function useFinanceCatalogPageContent() {
                   </div>
                 </Section>
             </div>
-            <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none px-5 py-3 sm:justify-between">
+            <DialogFooter className="mx-0 mb-0 shrink-0 flex-wrap gap-2 rounded-none px-5 py-3 pb-[max(0.75rem,var(--safe-area-bottom))] sm:justify-between">
               <div>
                 {priceVersionForm.versionId ? (
                   <Button
                     type="button"
                     variant="ghost"
-                    className="h-9 rounded-lg text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    className="min-h-9 rounded-lg text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:min-h-11"
                     disabled={priceVersionForm.busy}
                     onClick={() => setPriceDeleteConfirmOpen(true)}
                   >
@@ -3346,17 +3394,17 @@ function useFinanceCatalogPageContent() {
                   </Button>
                 ) : null}
               </div>
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <Button
                   type="button"
                   variant="outline"
-                  className="h-9 rounded-lg"
+                  className="min-h-9 rounded-lg pointer-coarse:min-h-11"
                   disabled={priceVersionForm.busy}
                   onClick={closePriceVersionForm}
                 >
                   {t.common_cancel}
                 </Button>
-                <Button type="submit" className="h-9 rounded-lg" disabled={priceVersionForm.busy}>
+                <Button type="submit" className="min-h-9 rounded-lg pointer-coarse:min-h-11" disabled={priceVersionForm.busy}>
                   {t.common_save}
                 </Button>
               </div>
@@ -3802,7 +3850,7 @@ function useFinanceCatalogPageContent() {
       >
         <SheetContent
           side="right"
-          className="w-full border-l border-border p-0 data-[side=right]:sm:w-[50vw] data-[side=right]:sm:max-w-[50vw]"
+          className="w-full border-l border-border p-0 sm:max-w-[840px]"
         >
           <form className="flex h-full min-h-0 flex-col" onSubmit={handleSaveAgencyService}>
             <AdminSheetScaffold
@@ -3815,11 +3863,11 @@ function useFinanceCatalogPageContent() {
               footer={
                 agencyServiceForm.id ? (
                   <SheetActionsFooter noChangesHint={!agencyServiceBusy}>
-                    <div className="flex w-full items-center justify-between gap-2">
+                    <div className="flex w-full flex-wrap items-center justify-between gap-2 pb-[max(0.25rem,var(--safe-area-bottom))]">
                       <Button
                         type="button"
                         variant="ghost"
-                        className="h-9 rounded-lg text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        className="min-h-9 rounded-lg text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:min-h-11"
                         disabled={agencyServiceBusy}
                         onClick={() => setAgencyServiceDeleteConfirmOpen(true)}
                       >
@@ -3828,11 +3876,11 @@ function useFinanceCatalogPageContent() {
                           ? t.common_archive
                           : t.common_delete}
                       </Button>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Button
                           type="button"
                           variant="outline"
-                          className="h-9 rounded-lg"
+                          className="min-h-9 rounded-lg pointer-coarse:min-h-11"
                           disabled={agencyServiceBusy}
                           onClick={closeAgencyServiceForm}
                         >
@@ -3840,7 +3888,7 @@ function useFinanceCatalogPageContent() {
                         </Button>
                         <Button
                           type="submit"
-                          className="h-9 rounded-lg"
+                          className="min-h-9 rounded-lg pointer-coarse:min-h-11"
                           disabled={agencyServiceBusy}
                         >
                           {t.revenue_agency_service_save}
@@ -3936,6 +3984,8 @@ function useFinanceCatalogPageContent() {
                         rowId={(version) => version.id || "catalog-current-price"}
                         density="compact"
                         storageKey="finance-catalog-agency-price-list"
+                        mobilePrimaryColumnId="name"
+                        mobileDetailColumnIds={["unit_price", "vat_rate", "period", "status"]}
                         rowActionsAlwaysVisible
                         rowActionsLabel={<span className="sr-only">{t.table_actions}</span>}
                         rowActionsWidth={44}
@@ -3944,7 +3994,7 @@ function useFinanceCatalogPageContent() {
                             type="button"
                             variant="ghost"
                             size="icon-sm"
-                            className="size-7 rounded-full text-muted-foreground hover:text-foreground"
+                            className="size-9 rounded-full text-muted-foreground hover:text-foreground pointer-coarse:size-11 lg:pointer-fine:size-7"
                             onClick={() =>
                               openAgencyServicePriceVersion(selectedAgencyService, version)
                             }
@@ -4050,7 +4100,7 @@ function useFinanceCatalogPageContent() {
 
                 <Section icon={FilePenLine} title={t.revenue_agency_service_description_status}>
                   <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3 text-xs">
-                    <dl className="grid gap-2 sm:grid-cols-3">
+                    <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                       {[
                         ["[Fachrichtung 1]", lang === "de" ? "Ausgewählte Fachrichtungen (auch 2, 3, n, n+1)" : "Выбранные специализации (также 2, 3, n, n+1)"],
                         ["[Datum Beginn]", lang === "de" ? "Programmbeginn" : "Начало программы"],
@@ -4237,6 +4287,8 @@ function useFinanceCatalogPageContent() {
                         rowId={(version) => version.id || "package-current-price"}
                         density="compact"
                         storageKey="finance-catalog-package-price-list"
+                        mobilePrimaryColumnId="name"
+                        mobileDetailColumnIds={["net", "vat", "gross", "period", "status"]}
                         rowActionsAlwaysVisible
                         rowActionsLabel={<span className="sr-only">{t.table_actions}</span>}
                         rowActionsWidth={44}
@@ -4245,7 +4297,7 @@ function useFinanceCatalogPageContent() {
                             type="button"
                             variant="ghost"
                             size="icon-sm"
-                            className="size-7 rounded-full text-muted-foreground hover:text-foreground"
+                            className="size-9 rounded-full text-muted-foreground hover:text-foreground pointer-coarse:size-11 lg:pointer-fine:size-7"
                             onClick={() =>
                               openServicePackagePriceVersion(selectedServicePackage, version)
                             }
@@ -4392,7 +4444,7 @@ function useFinanceCatalogPageContent() {
                 <Section icon={ListTree} title={t.finance_catalog_included_items}>
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-end gap-3">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex w-full flex-wrap items-center justify-end gap-2">
                         <NativeComboboxSelect
                           value="__select_existing__"
                           onChange={(event) => {
@@ -4400,7 +4452,7 @@ function useFinanceCatalogPageContent() {
                               addAgencyServiceToPackage(event.target.value);
                             }
                           }}
-                          className={cn(selectClass, "h-8 min-w-64")}
+                          className={cn(selectClass, "min-h-9 w-full min-w-0 pointer-coarse:min-h-11 sm:w-auto sm:min-w-64 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                           disabled={packageBusy || agencyServices.length === 0}
                         >
                           <option value="__select_existing__">

@@ -880,10 +880,11 @@ export function downloadBlob(blob: Blob, filename: string) {
   const anchor = document.createElement("a");
   anchor.href = objectUrl;
   anchor.download = filename || "download";
+  anchor.rel = "noopener noreferrer";
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(objectUrl);
+  globalThis.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 }
 
 export async function downloadApiFile(

@@ -94,7 +94,7 @@ export function DatevDocumentChecks() {
     const url = URL.createObjectURL(new Blob([JSON.stringify(documentCheckReport(records.current), null, 2)], { type: "application/json;charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = url; anchor.download = "GMED-DATEV-Dokumentpruefung.json"; anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
   return <DatevSetupSection id="datev-document-checks" icon={FileCheck2} title={copy.title} className="scroll-mt-5" data-testid="datev-document-checks">

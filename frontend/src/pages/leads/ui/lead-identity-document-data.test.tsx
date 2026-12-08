@@ -277,7 +277,7 @@ describe("identity document data entered by staff", () => {
     expect(html).toContain("lead-representative-upload-authority-rep-1");
     expect(html).toContain("Скан документа");
     expect(html).toContain("Подтверждение полномочий");
-    expect(html).toContain('accept=".pdf,.jpg,.jpeg,.png"');
+    expect(html).toContain('accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"');
     // Without the wizard's document rows: name, date and origin of the file.
     expect(html).toContain("ausweis.pdf");
     expect(html).toContain("18.10.2026");

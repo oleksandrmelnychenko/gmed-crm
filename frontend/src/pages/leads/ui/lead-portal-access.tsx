@@ -439,7 +439,7 @@ export function LeadPortalAccessDetail({
       <LeadGuardianAccess lead={lead} lang={lang} canIssue={canIssue} refreshVersion={refreshVersion} onChanged={onChanged} onIntake={onPortalIntake} />
 
       <Dialog open={confirmOpen} onOpenChange={(open) => !busy && setConfirmOpen(open)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{de ? "Neues Passwort ausgeben?" : "Выдать новый пароль?"}</DialogTitle>
             <DialogDescription>
@@ -465,7 +465,7 @@ export function LeadPortalAccessDetail({
       </Dialog>
 
       <Dialog open={emailConfirmOpen} onOpenChange={(open) => !busy && setEmailConfirmOpen(open)}>
-        <DialogContent className="max-w-md" data-testid="lead-portal-email-dialog">
+        <DialogContent className="sm:max-w-md" data-testid="lead-portal-email-dialog">
           <DialogHeader>
             <DialogTitle>{de ? "Zugang per E-Mail senden?" : "Отправить доступ на e-mail?"}</DialogTitle>
             <DialogDescription>

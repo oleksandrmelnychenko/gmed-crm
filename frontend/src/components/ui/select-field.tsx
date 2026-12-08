@@ -50,6 +50,7 @@ export function SelectField({
       }}
     >
       <Select.Trigger
+        data-slot="select-field-trigger"
         title={title}
         aria-label={ariaLabel}
         className={cn(
@@ -73,13 +74,14 @@ export function SelectField({
         >
           <Select.Popup
             data-overlay-interaction-root=""
-            className="relative isolate z-[300] min-w-(--anchor-width) max-w-[min(32rem,calc(100vw-1rem))] overflow-hidden rounded-lg border border-border bg-popover [background-image:linear-gradient(var(--control-popover,var(--popover)),var(--control-popover,var(--popover)))] text-popover-foreground shadow-xl duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+            className="relative isolate z-[300] max-h-[var(--available-height)] min-w-(--anchor-width) max-w-[min(32rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] overflow-hidden rounded-lg border border-border bg-popover [background-image:linear-gradient(var(--control-popover,var(--popover)),var(--control-popover,var(--popover)))] text-popover-foreground shadow-xl duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
           >
-            <Select.List className="max-h-[max(9rem,min(18rem,var(--available-height)))] overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] p-1">
+            <Select.List className="max-h-[min(18rem,var(--available-height))] overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] p-1">
               {options.map((option) => (
                 <Select.Item
                   key={option.value}
                   value={option.value}
+                  data-slot="select-field-item"
                   disabled={option.disabled}
                   className="relative flex min-h-11 w-full cursor-pointer select-none items-center gap-2 rounded-md py-2 pr-8 pl-2.5 text-sm outline-none data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-[var(--control-highlight,var(--accent))] data-highlighted:text-accent-foreground md:min-h-8 md:py-1.5 md:pl-2"
                 >

@@ -182,22 +182,22 @@ export function EmployeesTab({ onOpenIntake }: { onOpenIntake: () => void }) {
             onRowClick={(row) => staffGo(`/personnel/${row.id}`)}
             toolbarStart={
               <>
-                <ToolbarField label={t.common_search} className="min-w-[220px] flex-1 sm:max-w-sm">
+                <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:min-w-[220px] sm:max-w-sm">
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                     <Input
                       value={search}
                       onChange={(event) => setSearch(event.target.value)}
                       placeholder={t.common_search}
-                      className="h-8 rounded-md bg-field pl-8 text-xs"
+                      className="h-10 rounded-md bg-field pl-8 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-xs"
                     />
                   </div>
                 </ToolbarField>
-                <ToolbarField label={t.personnel_status} className="w-44">
+                <ToolbarField label={t.personnel_status} className="w-full min-w-0 sm:w-44">
                   <NativeComboboxSelect
                     value={status}
                     aria-label={t.personnel_status}
-                    className="h-8 rounded-md bg-field text-xs"
+                    className="h-10 rounded-md bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-xs"
                     onChange={(event) => setStatus(event.target.value as EmployeeStatusFilter)}
                   >
                     <option value="active">{t.personnel_filter_active}</option>

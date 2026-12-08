@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { inputClass, selectClass } from "@/components/record-workspace/primitives/design-tokens";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { STAFF_CONSENT_CHANNELS, STAFF_CONSENT_NOTE_MAX, type StaffConsentChannel } from "@/pages/patient-lead/lead-request-api";
 import { cabinetStaffText } from "@/pages/patient-lead/lead-request-staff-mode";
 
@@ -60,7 +61,7 @@ export function ConsentRecordFields({ lang, testId, howLabel, how, note, onHow, 
         <label htmlFor={howId} className="block font-mono font-medium leading-5 text-foreground/75">
           {howLabel}<span aria-hidden="true" className="ml-0.5 text-destructive">*</span>
         </label>
-        <NativeComboboxSelect id={howId} className={selectClass} value={how} disabled={disabled} required
+        <NativeComboboxSelect id={howId} className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")} value={how} disabled={disabled} required
           aria-invalid={shown || undefined} aria-describedby={shown ? `${howId}-error` : undefined}
           onChange={(event) => onHow(event.target.value as StaffConsentChannel | "")}>
           <option value="">—</option>
@@ -70,7 +71,7 @@ export function ConsentRecordFields({ lang, testId, howLabel, how, note, onHow, 
       </div>
       <div className="min-w-0 space-y-1.5 text-xs">
         <label htmlFor={`${testId}-record-note`} className="block font-mono font-medium leading-5 text-foreground/75">{text.consentNote}</label>
-        <Input id={`${testId}-record-note`} className={inputClass} maxLength={STAFF_CONSENT_NOTE_MAX} value={note} disabled={disabled}
+        <Input id={`${testId}-record-note`} className={cn(inputClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")} maxLength={STAFF_CONSENT_NOTE_MAX} value={note} disabled={disabled}
           autoComplete="off" onChange={(event) => onNote(event.target.value)} data-testid={`${testId}-record-note`} />
       </div>
     </div>
@@ -80,6 +81,6 @@ export function ConsentRecordFields({ lang, testId, howLabel, how, note, onHow, 
 /** Brings the «Как клиент сообщил» field into view and focuses it. */
 export function focusConsentRecordHow(testId: string) {
   const field = document.getElementById(`${testId}-record-how`);
-  field?.scrollIntoView({ block: "center" });
+  field?.scrollIntoView({ block: "nearest" });
   field?.focus();
 }

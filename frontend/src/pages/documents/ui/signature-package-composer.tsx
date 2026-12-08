@@ -153,10 +153,10 @@ export function SignaturePackageComposer({ documentId, candidates, selection, on
                 </label> : null}
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                {onPreview ? <Button type="button" variant="ghost" size="icon-sm" disabled={disabled} aria-label={`${tx("Просмотреть", "Ansehen")}: ${document?.title ?? id}`} onClick={() => onPreview(id, "signing")}><Eye className="size-3.5" /></Button> : null}
-                {index > 1 ? <Button type="button" variant="ghost" size="icon-sm" disabled={disabled} aria-label={tx("Выше", "Nach oben")} onClick={() => move(index, -1)}><ArrowUp className="size-3.5" /></Button> : null}
-                {index > 0 && index < selection.documentIds.length - 1 ? <Button type="button" variant="ghost" size="icon-sm" disabled={disabled} aria-label={tx("Ниже", "Nach unten")} onClick={() => move(index, 1)}><ArrowDown className="size-3.5" /></Button> : null}
-                {index > 0 ? <Button type="button" variant="ghost" size="icon-sm" className="text-destructive" disabled={disabled} aria-label={`${tx("Убрать из пакета", "Aus dem Paket entfernen")}: ${document?.title ?? id}`} onClick={() => update({ documentIds: selection.documentIds.filter(other => other !== id), paperSignedDocumentIds: selection.paperSignedDocumentIds?.filter(other => other !== id) })}><Trash2 className="size-3.5" /></Button> : null}
+                {onPreview ? <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" disabled={disabled} aria-label={`${tx("Просмотреть", "Ansehen")}: ${document?.title ?? id}`} onClick={() => onPreview(id, "signing")}><Eye className="size-3.5" /></Button> : null}
+                {index > 1 ? <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" disabled={disabled} aria-label={tx("Выше", "Nach oben")} onClick={() => move(index, -1)}><ArrowUp className="size-3.5" /></Button> : null}
+                {index > 0 && index < selection.documentIds.length - 1 ? <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" disabled={disabled} aria-label={tx("Ниже", "Nach unten")} onClick={() => move(index, 1)}><ArrowDown className="size-3.5" /></Button> : null}
+                {index > 0 ? <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 text-destructive pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" disabled={disabled} aria-label={`${tx("Убрать из пакета", "Aus dem Paket entfernen")}: ${document?.title ?? id}`} onClick={() => update({ documentIds: selection.documentIds.filter(other => other !== id), paperSignedDocumentIds: selection.paperSignedDocumentIds?.filter(other => other !== id) })}><Trash2 className="size-3.5" /></Button> : null}
               </div>
             </div>
           </li>;
@@ -217,10 +217,10 @@ export function SignaturePackageComposer({ documentId, candidates, selection, on
         </NativeComboboxSelect>
       </label>
       <label className="grid content-start gap-1.5 font-mono text-xs font-medium text-foreground/75">{tx("Подписать до (необязательно)", "Unterschreiben bis (optional)")}
-        <input type="date" className="h-9 rounded-md border border-input bg-field px-2 text-sm font-sans font-normal text-foreground" min={minDate} max={maxDate} value={selection.expiresOn} disabled={disabled} onChange={event => update({ expiresOn: event.target.value })} />
+        <input type="date" className="h-10 rounded-md border border-input bg-field px-2 text-base font-sans font-normal text-foreground lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base" min={minDate} max={maxDate} value={selection.expiresOn} disabled={disabled} onChange={event => update({ expiresOn: event.target.value })} />
       </label>
       <label className="grid content-start gap-1.5 font-mono text-xs font-medium text-foreground/75 sm:col-span-2">{tx("Сообщение подписантам (необязательно)", "Nachricht an die Unterzeichnenden (optional)")}
-        <textarea className="min-h-16 rounded-md border border-input bg-field px-2 py-1.5 text-sm font-sans font-normal text-foreground" maxLength={candidates.limits.max_message_chars} value={selection.message} disabled={disabled} onChange={event => update({ message: event.target.value })} />
+        <textarea className="min-h-16 rounded-md border border-input bg-field px-2 py-1.5 text-base font-sans font-normal text-foreground lg:text-sm pointer-coarse:text-base" maxLength={candidates.limits.max_message_chars} value={selection.message} disabled={disabled} onChange={event => update({ message: event.target.value })} />
         <span className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 font-sans font-normal leading-5 text-amber-900"><Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /><span>{tx("Без медицинских данных и диагнозов: письмо уходит по обычной почте. Список документов добавляется автоматически.", "Ohne Gesundheitsdaten oder Diagnosen: Die Nachricht geht per normaler E-Mail. Die Liste der Dokumente wird automatisch ergänzt.")}</span></span>
       </label>
     </section>

@@ -154,7 +154,7 @@ export function TerminateContractDialog({
               <SectionHeading icon={FileCheck2}>{tx("Договор расторгнут", "Vertrag gekündigt")} {contract.contract_number}</SectionHeading>
             </DialogTitle>
           </DialogHeader>
-          <ul className="grid max-h-[55vh] gap-3 overflow-y-auto" data-testid="termination-result">
+          <ul className="grid max-h-[min(55dvh,calc(var(--vvh,100dvh)-14rem))] gap-3 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]" data-testid="termination-result">
             {result.settlements.map((settlement) => (
               <li key={settlement.order_id} className="grid gap-2 rounded-lg border border-border/70 p-3">
                 <p className="font-mono text-sm font-semibold">{settlement.order_number}</p>
@@ -224,7 +224,7 @@ export function TerminateContractDialog({
                     "Diese Aufträge werden gestoppt.",
                   )}
                 </p>
-                <ul className="grid max-h-[40vh] gap-2 overflow-y-auto">
+                <ul className="grid max-h-[min(40dvh,calc(var(--vvh,100dvh)-20rem))] gap-2 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]">
                   {openOrders.map((order) => (
                     <li key={order.id} className="grid gap-2 rounded-md border border-border/60 bg-card p-3">
                       <p className="font-mono text-sm font-semibold">{order.order_number}</p>
@@ -272,13 +272,14 @@ export function TerminateContractDialog({
                 <p>{error}</p>
               </div>
             ) : null}
-            <DialogFooter>
-              <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+            <DialogFooter className="flex-wrap gap-2 pb-[max(0.25rem,var(--safe-area-bottom))]">
+              <Button type="button" variant="outline" className="min-h-9 pointer-coarse:min-h-11" disabled={busy} onClick={onClose}>
                 {tx("Отмена", "Abbrechen")}
               </Button>
               <Button
                 type="submit"
                 variant="destructive"
+                className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-center pointer-coarse:min-h-11"
                 disabled={busy || !reasonValid || preview.status === "loading"}
               >
                 {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}

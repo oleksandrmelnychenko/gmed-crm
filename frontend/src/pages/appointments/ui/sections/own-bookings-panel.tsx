@@ -213,7 +213,7 @@ export function OwnInterpreterBookingsPanel({
                               type="button"
                               size="sm"
                               variant="default"
-                              className="h-8 rounded-lg"
+                              className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                               data-testid="own-booking-accept"
                               disabled={Boolean(busy)}
                               onClick={() => void answer(booking.id, "accepted")}
@@ -229,7 +229,7 @@ export function OwnInterpreterBookingsPanel({
                               type="button"
                               size="sm"
                               variant="outline"
-                              className="h-8 rounded-lg text-muted-foreground hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                              className="min-h-10 rounded-lg text-muted-foreground hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                               data-testid="own-booking-decline"
                               disabled={Boolean(busy)}
                               onClick={() => {
@@ -257,15 +257,15 @@ export function OwnInterpreterBookingsPanel({
                               ? "Grund / Hinweis (optional)…"
                               : "Причина / комментарий (необязательно)…"
                           }
-                          className="h-8 min-w-[12rem] flex-1 bg-background text-xs"
+                          className="h-10 min-w-[12rem] flex-1 bg-background text-base lg:h-8 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
                           disabled={Boolean(busy)}
                         />
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                           <Button
                             type="button"
                             size="sm"
                             variant="outline"
-                            className="h-8 rounded-lg border-rose-200 text-rose-700 hover:bg-rose-100"
+                            className="min-h-10 rounded-lg border-rose-200 text-rose-700 hover:bg-rose-100 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                             data-testid="own-booking-decline-confirm"
                             disabled={Boolean(busy)}
                             onClick={() => void answer(booking.id, "declined", declineNote)}
@@ -281,7 +281,7 @@ export function OwnInterpreterBookingsPanel({
                             type="button"
                             size="sm"
                             variant="ghost"
-                            className="h-8 rounded-lg"
+                            className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                             disabled={Boolean(busy)}
                             onClick={() => {
                               setConfirmDeclineId(null);
@@ -303,7 +303,7 @@ export function OwnInterpreterBookingsPanel({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-7 gap-1 rounded-lg text-xs text-muted-foreground hover:text-foreground"
+                  className="min-h-10 gap-1 rounded-lg text-xs text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
                   onClick={() => setExpanded((current) => !current)}
                 >
                   {expanded ? (

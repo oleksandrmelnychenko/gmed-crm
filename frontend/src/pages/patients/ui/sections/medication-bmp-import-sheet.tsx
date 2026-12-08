@@ -301,7 +301,7 @@ function IdentityReview({
       ) : null}
       {preview.identity_match.fields.length > 0 ? (
         <div className="mt-3 overflow-hidden rounded-lg border bg-card">
-          <div className="grid grid-cols-[minmax(90px,.7fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2 border-b bg-muted/30 px-3 py-2 text-[10px] font-semibold text-muted-foreground">
+          <div className="hidden grid-cols-1 gap-2 border-b bg-muted/30 px-3 py-2 text-[10px] font-semibold text-muted-foreground sm:grid sm:grid-cols-[minmax(90px,.7fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <span>{tx("Поле", "Feld")}</span>
             <span>{tx("В BMP", "Im BMP")}</span>
             <span>{tx("В профиле", "Im Profil")}</span>
@@ -309,11 +309,21 @@ function IdentityReview({
           {preview.identity_match.fields.map((field) => (
             <div
               key={field.field}
-              className="grid grid-cols-[minmax(90px,.7fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2 border-b px-3 py-2 text-xs last:border-b-0"
+              className="grid grid-cols-1 gap-1.5 border-b px-3 py-2 text-xs last:border-b-0 sm:grid-cols-[minmax(90px,.7fr)_minmax(0,1fr)_minmax(0,1fr)] sm:gap-2"
             >
-              <span className="text-muted-foreground">{fieldLabels[field.field]}</span>
-              <span className={cn("break-words", !field.matches && "font-medium text-rose-700")}>{field.carrier_value || "—"}</span>
-              <span className={cn("break-words", !field.matches && "font-medium text-rose-700")}>{field.patient_value || "—"}</span>
+              <span className="font-medium text-muted-foreground sm:font-normal">{fieldLabels[field.field]}</span>
+              <span className={cn("break-words", !field.matches && "font-medium text-rose-700")}>
+                <span className="mr-1.5 text-[10px] font-semibold text-muted-foreground sm:hidden">
+                  {tx("В BMP", "Im BMP")}:
+                </span>
+                {field.carrier_value || "—"}
+              </span>
+              <span className={cn("break-words", !field.matches && "font-medium text-rose-700")}>
+                <span className="mr-1.5 text-[10px] font-semibold text-muted-foreground sm:hidden">
+                  {tx("В профиле", "Im Profil")}:
+                </span>
+                {field.patient_value || "—"}
+              </span>
             </div>
           ))}
         </div>

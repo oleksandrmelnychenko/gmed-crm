@@ -32,7 +32,7 @@ import { hasCapability } from "@/lib/permissions";
 import { formatMoneyAmount } from "@/lib/money";
 import { ReadOnlyScope } from "@/components/read-only-scope";
 import { cn } from "@/lib/utils";
-import { openDocumentPreview } from "@/pages/documents/data/document-api";
+import { fetchDocumentBlob, openDocumentPreview } from "@/pages/documents/data/document-api";
 
 import { IssuerTaxRegistrationBanner } from "@/components/issuer-tax-registration-banner";
 
@@ -319,6 +319,30 @@ function SummaryCard({
   );
 }
 
+function isStandalonePwa(): boolean {
+  return (
+    (typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: standalone)").matches) ||
+    Boolean(
+      typeof window !== "undefined" &&
+        (window.navigator as Navigator & { standalone?: boolean }).standalone,
+    )
+  );
+}
+
+async function downloadProviderDocument(documentId: string) {
+  const { blob, filename } = await fetchDocumentBlob(documentId, true);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename || `document-${documentId.slice(0, 8)}.pdf`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
   const { lang } = useLang();
   const text = textByLanguage[lang];
@@ -590,30 +614,34 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     { id: "partial_count", label: text.partialDocuments, accessor: (row) => row.partial_invoice_count, filterType: "number", sortable: true, width: 190 },
     { id: "settled_count", label: text.settledDocuments, accessor: (row) => row.settled_invoice_count, filterType: "number", sortable: true, width: 170 },
     { id: "latest_payment", label: text.latestPayment, accessor: (row) => row.latest_payment_on, filterType: "date", sortable: true, width: 160, render: (row) => formatDate(row.latest_payment_on) },
-    { id: "statement", label: text.providerStatement, accessor: (row) => row.provider_id ?? "", width: 150, render: (row) => row.provider_id ? <Button type="button" size="xs" variant="outline" onClick={(event) => { event.stopPropagation(); setStatementProvider(row); }}>{text.providerStatement}</Button> : "—" },
+    { id: "statement", label: text.providerStatement, accessor: (row) => row.provider_id ?? "", width: 150, render: (row) => row.provider_id ? <Button type="button" size="xs" variant="outline" className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-0" onClick={(event) => { event.stopPropagation(); setStatementProvider(row); }}>{text.providerStatement}</Button> : "—" },
   ], [locale, money, text]);
 
   const openProviderDocument = useCallback(async (documentId: string) => {
     if (documentPreviewBusy.current) return;
     setDocumentError(null);
+    const standalonePwa = isStandalonePwa();
     // Reserve the tab inside the click event, before the authenticated file request.
-    const previewWindow = window.open("", "_blank");
-    if (!previewWindow) {
+    const previewWindow = standalonePwa ? null : window.open("", "_blank");
+    if (!standalonePwa && !previewWindow) {
       setDocumentError(text.documentPopupBlocked);
       return;
     }
-    previewWindow.opener = null;
+    if (previewWindow) previewWindow.opener = null;
     documentPreviewBusy.current = true;
     setOpeningDocumentId(documentId);
     try {
-      await openDocumentPreview(documentId, text.documentPopupBlocked, previewWindow);
+      if (standalonePwa) {
+        await downloadProviderDocument(documentId);
+      } else {
+        await openDocumentPreview(documentId, text.documentPopupBlocked, previewWindow);
+      }
     } catch {
-      previewWindow.close();
+      previewWindow?.close();
       setDocumentError(text.documentOpenError);
-    } finally {
-      documentPreviewBusy.current = false;
-      setOpeningDocumentId(null);
     }
+    documentPreviewBusy.current = false;
+    setOpeningDocumentId(null);
   }, [text.documentOpenError, text.documentPopupBlocked]);
 
   const providerColumns = useMemo<ColumnDef<CompanyProviderLiability>[]>(() => [
@@ -786,9 +814,9 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       width: 210,
       render: (row) => (
         // The list is portaled, but React events still bubble to the row: keep row clicks out.
-        <div onClick={(event) => event.stopPropagation()}>
+        <div className="min-w-0" onClick={(event) => event.stopPropagation()}>
         <NativeComboboxSelect
-          className={cn(shellSelectClassName, "h-8 min-w-44 rounded-md bg-field text-xs")}
+          className={cn(shellSelectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:min-w-44 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
           value={row.financial_account_id ?? ""}
           disabled={readOnly || assignmentBusyId === row.id}
           aria-label={text.financialAccount}
@@ -830,11 +858,11 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
 
       <IssuerTaxRegistrationBanner refreshKey={reloadToken} />
 
-      <section className="relative z-30 grid grid-cols-2 items-end gap-2 rounded-lg bg-card p-2.5 sm:flex sm:flex-nowrap sm:gap-1.5 sm:overflow-x-auto sm:px-3 sm:py-2">
+      <section className="relative z-30 grid grid-cols-2 items-end gap-2 rounded-lg bg-card p-2.5 sm:flex sm:flex-wrap sm:gap-2 sm:px-3 sm:py-2">
         <ToolbarField label={text.from} className="w-full sm:w-[150px]">
           <Input
             type="date"
-            className="h-8 rounded-md bg-field text-xs"
+            className="h-9 rounded-md bg-field text-base pointer-coarse:text-base lg:h-8 lg:text-xs"
             value={filters.from}
             data-readonly="exempt"
             onChange={(event) => setFilters((current) => ({ ...current, from: event.target.value }))}
@@ -843,7 +871,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
         <ToolbarField label={text.to} className="w-full sm:w-[150px]">
           <Input
             type="date"
-            className="h-8 rounded-md bg-field text-xs"
+            className="h-9 rounded-md bg-field text-base pointer-coarse:text-base lg:h-8 lg:text-xs"
             value={filters.to}
             data-readonly="exempt"
             onChange={(event) => setFilters((current) => ({ ...current, to: event.target.value }))}
@@ -851,7 +879,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
         </ToolbarField>
         <ToolbarField label={text.currency} className="w-full sm:w-[96px]">
           <NativeComboboxSelect
-            className={cn(shellSelectClassName, "h-8 rounded-md bg-field text-xs")}
+            className={cn(shellSelectClassName, "min-h-9 rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
             value={filters.currency || currency}
             onChange={(event) => setFilters((current) => ({ ...current, currency: event.target.value }))}
           >
@@ -860,12 +888,12 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
             )}
           </NativeComboboxSelect>
         </ToolbarField>
-        <ToolbarField label={text.searchLabel} className="col-span-2 w-full sm:col-auto sm:w-[280px]">
+        <ToolbarField label={text.searchLabel} className="col-span-2 w-full sm:col-auto sm:min-w-[220px] sm:flex-1 sm:max-w-[320px]">
           <span className="relative block">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               type="search"
-              className="h-8 rounded-md bg-field pl-8 text-xs"
+              className="h-9 rounded-md bg-field pl-8 text-base pointer-coarse:text-base lg:h-8 lg:text-xs"
               placeholder={text.search}
               value={filters.search}
               data-readonly="exempt"
@@ -937,7 +965,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
 
       {position && accounts ? (
         <Tabs value={activeTab} onValueChange={handleActiveTabChange} className="min-w-0 gap-3">
-          <div className="-mx-2.5 overflow-x-auto overflow-y-hidden px-2.5 pb-1 sm:mx-0 sm:px-0">
+          <div className="-mx-2.5 overflow-x-auto overflow-y-hidden overscroll-x-contain [-webkit-overflow-scrolling:touch] px-2.5 pb-1 sm:mx-0 sm:px-0">
             <div className="flex w-max min-w-full justify-center">
               <TabsList className="h-auto w-max max-w-none flex-nowrap gap-1 rounded-none bg-transparent p-0">
                 {([
@@ -949,7 +977,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                 ] as const).map(([value, Icon, label, count]) => (
                   <TabsTrigger
                     key={value}
-                    className="h-9 min-w-0 rounded-md px-3 text-xs sm:h-8"
+                    className="min-h-9 min-w-0 rounded-md px-3 text-xs pointer-coarse:min-h-11 sm:h-8 sm:min-h-0"
                     value={value}
                   >
                     <Icon />
@@ -978,9 +1006,9 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
               emptyState={text.noRows}
               pagination={{ pageSize: 50, resetKey: patientSide }}
               toolbarStart={(
-                <div className="flex shrink-0 items-end gap-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-1">
                   {([ ["all", text.all], ["debit", text.debit], ["credit", text.credit], ["reconciliation", text.reconciliation] ] as const).map(([value, label]) => (
-                    <Button key={value} type="button" size="sm" className="h-8 rounded-md px-2.5 text-xs" variant="ghost" data-workspace-tab aria-pressed={patientSide === value} onClick={() => setPatientSide(value)}>{label}</Button>
+                    <Button key={value} type="button" size="sm" className="min-h-9 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" variant="ghost" data-workspace-tab aria-pressed={patientSide === value} onClick={() => setPatientSide(value)}>{label}</Button>
                   ))}
                   <span className="self-center px-1 text-[10px] tabular-nums text-muted-foreground">{text.shown(patientRows.length, position.patient_positions.length)}</span>
                 </div>
@@ -991,11 +1019,11 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
           <TabsContent value="providers" className="space-y-2">
             {documentError ? <ShellBanner tone="error">{documentError}</ShellBanner> : null}
             <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border/70 bg-card p-1.5">
-              <Button type="button" size="sm" className="h-8 rounded-md px-3 text-xs" variant="ghost" data-workspace-tab aria-pressed={providerView === "providers"} onClick={() => { setProviderView("providers"); setSelectedProviderId(null); }}>{text.byProviders}</Button>
-              <Button type="button" size="sm" className="h-8 rounded-md px-3 text-xs" variant="ghost" data-workspace-tab aria-pressed={providerView === "documents"} onClick={() => setProviderView("documents")}>{text.providerDocuments}</Button>
+              <Button type="button" size="sm" className="min-h-9 rounded-md px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" variant="ghost" data-workspace-tab aria-pressed={providerView === "providers"} onClick={() => { setProviderView("providers"); setSelectedProviderId(null); }}>{text.byProviders}</Button>
+              <Button type="button" size="sm" className="min-h-9 rounded-md px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" variant="ghost" data-workspace-tab aria-pressed={providerView === "documents"} onClick={() => setProviderView("documents")}>{text.providerDocuments}</Button>
               {selectedProviderName ? <Badge variant="outline" className="ml-1 rounded-full">{selectedProviderName}</Badge> : null}
               {selectedProviderId !== null ? (
-                <Button type="button" size="sm" className="ml-auto h-8 rounded-md px-3 text-xs" variant="outline" onClick={() => setSelectedProviderId(null)}>{text.allProviders}</Button>
+                <Button type="button" size="sm" className="ml-auto min-h-9 rounded-md px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" variant="outline" onClick={() => setSelectedProviderId(null)}>{text.allProviders}</Button>
               ) : null}
             </div>
 
@@ -1009,6 +1037,8 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                 toolbarClassName="sm:flex-wrap"
                 defaultDensity="compact"
                 defaultSort={[{ field: "remaining", dir: "desc" }]}
+                mobilePrimaryColumnId="provider"
+                mobileDetailColumnIds={["invoice_total", "company_paid", "remaining", "expected", "invoice_count", "latest_payment", "statement"]}
                 emptyState={text.noRows}
                 pagination={{ pageSize: 50, resetKey: providerFilter }}
                 onRowClick={(row) => {
@@ -1024,7 +1054,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                       ["expected", text.expected],
                       ["all", text.all],
                     ] as const).map(([value, label]) => (
-                      <Button key={value} type="button" size="sm" className="h-8 rounded-md px-2.5 text-xs" variant="ghost" data-workspace-tab aria-pressed={providerFilter === value} onClick={() => setProviderFilter(value)}>{label}</Button>
+                      <Button key={value} type="button" size="sm" className="min-h-9 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" variant="ghost" data-workspace-tab aria-pressed={providerFilter === value} onClick={() => setProviderFilter(value)}>{label}</Button>
                     ))}
                     <span className="self-center px-1 text-[10px] tabular-nums text-muted-foreground">{text.shown(providerPositionRows.length, position.provider_positions.length)}</span>
                   </div>
@@ -1060,7 +1090,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                       ["expected", text.expected],
                       ["all", text.all],
                     ] as const).map(([value, label]) => (
-                      <Button key={value} type="button" size="sm" className="h-8 rounded-md px-2.5 text-xs" variant="ghost" data-workspace-tab aria-pressed={providerFilter === value} onClick={() => setProviderFilter(value)}>{label}</Button>
+                      <Button key={value} type="button" size="sm" className="min-h-9 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" variant="ghost" data-workspace-tab aria-pressed={providerFilter === value} onClick={() => setProviderFilter(value)}>{label}</Button>
                     ))}
                     <span className="self-center px-1 text-[10px] tabular-nums text-muted-foreground">{text.shown(providerRows.length, selectedProviderDocumentCount)}</span>
                   </div>
@@ -1096,15 +1126,18 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
               columns={cashColumns}
               rowId={(row) => row.id}
               storageKey="company-finance-cash"
+              className="[&_article_dl>div:has([role=combobox])]:col-span-2"
               defaultDensity="compact"
               defaultSort={[{ field: "date", dir: "desc" }]}
               defaultFrozenColumns={["date"]}
+              mobilePrimaryColumnId="operation"
+              mobileDetailColumnIds={["date", "document", "patient", "account", "net", "vat", "gross"]}
               emptyState={text.noRows}
               pagination={{ pageSize: 50, resetKey: filters.movement }}
               toolbarStart={(
                 <ToolbarField label={text.movement} className="w-full shrink-0 sm:w-[180px]">
                   <NativeComboboxSelect
-                    className={cn(shellSelectClassName, "h-8 rounded-md bg-field text-xs")}
+                    className={cn(shellSelectClassName, "min-h-9 rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                     value={filters.movement}
                     data-readonly="exempt"
                     onChange={(event) => setFilters((current) => ({

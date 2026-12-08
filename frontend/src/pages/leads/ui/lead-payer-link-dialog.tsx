@@ -45,7 +45,7 @@ export function LeadPayerLinkDialog({ share, language, onLanguage, busy, canSend
               <StatusChip tone="warning" className="min-w-0 break-all"><Mail className="size-3.5" />{share.email}</StatusChip>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <input aria-label={tx("Ссылка", "Link")} readOnly value={share.url} className="h-9 min-w-0 basis-full sm:basis-0 flex-1 rounded-lg border bg-muted/20 px-3 font-mono text-xs text-foreground" />
+              <input aria-label={tx("Ссылка", "Link")} readOnly value={share.url} className="h-9 min-w-0 basis-full flex-1 rounded-lg border bg-muted/20 px-3 font-mono text-base text-foreground sm:basis-0 lg:text-xs pointer-coarse:text-base" />
               <Button type="button" size="sm" onClick={(event) => void copy("link", event.currentTarget.closest("[role='dialog']"))}>
                 {copied === "link" ? <Check className="size-4" /> : <Copy className="size-4" />}{tx("Скопировать ссылку", "Link kopieren")}
               </Button>
@@ -60,7 +60,7 @@ export function LeadPayerLinkDialog({ share, language, onLanguage, busy, canSend
                   onClick={() => { onLanguage(option); setCopied(null); }}>{LANGUAGE_LABELS[option]}</button>)}
               </div>
             </div>
-            <div className="max-h-[35vh] overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-muted/25 p-3 text-sm leading-6 text-foreground">{share.messages[language]}</div>
+            <div className="max-h-[calc(var(--vvh,100dvh)*0.35)] overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-muted/25 p-3 text-sm leading-6 text-foreground">{share.messages[language]}</div>
             <div className="flex flex-wrap gap-2">
               <Button type="button" size="sm" onClick={(event) => void copy("message", event.currentTarget.closest("[role='dialog']"))}>
                 {copied === "message" ? <Check className="size-4" /> : <Copy className="size-4" />}{tx("Скопировать сообщение", "Nachricht kopieren")}

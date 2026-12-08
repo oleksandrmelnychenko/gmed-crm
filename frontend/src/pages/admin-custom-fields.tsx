@@ -289,7 +289,10 @@ function AdminCustomFieldCreateSheet({
   const title = editing ? t.cf_edit : t.cf_new;
   return (
     <Sheet open={showCreate} onOpenChange={onOpenChange} dirty={dirty}>
-      <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-[720px]">
+      <SheetContent
+        side="right"
+        className="w-full border-l border-border p-0 data-[side=right]:sm:max-w-[min(92vw,38rem)] data-[side=right]:md:max-w-[min(85vw,44rem)] data-[side=right]:lg:max-w-[720px]"
+      >
         <form onSubmit={onCreate} className="flex min-h-0 flex-1 flex-col">
           <AdminSheetScaffold
             icon={ListPlus}
@@ -307,11 +310,11 @@ function AdminCustomFieldCreateSheet({
             {createError ? <Banner tone="error">{createError}</Banner> : null}
             <section className="space-y-3 rounded-xl border border-border/60 bg-card p-3.5">
               <AdminSectionTitle icon={ListPlus}>{title}</AdminSectionTitle>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label className="text-[11.5px] font-medium text-muted-foreground leading-tight">{t.cf_entity_type}</Label>
                   <NativeComboboxSelect value={fEntity} disabled={editing}
-                    onChange={(event) => onEntityChange(event.target.value ?? ENTITY_TYPES[0] ?? "patient")} className="h-9 w-full rounded-lg bg-field">
+                    onChange={(event) => onEntityChange(event.target.value ?? ENTITY_TYPES[0] ?? "patient")} className="h-10 w-full rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm">
                       {ENTITY_TYPES.map((et) => (
                         <option key={et} value={et}>
                           {entityTypeLabel(et)}
@@ -330,14 +333,14 @@ function AdminCustomFieldCreateSheet({
                     placeholder={t.cf_field_key_placeholder}
                     value={fKey}
                     onChange={(event) => onKeyChange(event.target.value)}
-                    className="h-9 rounded-lg bg-field font-mono"
+                    className="h-10 rounded-lg bg-field font-mono text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                   />
                   {editing ? null : (
                     <p className="text-[11px] leading-snug text-muted-foreground">{t.cf_key_hint}</p>
                   )}
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label className="text-[11.5px] font-medium text-muted-foreground leading-tight">{t.cf_field_label} *</Label>
                   <Input
@@ -345,13 +348,13 @@ function AdminCustomFieldCreateSheet({
                     maxLength={120}
                     value={fLabel}
                     onChange={(event) => onLabelChange(event.target.value)}
-                    className="h-9 rounded-lg bg-field"
+                    className="h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                   />
                 </div>
                 <div className="space-y-1.5">
                   <Label className="text-[11.5px] font-medium text-muted-foreground leading-tight">{t.cf_field_type}</Label>
                   <NativeComboboxSelect value={fType}
-                    onChange={(event) => onTypeChange(event.target.value ?? FIELD_TYPES[0] ?? "text")} className="h-9 w-full rounded-lg bg-field">
+                    onChange={(event) => onTypeChange(event.target.value ?? FIELD_TYPES[0] ?? "text")} className="h-10 w-full rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm">
                       {FIELD_TYPES.map((ft) => (
                         <option key={ft} value={ft}>
                           {fieldTypeLabel(ft)}
@@ -360,14 +363,14 @@ function AdminCustomFieldCreateSheet({
                     </NativeComboboxSelect>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label className="text-[11.5px] font-medium text-muted-foreground leading-tight">{t.cf_sort}</Label>
                   <Input
                     type="number"
                     value={fSort}
                     onChange={(event) => onSortChange(event.target.value)}
-                    className="h-9 rounded-lg bg-field"
+                    className="h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -378,23 +381,23 @@ function AdminCustomFieldCreateSheet({
                     disabled={fType !== "select"}
                     required={fType === "select"}
                     onChange={(event) => onOptionsChange(event.target.value)}
-                    className="h-9 rounded-lg bg-field"
+                    className="h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                   />
                 </div>
               </div>
-              <label className="flex items-center gap-2 text-[13px] text-foreground">
+              <label className="flex min-h-10 items-center gap-2.5 text-[13px] text-foreground pointer-coarse:min-h-11 lg:pointer-fine:min-h-0">
                 <input
                   type="checkbox"
-                  className="size-4 accent-primary"
+                  className="size-4 shrink-0 accent-primary"
                   checked={fRequired}
                   onChange={(event) => onRequiredChange(event.target.checked)}
                 />
                 {t.cf_required}
               </label>
-              <label className="flex items-center gap-2 text-[13px] text-foreground">
+              <label className="flex min-h-10 items-center gap-2.5 text-[13px] text-foreground pointer-coarse:min-h-11 lg:pointer-fine:min-h-0">
                 <input
                   type="checkbox"
-                  className="size-4 accent-primary"
+                  className="size-4 shrink-0 accent-primary"
                   checked={fMedical}
                   disabled={medicalLocked}
                   data-testid="custom-field-medical"
@@ -426,7 +429,7 @@ function AdminCustomFieldsToolbarSection({
   return (
     <AdminToolbar className="rounded-none border-0 bg-transparent p-0 shadow-none">
       <NativeComboboxSelect value={filterEntity}
-        onChange={(event) => onFilterEntityChange(event.target.value ?? "")} className="h-8 w-[240px] rounded-lg bg-field text-[13px]">
+        onChange={(event) => onFilterEntityChange(event.target.value ?? "")} className="h-10 w-full rounded-lg bg-field text-base sm:w-[240px] pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-[13px]">
           <option value="">{t.providers_all}</option>
           {ENTITY_TYPES.map((et) => (
             <option key={et} value={et}>
@@ -440,7 +443,7 @@ function AdminCustomFieldsToolbarSection({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-8 rounded-lg gap-1 text-[12.5px] text-muted-foreground"
+          className="min-h-10 rounded-lg gap-1 text-[12.5px] text-muted-foreground pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
           onClick={() => onFilterEntityChange("")}
         >
           <X className="size-3.5" />
@@ -473,10 +476,11 @@ function AdminCustomFieldsTable({
         rows={activeFields}
         columns={columns}
         defaultDensity="compact"
+        rowsGrowWithContent
         dictionary={t}
         rowId={(field) => field.id}
         emptyState={<EmptyCell>{t.cf_no_fields}</EmptyCell>}
-        tableClassName="min-h-[320px]"
+        tableClassName="md:min-h-[320px]"
       />
     </AdminTableCard>
   );
@@ -799,10 +803,11 @@ export function AdminCustomFieldsPage() {
       accessor: (field) => field.id,
       width: 200,
       render: (field) => (
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button
             size="sm"
             variant="outline"
+            className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-7"
             onClick={(event) => {
               event.stopPropagation();
               openEdit(field);
@@ -813,6 +818,7 @@ export function AdminCustomFieldsPage() {
           <Button
             size="sm"
             variant="destructive"
+            className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-7"
             onClick={(event) => {
               event.stopPropagation();
               onDelete(field);

@@ -238,7 +238,7 @@ function useAppointmentMobileDetailSheetContentContent({
         icon={CalendarDays}
         title={t.appointments_title}
         headerClassName="px-4 py-3"
-        bodyClassName="flex-1 overflow-y-auto overscroll-y-contain space-y-4 px-5 py-4"
+        bodyClassName="flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] space-y-4 px-4 pt-4 pb-[max(1.25rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5"
       >
         {detailLoading ? (
             <div className="flex min-h-[320px] items-center justify-center text-muted-foreground">

@@ -311,19 +311,19 @@ export function FilterBuilder<T>({
             ref={pickerMenuRef}
             role="menu"
             data-table-filter-picker
-            className="fixed z-[110] flex w-64 flex-col rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
+            className="fixed z-[110] flex w-64 max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
             style={fixedDropdownStyle(pickerPosition)}
           >
             <div className="flex items-center gap-1.5 border-b border-border p-2">
-              <Search className="size-3.5 text-muted-foreground" />
+              <Search className="size-3.5 shrink-0 text-muted-foreground" />
               <Input
                 value={pickerQuery}
                 onChange={(e) => setPickerQuery(e.target.value)}
                 placeholder={resolvedTranslations.searchPlaceholder}
-                className="h-6 border-0 px-0 text-xs shadow-none focus-visible:ring-0"
+                className="h-9 border-0 px-0 text-base shadow-none focus-visible:ring-0 lg:text-xs pointer-coarse:h-10 pointer-coarse:text-base lg:pointer-fine:h-6"
               />
             </div>
-            <div className="max-h-64 overflow-y-auto p-1">
+            <div className="max-h-64 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-1">
               {pickerOptions.length === 0 ? (
                 <div className="px-3 py-4 text-center text-xs text-muted-foreground">
                   {resolvedTranslations.noFields}
@@ -337,7 +337,7 @@ export function FilterBuilder<T>({
                       type="button"
                       role="menuitem"
                       onClick={() => handleAdd(col)}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
+                      className="flex min-h-9 w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
                     >
                       <span className="truncate">{col.label}</span>
                       {groupLabel ? (
@@ -352,7 +352,13 @@ export function FilterBuilder<T>({
         ) : null}
       </div>
       {filters.length > 0 ? (
-        <Button type="button" variant="ghost" size="xs" onClick={handleClearAll}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+          onClick={handleClearAll}
+        >
           {clearAll}
         </Button>
       ) : null}
@@ -421,7 +427,7 @@ function FilterChip<T>({
         <button
           type="button"
           onClick={onToggleEdit}
-          className="flex items-center gap-1 px-2 py-1 hover:bg-muted-foreground/10"
+          className="flex min-h-9 items-center gap-1 px-2 py-1 hover:bg-muted-foreground/10 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
           aria-expanded={isEditing}
         >
           <span className="font-medium">{column.label}</span>
@@ -434,22 +440,22 @@ function FilterChip<T>({
           onClick={onRemove}
           aria-label={translations?.remove}
           title={translations?.remove}
-          className="flex h-full items-center border-l border-border px-1.5 text-muted-foreground hover:bg-muted-foreground/10 hover:text-foreground"
+          className="flex min-h-9 min-w-9 items-center justify-center border-l border-border px-1.5 text-muted-foreground hover:bg-muted-foreground/10 hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-7"
         >
-          <X className="size-3" />
+          <X className="size-3.5 lg:pointer-fine:size-3" />
         </button>
       </div>
       {isEditing ? (
         <div
           ref={editorRef}
           data-table-filter-editor
-          className="fixed z-[120] flex items-center gap-1.5 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
+          className="fixed z-[120] flex max-w-[calc(100vw-1rem)] flex-wrap items-center gap-1.5 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
           style={fixedDropdownStyle(editorPosition)}
         >
           <NativeComboboxSelect
             value={predicate.operator}
             onChange={(e) => changeOperator(e.target.value as FilterOperator)}
-            className="h-7 rounded-md border border-input bg-field px-2 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/30"
+            className="h-9 min-h-9 max-w-full rounded-md border border-input bg-field px-2 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:text-xs"
           >
             {operators.map((op) => (
               <option key={op} value={op}>

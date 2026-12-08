@@ -343,10 +343,10 @@ function WorkflowCanvas({
     <div className="overflow-hidden rounded-2xl border bg-muted/10" role="region" aria-label={labels.workflow}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card px-4 py-3">
         <h3 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={GitBranch}>{labels.workflow}</SectionHeading></h3>
-        <div className="hidden items-center rounded-lg border bg-background p-0.5 md:flex" role="group" aria-label={labels.resetZoom}>
-          <Button type="button" size="icon" variant="ghost" className="size-8" disabled={zoom <= 0.75} aria-label={labels.zoomOut} onClick={() => changeZoom(zoom - 0.25)}><Minus className="size-3.5" /></Button>
-          <Button type="button" size="sm" variant="ghost" className="h-8 min-w-16 px-2 font-mono text-[11px]" aria-label={labels.resetZoom} onClick={() => setZoom(1)}><RotateCcw className="size-3.5" />{Math.round(zoom * 100)}%</Button>
-          <Button type="button" size="icon" variant="ghost" className="size-8" disabled={zoom >= 1.25} aria-label={labels.zoomIn} onClick={() => changeZoom(zoom + 0.25)}><Plus className="size-3.5" /></Button>
+        <div className="hidden items-center rounded-lg border bg-background p-0.5 lg:flex" role="group" aria-label={labels.resetZoom}>
+          <Button type="button" size="icon" variant="ghost" className="size-10 pointer-coarse:size-11 lg:pointer-fine:size-8" disabled={zoom <= 0.75} aria-label={labels.zoomOut} onClick={() => changeZoom(zoom - 0.25)}><Minus className="size-3.5" /></Button>
+          <Button type="button" size="sm" variant="ghost" className="h-10 min-w-16 px-2 font-mono text-[11px] pointer-coarse:h-11 lg:pointer-fine:h-8" aria-label={labels.resetZoom} onClick={() => setZoom(1)}><RotateCcw className="size-3.5" />{Math.round(zoom * 100)}%</Button>
+          <Button type="button" size="icon" variant="ghost" className="size-10 pointer-coarse:size-11 lg:pointer-fine:size-8" disabled={zoom >= 1.25} aria-label={labels.zoomIn} onClick={() => changeZoom(zoom + 0.25)}><Plus className="size-3.5" /></Button>
         </div>
       </div>
       <div className="flex flex-wrap gap-3 border-b bg-card px-4 py-2 text-[11px] text-muted-foreground">
@@ -355,7 +355,7 @@ function WorkflowCanvas({
           <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-[var(--dot,var(--color-orange-500))]" />{labels.dependencyBlocking}</span>
       </div>
 
-      <div className="hidden overflow-auto md:block" data-testid="project-workflow-canvas">
+      <div className="hidden overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] lg:block" data-testid="project-workflow-canvas">
         <div className="relative" style={{ width: graph.width * zoom, height: graph.height * zoom }}>
           <div className="absolute left-0 top-0" style={{ width: graph.width, height: graph.height, transform: `scale(${zoom})`, transformOrigin: "top left" }}>
           <div className="absolute left-7 top-[88px] z-20 h-[150px] w-[232px] rounded-xl border border-orange-200 bg-orange-50/80 p-4 shadow-sm">
@@ -418,7 +418,7 @@ function WorkflowCanvas({
         </div>
       </div>
 
-      <div className="grid gap-3 p-3 md:hidden">
+      <div className="grid gap-3 p-3 lg:hidden">
         {graph.stages.flatMap((stage) => graph.nodes.filter((node) => node.task.status === stage)).map((node) => (
           <div key={node.task.id} className="grid gap-2">
             <WorkflowTaskCard

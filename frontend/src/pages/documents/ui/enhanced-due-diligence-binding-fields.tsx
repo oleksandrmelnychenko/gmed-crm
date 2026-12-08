@@ -20,7 +20,7 @@ import {
 import { AssetOriginEvidenceField } from "@/pages/documents/ui/asset-origin-evidence-field";
 
 const inputClassName =
-  "h-9 w-full rounded-md border border-border bg-field px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40";
+  "h-10 w-full rounded-md border border-border bg-field px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40 lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base";
 const textareaClassName = cn(
   inputClassName,
   "min-h-24 resize-y py-2 text-foreground",

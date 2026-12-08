@@ -75,19 +75,19 @@ export function FilterValueInput<T>({
   if (operatorExpectsDateRange(operator)) {
     const range = (value ?? {}) as { from?: string; to?: string };
     return (
-      <div className="flex items-center gap-1.5">
+      <div className="flex max-w-full flex-wrap items-center gap-1.5">
         <Input
           type="date"
           value={range.from ?? ""}
           onChange={(e) => onChange({ ...range, from: e.target.value || undefined })}
-          className="h-7 w-32 text-xs"
+          className="h-9 w-36 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-32"
         />
         <span className="text-xs text-muted-foreground">→</span>
         <Input
           type="date"
           value={range.to ?? ""}
           onChange={(e) => onChange({ ...range, to: e.target.value || undefined })}
-          className="h-7 w-32 text-xs"
+          className="h-9 w-36 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-32"
         />
       </div>
     );
@@ -103,7 +103,7 @@ export function FilterValueInput<T>({
         min={1}
         value={days || ""}
         onChange={(e) => onChange({ days: Number(e.target.value) || 0 })}
-        className="h-7 w-20 text-xs"
+        className="h-9 w-24 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-20"
       />
     );
   }
@@ -114,7 +114,7 @@ export function FilterValueInput<T>({
         type="date"
         value={typeof value === "string" ? value : ""}
         onChange={(e) => onChange(e.target.value)}
-        className="h-7 w-32 text-xs"
+        className="h-9 w-36 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-32"
       />
     );
   }
@@ -139,7 +139,7 @@ export function FilterValueInput<T>({
       <NativeComboboxSelect
         value={selected}
         onChange={(e) => onChange(e.target.value)}
-        className="h-7 rounded-md border border-input bg-field px-2 text-xs outline-none focus:border-ring focus:ring-2 focus:ring-ring/30"
+        className="h-9 min-h-9 max-w-full rounded-md border border-input bg-field px-2 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:text-xs"
       >
         <option value="">{resolvedTranslations.notSet}</option>
         {options.map((opt) => (
@@ -159,7 +159,7 @@ export function FilterValueInput<T>({
           type="button"
           onClick={() => onChange(true)}
           className={cn(
-            "rounded px-2 py-0.5 text-xs",
+            "min-h-9 rounded px-2.5 py-1 text-xs pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2 lg:pointer-fine:py-0.5",
             current && "bg-muted text-foreground",
             !current && "text-muted-foreground",
           )}
@@ -170,7 +170,7 @@ export function FilterValueInput<T>({
           type="button"
           onClick={() => onChange(false)}
           className={cn(
-            "rounded px-2 py-0.5 text-xs",
+            "min-h-9 rounded px-2.5 py-1 text-xs pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2 lg:pointer-fine:py-0.5",
             !current && "bg-muted text-foreground",
             current && "text-muted-foreground",
           )}
@@ -186,7 +186,7 @@ export function FilterValueInput<T>({
     <Input
       value={typeof value === "string" ? value : ""}
       onChange={onTextChange}
-      className="h-7 w-44 text-xs"
+      className="h-9 w-44 max-w-full text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7"
       placeholder={resolvedTranslations.valuePlaceholder}
     />
   );
@@ -215,27 +215,27 @@ function MultiSelect({ options, selected, onChange, translations }: MultiSelectP
   };
 
   return (
-    <div className="flex flex-col rounded-md border border-input bg-field">
+    <div className="flex max-w-full flex-col rounded-md border border-input bg-field">
       <div className="flex items-center gap-1 border-b border-border px-2 py-1">
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={translations?.searchPlaceholder ?? ""}
-          className="h-6 border-0 px-0 text-xs shadow-none focus-visible:ring-0"
+          className="h-9 border-0 px-0 text-base shadow-none focus-visible:ring-0 lg:text-xs pointer-coarse:h-10 pointer-coarse:text-base lg:pointer-fine:h-6"
         />
         {selected.length > 0 ? (
           <button
             type="button"
             onClick={() => onChange([])}
-            className="inline-flex size-4 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+            className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:size-6 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0"
             aria-label={translations?.clear}
             title={translations?.clear}
           >
-            <X className="size-3" />
+            <X className="size-3.5 lg:pointer-fine:size-3" />
           </button>
         ) : null}
       </div>
-      <div className="max-h-48 overflow-y-auto p-1">
+      <div className="max-h-48 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-1">
         {filtered.length === 0 ? (
           <div className="px-2 py-1 text-xs text-muted-foreground">
             {translations?.noMatch}
@@ -248,7 +248,7 @@ function MultiSelect({ options, selected, onChange, translations }: MultiSelectP
                 key={opt.value}
                 type="button"
                 onClick={() => toggle(opt.value)}
-                className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-muted"
+                className="flex min-h-9 w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-muted pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
               >
                 <span
                   className={cn(

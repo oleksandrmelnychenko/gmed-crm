@@ -1048,7 +1048,7 @@ function useAdminSettingsPageContent() {
               <Button
                 type="button"
                 size="sm"
-                className="h-8 gap-1.5 rounded-lg px-3"
+                className="min-h-10 gap-1.5 rounded-lg px-3 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                 disabled={loading}
                 onClick={() => void load()}
               >
@@ -1073,9 +1073,9 @@ function useAdminSettingsPageContent() {
           <>
             <Tabs value={workspaceTab} onValueChange={(value) => setWorkspaceTab(String(value))}>
               <TabsList className="group-data-horizontal/tabs:h-auto max-w-full flex-wrap justify-start gap-0.5 rounded-lg border border-border bg-card p-0.5">
-                <TabsTrigger value="configuration" className="h-8 gap-2 rounded-lg px-3"><ScrollText className="size-3.5" />{t.common_configuration}</TabsTrigger>
-                <TabsTrigger value="sessions" className="h-8 gap-2 rounded-lg px-3"><KeyRound className="size-3.5" />{t.settings_active_sessions}<span className="font-mono text-xs">{sessionsTotal}</span></TabsTrigger>
-                <TabsTrigger value="pending" className="h-8 gap-2 rounded-lg px-3"><UserRoundCheck className="size-3.5" />{t.mfa_pending_logins}<span className="font-mono text-xs">{pending.length}</span></TabsTrigger>
+                <TabsTrigger value="configuration" className="min-h-10 gap-2 rounded-lg px-3 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"><ScrollText className="size-3.5" />{t.common_configuration}</TabsTrigger>
+                <TabsTrigger value="sessions" className="min-h-10 gap-2 rounded-lg px-3 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"><KeyRound className="size-3.5" />{t.settings_active_sessions}<span className="font-mono text-xs">{sessionsTotal}</span></TabsTrigger>
+                <TabsTrigger value="pending" className="min-h-10 gap-2 rounded-lg px-3 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"><UserRoundCheck className="size-3.5" />{t.mfa_pending_logins}<span className="font-mono text-xs">{pending.length}</span></TabsTrigger>
               </TabsList>
               <TabsContent value="configuration" className="mt-0">
                 <div className="grid items-stretch gap-2.5 md:grid-cols-2 2xl:grid-cols-3">
@@ -1100,7 +1100,7 @@ function useAdminSettingsPageContent() {
                           </dl>
                           <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border pt-2">
                             <span className="font-mono text-[11px] text-muted-foreground">{t.admin_system_fields}: {group.fields.length}</span>
-                            <Button type="button" size="sm" className="h-7 gap-1.5 rounded-lg px-2.5 text-xs" aria-label={`${t.common_edit}: ${tr[group.titleKey] ?? group.id}`} onClick={() => openGroupSheet(group.id)}><Pencil aria-hidden="true" className="size-3.5" />{t.common_edit}</Button>
+                            <Button type="button" size="sm" className="min-h-10 gap-1.5 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-7" aria-label={`${t.common_edit}: ${tr[group.titleKey] ?? group.id}`} onClick={() => openGroupSheet(group.id)}><Pencil aria-hidden="true" className="size-3.5" />{t.common_edit}</Button>
                           </div>
                         </div>
                       </section>
@@ -1145,7 +1145,7 @@ function useAdminSettingsPageContent() {
                     type="button"
                     variant="destructive"
                     size="sm"
-                    className="h-7 rounded-lg"
+                    className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-7"
                     disabled={sessionsTotal === 0 || actionBusyKey === "sessions:all"}
                     onClick={() => void logoutAll()}
                   >
@@ -1188,7 +1188,7 @@ function useAdminSettingsPageContent() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-8 rounded-lg"
+                  className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                   onClick={() => handleGroupSheetOpenChange(false)}
                 >
                   {t.common_cancel}
@@ -1196,7 +1196,7 @@ function useAdminSettingsPageContent() {
                 <Button
                   type="button"
                   size="sm"
-                  className="h-8 rounded-lg"
+                  className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-8"
                   disabled={!selectedGroup || sheetState.saving || !groupHasChanges}
                   onClick={() => void saveSelectedGroup()}
                 >
@@ -1224,9 +1224,8 @@ function useAdminSettingsPageContent() {
                         ? storedPortalTheme(settingsMap[field.key].value) : undefined;
                       const inputClassName = cn(
                         field.inputType === "textarea"
-                          ? textareaClass
-                          : "h-8 rounded-lg bg-field text-sm",
-                        field.inputType === "textarea" && "bg-field font-mono text-xs",
+                          ? cn(textareaClass, "bg-field font-mono text-base pointer-coarse:text-base lg:pointer-fine:text-xs")
+                          : "h-10 rounded-lg bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-sm",
                         changed && "border-ring ring-1 ring-ring/25",
                       );
                       return (

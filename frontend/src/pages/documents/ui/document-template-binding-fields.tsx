@@ -57,7 +57,7 @@ type ServiceLineDraft = {
 };
 
 const inputClassName =
-  "h-9 w-full rounded-md border border-border bg-field px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40";
+  "h-10 w-full rounded-md border border-border bg-field px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring/40 lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base";
 const labelClassName =
   "mb-1.5 block text-[11px] font-medium text-muted-foreground";
 
@@ -160,28 +160,149 @@ function ServiceLinesEditor({
     onChange(serializeServiceLines(normalizedLines, templateId));
   }
 
+  const serviceLabel = lang === "de" ? "Leistung" : "Услуга";
+  const priceLabel = lang === "de" ? (compact ? "Preis / Spanne" : "Honorar") : (compact ? "Цена / диапазон" : "Стоимость");
+  const quantityLabel = lang === "de" ? "Menge" : "Кол-во";
+  const sumLabel = lang === "de" ? "Summe" : "Сумма";
+  const noteLabel = lang === "de" ? "Anmerkung" : "Комментарий";
+  const deleteRowLabel = lang === "de" ? "Zeile löschen" : "Удалить строку";
+
   return (
-    <div className="space-y-2 md:col-span-2">
-      <div className="overflow-x-auto rounded-md border border-border">
+    <div className="space-y-3 md:col-span-2">
+      <div
+        className="space-y-3 lg:hidden"
+        data-testid="service-lines-mobile-cards"
+      >
+        {lines.map((line, index) => (
+          <div
+            key={line.formKey}
+            className="space-y-3 rounded-lg border border-border bg-background p-3"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
+              <span className="font-mono text-xs font-medium text-muted-foreground">
+                #{index + 1} · {serviceLabel}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="min-h-10 min-w-10 text-destructive hover:text-destructive pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                title={deleteRowLabel}
+                aria-label={deleteRowLabel}
+                onClick={() => removeLine(index)}
+              >
+                <Trash2 className="size-4" />
+              </Button>
+            </div>
+            <label className="block min-w-0">
+              <span className={labelClassName}>{serviceLabel}</span>
+              <Input
+                aria-label={serviceLabel}
+                value={line.description}
+                onChange={(event) => updateLine(index, { description: event.target.value })}
+                className={inputClassName}
+              />
+            </label>
+            <div className={cn("grid gap-3", compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-3")}>
+              <label className="block min-w-0">
+                <span className={labelClassName}>{priceLabel}</span>
+                <Input
+                  aria-label={lang === "de" ? "Preis" : "Цена"}
+                  value={line.fee}
+                  onChange={(event) => updateLine(index, { fee: event.target.value })}
+                  className={cn(inputClassName, "font-mono tabular-nums")}
+                />
+              </label>
+              {!compact ? (
+                <>
+                  <label className="block min-w-0">
+                    <span className={labelClassName}>{quantityLabel}</span>
+                    <Input
+                      aria-label={lang === "de" ? "Menge" : "Количество"}
+                      value={line.quantity}
+                      onChange={(event) => updateLine(index, { quantity: event.target.value })}
+                      className={cn(inputClassName, "font-mono tabular-nums")}
+                    />
+                  </label>
+                  <label className="block min-w-0">
+                    <span className={labelClassName}>{sumLabel}</span>
+                    <Input
+                      aria-label={sumLabel}
+                      value={line.lineTotal}
+                      onChange={(event) => updateLine(index, { lineTotal: event.target.value })}
+                      className={cn(inputClassName, "font-mono tabular-nums")}
+                    />
+                  </label>
+                </>
+              ) : null}
+            </div>
+            {!compact ? (
+              line.descriptionItems ? (
+                <div className="space-y-2 border-t border-border/60 pt-2">
+                  <span className="block text-xs text-muted-foreground">
+                    {line.descriptionItems.length}{" "}
+                    {lang === "de" ? "Beschreibungspunkte" : "пунктов описания"}
+                  </span>
+                  <ServiceDescriptionEditor
+                    items={line.descriptionItems}
+                    lang={lang}
+                    onChange={(descriptionItems) =>
+                      updateLine(index, {
+                        descriptionItems,
+                        note: serviceDescriptionText(descriptionItems),
+                      })
+                    }
+                  />
+                </div>
+              ) : (
+                <label className="block min-w-0">
+                  <span className={labelClassName}>{noteLabel}</span>
+                  <Input
+                    aria-label={noteLabel}
+                    value={line.note}
+                    onChange={(event) => updateLine(index, { note: event.target.value })}
+                    className={inputClassName}
+                  />
+                </label>
+              )
+            ) : line.descriptionItems ? (
+              <div className="border-t border-border/60 pt-2">
+                <ServiceDescriptionEditor
+                  items={line.descriptionItems}
+                  lang={lang}
+                  onChange={(descriptionItems) =>
+                    updateLine(index, {
+                      descriptionItems,
+                      note: serviceDescriptionText(descriptionItems),
+                    })
+                  }
+                />
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+
+      <div className="hidden overflow-x-auto rounded-md border border-border lg:block">
         <table className={cn("w-full border-collapse text-sm", compact ? "min-w-[520px]" : "min-w-[880px]")}>
           <thead className="bg-muted/60 text-[11px] text-muted-foreground">
             <tr>
               <th className="px-3 py-2 text-left font-medium">
-                {lang === "de" ? "Leistung" : "Услуга"}
+                {serviceLabel}
               </th>
               <th className="w-40 px-3 py-2 text-left font-medium">
-                {lang === "de" ? (compact ? "Preis / Spanne" : "Honorar") : (compact ? "Цена / диапазон" : "Стоимость")}
+                {priceLabel}
               </th>
               {!compact ? (
                 <>
                   <th className="w-24 px-3 py-2 text-left font-medium">
-                    {lang === "de" ? "Menge" : "Кол-во"}
+                    {quantityLabel}
                   </th>
                   <th className="w-36 px-3 py-2 text-left font-medium">
-                    {lang === "de" ? "Summe" : "Сумма"}
+                    {sumLabel}
                   </th>
                   <th className="w-48 px-3 py-2 text-left font-medium">
-                    {lang === "de" ? "Anmerkung" : "Комментарий"}
+                    {noteLabel}
                   </th>
                 </>
               ) : null}
@@ -196,7 +317,7 @@ function ServiceLinesEditor({
               <tr>
                 <td className="p-2">
                   <Input
-                    aria-label={lang === "de" ? "Leistung" : "Услуга"}
+                    aria-label={serviceLabel}
                     value={line.description}
                     onChange={(event) => updateLine(index, { description: event.target.value })}
                     className={inputClassName}
@@ -222,7 +343,7 @@ function ServiceLinesEditor({
                     </td>
                     <td className="p-2">
                       <Input
-                        aria-label={lang === "de" ? "Summe" : "Сумма"}
+                        aria-label={sumLabel}
                         value={line.lineTotal}
                         onChange={(event) => updateLine(index, { lineTotal: event.target.value })}
                         className={cn(inputClassName, "font-mono tabular-nums")}
@@ -234,7 +355,7 @@ function ServiceLinesEditor({
                           {line.descriptionItems.length} {lang === "de" ? "Beschreibungspunkte" : "пунктов описания"}
                         </span>
                       ) : <Input
-                        aria-label={lang === "de" ? "Anmerkung" : "Комментарий"}
+                        aria-label={noteLabel}
                         value={line.note}
                         onChange={(event) => updateLine(index, { note: event.target.value })}
                         className={inputClassName}
@@ -247,9 +368,9 @@ function ServiceLinesEditor({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="text-destructive hover:text-destructive"
-                    title={lang === "de" ? "Zeile löschen" : "Удалить строку"}
-                    aria-label={lang === "de" ? "Zeile löschen" : "Удалить строку"}
+                    className="text-destructive hover:text-destructive pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                    title={deleteRowLabel}
+                    aria-label={deleteRowLabel}
                     onClick={() => removeLine(index)}
                   >
                     <Trash2 className="size-3.5" />
@@ -269,7 +390,13 @@ function ServiceLinesEditor({
           </tbody>
         </table>
       </div>
-      <Button type="button" variant="outline" size="sm" onClick={addLine}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
+        onClick={addLine}
+      >
         <Plus className="size-3.5" />
         {lang === "de" ? "Leistung hinzufügen" : "Добавить услугу"}
       </Button>

@@ -1000,7 +1000,7 @@ export function PatientDocumentsTab({
               ) : null}
               <span
                 aria-hidden
-                className="mx-1 h-4 w-px shrink-0 self-center bg-border"
+                className="mx-1 hidden h-4 w-px shrink-0 self-center bg-border sm:inline-block"
               />
               <NativeComboboxSelect
                 value={documentStatusFilter}
@@ -1008,7 +1008,7 @@ export function PatientDocumentsTab({
                 onChange={(event) =>
                   onDocumentStatusFilterChange(event.target.value ?? "all")
                 }
-                className="h-8 w-[170px] shrink-0 rounded-lg bg-field text-[13px]"
+                className="h-8 w-full shrink-0 rounded-lg bg-field text-base sm:w-[170px] lg:text-[13px] pointer-coarse:text-base"
               >
                 <option value="all">{l("patients_all_statuses")}</option>
                 {documentStatusOptions.map((status) => (
@@ -1023,7 +1023,7 @@ export function PatientDocumentsTab({
                 onChange={(event) =>
                   onDocumentCategoryFilterChange(event.target.value ?? "all")
                 }
-                className="h-8 w-[200px] shrink-0 rounded-lg bg-field text-[13px]"
+                className="h-8 w-full shrink-0 rounded-lg bg-field text-base sm:w-[200px] lg:text-[13px] pointer-coarse:text-base"
               >
                 <option value="all">{l("patients_all_document_types")}</option>
                 {documentCategoryOptions.map((category) => (
@@ -1038,7 +1038,7 @@ export function PatientDocumentsTab({
                   aria-label={lang === "de" ? "Gültigkeit" : "Срок действия"}
                   data-testid="patient-documents-validity-filter"
                   onChange={(event) => setValidityFilter(parseValidityFilter(event.target.value))}
-                  className="h-8 w-[210px] shrink-0 rounded-lg bg-field text-[13px]"
+                  className="h-8 w-full shrink-0 rounded-lg bg-field text-base sm:w-[210px] lg:text-[13px] pointer-coarse:text-base"
                 >
                   {validityFilterOptions(lang).map((option) => (
                     <option key={option.value || "all"} value={option.value}>
@@ -1081,7 +1081,7 @@ export function PatientDocumentsTab({
               ) : null}
               <span
                 aria-hidden
-                className="mx-1 h-4 w-px shrink-0 self-center bg-border"
+                className="mx-1 hidden h-4 w-px shrink-0 self-center bg-border sm:inline-block"
               />
             </>
           }
@@ -1104,7 +1104,7 @@ export function PatientDocumentsTab({
           if (!open) closeDocumentPreview();
         }}
       >
-        <DialogContent className="flex h-[86vh] w-[94vw] max-w-none flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1500px]">
+        <DialogContent className="flex h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] w-auto max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1500px]">
           <DialogHeader className="border-b border-border/70 px-5 py-4">
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-4 pr-10">
               <div className="min-w-0">
@@ -1170,7 +1170,7 @@ export function PatientDocumentsTab({
               ) : null}
             </div>
           </DialogHeader>
-          <div className="min-h-0 flex-1 bg-muted p-3">
+          <div className="min-h-0 flex-1 bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]">
             {documentPreviewBusy ? (
               <div className="flex h-full min-h-80 items-center justify-center rounded-lg border border-border bg-card text-sm text-muted-foreground">
                 <LoaderCircle className="mr-2 size-4 animate-spin" />
@@ -1186,14 +1186,14 @@ export function PatientDocumentsTab({
                 <DocumentPreviewSurface
                   preview={documentPreview}
                   title={documentPreview.title || t.documents_preview}
-                  className="h-full min-h-[560px] w-full"
+                  className="h-full min-h-0 w-full lg:min-h-[560px]"
                 />
                 ) : (
                 <iframe
                   title={documentPreview.title || t.documents_preview}
                   src={documentPreview.url}
                   sandbox={patientDocumentPreviewSandbox(documentPreview.contentType)}
-                  className="h-full min-h-[560px] w-full rounded-lg border border-border bg-white"
+                  className="h-full min-h-0 w-full rounded-lg border border-border bg-white lg:min-h-[560px]"
                 />
                 )
             ) : documentPreview?.url ? (

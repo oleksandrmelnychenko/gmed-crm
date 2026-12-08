@@ -21,7 +21,7 @@ export type OverflowMenuItem = {
 };
 
 const ITEM_CLASS =
-  "flex min-h-9 w-full cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm outline-none data-disabled:cursor-default data-disabled:opacity-70 data-highlighted:bg-[var(--control-highlight,var(--accent))] data-highlighted:text-accent-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
+  "flex min-h-11 w-full cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm outline-none sm:min-h-9 data-disabled:cursor-default data-disabled:opacity-70 data-highlighted:bg-[var(--control-highlight,var(--accent))] data-highlighted:text-accent-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
 
 /**
  * A "more" button whose menu holds the secondary actions of a crowded bar
@@ -46,21 +46,32 @@ export function OverflowMenu({
   return (
     <Menu.Root>
       <Menu.Trigger
+        data-slot="overflow-menu-trigger"
         aria-label={label}
         title={label}
         className={cn(
-          "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0",
+          "inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-muted motion-reduce:transition-none sm:h-8 sm:min-h-0 [&_svg]:size-4 [&_svg]:shrink-0",
           triggerClassName,
         )}
       >
         {triggerContent ?? <MoreHorizontal aria-hidden="true" />}
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Positioner align={align} sideOffset={6} collisionPadding={12} className="isolate z-[300]">
-          <Menu.Popup className="min-w-52 max-w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-lg border border-border bg-[var(--control-popover,var(--popover))] p-1 text-popover-foreground shadow-xl outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none">
+        <Menu.Positioner
+          data-overlay-interaction-root=""
+          align={align}
+          sideOffset={6}
+          collisionPadding={12}
+          className="isolate z-[300]"
+        >
+          <Menu.Popup
+            data-overlay-interaction-root=""
+            className="min-w-52 max-h-[min(20rem,var(--available-height))] max-w-[min(20rem,calc(100vw-1.5rem-var(--safe-area-left)-var(--safe-area-right)))] overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] rounded-lg border border-border bg-[var(--control-popover,var(--popover))] p-1 text-popover-foreground shadow-xl outline-none duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none"
+          >
             {items.map((item) => (
               <Menu.Item
                 key={item.key}
+                data-slot="overflow-menu-item"
                 className={cn(ITEM_CLASS, item.className)}
                 disabled={item.disabled}
                 title={item.title}

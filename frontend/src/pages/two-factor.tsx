@@ -125,7 +125,7 @@ export function TwoFactorSection({
       autoComplete="one-time-code"
       pattern="[0-9 ]*"
       maxLength={7}
-      className="h-11 w-full rounded-lg bg-field font-mono text-base sm:h-9 sm:w-40 sm:text-sm"
+      className="h-11 w-full rounded-lg bg-field font-mono text-base sm:w-40 lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
       placeholder="123 456"
       aria-label={l("twofactor_code")}
       value={code}
@@ -154,7 +154,7 @@ export function TwoFactorSection({
                 <p className="text-xs text-muted-foreground">{l("twofactor_disable_hint")}</p>
                 <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                   {codeInput}
-                  <Button type="button" variant="outline" className="min-h-11 w-full rounded-lg text-sm sm:h-8 sm:min-h-0 sm:w-auto sm:text-xs" disabled={busy || code.trim().length < 6} onClick={() => void disable()}>
+                  <Button type="button" variant="outline" className="min-h-11 w-full rounded-lg text-sm sm:w-auto lg:h-8 lg:min-h-0 lg:text-xs pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={busy || code.trim().length < 6} onClick={() => void disable()}>
                     {l("twofactor_disable")}
                   </Button>
                 </div>
@@ -169,7 +169,7 @@ export function TwoFactorSection({
               <p className="max-w-xs text-center text-xs text-muted-foreground sm:text-left">{t.twofactor_qr_hint}</p>
             </div>
             <a
-              className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-border bg-card px-3.5 py-2 text-sm underline sm:w-auto sm:min-h-0"
+              className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-border bg-card px-3.5 py-2 text-sm underline sm:w-auto lg:min-h-0 pointer-coarse:min-h-11"
               href={enrolment.otpauth_uri}
             >
               {l("twofactor_open_in_app")}
@@ -184,7 +184,7 @@ export function TwoFactorSection({
             <p className="text-sm">{l("twofactor_step_confirm")}</p>
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
               {codeInput}
-              <Button type="button" className="min-h-11 w-full rounded-lg text-sm sm:h-8 sm:min-h-0 sm:w-auto sm:text-xs" disabled={busy || code.trim().length < 6} onClick={() => void confirm()}>
+              <Button type="button" className="min-h-11 w-full rounded-lg text-sm sm:w-auto lg:h-8 lg:min-h-0 lg:text-xs pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={busy || code.trim().length < 6} onClick={() => void confirm()}>
                 {l("twofactor_confirm")}
               </Button>
             </div>
@@ -192,8 +192,8 @@ export function TwoFactorSection({
         ) : (
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between" data-testid="twofactor-inactive">
             <StatusChip tone="warning"><Clock3 aria-hidden="true" />{l("twofactor_status_inactive")}</StatusChip>
-            <Button type="button" className="min-h-11 w-full rounded-lg gap-1.5 text-sm sm:h-8 sm:min-h-0 sm:w-auto sm:text-xs" disabled={busy} onClick={() => void start()}>
-              <ShieldCheck className="size-4 sm:size-3.5" aria-hidden="true" />
+            <Button type="button" className="min-h-11 w-full rounded-lg gap-1.5 text-sm sm:w-auto lg:h-8 lg:min-h-0 lg:text-xs pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={busy} onClick={() => void start()}>
+              <ShieldCheck className="size-4 lg:size-3.5" aria-hidden="true" />
               {l("twofactor_start")}
             </Button>
           </div>

@@ -566,12 +566,12 @@ export function ConciergeTaskManagerPage() {
               ? `Gefiltert nach Auftrag ${tasks.find((item) => item.order_number)?.order_number ?? orderParam}`
               : `Фильтр по заказу ${tasks.find((item) => item.order_number)?.order_number ?? orderParam}`}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
               variant="outline"
-              className="h-7 bg-background text-xs"
+              className="min-h-10 bg-background text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
               onClick={() => staffGo(`/orders/${encodeURIComponent(orderParam)}`)}
             >
               {lang === "de" ? "Auftrag öffnen" : "Открыть заказ"}
@@ -580,7 +580,7 @@ export function ConciergeTaskManagerPage() {
               type="button"
               size="sm"
               variant="ghost"
-              className="h-7 text-xs"
+              className="min-h-10 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
               onClick={() => {
                 const next = new URLSearchParams(searchParams);
                 next.delete("order");
@@ -603,12 +603,12 @@ export function ConciergeTaskManagerPage() {
               ? `Gefiltert nach Lead ${tasks.find((item) => item.lead_name)?.lead_name ?? leadParam}`
               : `Фильтр по лиду ${tasks.find((item) => item.lead_name)?.lead_name ?? leadParam}`}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
               variant="outline"
-              className="h-7 bg-background text-xs"
+              className="min-h-10 bg-background text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
               onClick={() => staffGo(`/leads?lead=${encodeURIComponent(leadParam)}`)}
             >
               {lang === "de" ? "Lead öffnen" : "Открыть лид"}
@@ -617,7 +617,7 @@ export function ConciergeTaskManagerPage() {
               type="button"
               size="sm"
               variant="ghost"
-              className="h-7 text-xs"
+              className="min-h-10 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
               onClick={() => {
                 const next = new URLSearchParams(searchParams);
                 next.delete("lead");

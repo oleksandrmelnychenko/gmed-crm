@@ -1,8 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getRevenueReportsText } from "@/lib/i18n/catalogs/revenue";
 
-import { formatDays, formatHours, leadCountryLabel } from "./report-model";
+import {
+  BLOB_URL_REVOKE_DELAY_MS,
+  REPORTS_TABLE_MOBILE_DETAIL_COLUMNS,
+  formatDays,
+  formatHours,
+  leadCountryLabel,
+  triggerBlobDownload,
+} from "./report-model";
 
 describe("top lead countries (QA E3-06)", () => {
   it("names ISO codes in the UI language and translates 'not specified'", () => {
@@ -32,5 +39,73 @@ describe("report durations (QA E-25)", () => {
   it("keeps the empty label when there is no value", () => {
     expect(formatDays(null, "keine Basis", "de")).toBe("keine Basis");
     expect(formatHours(Number.NaN, "нет", "ru")).toBe("нет");
+  });
+});
+
+describe("reports mobile detail columns", () => {
+  it("exposes financial, cost, and capacity metrics on every report table", () => {
+    expect(Object.keys(REPORTS_TABLE_MOBILE_DETAIL_COLUMNS)).toHaveLength(9);
+    expect(REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.forecastQuotePipeline).toEqual(
+      expect.arrayContaining(["gross", "weighted"]),
+    );
+    expect(REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.forecastClinicCapacity).toEqual(
+      expect.arrayContaining(["patients", "orders"]),
+    );
+    expect(REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.clinics).toEqual(
+      expect.arrayContaining(["gross", "appointments", "delivered", "feedback", "followup"]),
+    );
+    expect(REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.serviceTypes).toContain("gross");
+    expect(REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.medicalProviders).toContain("gross");
+    expect(REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.providerCosts).toEqual(
+      expect.arrayContaining(["latest_value", "avg", "change", "first", "last"]),
+    );
+    expect(REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.nonMedicalProviders).toContain("gross");
+    expect(REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.countries).toContain("gross");
+    expect(REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.doctors).toEqual(
+      expect.arrayContaining(["gross", "treatment", "response", "followup"]),
+    );
+  });
+});
+
+describe("triggerBlobDownload (iOS WebKit CSV export)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("appends, clicks, removes the anchor and delays URL.revokeObjectURL by 60s", () => {
+    vi.useFakeTimers();
+    const calls: string[] = [];
+    const anchor = {
+      href: "",
+      download: "",
+      click: vi.fn(() => calls.push("click")),
+      remove: vi.fn(() => calls.push("remove")),
+    };
+    const appendChild = vi.fn(() => {
+      calls.push("append");
+      return anchor;
+    });
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => anchor),
+      body: { appendChild },
+    });
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report-csv");
+    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+
+    triggerBlobDownload(new Blob(["a;b"]), "report.csv");
+
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(anchor.href).toBe("blob:report-csv");
+    expect(anchor.download).toBe("report.csv");
+    expect(calls).toEqual(["append", "click", "remove"]);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(BLOB_URL_REVOKE_DELAY_MS - 1);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:report-csv");
   });
 });

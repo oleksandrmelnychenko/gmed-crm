@@ -521,7 +521,7 @@ export function StaffAccessSheet({
     return (
       <TabsContent value={resourceType} className="space-y-3 pt-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[260px] flex-1">
+          <div className="relative w-full min-w-0 flex-1 sm:min-w-[240px]">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={searches[resourceType]}
@@ -530,7 +530,7 @@ export function StaffAccessSheet({
                 setResourcePages((current) => ({ ...current, [resourceType]: 0 }));
               }}
               placeholder={copy.search}
-              className="h-9 bg-field pl-9"
+              className="h-10 bg-field pl-9 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
             />
           </div>
           <FilterBuilder
@@ -565,11 +565,251 @@ export function StaffAccessSheet({
 
         {!state.loading && !state.error ? (
           <div className="space-y-2">
-            <div className="max-h-[46vh] overflow-auto rounded-xl border border-border bg-card">
+            <ul className="space-y-2.5 md:hidden">
+              <li>
+                <article
+                  className="rounded-xl border border-primary/25 bg-primary/[0.035] p-3"
+                >
+                <div className="flex min-w-0 items-start gap-2">
+                  <span className="mt-0.5 text-foreground">
+                    <Icon className="size-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-foreground">{copy.all}</p>
+                    {resourceType === "document" && !targetCanUseMedicalDocuments ? (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {copy.medicalAllLocked} {copy.nonMedicalUploadHint}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="mt-3 grid grid-cols-1 gap-2 border-t border-border/60 pt-2.5 min-[360px]:grid-cols-2">
+                  {capabilities.map((capability) => {
+                    const direct = directAllRuleFor(draftRules, resourceType, capability);
+                    const inherited = effectiveProfileAllRule(
+                      selectedProfile?.rules ?? [],
+                      resourceType,
+                      capability,
+                    );
+                    const checked = (direct?.effect ?? inherited?.effect) === "allow";
+                    const medicalAllLocked = isAllDocumentsRuleLocked(
+                      resourceType,
+                      capability,
+                      targetCanUseMedicalDocuments,
+                    );
+                    const nonMedicalOnly = isNonMedicalOnlyUploadRule(
+                      resourceType,
+                      capability,
+                      targetCanUseMedicalDocuments,
+                    );
+                    return (
+                      <label
+                        key={capability}
+                        className={cn(
+                          "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-background px-2.5 py-2",
+                          checked && "border-primary/40 bg-primary/5",
+                          medicalAllLocked && "cursor-not-allowed bg-muted/60 opacity-80",
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={saving || medicalAllLocked}
+                          onChange={(event) =>
+                            setDraftRules((current) =>
+                              setDirectAllRuleEnabled(
+                                current,
+                                resourceType,
+                                capability,
+                                event.target.checked,
+                                inherited?.effect,
+                              ),
+                            )
+                          }
+                          className="size-4 shrink-0 accent-[var(--primary)]"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-medium text-foreground">
+                            {capabilityLabel(capability)}
+                          </span>
+                          {nonMedicalOnly ? (
+                            <span className="block text-[10px] leading-tight text-muted-foreground">
+                              {copy.nonMedicalUploadOnly}
+                            </span>
+                          ) : null}
+                          {inherited && !direct ? (
+                            <span className="mt-0.5 inline-block rounded bg-sky-50 px-1 py-0.5 text-[9px] font-semibold text-sky-700">
+                              {copy.inheritedRule}
+                            </span>
+                          ) : null}
+                          {direct?.effect === "deny" ? (
+                            <span className="mt-0.5 inline-block rounded bg-rose-50 px-1 py-0.5 text-[9px] font-semibold text-rose-700">
+                              {copy.directDeny}
+                            </span>
+                          ) : null}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                </article>
+              </li>
+
+              {displayedResources.length === 0 ? (
+                <li className="rounded-xl border border-dashed border-border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
+                  {copy.empty}
+                </li>
+              ) : null}
+
+              {pagedResources.map((item) => {
+                const medicalLocked =
+                  resourceType === "document" &&
+                  item.isMedical &&
+                  !targetCanUseMedicalDocuments;
+                return (
+                  <li key={item.id}>
+                    <article
+                      className={cn(
+                        "rounded-xl border border-border bg-card p-3",
+                        medicalLocked && "bg-muted/35 text-muted-foreground",
+                      )}
+                    >
+                    <div className="flex min-w-0 items-start gap-2">
+                      <span className="mt-0.5 shrink-0 rounded-md bg-muted p-1.5 text-muted-foreground">
+                        {medicalLocked ? (
+                          <LockKeyhole className="size-3.5" />
+                        ) : (
+                          <Icon className="size-3.5" />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <p className="min-w-0 break-words text-sm font-medium text-foreground">
+                            {item.label}
+                          </p>
+                          {item.medicalKind ? (
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "shrink-0 rounded-full text-[10px]",
+                                item.medicalKind === "medical"
+                                  ? "border-sky-200 bg-sky-50 text-sky-700"
+                                  : "border-violet-200 bg-violet-50 text-violet-700",
+                              )}
+                            >
+                              {item.medicalKind === "medical"
+                                ? t.providers_type_medical
+                                : t.providers_type_non_medical}
+                            </Badge>
+                          ) : null}
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "shrink-0 rounded-full text-[10px]",
+                              item.status === "active" &&
+                                "border-emerald-200 bg-emerald-50 text-emerald-700",
+                              (item.status === "inactive" || item.status === "deleted") &&
+                                "border-rose-200 bg-rose-50 text-rose-700",
+                              (item.status === "draft" || item.status === "prospective") &&
+                                "border-amber-200 bg-amber-50 text-amber-700",
+                            )}
+                          >
+                            {resourceStatusLabel(item.status)}
+                          </Badge>
+                        </div>
+                        {item.description ? (
+                          <p className="mt-0.5 break-words text-xs text-muted-foreground">
+                            {item.description}
+                          </p>
+                        ) : null}
+                        {medicalLocked ? (
+                          <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-700">
+                            <AlertTriangle className="size-3 shrink-0" />
+                            {copy.medicalLocked}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-1 gap-2 border-t border-border/60 pt-2.5 min-[360px]:grid-cols-2">
+                      {capabilities.map((capability) => {
+                        const direct = directRuleFor(
+                          draftRules,
+                          resourceType,
+                          item.id,
+                          capability,
+                        );
+                        const directAll = directAllRuleFor(
+                          draftRules,
+                          resourceType,
+                          capability,
+                        );
+                        const inherited = effectiveProfileRule(
+                          selectedProfile?.rules ?? [],
+                          resourceType,
+                          item.id,
+                          capability,
+                        );
+                        const inheritedEffect = directAll?.effect ?? inherited?.effect;
+                        const checked =
+                          !medicalLocked && (direct?.effect ?? inheritedEffect) === "allow";
+                        return (
+                          <label
+                            key={capability}
+                            className={cn(
+                              "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-background px-2.5 py-2",
+                              checked && "border-primary/40 bg-primary/5",
+                              medicalLocked && "cursor-not-allowed bg-muted/60 opacity-80",
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={medicalLocked || saving}
+                              onChange={(event) =>
+                                setDraftRules((current) =>
+                                  setDirectRuleEnabled(
+                                    current,
+                                    resourceType,
+                                    item.id,
+                                    capability,
+                                    event.target.checked,
+                                    inheritedEffect,
+                                  ),
+                                )
+                              }
+                              className="size-4 shrink-0 accent-[var(--primary)]"
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-xs font-medium text-foreground">
+                                {capabilityLabel(capability)}
+                              </span>
+                              {inherited && !direct && !directAll ? (
+                                <span className="mt-0.5 inline-block rounded bg-sky-50 px-1 py-0.5 text-[9px] font-semibold text-sky-700">
+                                  {copy.inheritedRule}
+                                </span>
+                              ) : null}
+                              {direct?.effect === "deny" ? (
+                                <span className="mt-0.5 inline-block rounded bg-rose-50 px-1 py-0.5 text-[9px] font-semibold text-rose-700">
+                                  {copy.directDeny}
+                                </span>
+                              ) : null}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    </article>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="hidden max-h-[min(calc(var(--vvh,100dvh)*0.46),28rem)] overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] rounded-xl border border-border bg-card md:block">
               <table className="w-full min-w-[720px] border-collapse text-left">
-              <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
+              <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur">
                 <tr className="border-b border-border">
-                  <th className="min-w-[280px] px-3 py-2.5 text-xs font-semibold text-foreground">
+                  <th className="sticky left-0 z-20 min-w-[260px] bg-muted/95 px-3 py-2.5 text-xs font-semibold text-foreground shadow-[1px_0_0_var(--border)]">
                     {resourceTitle}
                   </th>
                   {capabilities.map((capability) => (
@@ -584,7 +824,7 @@ export function StaffAccessSheet({
               </thead>
               <tbody className="divide-y divide-border">
                 <tr className="bg-primary/[0.035]">
-                  <td className="px-3 py-3 align-middle">
+                  <td className="sticky left-0 z-10 bg-card px-3 py-3 align-middle shadow-[1px_0_0_var(--border)]">
                     <div className="flex min-w-0 items-start gap-2">
                       <span className="mt-0.5 text-foreground">
                         <Icon className="size-4" />
@@ -622,7 +862,7 @@ export function StaffAccessSheet({
                         <div className="flex flex-col items-center gap-1">
                           <label
                             className={cn(
-                              "inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-background",
+                              "inline-flex size-10 cursor-pointer items-center justify-center rounded-lg border border-border bg-background pointer-coarse:size-11 lg:pointer-fine:size-8",
                               checked && "border-primary/40 bg-primary/5",
                               medicalAllLocked && "cursor-not-allowed bg-muted/60",
                             )}
@@ -697,7 +937,12 @@ export function StaffAccessSheet({
                         medicalLocked && "bg-muted/35 text-muted-foreground",
                       )}
                     >
-                      <td className="px-3 py-3 align-middle">
+                      <td
+                        className={cn(
+                          "sticky left-0 z-10 px-3 py-3 align-middle shadow-[1px_0_0_var(--border)]",
+                          medicalLocked ? "bg-muted" : "bg-card",
+                        )}
+                      >
                         <div className="flex min-w-0 items-start gap-2">
                           <span className="mt-0.5 rounded-md bg-muted p-1.5 text-muted-foreground">
                             {medicalLocked ? (
@@ -781,7 +1026,7 @@ export function StaffAccessSheet({
                             <div className="flex flex-col items-center gap-1">
                               <label
                                 className={cn(
-                                  "inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-background",
+                                  "inline-flex size-10 cursor-pointer items-center justify-center rounded-lg border border-border bg-background pointer-coarse:size-11 lg:pointer-fine:size-8",
                                   checked && "border-primary/40 bg-primary/5",
                                   medicalLocked && "cursor-not-allowed bg-muted/60",
                                 )}
@@ -859,7 +1104,7 @@ export function StaffAccessSheet({
     <Sheet open={open} dirty={dirty} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
       <SheetContent
         side="right"
-        className="!inset-[10px] !h-[calc(100dvh-20px)] !w-[calc(100vw-20px)] !max-w-none !rounded-xl !border !border-border !p-0 !shadow-xl"
+        className="!top-[max(0.5rem,var(--safe-area-top))] !bottom-[max(0.5rem,var(--safe-area-bottom))] !left-[max(0.5rem,var(--safe-area-left))] !right-[max(0.5rem,var(--safe-area-right))] !h-auto !max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] !w-auto !max-w-none !rounded-xl !border !border-border !p-0 !shadow-xl"
       >
         <AdminSheetScaffold
           icon={ShieldUser}
@@ -961,7 +1206,7 @@ export function StaffAccessSheet({
                       value={draftProfileValidUntil}
                       disabled={!draftProfileId}
                       onChange={(event) => setDraftProfileValidUntil(event.target.value)}
-                      className="h-9 bg-field"
+                      className="h-10 bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                     />
                   </div>
                 </div>
@@ -975,7 +1220,7 @@ export function StaffAccessSheet({
                           id="staff-access-profile-name"
                           value={profileName}
                           onChange={(event) => setProfileName(event.target.value)}
-                          className="h-9 bg-field"
+                          className="h-10 bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                           autoFocus
                         />
                       </div>
@@ -985,7 +1230,7 @@ export function StaffAccessSheet({
                           id="staff-access-profile-description"
                           value={profileDescription}
                           onChange={(event) => setProfileDescription(event.target.value)}
-                          className="h-9 bg-field"
+                          className="h-10 bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-9 lg:pointer-fine:text-sm"
                         />
                       </div>
                     </div>
@@ -1036,12 +1281,14 @@ export function StaffAccessSheet({
                     {globalDirectRules.map((rule, index) => (
                       <span
                         key={`${rule.resource_type}:${rule.capability}:${index}`}
-                        className="inline-flex items-center gap-1 rounded-full border border-border bg-background py-0.5 pl-2 pr-1 text-xs"
+                        className="inline-flex min-h-9 items-center gap-1 rounded-full border border-border bg-background py-0.5 pl-2.5 pr-1 text-xs pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
                       >
-                        {ruleLabel(rule, resourceLabel, capabilityLabel, copy.all)}
+                        <span className="break-words">
+                          {ruleLabel(rule, resourceLabel, capabilityLabel, copy.all)}
+                        </span>
                         <button
                           type="button"
-                          className="rounded-full px-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:size-10 lg:pointer-fine:size-5"
                           onClick={() => removeGlobalRule(rule)}
                           aria-label={copy.remove}
                         >
@@ -1060,9 +1307,9 @@ export function StaffAccessSheet({
                   onValueChange={(value) => setActiveTab(value as StaffAccessResourceType)}
                 >
                   <TabsList className="w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto">
-                    <TabsTrigger value="provider"><Hospital aria-hidden="true" />{copy.providers}</TabsTrigger>
-                    <TabsTrigger value="patient"><UsersRound aria-hidden="true" />{copy.patients}</TabsTrigger>
-                    <TabsTrigger value="document"><Files aria-hidden="true" />{copy.documents}</TabsTrigger>
+                    <TabsTrigger value="provider" className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:min-h-8"><Hospital aria-hidden="true" />{copy.providers}</TabsTrigger>
+                    <TabsTrigger value="patient" className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:min-h-8"><UsersRound aria-hidden="true" />{copy.patients}</TabsTrigger>
+                    <TabsTrigger value="document" className="min-h-10 pointer-coarse:min-h-11 lg:pointer-fine:min-h-8"><Files aria-hidden="true" />{copy.documents}</TabsTrigger>
                   </TabsList>
                   {activeTab === "provider" ? renderResourceTab("provider") : null}
                   {activeTab === "patient" ? renderResourceTab("patient") : null}

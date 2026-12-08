@@ -530,7 +530,7 @@ export function InternalNotesPage() {
                     type="button"
                     data-workspace-tab
                     aria-pressed={view === value}
-                    className="inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors"
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
                     onClick={() => switchView(value)}
                   >
                     {value === "active" ? <NotebookPen aria-hidden="true" className="size-3.5" /> : <Archive aria-hidden="true" className="size-3.5" />}
@@ -650,7 +650,7 @@ export function InternalNotesPage() {
               <label className="mx-4 mt-3 block space-y-1.5 text-sm font-medium sm:mx-5">
                 <span>{labels.noteBody}</span>
                 <textarea
-                  className="field-sizing-content min-h-[30rem] w-full resize-y rounded-lg border border-input bg-field px-3 py-3 text-sm font-normal leading-6 outline-none placeholder:font-normal placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+                  className="field-sizing-content min-h-[14rem] w-full resize-y rounded-lg border border-input bg-field px-3 py-3 text-base font-normal leading-6 outline-none placeholder:font-normal placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 sm:min-h-[20rem] lg:min-h-[30rem] lg:text-sm pointer-coarse:text-base"
                   value={draftBody}
                   maxLength={20_000}
                   placeholder={labels.bodyPlaceholder}
@@ -690,8 +690,8 @@ export function InternalNotesPage() {
                           <p className="truncate text-sm font-medium">{attachment.file_name}</p>
                           <p className="text-xs text-muted-foreground">{formatSize(attachment.file_size)} · {attachment.uploaded_by_name}</p>
                         </div>
-                        <Button type="button" size="icon-sm" variant="ghost" title={attachment.file_name} onClick={() => void downloadApiFile(`/internal-notes/${activeNote.id}/attachments/${attachment.id}/download`, attachment.file_name)}><Download /></Button>
-                        {!readOnly && (canManage || (Boolean(user?.id) && attachment.uploaded_by === user?.id)) ? <Button type="button" size="icon-sm" variant="ghost" title={labels.deleteFile} disabled={uploading} onClick={() => void deleteAttachment(attachment)}><Trash2 /></Button> : null}
+                        <Button type="button" size="icon-sm" variant="ghost" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" title={attachment.file_name} onClick={() => void downloadApiFile(`/internal-notes/${activeNote.id}/attachments/${attachment.id}/download`, attachment.file_name)}><Download /></Button>
+                        {!readOnly && (canManage || (Boolean(user?.id) && attachment.uploaded_by === user?.id)) ? <Button type="button" size="icon-sm" variant="ghost" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" title={labels.deleteFile} disabled={uploading} onClick={() => void deleteAttachment(attachment)}><Trash2 /></Button> : null}
                       </div>
                     ))}
                     {activeNote.attachments.length === 0 ? <p className="px-3 py-5 text-center text-sm text-muted-foreground">{labels.allowedFiles}</p> : null}
@@ -704,7 +704,7 @@ export function InternalNotesPage() {
       </div>
 
       <Dialog open={newNoteOpen} onOpenChange={setNewNoteOpen}>
-        <DialogContent className="max-w-xl">
+        <DialogContent className="sm:w-[calc(100vw-2rem)] sm:max-w-xl">
           <DialogHeader>
             <DialogTitle><SectionHeading icon={NotebookPen}>{labels.newNote}</SectionHeading></DialogTitle>
           </DialogHeader>
@@ -727,7 +727,7 @@ export function InternalNotesPage() {
             <label className="grid gap-1.5 text-sm font-medium">
               <span>{labels.noteBody}</span>
               <textarea
-                className="min-h-52 w-full resize-y rounded-lg border border-input bg-field px-3 py-3 text-sm font-normal leading-6 outline-none placeholder:font-normal placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+                className="min-h-52 w-full resize-y rounded-lg border border-input bg-field px-3 py-3 text-base font-normal leading-6 outline-none placeholder:font-normal placeholder:text-[var(--control-placeholder,var(--muted-foreground))] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 lg:text-sm pointer-coarse:text-base"
                 value={newBody}
                 maxLength={20_000}
                 placeholder={labels.bodyPlaceholder}

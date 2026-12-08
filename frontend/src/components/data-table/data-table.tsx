@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check, ChevronsUpDown, Pin, PinOff } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, ChevronsUpDown, Pin, PinOff } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -22,7 +22,12 @@ import { toggleSort } from "./sort-logic";
 import type { ColumnDef, DensityLevel, SortStack } from "./types";
 import { useOutsideClose } from "./use-outside-close";
 
-const HEADER_HEIGHT = 32;
+const SELECTION_COLUMN_WIDTH = 40;
+export const MOBILE_DIRECT_DETAIL_LIMIT = 8;
+export const MOBILE_COLLAPSED_DETAIL_LIMIT = 5;
+export const STICKY_PINNING_MIN_VIEWPORT_WIDTH = 1024;
+export const STICKY_PINNING_MAX_VIEWPORT_RATIO = 0.45;
+export const STICKY_PINNING_MAX_CONTAINER_RATIO = 0.52;
 const EMPTY_STRING_ARRAY: readonly string[] = [];
 const EMPTY_SORT_STACK: SortStack = [];
 
@@ -269,18 +274,40 @@ function useDataTableContent<T>({
     virtualizer.measure();
   }, [rowHeight, virtualizer]);
 
-  // A row detail panel stays in view while the columns scroll sideways, so it
-  // is as wide as the visible part of the table, not as the column grid.
+  // Measure the visible table scroll container continuously: both sticky detail
+  // panels and dynamic sticky-pinning protection rely on its live width.
   const measuredRows = Boolean(renderRowDetail) || rowsGrowWithContent;
   const [viewportWidth, setViewportWidth] = useState(0);
+  const [windowWidth, setWindowWidth] = useState(() =>
+    typeof window === "undefined" ? 0 : window.innerWidth,
+  );
+  const [expandedMobileCardIds, setExpandedMobileCardIds] = useState<string[]>([]);
+  const expandedMobileCardSet = useMemo(
+    () => new Set(expandedMobileCardIds),
+    [expandedMobileCardIds],
+  );
+  const toggleMobileCardExpanded = useCallback((id: string) => {
+    setExpandedMobileCardIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  }, []);
+
   useEffect(() => {
     const element = scrollRef.current;
-    if (!measuredRows || !element || typeof ResizeObserver === "undefined") return;
+    if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => setViewportWidth(element.clientWidth));
     observer.observe(element);
     setViewportWidth(element.clientWidth);
     return () => observer.disconnect();
-  }, [measuredRows]);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleResize = () => setWindowWidth(window.innerWidth);
+    handleResize();
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
@@ -353,12 +380,26 @@ function useDataTableContent<T>({
       }),
     [rowActions, rowActionsWidth, selectionEnabled, visibleCols],
   );
-  // Sticky detail panels need a containing block as wide as the columns.
-  // Overflowing grid tracks alone don't give them room to stick horizontally.
+  // Sticky detail panels and horizontally scrolled rows need a containing block
+  // as wide as the columns so row stripes and trailing actions never clip.
   const gridMinWidth = visibleCols.reduce(
     (width, col) => width + (columnWidth(col) ?? col.minWidth ?? 120),
-    (selectionEnabled ? 32 : 0) + (rowActions ? rowActionsWidth : 0),
+    (selectionEnabled ? SELECTION_COLUMN_WIDTH : 0) + (rowActions ? rowActionsWidth : 0),
   );
+  const pinnedTotalWidth = useMemo(
+    () =>
+      calculatePinnedTotalWidth(visibleCols, {
+        selectionEnabled,
+        hasRowActions: Boolean(rowActions),
+        rowActionsWidth,
+      }),
+    [rowActions, rowActionsWidth, selectionEnabled, visibleCols],
+  );
+  const stickyPinningEnabled = shouldEnableStickyPinning({
+    windowWidth,
+    containerWidth: viewportWidth,
+    pinnedTotalWidth,
+  });
 
   const allSelected = selectionEnabled && rows.length > 0 && selectedIds.length === rows.length;
   const someSelected = selectionEnabled && selectedIds.length > 0 && !allSelected;
@@ -392,13 +433,8 @@ function useDataTableContent<T>({
       .map((id) => visibleCols.find((column) => column.id === id))
       .find(Boolean) ?? visibleCols[0];
   }, [mobilePrimaryColumnId, visibleCols]);
-  const mobileDetailColumns = useMemo(
-    () => {
-      const details = visibleCols.filter((column) => column.id !== mobilePrimaryColumn?.id);
-      return mobileDetailColumnIds
-        ? mobileDetailColumnIds.flatMap((id) => details.filter((column) => column.id === id))
-        : details.slice(0, 4);
-    },
+  const mobileDetailPartition = useMemo(
+    () => partitionMobileDetailColumns(visibleCols, mobilePrimaryColumn?.id, mobileDetailColumnIds),
     [mobileDetailColumnIds, mobilePrimaryColumn?.id, visibleCols],
   );
 
@@ -436,10 +472,10 @@ function useDataTableContent<T>({
   };
 
   return (
-    <div data-slot="data-table" className={cn("flex flex-col overflow-hidden rounded-lg border border-border/70 bg-card shadow-sm", className)}>
+    <div data-slot="data-table" className={cn("flex min-h-0 flex-col overflow-hidden rounded-lg border border-border/70 bg-card shadow-sm", className)}>
       <div
         ref={scrollRef}
-        className="relative hidden flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 sm:block"
+        className="relative hidden min-h-0 flex-1 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 md:block [@media(pointer:coarse)_and_(max-height:500px)]:hidden"
         role="table"
         aria-rowcount={rows.length}
         tabIndex={0}
@@ -448,15 +484,20 @@ function useDataTableContent<T>({
         <div
           role="row"
           aria-rowindex={1}
-          className="data-table-header-row sticky top-0 z-20 grid items-center border-b border-border/40 bg-card text-xs font-medium text-muted-foreground"
+          className="data-table-header-row sticky top-0 z-20 grid h-8 items-center border-b border-border/40 bg-card text-xs font-medium text-muted-foreground pointer-coarse:h-auto pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
           style={{
             gridTemplateColumns: gridTemplate,
-            minWidth: measuredRows ? gridMinWidth : undefined,
-            height: HEADER_HEIGHT,
+            minWidth: gridMinWidth,
           }}
         >
           {selectionEnabled ? (
-            <div className="sticky left-0 z-30 flex h-full items-center justify-center border-r border-b border-border/50 bg-card px-2 shadow-[1px_0_0_color-mix(in_oklch,var(--border)_70%,transparent)]">
+            <div
+              className={cn(
+                "flex h-full items-center justify-center border-r border-b border-border/50 bg-card px-0",
+                stickyPinningEnabled &&
+                  "sticky left-0 z-30 shadow-[1px_0_0_color-mix(in_oklch,var(--border)_70%,transparent)]",
+              )}
+            >
               <SelectCheckbox
                 checked={allSelected}
                 indeterminate={someSelected}
@@ -467,8 +508,11 @@ function useDataTableContent<T>({
           ) : null}
           {visibleCols.map((col, index) => {
             const sortState = sortLookup.get(col.id);
-            const pinStyle = pinnedStyle(col, index, visibleCols, selectionEnabled);
-            const isPinned = Boolean(col.pinned);
+            const effectivePinned = stickyPinningEnabled ? col.pinned : undefined;
+            const pinStyle = stickyPinningEnabled
+              ? pinnedStyle(col, index, visibleCols, selectionEnabled)
+              : {};
+            const isPinned = Boolean(effectivePinned);
             const isActionsColumn = col.id === "actions" || col.id.endsWith("_actions");
             return (
               <button
@@ -480,7 +524,7 @@ function useDataTableContent<T>({
                 type="button"
                 role="columnheader"
                 data-column-id={col.id}
-                data-pinned={col.pinned ?? undefined}
+                data-pinned={effectivePinned ?? undefined}
                 aria-sort={
                   sortState
                     ? sortState.dir === "asc"
@@ -491,7 +535,7 @@ function useDataTableContent<T>({
                 onClick={(e) => handleSortClick(col, e)}
                 onContextMenu={(e) => handleColumnContextMenu(col, e)}
                 className={cn(
-                  "data-table-header-cell relative flex h-full items-center gap-1 border-b border-border/40 bg-card px-2 text-left",
+                  "data-table-header-cell relative flex h-full items-center gap-1 border-b border-border/40 bg-card px-2 text-left pointer-coarse:min-h-11 lg:pointer-fine:min-h-0",
                   columnAlign(col) === "right" && "justify-end text-right",
                   col.sortable && "cursor-pointer hover:bg-muted/65",
                   pinStyle.className,
@@ -547,7 +591,11 @@ function useDataTableContent<T>({
             <div
               role="columnheader"
               data-column-id="__actions"
-              className="sticky right-0 z-30 flex h-full items-center justify-end border-l border-b border-border/50 bg-card px-2 text-right shadow-[-1px_0_0_color-mix(in_oklch,var(--border)_70%,transparent)]"
+              className={cn(
+                "flex h-full items-center justify-end border-l border-b border-border/50 bg-card px-2 text-right",
+                stickyPinningEnabled &&
+                  "sticky right-0 z-30 shadow-[-1px_0_0_color-mix(in_oklch,var(--border)_70%,transparent)]",
+              )}
               style={{ gridColumn: `${visibleCols.length + (selectionEnabled ? 2 : 1)}` }}
             >
               <span className="sr-only">{resolvedRowActionsLabel}</span>
@@ -562,7 +610,7 @@ function useDataTableContent<T>({
             {emptyState ?? t.common_no_results}
           </div>
         ) : (
-          <div style={{ height: totalSize, position: "relative", minWidth: measuredRows ? gridMinWidth : undefined }}>
+          <div style={{ height: totalSize, position: "relative", minWidth: gridMinWidth }}>
             {virtualRows.map((vRow) => {
               const row = rows[vRow.index];
               if (!row) return null;
@@ -614,6 +662,7 @@ function useDataTableContent<T>({
                         : { height: rowHeight }
                       : { top: vRow.start, height: vRow.size }),
                     gridTemplateColumns: gridTemplate,
+                    minWidth: gridMinWidth,
                     ...effectiveRowTone,
                   }}
                 >
@@ -625,7 +674,11 @@ function useDataTableContent<T>({
                   ) : null}
                   {selectionEnabled ? (
                     <div
-                      className="data-table-cell sticky left-0 z-20 flex h-full items-center justify-center border-r border-border/45 px-2 shadow-[1px_0_0_color-mix(in_oklch,var(--border)_65%,transparent)] transition-colors"
+                      className={cn(
+                        "data-table-cell flex h-full items-center justify-center border-r border-border/45 px-0 transition-colors",
+                        stickyPinningEnabled &&
+                          "sticky left-0 z-20 shadow-[1px_0_0_color-mix(in_oklch,var(--border)_65%,transparent)]",
+                      )}
                     >
                       <SelectCheckbox
                         checked={isSelected}
@@ -635,14 +688,17 @@ function useDataTableContent<T>({
                     </div>
                   ) : null}
                   {visibleCols.map((col, index) => {
-                    const pinStyle = pinnedStyle(col, index, visibleCols, selectionEnabled);
-                    const isPinned = Boolean(col.pinned);
+                    const effectivePinned = stickyPinningEnabled ? col.pinned : undefined;
+                    const pinStyle = stickyPinningEnabled
+                      ? pinnedStyle(col, index, visibleCols, selectionEnabled)
+                      : {};
+                    const isPinned = Boolean(effectivePinned);
                     return (
                       <div
                         key={col.id}
                         role="cell"
                         data-column-id={col.id}
-                        data-pinned={col.pinned ?? undefined}
+                        data-pinned={effectivePinned ?? undefined}
                         data-frozen-opaque={isPinned ? "true" : undefined}
                         className={cn(
                           "data-table-cell flex h-full items-center overflow-hidden px-2 text-xs text-foreground transition-colors",
@@ -668,7 +724,9 @@ function useDataTableContent<T>({
                     <div
                       role="presentation"
                       className={cn(
-                        "data-table-cell sticky right-0 z-20 flex h-full items-center justify-end gap-1 border-l border-border/45 px-1 shadow-[-1px_0_0_color-mix(in_oklch,var(--border)_65%,transparent)]",
+                        "data-table-cell flex h-full items-center justify-end gap-1 border-l border-border/45 px-1",
+                        stickyPinningEnabled &&
+                          "sticky right-0 z-20 shadow-[-1px_0_0_color-mix(in_oklch,var(--border)_65%,transparent)]",
                       )}
                       style={{
                         gridColumn: `${visibleCols.length + (selectionEnabled ? 2 : 1)}`,
@@ -719,7 +777,10 @@ function useDataTableContent<T>({
           </div>
         )}
       </div>
-      <div className="flex-1 bg-muted/20 p-2 sm:hidden">
+      <div
+        data-slot="data-table-mobile-list"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] bg-muted/20 p-2 md:hidden [@media(pointer:coarse)_and_(max-height:500px)]:block"
+      >
         {showLoading ? (
           <div className="space-y-2" aria-label={t.common_loading}>
             {Array.from({ length: 5 }, (_, index) => (
@@ -738,6 +799,10 @@ function useDataTableContent<T>({
               const isSelected = selectedSet.has(id);
               const accent = rowAccent?.(row);
               const customRowBackground = rowBackground?.(row);
+              const isCardExpanded = expandedMobileCardSet.has(id);
+              const renderedMobileDetails = isCardExpanded
+                ? [...mobileDetailPartition.initial, ...mobileDetailPartition.overflow]
+                : mobileDetailPartition.initial;
               return (
                 <article
                   key={id}
@@ -763,7 +828,7 @@ function useDataTableContent<T>({
                   {accent ? <span aria-hidden="true" className={cn("absolute inset-y-0 left-0 w-0.5", accent)} /> : null}
                   <div className="flex min-w-0 items-start gap-2.5">
                     {selectionEnabled ? (
-                      <div className="pt-0.5" onClick={(event) => event.stopPropagation()}>
+                      <div className="-m-1.5 shrink-0" onClick={(event) => event.stopPropagation()}>
                         <SelectCheckbox
                           checked={isSelected}
                           onChange={(event) => toggleSelection(id, event)}
@@ -789,10 +854,10 @@ function useDataTableContent<T>({
                       {index + 1}
                     </span>
                   </div>
-                  {mobileDetailColumns.length > 0 ? (
-                    <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border/60 pt-3">
-                      {mobileDetailColumns.map((column) => (
-                        <div key={column.id} className="min-w-0">
+                  {renderedMobileDetails.length > 0 ? (
+                    <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border/60 pt-3 sm:grid-cols-3">
+                      {renderedMobileDetails.map((column) => (
+                        <div key={column.id} data-mobile-column-id={column.id} className="min-w-0">
                           <dt className="truncate text-[10px] text-muted-foreground">{column.label}</dt>
                           <dd className={cn(
                             // A badge wraps inside the narrow card column instead of
@@ -806,9 +871,41 @@ function useDataTableContent<T>({
                       ))}
                     </dl>
                   ) : null}
+                  {mobileDetailPartition.overflow.length > 0 ? (
+                    <div className="mt-2.5">
+                      <button
+                        type="button"
+                        data-slot="data-table-card-expand"
+                        aria-expanded={isCardExpanded}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleMobileCardExpanded(id);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.stopPropagation();
+                          }
+                        }}
+                        className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 pointer-coarse:min-h-11"
+                      >
+                        {isCardExpanded ? (
+                          <>
+                            <span>{t.common_dismiss}</span>
+                            <ChevronUp className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                          </>
+                        ) : (
+                          <>
+                            <span className="tabular-nums">+{mobileDetailPartition.overflow.length}</span>
+                            <span>{t.table_columns_show_all}</span>
+                            <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  ) : null}
                   {rowActions ? (
                     <div
-                      className="mt-3 flex items-center justify-end gap-1 border-t border-border/60 pt-2.5"
+                      className="mt-3 flex flex-wrap items-center justify-end gap-1.5 border-t border-border/60 pt-2.5"
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
@@ -852,7 +949,7 @@ function useDataTableContent<T>({
           onFreezeChange={onColumnFreezeChange}
         />
       ) : null}
-      {footer ? <div className="border-t border-border/60 bg-muted/15 px-3 py-2 text-xs text-muted-foreground sm:py-1.5">{footer}</div> : null}
+      {footer ? <div className="shrink-0 border-t border-border/60 bg-muted/15 px-3 py-2 text-xs text-muted-foreground sm:py-1.5">{footer}</div> : null}
     </div>
   );
 }
@@ -905,7 +1002,7 @@ function ColumnHeaderContextMenu<T>({
       data-column-header-context-menu
       role="menu"
       aria-label={`${labels?.column ?? t.table_columns} ${column.label}`}
-      className="animate-menu-in fixed z-[120] w-56 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
+      className="animate-menu-in fixed z-[120] w-56 max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
       style={{ left: x, top: y }}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-2.5 py-2">
@@ -929,7 +1026,7 @@ function ColumnHeaderContextMenu<T>({
             onClose();
           }}
           className={cn(
-            "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs transition-colors",
+            "flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-xs transition-colors pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0",
             "hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
             disabled && "pointer-events-none opacity-45",
           )}
@@ -985,13 +1082,134 @@ function buildGridTemplate<T>(
   opts: { selection: boolean; actions: boolean; actionsWidth: number },
 ): string {
   const parts: string[] = [];
-  if (opts.selection) parts.push("32px");
+  if (opts.selection) parts.push(`${SELECTION_COLUMN_WIDTH}px`);
   for (const col of cols) {
     const width = columnWidth(col);
     parts.push(width ? `${width}px` : `minmax(${col.minWidth ?? 120}px, 1fr)`);
   }
   if (opts.actions) parts.push(`${opts.actionsWidth}px`);
   return parts.join(" ");
+}
+
+function isActionColumnId(id: string): boolean {
+  const lower = id.toLowerCase();
+  return (
+    lower === "action" ||
+    lower === "actions" ||
+    lower === "preview" ||
+    lower.endsWith("_action") ||
+    lower.endsWith("_actions") ||
+    lower.endsWith(":action") ||
+    lower.endsWith(":actions") ||
+    lower.includes("statement") ||
+    lower.includes("undo")
+  );
+}
+
+function isStatusColumnId(id: string): boolean {
+  return /(^|[_:-])(status|state)($|[_:-])/i.test(id);
+}
+
+function isKeyFinancialColumn<T>(col: ColumnDef<T>): boolean {
+  return /(^|[_:-])(gross|net|vat|total|amount|balance|paid|due|price|margin|revenue|cost|latest|avg|change|volume|fee|sum)($|[_:-])/i.test(
+    col.id,
+  );
+}
+
+function isNumericColumn<T>(col: ColumnDef<T>): boolean {
+  return col.filterType === "number" || col.align === "right";
+}
+
+export function partitionMobileDetailColumns<T>(
+  visibleCols: readonly ColumnDef<T>[],
+  primaryColumnId: string | undefined,
+  mobileDetailColumnIds?: readonly string[],
+): { initial: ColumnDef<T>[]; overflow: ColumnDef<T>[] } {
+  const details = visibleCols.filter((column) => column.id !== primaryColumnId);
+  if (mobileDetailColumnIds) {
+    const initial = mobileDetailColumnIds.flatMap((id) =>
+      details.filter((column) => column.id === id),
+    );
+    return { initial, overflow: [] };
+  }
+  if (details.length <= MOBILE_DIRECT_DETAIL_LIMIT) {
+    return { initial: details, overflow: [] };
+  }
+
+  const chosenIds = new Set<string>();
+  const tryAdd = (col: ColumnDef<T>) => {
+    if (chosenIds.size < MOBILE_COLLAPSED_DETAIL_LIMIT) {
+      chosenIds.add(col.id);
+    }
+  };
+
+  for (const col of details) {
+    if (isActionColumnId(col.id)) tryAdd(col);
+  }
+  for (const col of details) {
+    if (isStatusColumnId(col.id)) {
+      tryAdd(col);
+      break;
+    }
+  }
+  const keyFinancial = details.filter(
+    (col) => !chosenIds.has(col.id) && isKeyFinancialColumn(col),
+  );
+  // Prefer the trailing summary metrics (e.g. latest_value, avg, gross) when
+  // a table lists several financial columns.
+  for (const col of keyFinancial.slice(-2)) {
+    tryAdd(col);
+  }
+  if (keyFinancial.length === 0) {
+    const numeric = details.filter(
+      (col) => !chosenIds.has(col.id) && isNumericColumn(col),
+    );
+    for (const col of numeric.slice(-1)) {
+      tryAdd(col);
+    }
+  }
+  for (const col of details) {
+    if (!chosenIds.has(col.id)) tryAdd(col);
+  }
+
+  return {
+    initial: details.filter((col) => chosenIds.has(col.id)),
+    overflow: details.filter((col) => !chosenIds.has(col.id)),
+  };
+}
+
+export function calculatePinnedTotalWidth<T>(
+  visibleCols: readonly ColumnDef<T>[],
+  opts: { selectionEnabled: boolean; hasRowActions: boolean; rowActionsWidth: number },
+): number {
+  let total = opts.selectionEnabled ? SELECTION_COLUMN_WIDTH : 0;
+  for (const col of visibleCols) {
+    if (col.pinned === "left" || col.pinned === "right") {
+      total += columnWidth(col) ?? col.minWidth ?? 160;
+    }
+  }
+  if (opts.hasRowActions) {
+    total += opts.rowActionsWidth;
+  }
+  return total;
+}
+
+export function shouldEnableStickyPinning(params: {
+  windowWidth: number;
+  containerWidth: number;
+  pinnedTotalWidth: number;
+}): boolean {
+  const { windowWidth, containerWidth, pinnedTotalWidth } = params;
+  if (windowWidth > 0 && windowWidth < STICKY_PINNING_MIN_VIEWPORT_WIDTH) {
+    return false;
+  }
+  if (windowWidth > 0 && pinnedTotalWidth > windowWidth * STICKY_PINNING_MAX_VIEWPORT_RATIO) {
+    return false;
+  }
+  if (containerWidth > 0 && pinnedTotalWidth > containerWidth * STICKY_PINNING_MAX_CONTAINER_RATIO) {
+    return false;
+  }
+  return true;
 }
 
 function orderColumnsForPinning<T>(cols: readonly ColumnDef<T>[]): ColumnDef<T>[] {
@@ -1030,7 +1248,7 @@ function pinnedStyle<T>(
   selectionEnabled: boolean,
 ): PinInfo {
   if (col.pinned === "left") {
-    let offset = selectionEnabled ? 32 : 0;
+    let offset = selectionEnabled ? SELECTION_COLUMN_WIDTH : 0;
     for (let i = 0; i < index; i += 1) {
       if (cols[i].pinned === "left") offset += columnWidth(cols[i]) ?? 120;
     }
@@ -1061,17 +1279,22 @@ type SelectCheckboxProps = {
 
 function SelectCheckbox({ checked, indeterminate = false, onChange, ariaLabel }: SelectCheckboxProps) {
   return (
-    <input
-      type="checkbox"
-      aria-label={ariaLabel}
-      checked={checked}
-      ref={(el) => {
-        if (el) el.indeterminate = indeterminate;
-      }}
-      onChange={onChange}
+    <label
       onClick={(e) => e.stopPropagation()}
-      className="size-3.5 cursor-pointer rounded border-border text-primary focus-visible:ring-2 focus-visible:ring-ring/50"
-    />
+      className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-md pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7"
+    >
+      <input
+        type="checkbox"
+        aria-label={ariaLabel}
+        checked={checked}
+        ref={(el) => {
+          if (el) el.indeterminate = indeterminate;
+        }}
+        onChange={onChange}
+        onClick={(e) => e.stopPropagation()}
+        className="size-3.5 cursor-pointer rounded border-border text-primary focus-visible:ring-2 focus-visible:ring-ring/50"
+      />
+    </label>
   );
 }
 

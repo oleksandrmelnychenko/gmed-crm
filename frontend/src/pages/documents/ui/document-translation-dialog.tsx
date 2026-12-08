@@ -280,20 +280,20 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
       onSaveBeforeDismiss={() => void handleSave()}
     >
       <DialogContent
-        className="flex h-[92dvh] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 sm:w-[96vw] sm:max-w-[1600px] sm:pb-0"
+        className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 sm:h-[min(calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)),68rem)] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:w-[min(96vw,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))] sm:max-w-[1600px] sm:pb-0"
         onClick={(event) => event.stopPropagation()}
       >
-        <DialogHeader className="border-b border-border/70 px-5 py-4">
+        <DialogHeader className="shrink-0 border-b border-border/70 px-4 py-3 sm:px-5 sm:py-4">
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 pr-14">
             <div className="min-w-0">
               <DialogTitle><SectionHeading icon={Languages}>{editing ? tx("Редактировать перевод", "Übersetzung bearbeiten") : tx("Перевод документа", "Dokument übersetzen")}</SectionHeading></DialogTitle>
               <DialogDescription className="wrap-anywhere">{title}</DialogDescription>
             </div>
-            {documentId ? <DetachDocumentButton className="size-8 rounded-lg" documentId={documentId} title={title} /> : null}
+            {documentId ? <DetachDocumentButton className="size-10 rounded-lg pointer-coarse:size-11 lg:pointer-fine:size-8" documentId={documentId} title={title} /> : null}
           </div>
         </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain lg:grid lg:overflow-hidden lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          <div className="h-[clamp(10rem,32dvh,20rem)] shrink-0 border-b border-border/70 bg-muted p-3 lg:h-auto lg:min-h-0 lg:border-b-0 lg:border-r">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] lg:grid lg:overflow-hidden lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+          <div className="h-[clamp(10rem,calc(var(--vvh,100dvh)*0.32),20rem)] shrink-0 border-b border-border/70 bg-muted p-3 lg:h-auto lg:min-h-0 lg:border-b-0 lg:border-r">
             {preview ? (
               <DocumentPreviewSurface preview={preview} title={title} className="h-full w-full" />
             ) : previewError ? (
@@ -305,14 +305,14 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
               </div>
             )}
           </div>
-          <div className="flex min-w-0 flex-col gap-3 p-4 lg:min-h-0 lg:overflow-y-auto">
+          <div className="flex min-w-0 flex-col gap-3 p-4 pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] lg:min-h-0 lg:overflow-y-auto lg:overscroll-y-contain lg:[-webkit-overflow-scrolling:touch]">
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs font-medium">
                 <span>{tx("С языка", "Von")}</span>
                 <NativeComboboxSelect
                   value={sourceLanguage}
                   onChange={(event) => setSourceLanguage(event.target.value)}
-                  className="h-9 w-full rounded-lg border border-border bg-card px-2 text-sm"
+                  className="h-10 w-full rounded-lg border border-border bg-card px-2 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
                 >
                   <option value="">{documentTranslationLanguageLabel(null, lang)}</option>
                   {SOURCE_LANGUAGES.map((language) => (
@@ -327,7 +327,7 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
                 <NativeComboboxSelect
                   value={targetLanguage}
                   onChange={(event) => setTargetLanguage(event.target.value)}
-                  className="h-9 w-full rounded-lg border border-border bg-card px-2 text-sm"
+                  className="h-10 w-full rounded-lg border border-border bg-card px-2 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
                 >
                   {TARGET_LANGUAGES.map((language) => (
                     <option key={language} value={language}>
@@ -341,7 +341,7 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
               <Button
                 type="button"
                 size="sm"
-                className="h-8 rounded-lg"
+                className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                 disabled={busy !== null || !machineReady}
                 title={machineHint || undefined}
                 onClick={() => void handleTranslate()}
@@ -353,7 +353,7 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-8 rounded-lg"
+                className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                 disabled={busy !== null || !translatedText.trim()}
                 onClick={() => void handleSave()}
               >
@@ -436,7 +436,7 @@ export function DocumentTranslationDialog({ documentId, title, open, onOpenChang
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-7 gap-1 rounded-lg"
+                          className="min-h-10 gap-1 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
                           onClick={() =>
                             void downloadDocumentFile(
                               item.translated_document_id as string,

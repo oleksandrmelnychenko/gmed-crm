@@ -412,10 +412,13 @@ export function StepFooter({
 }) {
   return (
     // The step's flex gap separates content from the sticky bar without a scrolling colour strip.
-    <div className="sticky bottom-0 z-10 -mx-2.5 mt-auto shrink-0 bg-card sm:-mx-5">
-      <div className="border-t border-border/60 bg-card px-2.5 pt-2.5 pb-[max(0.625rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5 sm:py-2.5">
+    <div
+      data-cabinet-step-footer=""
+      className="sticky bottom-0 z-10 -mx-2.5 mt-auto shrink-0 bg-card sm:-mx-5"
+    >
+      <div className="lead-step-footer-inner border-t border-border/60 bg-card px-2.5 pt-2.5 pb-[max(0.625rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5 sm:pt-2.5">
         {status ? (
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground sm:mb-1.5 sm:justify-end sm:text-[11px]">
+          <div className="lead-step-footer-status mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground sm:mb-1.5 sm:justify-end sm:text-[11px]">
             {status}
           </div>
         ) : null}
@@ -686,7 +689,7 @@ export function ConsentCheckbox({
               href={`/legal?notice=form&lang=${lang}#privacy`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex min-h-10 items-center py-1 text-xs font-medium text-[var(--brand)] underline underline-offset-4 sm:min-h-0 sm:py-0"
+              className="inline-flex min-h-11 items-center py-1 text-xs font-medium text-[var(--brand)] underline underline-offset-4 sm:min-h-0 sm:py-0 pointer-coarse:min-h-11 pointer-coarse:py-1"
             >
               {text.privacyLink}
             </a>

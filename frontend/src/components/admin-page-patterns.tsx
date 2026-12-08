@@ -110,9 +110,9 @@ export function AdminToolbar({
   return (
     <div
       className={cn(
-        "relative z-30 flex w-full flex-wrap items-center gap-1.5 rounded-lg border border-border bg-card p-2",
-        "[&_[data-slot=input]]:bg-field [&_[data-slot=input]]:text-[13px]",
-        "[&_[data-slot=select-trigger]]:bg-field [&_[data-slot=select-trigger]]:text-[13px]",
+        "relative z-30 flex w-full min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-border bg-card p-2",
+        "[&_[data-slot=input]]:bg-field lg:pointer-fine:[&_[data-slot=input]]:text-[13px]",
+        "[&_[data-slot=select-trigger]]:bg-field lg:pointer-fine:[&_[data-slot=select-trigger]]:text-[13px]",
         className,
       )}
     >
@@ -278,7 +278,8 @@ export function AdminSheetScaffold({
       )}
       <div
         className={cn(
-          "flex-1 overflow-y-auto space-y-3 px-4 py-3",
+          "min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] space-y-3 px-4 py-3",
+          !footer && "pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]",
           bodyClassName,
         )}
       >
@@ -321,15 +322,15 @@ export function SheetFormFooter({
   const noChangesHint = useNoChangesHint(!submitting);
 
   return (
-    <div className="shrink-0 bg-popover">
+    <div data-slot="sheet-footer" className="shrink-0 bg-popover">
       <SheetFooterError error={error} />
       {error ? null : <SheetFooterHint hint={hint ?? noChangesHint} />}
-      <div className="flex justify-end gap-2 px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-end gap-2 px-4 pt-2.5 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]">
         {secondaryAction ? <div className="mr-auto flex min-w-0 items-center">{secondaryAction}</div> : null}
         <Button
           type="button"
           variant="outline"
-          className="h-8 rounded-lg"
+          className="h-auto min-h-11 whitespace-normal rounded-lg py-1.5 text-center sm:min-h-8 [@media(pointer:coarse)_and_(hover:none)]:min-h-11"
           onClick={handleCancel}
           disabled={submitting}
         >
@@ -337,7 +338,7 @@ export function SheetFormFooter({
         </Button>
         <Button
           type={onSubmit ? "button" : "submit"}
-          className="h-8 rounded-lg"
+          className="h-auto min-h-11 whitespace-normal rounded-lg py-1.5 text-center sm:min-h-8 [@media(pointer:coarse)_and_(hover:none)]:min-h-11"
           disabled={submitting || submitDisabled || saveDisabled}
           onClick={onSubmit}
         >
@@ -369,10 +370,10 @@ export function SheetActionsFooter({
   const noChangesText = useNoChangesHint(noChangesHint);
 
   return (
-    <div className="shrink-0 bg-popover">
+    <div data-slot="sheet-footer" className="shrink-0 bg-popover">
       <SheetFooterError error={error} />
       {error ? null : <SheetFooterHint hint={hint ?? noChangesText} />}
-      <div className="flex flex-wrap justify-end gap-2 px-4 py-2.5">{children}</div>
+      <div className="flex flex-wrap items-center justify-end gap-2 px-4 pt-2.5 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] max-sm:[&_:is(button,a)]:h-auto max-sm:[&_:is(button,a)]:min-h-11 max-sm:[&_:is(button,a)]:whitespace-normal max-sm:[&_:is(button,a)]:py-2 max-sm:[&_:is(button,a)]:text-center [@media(pointer:coarse)_and_(hover:none)]:[&_:is(button,a)]:h-auto [@media(pointer:coarse)_and_(hover:none)]:[&_:is(button,a)]:min-h-11 [@media(pointer:coarse)_and_(hover:none)]:[&_:is(button,a)]:whitespace-normal">{children}</div>
     </div>
   );
 }

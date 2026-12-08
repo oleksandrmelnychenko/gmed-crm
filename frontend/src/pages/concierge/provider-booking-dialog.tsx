@@ -256,7 +256,7 @@ function RequiredLabel({ text }: { text: string }) {
 }
 
 const selectClass =
-  "flex h-9 w-full rounded-md border border-input bg-field px-3 py-1 text-sm text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30";
+  "flex h-9 w-full rounded-md border border-input bg-field px-3 py-1 text-base lg:text-sm pointer-coarse:text-base text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30";
 
 function localDateTimeValue(value: string | null) {
   return value ? isoToBerlinLocalInput(value) : "";
@@ -539,7 +539,7 @@ export function ConciergeProviderBookingDialog<TService extends BookableConcierg
                     </ConciergeField>
                     <ConciergeField label={labels.note} className="sm:col-span-2">
                       <textarea
-                        className="min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+                        className="min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-base lg:text-sm pointer-coarse:text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
                         value={note}
                         onChange={(event) => setNote(event.target.value)}
                         placeholder={labels.notePlaceholder}

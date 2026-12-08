@@ -157,7 +157,7 @@ const copy = {
   },
 } as const;
 
-const selectClass = "h-9 w-full rounded-md border border-input bg-field px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30";
+const selectClass = "h-9 w-full rounded-md border border-input bg-field px-3 text-base lg:text-sm pointer-coarse:text-base outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30";
 const MANUAL_VENDOR_VALUE = "__manual_vendor__";
 
 function todayInputValue() {
@@ -500,7 +500,7 @@ export function ConciergeExpenseReceiptDialog({
                             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                               <p className="text-[10px] text-muted-foreground">{labels.submittedBy.replace("{name}", item.submitted_by.display_name)}</p>
                               {item.receipt ? (
-                                <Button type="button" size="sm" variant="ghost" className="h-7 text-[11px]" disabled={downloadingId === item.id} onClick={() => void download(item)}>
+                                <Button type="button" size="sm" variant="ghost" className="min-h-10 text-[11px] pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0" disabled={downloadingId === item.id} onClick={() => void download(item)}>
                                   {downloadingId === item.id ? <LoaderCircle className="animate-spin" /> : <Download />}{labels.download}
                                 </Button>
                               ) : <Badge variant="outline" className="rounded-full text-[10px]">{labels.noDocument}</Badge>}
@@ -582,7 +582,7 @@ export function ConciergeExpenseReceiptDialog({
                         <input type="checkbox" className="size-4 rounded border-input accent-primary" checked={serviceDelivered} onChange={(event) => setServiceDelivered(event.target.checked)} />
                         <span>{labels.serviceDelivered}</span>
                       </label>
-                      <ConciergeField label={labels.note} className="sm:col-span-2"><textarea className="min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30" value={note} maxLength={2000} placeholder={labels.notePlaceholder} onChange={(event) => setNote(event.target.value)} /></ConciergeField>
+                      <ConciergeField label={labels.note} className="sm:col-span-2"><textarea className="min-h-24 w-full resize-y rounded-md border border-input bg-field px-3 py-2 text-base lg:text-sm pointer-coarse:text-base outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30" value={note} maxLength={2000} placeholder={labels.notePlaceholder} onChange={(event) => setNote(event.target.value)} /></ConciergeField>
                     </div>
                   </ConciergeProfileDialogSection>
 
@@ -613,7 +613,7 @@ export function ConciergeExpenseReceiptDialog({
               </div>
             )}
           </ConciergeDialogBody>
-          <div className="flex flex-col-reverse gap-2 border-t border-border/70 bg-card px-3 py-2.5 sm:flex-row sm:items-center sm:justify-end">
+          <div className="flex flex-col-reverse gap-2 border-t border-border/70 bg-card px-3 pt-2.5 pb-[max(0.625rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:flex-row sm:items-center sm:justify-end">
             <Button type="button" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>{labels.cancel}</Button>
             <Button type="submit" disabled={submitting || loading || !context}>{submitting ? <LoaderCircle className="animate-spin" /> : <Upload />}{submitting ? labels.submitting : labels.submit}</Button>
           </div>

@@ -152,7 +152,7 @@ export function PayerIdentityRecognition({ context, uploads }: { context: StepCo
   return (
     <div className="space-y-2" data-testid="payer-link-recognition" data-state={state.kind}>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="outline" disabled={state.kind === "running" || uploads.busy} onClick={() => void run()} data-testid="payer-link-recognition-run">
+        <Button type="button" size="sm" variant="outline" className="min-h-11 lg:h-7 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={state.kind === "running" || uploads.busy} onClick={() => void run()} data-testid="payer-link-recognition-run">
           {state.kind === "running" ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <ScanText aria-hidden="true" className="size-3.5" />}
           {state.kind === "idle" ? text.run : text.again}
         </Button>
@@ -184,16 +184,21 @@ export function PayerIdentityRecognition({ context, uploads }: { context: StepCo
           <ul className="space-y-1">
             {proposal.map((row) => (
               <li key={row.field} data-testid={`payer-link-recognition-${row.field}`} data-state={row.state}>
-                <label className={cn("flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm", row.state !== "same" && "cursor-pointer")}>
+                <label
+                  className={cn(
+                    "flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm",
+                    row.state !== "same" && "min-h-11 cursor-pointer rounded-lg px-2 py-2 hover:bg-muted/40 lg:min-h-0 lg:px-0 lg:py-0.5 pointer-coarse:min-h-11 pointer-coarse:px-2 pointer-coarse:py-2",
+                  )}
+                >
                   {row.state !== "same" ? (
                     <input
                       type="checkbox"
-                      className="size-4 translate-y-0.5 rounded border-border accent-[var(--brand)]"
+                      className="size-4 shrink-0 rounded border-border accent-[var(--brand)]"
                       checked={selected.has(row.field)}
                       onChange={() => toggle(row.field)}
                     />
                   ) : (
-                    <span aria-hidden="true" className="inline-block w-4" />
+                    <span aria-hidden="true" className="inline-block w-4 shrink-0" />
                   )}
                   <span className="text-muted-foreground">{fieldLabel(context.text, row.field, context.payerType)}:</span>
                   <span className="font-medium text-foreground [overflow-wrap:anywhere]">{row.shown}</span>
@@ -209,10 +214,10 @@ export function PayerIdentityRecognition({ context, uploads }: { context: StepCo
             ))}
           </ul>
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" disabled={taken.length === 0} onClick={apply} data-testid="payer-link-recognition-apply">
+            <Button type="button" size="sm" className="min-h-11 lg:h-7 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={taken.length === 0} onClick={apply} data-testid="payer-link-recognition-apply">
               {text.apply}
             </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setState({ kind: "idle" })} data-testid="payer-link-recognition-dismiss">
+            <Button type="button" size="sm" variant="ghost" className="min-h-11 lg:h-7 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11" onClick={() => setState({ kind: "idle" })} data-testid="payer-link-recognition-dismiss">
               {text.dismiss}
             </Button>
           </div>

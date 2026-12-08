@@ -163,7 +163,10 @@ export const formInputClassName = shellInputClassName;
 export const formSelectClassName = shellSelectClassName;
 export const providerPickerContainerClassName =
   "sm:grid-cols-[minmax(180px,0.85fr)_minmax(220px,1.15fr)]";
-export const formTextareaClassName = cn(shellTextareaClassName, "min-h-24");
+export const formTextareaClassName = cn(
+  shellTextareaClassName,
+  "min-h-24 text-base lg:text-sm pointer-coarse:text-base",
+);
 export const SERVICE_KIND_ICONS: Record<string, LucideIcon | undefined> = {
   hotel: BedDouble,
   transfer: BusFront,

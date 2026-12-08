@@ -145,7 +145,7 @@ export function PatientsListToolbar({
               }
             }}
             placeholder={deferredSearchPlaceholder}
-            className="h-10 w-full rounded-md bg-field pl-8 text-xs sm:h-8"
+            className="h-10 w-full rounded-md bg-field pl-8 text-base sm:h-8 lg:text-xs pointer-coarse:text-base"
           />
         </div>
         </ToolbarField>

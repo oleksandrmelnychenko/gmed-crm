@@ -335,22 +335,22 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
 
   return (
     <Dialog open dirty={Boolean(file)} onOpenChange={(open) => { if (!open) handleDialogClose(); }}>
-      <DialogContent className="left-1/2 right-auto top-1/2 bottom-auto flex h-[min(940px,calc(100dvh-16px))] max-h-[calc(100dvh-16px)] w-[calc(100vw-16px)] max-w-[1480px] -translate-x-1/2 -translate-y-1/2 flex-col gap-0 overflow-hidden rounded-xl border-border/70 bg-card p-0 shadow-2xl sm:h-[min(92dvh,940px)] sm:w-[min(96vw,1480px)] sm:max-w-[1480px] sm:pb-0">
+      <DialogContent className="left-1/2 right-auto top-1/2 bottom-auto flex h-[min(940px,calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom)))] max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem)] max-w-[1480px] -translate-x-1/2 -translate-y-1/2 flex-col gap-0 overflow-hidden rounded-xl border-border/70 bg-card p-0 shadow-2xl sm:h-[min(calc(var(--vvh,100dvh)-2rem),940px)] sm:w-[min(96vw,1480px)] sm:max-w-[1480px] sm:pb-0">
         <form onSubmit={save} className="flex min-h-0 flex-1 flex-col" aria-label={tx("Импорт инвойса", "Rechnungsimport")}>
           <DialogHeader className="shrink-0 gap-0 border-b border-border/70 bg-muted/20 px-5 py-4 pr-14 sm:px-6">
             <DialogTitle><SectionHeading icon={ClipboardCheck}>{tx("Проверка входящего инвойса", "Eingangsrechnung prüfen")}</SectionHeading></DialogTitle>
           </DialogHeader>
-          <div className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[minmax(0,1.08fr)_minmax(28rem,0.92fr)] lg:overflow-hidden">
-            <section aria-label={tx("Оригинал инвойса", "Originalrechnung")} className="flex min-h-[32rem] flex-col border-b bg-muted/15 lg:min-h-0 lg:border-r lg:border-b-0">
-              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-card px-4 py-3 sm:px-5">
+          <div className="grid min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] lg:grid-cols-[minmax(0,1.08fr)_minmax(28rem,0.92fr)] lg:overflow-hidden">
+            <section aria-label={tx("Оригинал инвойса", "Originalrechnung")} className="flex min-h-0 flex-col border-b bg-muted/15 lg:border-r lg:border-b-0">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-card px-4 py-3 sm:px-5">
                 <div className="flex min-w-0 items-center gap-2 text-sm font-semibold"><SectionHeading icon={FileText}>{file?.name || tx("Оригинал документа", "Originaldokument")}</SectionHeading></div>
-                <Button type="button" size="sm" disabled={saving} onClick={() => { if (fileInput.current) { fileInput.current.value = ""; fileInput.current.click(); } }}><FileUp className="size-4" />{file ? tx("Заменить", "Ersetzen") : tx("Выбрать файл", "Datei wählen")}</Button>
+                <Button type="button" size="sm" className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0" disabled={saving} onClick={() => { if (fileInput.current) { fileInput.current.value = ""; fileInput.current.click(); } }}><FileUp className="size-4" />{file ? tx("Заменить", "Ersetzen") : tx("Выбрать файл", "Datei wählen")}</Button>
               </div>
               <input ref={fileInput} type="file" className="sr-only" aria-label={tx("Файл инвойса", "Rechnungsdatei")} accept="application/pdf,image/png,image/jpeg,application/xml,text/xml,.xml" onChange={(event) => { void selectFile(event.target.files?.[0]); event.target.value = ""; }} />
               {previewUrl ? (
                 file && isInvoiceXml(file) ? <XmlInvoiceOriginal file={file} url={previewUrl} /> : file?.type === "application/pdf"
-                  ? <div className="m-3 flex min-h-[420px] flex-1 overflow-hidden rounded-lg border border-border/70 bg-card shadow-sm lg:min-h-0"><PdfPreview source={file} page={originalPage} className="h-full max-h-[70dvh] min-h-[420px] w-full flex-1 overflow-y-auto bg-muted/40 p-3 lg:max-h-none lg:min-h-0" /></div>
-                  : <div className="m-3 flex min-h-0 flex-1 items-start justify-center overflow-auto rounded-lg border border-border/70 bg-card p-4 shadow-sm"><img src={previewUrl} alt={tx("Оригинал инвойса", "Originalrechnung")} className="h-auto max-w-full object-contain" /></div>
+                  ? <div className="m-3 flex max-h-[min(22rem,42dvh)] min-h-[14rem] flex-1 overflow-hidden rounded-lg border border-border/70 bg-card shadow-sm lg:max-h-none lg:min-h-0"><PdfPreview source={file} page={originalPage} className="h-full w-full flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] bg-muted/40 p-3" /></div>
+                  : <div className="m-3 flex max-h-[min(22rem,42dvh)] min-h-0 flex-1 items-start justify-center overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] rounded-lg border border-border/70 bg-card p-4 shadow-sm lg:max-h-none"><img src={previewUrl} alt={tx("Оригинал инвойса", "Originalrechnung")} className="h-auto max-w-full object-contain" /></div>
               ) : (
                 <button type="button" className="m-5 flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed px-6 py-12 text-center hover:bg-muted/50" onClick={() => fileInput.current?.click()}
                   onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void selectFile(event.dataTransfer.files[0]); }}>
@@ -476,16 +476,16 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
               <div className="space-y-3 rounded-xl border border-border/70 bg-card p-4 shadow-sm">
                 <h3 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={NotebookPen}>{tx("Проверка и примечание", "Prüfung und Notiz")}</SectionHeading></h3>
                 {preview?.text ? <div><Button type="button" variant="outline" size="sm" onClick={() => setShowText(!showText)}>{showText ? tx("Скрыть текст", "Text ausblenden") : tx("Показать распознанный текст", "Erkannten Text anzeigen")}</Button>{showText ? <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg border border-border/70 bg-muted/30 p-3 text-xs">{preview.text}</pre> : null}</div> : null}
-                <Field label={tx("Примечание", "Notiz")}><textarea aria-label={tx("Примечание", "Notiz")} value={notes} disabled={saving} onChange={(event) => setNotes(event.target.value)} rows={3} className="w-full rounded-md border bg-field px-3 py-2 text-sm" /></Field>
+                <Field label={tx("Примечание", "Notiz")}><textarea aria-label={tx("Примечание", "Notiz")} value={notes} disabled={saving} onChange={(event) => setNotes(event.target.value)} rows={3} className="w-full rounded-md border bg-field px-3 py-2 text-base pointer-coarse:text-base lg:text-sm" /></Field>
                 <label className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/25 p-3 text-xs leading-5"><input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-orange-500" checked={confirmed} disabled={parsing || saving || !contextReady} onChange={(event) => setConfirmed(event.target.checked)} /><span>{scope === "company"
                   ? tx("Я сверил реквизиты с оригиналом и проверил, что счёт выставлен нашей компании.", "Ich habe die Angaben mit dem Original verglichen und geprüft, dass die Rechnung an unser Unternehmen gestellt ist.")
                   : tx("Я сверил реквизиты с оригиналом и проверил, что выбран верный клиент и заказ.", "Ich habe die Angaben mit dem Original verglichen und Patient sowie Auftrag geprüft.")}</span></label>
               </div>
             </section>
           </div>
-          <footer className="flex shrink-0 flex-col items-stretch gap-2 border-t border-border/70 bg-muted/20 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-6">
+          <footer className="flex shrink-0 flex-col items-stretch gap-2 border-t border-border/70 bg-muted/20 px-5 py-3 pb-[max(0.75rem,var(--safe-area-bottom))] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-6">
             <span className={`min-w-0 text-xs sm:truncate ${ready ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}`}>{saveHint}</span>
-            <Button type="submit" className="w-full min-w-48 sm:ml-auto sm:w-auto" disabled={!ready || parsing || saving}>{saving ? <LoaderCircle className="size-4 animate-spin" /> : <Check className="size-4" />}{saving ? tx("Сохраняем…", "Wird gespeichert…") : tx("Подтвердить и сохранить", "Bestätigen und speichern")}</Button>
+            <Button type="submit" className="min-h-10 w-full pointer-coarse:min-h-11 sm:ml-auto sm:w-auto sm:min-w-48 lg:pointer-fine:min-h-0" disabled={!ready || parsing || saving}>{saving ? <LoaderCircle className="size-4 animate-spin" /> : <Check className="size-4" />}{saving ? tx("Сохраняем…", "Wird gespeichert…") : tx("Подтвердить и сохранить", "Bestätigen und speichern")}</Button>
           </footer>
         </form>
       </DialogContent>

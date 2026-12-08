@@ -77,16 +77,56 @@ export function RepeatIntakePicker({ patientId, lang, onPick, onClose }: {
         {error ? <div role="alert" className="space-y-3 text-sm text-destructive">{error}<Button variant="outline" onClick={() => setAttempt(value => value + 1)}>{tx("Повторить", "Erneut versuchen")}</Button></div>
           : !drafts ? <p role="status" className="text-sm text-muted-foreground">{tx("Проверяем сохранённые обращения…", "Gespeicherte Anfragen werden geprüft…")}</p>
           : drafts.length === 0 ? <p className="rounded-lg border p-4 text-sm text-muted-foreground">{tx("Сохранённых черновиков нет.", "Keine gespeicherten Entwürfe vorhanden.")}</p>
-          : <div className="overflow-hidden rounded-lg border"><table className="w-full text-sm"><thead className="bg-muted/40 text-muted-foreground"><tr><th className="p-3 text-left font-medium">{tx("Сохранённые обращения", "Gespeicherte Anfragen")}</th><th /></tr></thead><tbody>{drafts.map(item => <tr key={item.id} className="border-t"><td className="p-3"><div>{item.concern || tx("Черновик обращения", "Anfrageentwurf")}</div><div className="text-xs text-muted-foreground">{formatAppDate(item.created_at)}</div></td><td className="p-3"><div className="flex flex-wrap justify-end gap-2"><Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            aria-label={`${tx("Удалить черновик", "Entwurf löschen")}: ${item.concern || tx("Черновик обращения", "Anfrageentwurf")}`}
-            onClick={() => {
-              setDeleteError("");
-              setDeleteTarget(item);
-            }}
-          ><Trash2 aria-hidden="true" />{tx("Удалить", "Löschen")}</Button><Button size="sm" onClick={() => onPick(item.id)}>{tx("Продолжить", "Fortsetzen")}</Button></div></td></tr>)}</tbody></table></div>}
+          : <div className="rounded-lg border">
+            <div className="divide-y sm:hidden">
+              <div className="bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground">
+                {tx("Сохранённые обращения", "Gespeicherte Anfragen")}
+              </div>
+              {drafts.map(item => (
+                <div key={item.id} className="space-y-2.5 p-3 text-sm">
+                  <div className="min-w-0">
+                    <div className="break-words font-medium text-foreground">{item.concern || tx("Черновик обращения", "Anfrageentwurf")}</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">{formatAppDate(item.created_at)}</div>
+                  </div>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      className="min-h-10 pointer-coarse:min-h-11"
+                      aria-label={`${tx("Удалить черновик", "Entwurf löschen")}: ${item.concern || tx("Черновик обращения", "Anfrageentwurf")}`}
+                      onClick={() => {
+                        setDeleteError("");
+                        setDeleteTarget(item);
+                      }}
+                    >
+                      <Trash2 aria-hidden="true" />{tx("Удалить", "Löschen")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="min-h-10 pointer-coarse:min-h-11"
+                      onClick={() => onPick(item.id)}
+                    >
+                      {tx("Продолжить", "Fortsetzen")}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full text-sm"><thead className="bg-muted/40 text-muted-foreground"><tr><th className="p-3 text-left font-medium">{tx("Сохранённые обращения", "Gespeicherte Anfragen")}</th><th /></tr></thead><tbody>{drafts.map(item => <tr key={item.id} className="border-t"><td className="p-3"><div>{item.concern || tx("Черновик обращения", "Anfrageentwurf")}</div><div className="text-xs text-muted-foreground">{formatAppDate(item.created_at)}</div></td><td className="p-3"><div className="flex flex-wrap justify-end gap-2"><Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                className="pointer-coarse:min-h-11"
+                aria-label={`${tx("Удалить черновик", "Entwurf löschen")}: ${item.concern || tx("Черновик обращения", "Anfrageentwurf")}`}
+                onClick={() => {
+                  setDeleteError("");
+                  setDeleteTarget(item);
+                }}
+              ><Trash2 aria-hidden="true" />{tx("Удалить", "Löschen")}</Button><Button size="sm" className="pointer-coarse:min-h-11" onClick={() => onPick(item.id)}>{tx("Продолжить", "Fortsetzen")}</Button></div></td></tr>)}</tbody></table>
+            </div>
+          </div>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>{tx("Отмена", "Abbrechen")}</Button>
           {drafts && drafts.length === 0 ? (

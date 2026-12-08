@@ -26,7 +26,7 @@ function saveBlob(blob: Blob, fileName: string) {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 async function downloadStornoPdf(invoiceId: string, fileName: string) {

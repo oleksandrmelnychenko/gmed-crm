@@ -241,13 +241,16 @@
   .patient-portal-theme .portal-action-meta { margin-top: 8px; }
 }
 
-/* Zero iOS Safari auto-zoom: form inputs & date pickers stay >= 16px below md. */
-@media (max-width: 767px) {
+/* Zero iOS Safari auto-zoom: form inputs, selects, comboboxes & date pickers stay >= 16px
+   on narrow viewports as well as coarse-pointer landscape phones & tablets. */
+@media (max-width: 767px), (pointer: coarse) and (hover: none) {
   .patient-portal-theme :is(
-    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="file"]):not([type="hidden"]),
     textarea,
-    select
-  ) {
+    select,
+    [role="combobox"]
+  ),
+  .patient-portal-theme .portal-feedback :is(select, [role="combobox"]) {
     font-size: 16px;
   }
   .patient-portal-theme .MuiPickersInputBase-root {
@@ -281,20 +284,23 @@
   .patient-portal-theme .portal-shortcuts > a > span:nth-child(2) { font-size: 13px; }
   .patient-portal-theme .portal-shortcuts > a > span:last-child { font-size: 18px; }
   .patient-portal-theme .portal-action-row { gap: 8px; padding: 12px 10px; }
+}
+
+@media (max-width: 639px), (pointer: coarse) and (hover: none) {
   .patient-portal-theme .portal-action-link { min-height: 44px; }
   .patient-portal-theme [data-slot="button"]:is([data-size="sm"], [data-size="default"], [data-size="lg"]) {
     min-height: 44px;
   }
   .patient-portal-theme [data-slot="button"][data-size^="icon"]:not([data-size="icon-xs"]) {
-    min-width: 40px;
-    min-height: 40px;
+    min-width: 44px;
+    min-height: 44px;
   }
   .patient-portal-theme [data-slot="tabs-list"] {
     min-height: 44px;
     height: auto;
   }
   .patient-portal-theme [data-slot="tabs-trigger"] {
-    min-height: 38px;
+    min-height: 40px;
   }
   .patient-portal-theme [data-slot="file-picker-button"] {
     min-height: 44px;

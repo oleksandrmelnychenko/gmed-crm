@@ -769,7 +769,7 @@ export function ConciergeTaskManager({
       ) : null}
 
       <div className="relative z-20 grid grid-cols-2 gap-2 rounded-lg border border-border/70 bg-card p-2.5 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-8 2xl:px-3 2xl:py-2">
-        <div className="relative col-span-2 min-w-0"><Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input aria-label={labels.search} className="h-10 rounded-md bg-field pl-8 text-xs 2xl:h-8" value={filters.query} placeholder={labels.search} onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))} /></div>
+        <div className="relative col-span-2 min-w-0"><Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input aria-label={labels.search} className="h-10 rounded-md bg-field pl-8 text-base lg:text-xs pointer-coarse:text-base 2xl:h-8" value={filters.query} placeholder={labels.search} onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))} /></div>
         <SelectField aria-label={labels.activeTasks} className="h-10 min-w-0 text-xs 2xl:h-8" value={filters.archive} options={[{ value: "active", label: labels.activeTasks }, { value: "archived", label: labels.archivedTasks }, { value: "all", label: labels.allTasks }]} onValueChange={(archive) => setFilters((current) => ({ ...current, archive: archive as ConciergeTaskFilters["archive"] }))} />
         {canManageTeam ? <NativeComboboxSelect aria-label={labels.allAssignees} className="h-10 min-w-0 text-xs 2xl:h-8" value={filters.assignee} onChange={(event) => setFilters((current) => ({ ...current, assignee: event.target.value }))}><option value="all">{labels.allAssignees}</option>{assignees.map((assignee) => <option key={assignee.id} value={assignee.id}>{assignee.name}</option>)}</NativeComboboxSelect> : null}
         <SelectField aria-label={labels.allStatuses} className="h-10 min-w-0 text-xs 2xl:h-8" value={filters.status} options={[{ value: "all", label: labels.allStatuses }, ...statuses.map((status) => ({ value: status, label: labels[status] }))]} onValueChange={(status) => setFilters((current) => ({ ...current, status }))} />
@@ -817,7 +817,7 @@ export function ConciergeTaskManager({
             </div>
             <div className="flex gap-1">{(["day", "week", "month"] as const).map((scale) => <Button key={scale} type="button" size="sm" variant={calendarScale === scale ? "secondary" : "ghost"} className="h-8 text-xs" onClick={() => setCalendarScale(scale)}>{labels[scale]}</Button>)}</div>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]">
             {calendarScale === "day" ? (
               <div className="grid grid-cols-1">
                 {days.map((day) => {
@@ -829,7 +829,7 @@ export function ConciergeTaskManager({
                   const visibleRows = expanded ? rows : rows.slice(0, visibleLimit);
                   return (
                     <div key={day.toISOString()} className="min-h-28 border-b p-1.5">
-                      <button type="button" className={cn("mb-1 rounded px-1 text-xs font-medium hover:bg-primary/10", dateKey(day) === dateKey(effectiveNow) && "text-primary")} onClick={() => onCreateAt?.(day)}>
+                      <button type="button" className={cn("mb-1 inline-flex min-h-9 items-center rounded px-1.5 text-xs font-medium hover:bg-primary/10 pointer-coarse:min-h-11 lg:pointer-fine:min-h-6", dateKey(day) === dateKey(effectiveNow) && "text-primary")} onClick={() => onCreateAt?.(day)}>
                         {`${appDateTimeFormat(calendarLocale, { weekday: "short" }).format(day)}, ${formatAppDate(day)}`}
                       </button>
                       <div className="space-y-1">
@@ -837,7 +837,7 @@ export function ConciergeTaskManager({
                           <CalendarTaskButton key={task.id} task={task} lang={lang} onOpen={onOpen} />
                         ))}
                         {hiddenCount > 0 ? (
-                          <button type="button" className="block w-full rounded px-1.5 py-1 text-left text-[10px] font-semibold text-primary hover:bg-primary/5" aria-expanded={expanded} onClick={() => toggleCalendarDay(key)}>
+                          <button type="button" className="flex min-h-9 w-full items-center rounded px-1.5 py-1 text-left text-[10px] font-semibold text-primary hover:bg-primary/5 pointer-coarse:min-h-11 lg:pointer-fine:min-h-6" aria-expanded={expanded} onClick={() => toggleCalendarDay(key)}>
                             {expanded ? labels.showLess : `+${hiddenCount} ${labels.more}`}
                           </button>
                         ) : null}
@@ -867,7 +867,7 @@ export function ConciergeTaskManager({
                       const outsideMonth = calendarScale === "month" && !isSameTaskCalendarMonth(day, focusDate);
                       return (
                         <div key={day.toISOString()} className={cn("min-h-28 border-b border-r p-1.5 last:border-r-0", outsideMonth && "bg-muted/30 text-muted-foreground")}>
-                          <button type="button" className={cn("mb-1 rounded px-1 text-xs font-medium hover:bg-primary/10", dateKey(day) === dateKey(effectiveNow) && "text-primary")} onClick={() => onCreateAt?.(day)}>
+                          <button type="button" className={cn("mb-1 inline-flex min-h-9 min-w-9 items-center justify-center rounded px-1.5 text-xs font-medium hover:bg-primary/10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-6 lg:pointer-fine:min-w-6", dateKey(day) === dateKey(effectiveNow) && "text-primary")} onClick={() => onCreateAt?.(day)}>
                             {appDateTimeFormat(calendarLocale, { day: "2-digit" }).format(day)}
                           </button>
                           <div className="space-y-1">
@@ -875,7 +875,7 @@ export function ConciergeTaskManager({
                               <CalendarTaskButton key={task.id} task={task} lang={lang} onOpen={onOpen} />
                             ))}
                             {hiddenCount > 0 ? (
-                              <button type="button" className="block w-full rounded px-1.5 py-1 text-left text-[10px] font-semibold text-primary hover:bg-primary/5" aria-expanded={expanded} onClick={() => toggleCalendarDay(key)}>
+                              <button type="button" className="flex min-h-9 w-full items-center rounded px-1.5 py-1 text-left text-[10px] font-semibold text-primary hover:bg-primary/5 pointer-coarse:min-h-11 lg:pointer-fine:min-h-6" aria-expanded={expanded} onClick={() => toggleCalendarDay(key)}>
                                 {expanded ? labels.showLess : `+${hiddenCount} ${labels.more}`}
                               </button>
                             ) : null}

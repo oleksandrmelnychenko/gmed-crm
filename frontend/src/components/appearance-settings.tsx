@@ -94,8 +94,11 @@ export function AppearanceSettings() {
     const link = document.createElement("a");
     link.href = url;
     link.download = `${theme.id}.json`;
+    link.style.display = "none";
+    document.body.appendChild(link);
     link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
   return (
     <section ref={sectionRef} id="appearance" tabIndex={-1} className="scroll-mt-3 rounded-lg bg-card focus:outline-none" aria-labelledby="appearance-title" data-testid="appearance-settings">
@@ -106,7 +109,7 @@ export function AppearanceSettings() {
         <div className="flex flex-wrap gap-2" role="group" aria-label={text.title}>
           {themes.map((item) => (
             <button key={item.id} type="button" onClick={() => select(item.id)} aria-pressed={theme.id === item.id}
-              className={cn("inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8 sm:rounded-md sm:px-2.5 sm:py-1 sm:text-xs", theme.id === item.id ? "border-ring bg-accent" : "border-border bg-card hover:bg-muted")}>
+              className={cn("inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8 sm:rounded-md sm:px-2.5 sm:py-1 sm:text-xs [@media(pointer:coarse)_and_(hover:none)]:min-h-11", theme.id === item.id ? "border-ring bg-accent" : "border-border bg-card hover:bg-muted")}>
               <span className="flex shrink-0 overflow-hidden rounded-sm border border-border" aria-hidden="true">
                 {[item.colors.background, item.colors.primary, item.colors.headingMarker].map((color, index) => <span key={index} className="size-3.5 sm:size-3" style={{ backgroundColor: color }} />)}
               </span>
@@ -120,7 +123,7 @@ export function AppearanceSettings() {
             <button key={level} type="button" aria-pressed={contrast === level} onClick={async () => {
               try { await save(p => ({ ...p, contrast: level })); setNotice({ error: false, message: text.saved }); } catch (cause) { fail(cause); }
             }}
-              className={cn("min-h-11 rounded-lg border px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8 sm:rounded-md sm:px-2.5 sm:py-1 sm:text-xs", contrast === level ? "border-ring bg-accent font-medium" : "border-border bg-card hover:bg-muted")}>
+              className={cn("min-h-11 rounded-lg border px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8 sm:rounded-md sm:px-2.5 sm:py-1 sm:text-xs [@media(pointer:coarse)_and_(hover:none)]:min-h-11", contrast === level ? "border-ring bg-accent font-medium" : "border-border bg-card hover:bg-muted")}>
               {contrastText.levels[level]}
             </button>
           ))}
@@ -140,7 +143,7 @@ export function AppearanceSettings() {
         </div>
         <AppearanceControlColors onError={fail} />
         <details className="max-w-6xl border-t border-border/60 pt-2">
-          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium sm:min-h-0">{text.custom}</summary>
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium sm:min-h-0 [@media(pointer:coarse)_and_(hover:none)]:min-h-11">{text.custom}</summary>
           <div className="mt-2 space-y-2">
             <div className="flex flex-wrap gap-2">
               <Button size="sm" onClick={() => fileInput.current?.click()}><Upload />{text.import}</Button>

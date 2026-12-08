@@ -71,7 +71,7 @@ export function AccountPasswordRequiredPage() {
 
   return (
     <div className="h-dvh overflow-x-clip overflow-y-auto overscroll-y-contain bg-background [-webkit-overflow-scrolling:touch]">
-      <div className="flex min-h-full items-start justify-center px-4 pt-[max(1.5rem,var(--safe-area-top))] pb-[max(2rem,var(--safe-area-bottom))] pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] sm:items-center sm:py-10">
+      <div className="flex min-h-full items-start justify-center pt-[max(1.5rem,var(--safe-area-top))] pb-[max(2rem,var(--safe-area-bottom))] pl-[max(1rem,var(--safe-area-left))] pr-[max(1rem,var(--safe-area-right))] sm:items-center sm:pt-[max(2.5rem,var(--safe-area-top))] sm:pb-[max(2.5rem,var(--safe-area-bottom))] sm:pl-[max(1.5rem,var(--safe-area-left))] sm:pr-[max(1.5rem,var(--safe-area-right))]">
         <div className="w-full max-w-2xl space-y-5 rounded-2xl border border-border bg-card p-4 shadow-sm sm:space-y-6 sm:p-6" data-testid="password-required-page">
           <div className="space-y-1">
             <h1 className="text-lg font-semibold text-foreground">{l("account_password_required_title")}</h1>
@@ -85,7 +85,7 @@ export function AccountPasswordRequiredPage() {
             currentLabelKey={passwordRequiredCurrentLabelKey(user.password_change_reason)}
           />
           <div className="border-t border-border pt-4">
-            <Button type="button" variant="ghost" className="min-h-11 w-full rounded-lg sm:h-9 sm:min-h-0 sm:w-auto" onClick={() => void logout()}>
+            <Button type="button" variant="ghost" className="min-h-11 w-full rounded-lg sm:w-auto lg:h-9 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11" onClick={() => void logout()}>
               {t.nav_logout}
             </Button>
           </div>

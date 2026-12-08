@@ -6,6 +6,7 @@ import {
   ClipboardList,
   Clock3,
   MapPin,
+  SlidersHorizontal,
   UsersRound,
   type LucideIcon,
 } from "lucide-react";
@@ -75,6 +76,9 @@ type InterpreterMobileAgendaProps = {
   activeOperationalScope: OperationalScope;
   onApplyOperationalScope: (scope: OperationalScope) => void;
   onResetQuickScopes: () => void;
+  filtersLabel?: string;
+  activeFilterCount?: number;
+  onOpenFilters?: () => void;
   queueLabel?: string;
   onOpenQueue?: () => void;
   sections: MobileAgendaSection[];
@@ -115,16 +119,16 @@ function StatsCell({
 }) {
   return (
     <div className="flex min-w-0 flex-col justify-between gap-1 px-3 py-2.5">
-      <div className="flex items-center gap-1.5 min-w-0">
+      <div className="flex min-w-0 items-start gap-1.5">
         <span
           className={cn(
-            "inline-flex shrink-0 rounded p-1",
+            "mt-0.5 inline-flex shrink-0 rounded p-1",
             appointmentMobileAgendaStatToneClassName(tone),
           )}
         >
           <Icon className="size-3" />
         </span>
-        <span className="truncate text-[11px] font-medium leading-tight text-muted-foreground">
+        <span className="min-w-0 break-words text-[11px] font-medium leading-tight text-muted-foreground">
           {label}
         </span>
       </div>
@@ -151,7 +155,7 @@ function QuickScopeButton({
       data-workspace-tab
       aria-pressed={active}
       size="sm"
-      className="h-8 px-3 text-xs"
+      className="min-h-10 px-3 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
       onClick={onClick}
     >
       {children}
@@ -184,19 +188,21 @@ function MobileAgendaCard({
   );
 
   return (
-    <button
-      type="button"
-      onClick={onOpen}
+    <article
       className={cn(
         appointmentMobileAgendaCardClassName,
-        "group block w-full cursor-pointer text-left transition-colors hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "group relative transition-colors hover:border-foreground/25 focus-within:ring-2 focus-within:ring-ring",
       )}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <span className="block min-w-0 max-w-full break-words text-left text-sm font-semibold text-foreground transition-colors group-hover:text-[var(--brand)]">
+          <button
+            type="button"
+            onClick={onOpen}
+            className="block min-w-0 max-w-full cursor-pointer break-words text-left text-sm font-semibold text-foreground transition-colors after:absolute after:inset-0 after:content-[''] group-hover:text-[var(--brand)] focus-visible:outline-none"
+          >
             {item.title}
-          </span>
+          </button>
           <p className="mt-1 break-words text-xs text-muted-foreground">
             {item.patient_pid} - {item.patient_name}
           </p>
@@ -245,7 +251,7 @@ function MobileAgendaCard({
           ) : null}
         </div>
       ) : null}
-    </button>
+    </article>
   );
 }
 
@@ -275,6 +281,9 @@ export function InterpreterMobileAgenda({
   activeOperationalScope,
   onApplyOperationalScope,
   onResetQuickScopes,
+  filtersLabel,
+  activeFilterCount = 0,
+  onOpenFilters,
   queueLabel,
   onOpenQueue,
   sections,
@@ -294,7 +303,7 @@ export function InterpreterMobileAgenda({
   return (
     <div className="space-y-4">
       <section className={appointmentSectionCardClassName("overflow-hidden p-0")}>
-        <div className="grid grid-cols-3 divide-x divide-border/60">
+        <div className="grid grid-cols-1 divide-y divide-border/60 min-[380px]:grid-cols-3 min-[380px]:divide-x min-[380px]:divide-y-0">
           <StatsCell
             icon={CalendarDays}
             label={todayLabel}
@@ -318,15 +327,35 @@ export function InterpreterMobileAgenda({
 
       <section className={appointmentSectionCardClassName("p-4")}>
         <div className="space-y-4">
-          <Field label={searchLabel}>
-            <Input
-              data-readonly="exempt"
-              value={searchValue}
-              onChange={(event) => onSearchChange(event.target.value)}
-              placeholder={withEllipsis(searchPlaceholder)}
-              className={appointmentMobileAgendaSearchInputClassName}
-            />
-          </Field>
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label={searchLabel} className="min-w-0 flex-1">
+              <Input
+                data-readonly="exempt"
+                value={searchValue}
+                onChange={(event) => onSearchChange(event.target.value)}
+                placeholder={withEllipsis(searchPlaceholder)}
+                className={appointmentMobileAgendaSearchInputClassName}
+              />
+            </Field>
+            {filtersLabel && onOpenFilters ? (
+              <Button
+                type="button"
+                variant={activeFilterCount > 0 ? "default" : "outline"}
+                size="sm"
+                data-testid="mobile-agenda-filters-trigger"
+                className="min-h-10 shrink-0 gap-1.5 rounded-xl px-3 pointer-coarse:min-h-11 lg:pointer-fine:h-10"
+                onClick={onOpenFilters}
+              >
+                <SlidersHorizontal aria-hidden="true" className="size-4" />
+                <span>{filtersLabel}</span>
+                {activeFilterCount > 0 ? (
+                  <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-background/20 px-1.5 text-[11px] font-semibold tabular-nums">
+                    {activeFilterCount}
+                  </span>
+                ) : null}
+              </Button>
+            ) : null}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <QuickScopeButton
               active={todayScopeActive}
@@ -358,7 +387,7 @@ export function InterpreterMobileAgenda({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="rounded-full px-3"
+                className="min-h-10 rounded-full px-3 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                 onClick={onOpenQueue}
               >
                 <ClipboardList className="size-3.5" />
@@ -368,7 +397,7 @@ export function InterpreterMobileAgenda({
             <Button
               variant="ghost"
               size="sm"
-              className="rounded-full px-3"
+              className="min-h-10 rounded-full px-3 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
               onClick={onResetQuickScopes}
             >
               {resetLabel}
@@ -422,7 +451,7 @@ export function InterpreterMobileAgenda({
             type="button"
             variant="outline"
             size="sm"
-            className="rounded-lg"
+            className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
             onClick={() =>
               setPaging({
                 key: sectionsKey,

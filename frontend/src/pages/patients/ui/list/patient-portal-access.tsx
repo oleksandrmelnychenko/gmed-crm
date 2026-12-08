@@ -284,7 +284,7 @@ export function PatientPortalAccessDetail({
       {error ? <p className="text-rose-700">{error}</p> : null}
 
       <Dialog open={confirmOpen} onOpenChange={(open) => !busy && setConfirmOpen(open)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle><SectionHeading icon={KeyRound}>{de ? "Neues Passwort ausgeben?" : "Выдать новый пароль?"}</SectionHeading></DialogTitle>
             <DialogDescription>
@@ -310,7 +310,7 @@ export function PatientPortalAccessDetail({
       </Dialog>
 
       <Dialog open={emailConfirmOpen} onOpenChange={(open) => !busy && setEmailConfirmOpen(open)}>
-        <DialogContent className="max-w-md" data-testid="patient-portal-email-dialog">
+        <DialogContent className="sm:max-w-md" data-testid="patient-portal-email-dialog">
           <DialogHeader>
             <DialogTitle><SectionHeading icon={Mail}>{de ? "Zugang per E-Mail senden?" : "Отправить доступ на e-mail?"}</SectionHeading></DialogTitle>
             <DialogDescription>

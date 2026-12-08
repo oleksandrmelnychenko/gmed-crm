@@ -333,7 +333,7 @@ export function PayerLinkPage() {
           <Button
             type="button"
             variant="outline"
-            className="h-9"
+            className="min-h-11 lg:h-9 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11"
             onClick={() => {
               setView({ kind: "loading" });
               void load();
@@ -385,7 +385,7 @@ export function PayerLinkPage() {
       {destination && location.pathname !== destination ? <Navigate to={destination} replace /> : null}
       <div lang={lang} className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground" data-testid="payer-link-page">
         <header className="shrink-0 border-b border-border bg-card pt-[var(--safe-area-top,env(safe-area-inset-top))]">
-          <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-3">
+          <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 py-3 pl-[max(1rem,var(--safe-area-left,env(safe-area-inset-left)))] pr-[max(1rem,var(--safe-area-right,env(safe-area-inset-right)))]">
             <span className="inline-flex shrink-0 items-center">
               <GmedWordmark className="h-6 w-auto text-[#04060c] dark:text-foreground" />
               <span className="sr-only">GMED</span>
@@ -393,8 +393,8 @@ export function PayerLinkPage() {
             <LanguageSwitch lang={lang} label={text.language} onChange={chooseLang} />
           </div>
         </header>
-        <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
-          <div className={cn("mx-auto w-full px-4 py-5 pb-[max(4rem,calc(1.5rem+var(--safe-area-bottom,env(safe-area-inset-bottom))))] sm:py-6", completed ? "max-w-2xl sm:pt-12" : "max-w-5xl")}>
+        <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
+          <div className={cn("mx-auto w-full pt-5 pb-[max(4rem,calc(1.5rem+var(--safe-area-bottom,env(safe-area-inset-bottom))))] pl-[max(1rem,var(--safe-area-left,env(safe-area-inset-left)))] pr-[max(1rem,var(--safe-area-right,env(safe-area-inset-right)))] sm:pt-6", completed ? "max-w-2xl sm:pt-12" : "max-w-5xl")}>
             {/* Another link opened in this tab starts every step afresh. */}
             <div key={generation} className="rounded-2xl border border-border bg-card px-4 py-5 shadow-sm sm:px-6 sm:py-6">
               {body}
@@ -418,7 +418,7 @@ function LanguageSwitch({ lang, label, onChange }: { lang: LeadCabinetLang; labe
           title={option.name}
           lang={option.value}
           className={cn(
-            "min-h-10 min-w-10 rounded-md px-2.5 py-1 text-xs font-medium transition-colors sm:min-h-8 sm:min-w-9 sm:px-2",
+            "min-h-11 min-w-11 rounded-md px-2.5 py-1 text-xs font-medium transition-colors lg:min-h-8 lg:min-w-9 lg:px-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:px-2.5",
             lang === option.value ? "bg-[var(--brand)] text-white" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
           )}
           onClick={() => onChange(option.value)}

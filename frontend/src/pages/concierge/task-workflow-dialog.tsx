@@ -80,7 +80,7 @@ export function TaskWorkflowDialog({ rootId, tasks, lang, busy, availableStatuse
   }
 
   return <Dialog open allowImplicitDismissal onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent data-testid="task-workflow-dialog" className="flex max-h-[min(42rem,calc(100dvh-1rem))] flex-col gap-0 overflow-hidden rounded-xl p-0 pb-0 sm:max-w-[34rem] sm:pb-0" finalFocus={() => document.querySelector<HTMLButtonElement>(`[data-workflow-task-id="${CSS.escape(rootId)}"]`)}>
+    <DialogContent data-testid="task-workflow-dialog" className="flex max-h-[min(42rem,calc(var(--vvh,100dvh)-1rem))] flex-col gap-0 overflow-hidden rounded-xl p-0 pb-0 sm:w-[calc(100vw-2rem)] sm:max-w-[34rem] sm:pb-0" finalFocus={() => document.querySelector<HTMLButtonElement>(`[data-workflow-task-id="${CSS.escape(rootId)}"]`)}>
       <div className="shrink-0">
         <ConciergeDialogHeader icon={Workflow} title={labels.title} />
       </div>
@@ -91,7 +91,7 @@ export function TaskWorkflowDialog({ rootId, tasks, lang, busy, availableStatuse
           <Badge variant="outline" className={cn("ml-auto h-6 gap-1.5 text-[10px]", progress.done > 0 ? statusTone.completed : "bg-background text-muted-foreground")}><Check />{labels.completedCount}: <span className="font-semibold tabular-nums">{progress.done}/{progress.total}</span></Badge>
         </div>
       ) : null}
-      <div className="min-h-0 overflow-y-auto overscroll-contain p-3">
+      <div className="min-h-0 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-3">
         <div role="list" aria-label={labels.title} className="space-y-2">
           {rows.map(({ task, depth }) => {
             const interval = conciergeTaskInterval(task);
@@ -146,7 +146,7 @@ export function TaskWorkflowDialog({ rootId, tasks, lang, busy, availableStatuse
         {!root ? <p role="status" className="px-3 py-4 text-center text-sm text-muted-foreground">{labels.unavailable}</p> : !children.length && !incompleteVisibility ? <p className="mt-2 px-3 py-3 text-center text-xs text-muted-foreground">{labels.empty}</p> : null}
         {incompleteVisibility ? <p className="pt-3 text-xs text-muted-foreground">{labels.restricted}</p> : null}
       </div>
-      <footer className="shrink-0 space-y-3 border-t border-border/70 bg-muted/25 px-4 py-3 sm:px-5">
+      <footer className="shrink-0 space-y-3 border-t border-border/70 bg-muted/25 px-4 pt-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5">
         {error ? <div role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/20 bg-destructive/5 p-2.5 text-xs text-destructive"><CircleAlert className="mt-0.5 size-3.5 shrink-0" /><span>{error}</span></div> : null}
         <div className="flex flex-wrap items-center justify-between gap-2">
           {root ? <Button type="button" size="sm" onClick={() => { onClose(); onOpen(root); }}><ArrowUpRight />{labels.details}</Button> : <span />}

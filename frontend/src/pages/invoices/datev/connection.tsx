@@ -79,7 +79,7 @@ export function DatevConnectionDetails() {
     const url = URL.createObjectURL(new Blob(["\uFEFF", datevSetupBrief(setup.profile)], { type: "text/plain;charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = url; anchor.download = "GMED-DATEV-Checkliste.txt"; anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
   if (loading) return <DatevSetupSection icon={Cable} title={text.connectionStatus}><p role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin" />{copy.loading}</p></DatevSetupSection>;

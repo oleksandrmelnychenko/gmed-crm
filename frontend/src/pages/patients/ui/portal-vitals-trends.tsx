@@ -26,6 +26,12 @@ function day(value: string): string {
   return match ? `${match[3]}.${match[2]}.${match[1]}` : value;
 }
 
+function shortDay(value: string): string {
+  const key = appDateKeyOf(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  return match ? `${match[3]}.${match[2]}` : value;
+}
+
 function num(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
@@ -61,11 +67,13 @@ export function PortalVitalsTrends({ points }: { points: PortalVitalPoint[] }) {
   }
   const rows = points.map((point, index) => {
     const date = day(point.measured_at);
+    const compactDate = shortDay(point.measured_at);
     const hasDuplicateDay = (dayCounts.get(date) ?? 0) > 1;
     const tooltipLabel = hasDuplicateDay ? formatAppDateTime(point.measured_at) || date : date;
     return {
       xKey: `${point.measured_at}-${index}`,
       date,
+      compactDate,
       tooltipLabel,
       weight_kg: num(point.weight_kg),
       bmi: num(point.bmi),
@@ -104,23 +112,27 @@ export function PortalVitalsTrends({ points }: { points: PortalVitalPoint[] }) {
                 {latest}{metric.unit ? <span className="ml-1 text-xs font-normal text-muted-foreground">{metric.unit}</span> : null}
               </p>
               {data.length > 1 ? (
-                <div className="mt-1 h-24 sm:h-28">
+                <div className="mt-1 h-32 min-w-0 touch-pan-y sm:h-28">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: 0 }} accessibilityLayer>
                       <CartesianGrid stroke="var(--border)" strokeOpacity={0.5} vertical={false} />
                       <XAxis
                         dataKey="xKey"
-                        tickFormatter={(key: string) => rowByKey.get(key)?.date ?? key}
+                        tickFormatter={(key: string) => rowByKey.get(key)?.compactDate ?? key}
                         tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
                         tickLine={false}
                         axisLine={false}
-                        minTickGap={32}
+                        interval="preserveStartEnd"
+                        padding={{ left: 8, right: 8 }}
+                        minTickGap={24}
                       />
                       <YAxis width={34} domain={["auto", "auto"]} tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} tickFormatter={(value: number) => format(value)} />
                       <Tooltip
+                        allowEscapeViewBox={{ x: false, y: false }}
+                        wrapperStyle={{ pointerEvents: "none", zIndex: 10 }}
                         labelFormatter={(key) => rowByKey.get(String(key))?.tooltipLabel ?? String(key)}
                         formatter={(value, name) => [`${format(Number(value))}${metric.unit ? ` ${metric.unit}` : ""}`, name]}
-                        contentStyle={{ fontSize: 12, borderRadius: 8, background: "var(--card)", borderColor: "var(--border)", color: "var(--foreground)" }}
+                        contentStyle={{ fontSize: 11, padding: "4px 8px", borderRadius: 8, background: "var(--card)", borderColor: "var(--border)", color: "var(--foreground)" }}
                       />
                       {metric.series.map((series) => (
                         <Line

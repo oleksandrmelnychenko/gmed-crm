@@ -154,7 +154,7 @@ export function ProviderStatementDialog({
 
   return (
     <Dialog open={Boolean(provider?.provider_id)} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-h-[92vh] sm:max-w-6xl">
+      <DialogContent className="max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] pb-[max(1rem,var(--safe-area-bottom))] sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:max-w-6xl">
         <DialogHeader>
           <DialogTitle><SectionHeading icon={FileSpreadsheet}>{text.title}</SectionHeading></DialogTitle>
           <DialogDescription>
@@ -207,7 +207,7 @@ export function ProviderStatementDialog({
                   <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
                     <div className="min-w-0">
                       <p className="text-[10px] text-muted-foreground">{text.document}</p>
-                      <Button type="button" variant="link" className="h-auto max-w-full justify-start truncate p-0 text-xs" onClick={() => onOpenInvoice(movement.external_invoice_id)}>
+                      <Button type="button" variant="link" className="h-auto min-h-9 max-w-full justify-start truncate px-0 py-1 text-xs pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 lg:pointer-fine:py-0" onClick={() => onOpenInvoice(movement.external_invoice_id)}>
                         {movement.external_invoice_number}
                       </Button>
                       <p className="truncate text-[10px] text-muted-foreground">{movement.order_number}</p>

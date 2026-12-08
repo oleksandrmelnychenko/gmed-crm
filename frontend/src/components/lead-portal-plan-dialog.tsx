@@ -117,9 +117,9 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
         title={<span className="flex items-center gap-2.5"><PackageCheck aria-hidden="true" className="size-4 shrink-0 text-[var(--brand)]" />{features ? moduleLabel : `${text.title}: ${moduleLabel}`}</span>}
         maxWidthClassName="sm:max-w-[760px]"
         bodyClassName="space-y-3 bg-muted"
-        footer={<div className="flex flex-col-reverse gap-2 px-4 pt-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:py-2.5">
-          <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal py-2.5 sm:min-h-9 sm:w-auto sm:py-1.5" onClick={onClose}>{text.close}</Button>
-          <Button type="button" className="h-auto min-h-11 w-full whitespace-normal py-2.5 disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 sm:min-h-9 sm:w-auto sm:py-1.5" data-testid="lead-portal-plan-submit" onClick={() => void submit()}
+        footer={<div className="flex flex-col-reverse gap-2 px-4 pt-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:pt-2.5">
+          <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal py-2.5 sm:min-h-9 sm:w-auto sm:py-1.5 pointer-coarse:min-h-11" onClick={onClose}>{text.close}</Button>
+          <Button type="button" className="h-auto min-h-11 w-full whitespace-normal py-2.5 disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 sm:min-h-9 sm:w-auto sm:py-1.5 pointer-coarse:min-h-11" data-testid="lead-portal-plan-submit" onClick={() => void submit()}
             disabled={loading || saving || !packageId || pending || !catalogue?.packages.length}>
             {saving ? <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" /> : <PackageCheck className="size-4 shrink-0" aria-hidden="true" />}
             {pending ? text.pending : text.submit}
@@ -142,7 +142,7 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
         {choices.length ? <AdminFormSection title={text.forRequest} className={cn("p-3", choices.length === 1 && "flex flex-wrap items-center gap-x-3 gap-y-2 space-y-0")}>
           {choices.length > 1 ? <div className="space-y-1.5">
             <label htmlFor="lead-portal-plan-request" className="font-mono text-xs font-medium text-foreground/75">{text.request}</label>
-            <NativeComboboxSelect id="lead-portal-plan-request" className="h-11 text-base sm:h-9 md:text-sm" aria-label={text.request} value={leadId}
+            <NativeComboboxSelect id="lead-portal-plan-request" className="h-11 text-base sm:h-9 md:text-sm pointer-coarse:h-11 pointer-coarse:text-base" aria-label={text.request} value={leadId}
               hidePlaceholderOption disabled={saving} onChange={(event) => void selectRequest(event.target.value)}>
               <option value="">{text.request}</option>
               {choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.name}</option>)}
@@ -152,7 +152,7 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
         {loading ? <p role="status" className="flex items-center gap-2 p-2 text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{text.loading}</p> : null}
         {error ? <div role="alert" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
           <p>{error === "load" ? text.error : text.submitError}</p>
-          {error === "load" ? <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal py-2 sm:min-h-9 sm:w-auto sm:py-1.5" onClick={() => {
+          {error === "load" ? <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal py-2 sm:min-h-9 sm:w-auto sm:py-1.5 pointer-coarse:min-h-11" onClick={() => {
             setCatalogue(null); setPackageId(""); setResult(null); setRetryVersion((value) => value + 1);
           }}>{text.retry}</Button> : null}
         </div> : null}

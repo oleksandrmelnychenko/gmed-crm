@@ -138,7 +138,7 @@ export function PortalSubscriptionLock({
         {paused ? (
           <Button
             type="button"
-            className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto"
+            className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto pointer-coarse:min-h-11"
             onClick={() => {
               onClose?.();
               staffGo(manager ? `/chat?peer=${manager.id}` : "/chat");
@@ -159,7 +159,7 @@ export function PortalSubscriptionLock({
         title={<span className="inline-flex items-center gap-2"><Icon className="size-5 text-[var(--brand)]" aria-hidden="true" />{label}</span>}
         description={paused ? text.pausedDescription : text.lockedDescription}
         maxWidthClassName="sm:max-w-xl"
-        footer={<div className="flex justify-end p-3"><Button variant="outline" className="min-h-11 w-full sm:h-9 sm:min-h-0 sm:w-auto" onClick={onClose}>{text.close}</Button></div>}
+        footer={<div className="flex justify-end p-3"><Button variant="outline" className="min-h-11 w-full sm:h-9 sm:min-h-0 sm:w-auto pointer-coarse:min-h-11" onClick={onClose}>{text.close}</Button></div>}
       >
         {content}
       </AdminDialogScaffold>

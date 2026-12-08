@@ -56,17 +56,17 @@ export function OrderLineTermsEditor({ discountPercent, taxProfileId, isCostPass
           inputMode="decimal"
           autoComplete="off"
           aria-invalid={parsed === null || undefined}
-          className={cn("h-7 w-20 bg-field px-2 text-right font-mono text-xs", parsed === null && "border-destructive")}
+          className={cn("h-9 w-20 bg-field px-2 text-right font-mono text-base pointer-coarse:text-base lg:h-7 lg:text-xs", parsed === null && "border-destructive")}
           value={isCostPassthrough ? "" : discount}
           placeholder="0"
           disabled={busy || isCostPassthrough}
           onChange={(event) => setDiscount(event.target.value)}
         />
       </label>
-      <label className="flex min-w-0 flex-col gap-0.5 text-[11px] text-muted-foreground">
+      <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[11px] text-muted-foreground sm:flex-none">
         {tx("Налоговый профиль", "Steuerprofil")}
         <NativeComboboxSelect
-          className="h-7 w-60 max-w-full px-2 text-xs"
+          className="min-h-9 w-full max-w-full px-2 text-xs pointer-coarse:min-h-11 sm:w-60 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
           value={profileId}
           disabled={busy || choices.length === 0}
           onChange={(event) => setProfileId(event.target.value)}
@@ -77,7 +77,7 @@ export function OrderLineTermsEditor({ discountPercent, taxProfileId, isCostPass
       </label>
       {/* «Сохранить» appears only once something changed (owner 2026-11-30). */}
       {changed || busy ? (
-        <Button type="button" size="sm" className="h-7 rounded-md px-2.5 text-xs" disabled={busy || parsed === null} onClick={() => void save()}>
+        <Button type="button" size="sm" className="min-h-9 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0" disabled={busy || parsed === null} onClick={() => void save()}>
           {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
           {tx("Сохранить", "Speichern")}
         </Button>

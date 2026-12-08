@@ -503,7 +503,7 @@ function usePatientDashboardPageContent() {
                 type="button"
                 size="sm"
                 variant="outline"
-                className="min-h-10 gap-1.5 rounded-md px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2.5"
+                className="min-h-10 gap-1.5 rounded-md px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2.5 pointer-coarse:h-auto pointer-coarse:min-h-11"
                 onClick={refreshWorkspace}
               >
                 <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
@@ -526,7 +526,7 @@ function usePatientDashboardPageContent() {
               type="button"
               size="sm"
               variant="outline"
-              className="min-h-10 gap-1.5 rounded-md px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2.5"
+              className="min-h-10 gap-1.5 rounded-md px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2.5 pointer-coarse:h-auto pointer-coarse:min-h-11"
               onClick={refreshWorkspace}
             >
               <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
@@ -542,7 +542,7 @@ function usePatientDashboardPageContent() {
           icon={FileText}
           title={t.portal_dashboard_recommendations}
           accessory={
-            <StaffLink to="/recommendations" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">
+            <StaffLink to="/recommendations" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">
               {t.portal_dashboard_open_all}
             </StaffLink>
           }
@@ -627,7 +627,7 @@ function usePatientDashboardPageContent() {
           icon={ReceiptText}
           title={lang === "de" ? "Offene Rechnungen" : "Неоплаченные счета"}
           accessory={
-            <StaffLink to="/invoices" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">
+            <StaffLink to="/invoices" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">
               {t.portal_dashboard_open_all}
             </StaffLink>
           }
@@ -698,7 +698,7 @@ function usePatientDashboardPageContent() {
             ) : (
               topNextActions.map((item, index) => {
                 const actionLinkClass = cn(
-                  "portal-action-link inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:w-auto sm:py-1.5",
+                  "portal-action-link inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:w-auto sm:py-1.5 pointer-coarse:min-h-11",
                   index === 0
                     ? "bg-primary text-primary-foreground hover:bg-primary/90"
                     : "border border-border bg-card text-foreground hover:border-ring hover:bg-muted",
@@ -774,7 +774,7 @@ function usePatientDashboardPageContent() {
                 ))}
               </div>
             </div>
-            <StaffLink to="/documents" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">{t.portal_dashboard_open_documents}</StaffLink>
+            <StaffLink to="/documents" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">{t.portal_dashboard_open_documents}</StaffLink>
           </div>
         ) : requiredDocuments ? (
           <Banner tone="warning" withIcon>
@@ -824,7 +824,7 @@ function usePatientDashboardPageContent() {
                   to="/documents"
                   data-slot="button"
                   data-variant="outline"
-                  className={cn(buttonVariants({ variant: "outline" }), tokens.control.primaryButton, "min-h-11 w-full sm:min-h-9 sm:w-auto")}
+                  className={cn(buttonVariants({ variant: "outline" }), tokens.control.primaryButton, "min-h-11 w-full sm:min-h-9 sm:w-auto pointer-coarse:min-h-11")}
                 >
                   {t.portal_dashboard_open_documents}
                 </StaffLink>
@@ -840,7 +840,7 @@ function usePatientDashboardPageContent() {
           icon={Sparkles}
           title={t.portal_dashboard_my_services}
           accessory={
-            <StaffLink to="/services" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">
+            <StaffLink to="/services" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">
               {t.portal_dashboard_open_all}
             </StaffLink>
           }
@@ -878,7 +878,7 @@ function usePatientDashboardPageContent() {
           icon={ShieldCheck}
           title={t.portal_dashboard_privacy_request_history}
           accessory={
-            <StaffLink to="/privacy" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">
+            <StaffLink to="/privacy" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">
               {t.portal_dashboard_open_all}
             </StaffLink>
           }
@@ -919,7 +919,7 @@ function usePatientDashboardPageContent() {
           icon={MessageSquare}
           title={t.portal_dashboard_recent_feedback}
           accessory={
-            <StaffLink to="/feedback" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0">
+            <StaffLink to="/feedback" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">
               {t.portal_dashboard_open_all}
             </StaffLink>
           }

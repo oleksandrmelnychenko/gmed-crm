@@ -538,8 +538,8 @@ function usePatientInvoicesPageContent() {
         size="sm"
         className={cn(
           compact
-            ? "h-7 gap-1.5 rounded-md px-2 text-xs"
-            : cn(tokens.control.primaryButton, "min-h-11 w-full justify-center sm:min-h-9 sm:w-auto"),
+            ? "h-7 gap-1.5 rounded-md px-2 text-xs pointer-coarse:h-auto pointer-coarse:min-h-10 pointer-coarse:py-1.5"
+            : cn(tokens.control.primaryButton, "min-h-11 w-full justify-center sm:min-h-9 sm:w-auto pointer-coarse:min-h-11"),
           extraClassName,
         )}
         disabled={Boolean(payBusyId)}
@@ -687,7 +687,7 @@ function usePatientInvoicesPageContent() {
             </StaffLink>
             <Button
               variant="outline"
-              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
+              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9 pointer-coarse:min-h-11")}
               onClick={() => {
                 setMollieReturnBanner(null);
                 clearApiCache("/me/invoices");
@@ -720,7 +720,7 @@ function usePatientInvoicesPageContent() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="min-h-10 gap-1.5 rounded-md px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2.5"
+                  className="min-h-11 gap-1.5 rounded-md px-3 text-xs sm:h-7 sm:min-h-0 sm:px-2.5 pointer-coarse:min-h-11"
                   data-testid="portal-mollie-poll-retry"
                   onClick={() => {
                     setMollieReturnBanner(null);
@@ -760,7 +760,7 @@ function usePatientInvoicesPageContent() {
               {accountStatement.available_currencies.length > 1 ? (
                 <NativeComboboxSelect
                   aria-label={lang === "de" ? "Währung" : "Валюта"}
-                  className={cn(inputClass, "h-10 w-[88px] py-1 text-base md:h-8 md:text-xs")}
+                  className={cn(inputClass, "h-11 w-[88px] py-1 text-base md:h-8 md:text-xs pointer-coarse:h-11 pointer-coarse:text-base")}
                   value={accountStatement.currency}
                   onChange={(event) => setAccountStatementCurrency(event.target.value)}
                 >
@@ -874,7 +874,7 @@ function usePatientInvoicesPageContent() {
                 </CountBadge>
               </summary>
               <div className="border-t border-border/60 p-3">
-          <div className="hidden overflow-x-auto rounded-xl border border-border/70 md:block">
+          <div className="hidden overflow-x-auto rounded-xl border border-border/70 lg:block">
             <table className="w-full min-w-[860px] border-collapse text-left text-sm">
               <thead className="bg-muted/45 text-[11px] font-semibold text-muted-foreground">
                 <tr>
@@ -931,7 +931,7 @@ function usePatientInvoicesPageContent() {
               </tbody>
             </table>
           </div>
-          <div className="space-y-2 md:hidden">
+          <div className="space-y-2 lg:hidden">
             {statementSplit.own.map((item) => {
               const isCreditAdjustment = item.kind === "credit_note" || item.kind === "credit_note_reversal";
               const openAmount = portalStatementOpenAmount(item);
@@ -1064,7 +1064,7 @@ function usePatientInvoicesPageContent() {
           </EmptyCell>
         ) : (
           <>
-          <div className="hidden overflow-x-auto rounded-xl border border-border/70 md:block">
+          <div className="hidden overflow-x-auto rounded-xl border border-border/70 lg:block">
             <table className="w-full min-w-[980px] border-collapse text-left text-sm">
               <thead className="bg-muted/45 text-[11px] font-semibold text-muted-foreground">
                 <tr>
@@ -1127,7 +1127,7 @@ function usePatientInvoicesPageContent() {
               </tbody>
             </table>
           </div>
-          <div className="grid gap-3 md:hidden">
+          <div className="grid gap-3 lg:hidden">
             {invoices.map((invoice) => {
               const amountsVisible = invoiceAmountsVisible(invoice);
               const openInvoice = () => dispatchInvoicesState({ selectedInvoiceId: invoice.id });
@@ -1208,7 +1208,7 @@ function usePatientInvoicesPageContent() {
       </Section>
 
       <Sheet open={Boolean(selectedInvoiceId)} onOpenChange={(open) => { if (!open) dispatchInvoicesState({ selectedInvoiceId: "", detailActionError: "" }); }}>
-        <SheetContent side="right" className="portal-invoice-sheet w-full border-l border-border p-0 sm:max-w-3xl">
+        <SheetContent side="right" className="portal-invoice-sheet w-full border-l border-border p-0 sm:w-[calc(100vw-2rem)] sm:max-w-3xl data-[side=right]:sm:max-w-[min(48rem,calc(100vw-2rem))]">
           <AdminSheetScaffold
             title={detail ? detail.invoice_number : t.portal_invoices_invoice_detail}
             headerClassName="px-4 py-3"
@@ -1238,7 +1238,7 @@ function usePatientInvoicesPageContent() {
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="size-10 shrink-0 px-0 text-xs sm:h-6 sm:w-auto sm:px-1.5"
+                        className="size-11 shrink-0 px-0 text-xs sm:h-6 sm:w-auto sm:px-1.5 pointer-coarse:size-11"
                         aria-label={t.common_close}
                         onClick={() => dispatchInvoicesState({ detailActionError: "" })}
                       >
@@ -1262,16 +1262,16 @@ function usePatientInvoicesPageContent() {
                     </div>
                   </div>
                   {(detail.online_payment_available || invoicePdfVisible(detail)) ? (
-                    <div className="mt-2.5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-                      {payOnlineButton(detail, false, "col-span-2 sm:col-span-1")}
+                    <div className="mt-2.5 grid grid-cols-1 gap-2 min-[390px]:grid-cols-2 sm:flex sm:flex-wrap sm:items-center">
+                      {payOnlineButton(detail, false, "min-[390px]:col-span-2 sm:col-span-1")}
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        className={cn("min-h-11 w-full justify-center sm:min-h-8 sm:w-auto", !invoicePdfVisible(detail) && "hidden")}
+                        className={cn("h-auto min-h-11 w-full justify-center whitespace-normal py-2 text-center sm:min-h-8 sm:w-auto sm:py-1.5 pointer-coarse:min-h-11", !invoicePdfVisible(detail) && "hidden")}
                         onClick={() => {
                           dispatchInvoicesState({ detailActionError: "" });
-                          void openPortalInvoicePdf(detail.id).catch((err) => {
+                          void openPortalInvoicePdf(detail.id, `${detail.invoice_number}.pdf`).catch((err) => {
                             dispatchInvoicesState({
                               detailActionError: err instanceof Error ? err.message : t.portal_invoices_failed_to_open_invoice_pdf,
                             });
@@ -1284,7 +1284,7 @@ function usePatientInvoicesPageContent() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        className={cn("min-h-11 w-full justify-center sm:min-h-8 sm:w-auto", !invoicePdfVisible(detail) && "hidden")}
+                        className={cn("h-auto min-h-11 w-full justify-center whitespace-normal py-2 text-center sm:min-h-8 sm:w-auto sm:py-1.5 pointer-coarse:min-h-11", !invoicePdfVisible(detail) && "hidden")}
                         onClick={() => {
                           dispatchInvoicesState({ detailActionError: "" });
                           void downloadPortalInvoicePdf(detail.id, `${detail.invoice_number}.pdf`).catch((err) => {
@@ -1294,14 +1294,14 @@ function usePatientInvoicesPageContent() {
                           });
                         }}
                       >
-                        <Download className="size-4" />
+                        <Download className="size-4 shrink-0" />
                         {t.portal_invoices_download_pdf}
                       </Button>
                       {portalInvoiceHasStornoDocument(detail) && invoicePdfVisible(detail) ? (
                         <Button
                           type="button"
                           variant="outline"
-                          className={cn(tokens.control.primaryButton, "col-span-2 min-h-11 w-full justify-center sm:col-span-1 sm:min-h-9 sm:w-auto")}
+                          className={cn(tokens.control.primaryButton, "h-auto min-h-11 w-full justify-center whitespace-normal py-2 text-center min-[390px]:col-span-2 sm:col-span-1 sm:min-h-9 sm:w-auto sm:py-1.5 pointer-coarse:min-h-11")}
                           data-testid="portal-storno-download"
                           onClick={() => {
                             dispatchInvoicesState({ detailActionError: "" });
@@ -1628,7 +1628,7 @@ function usePatientInvoicesPageContent() {
                       <Button
                         type="button"
                         variant={detail.online_payment_available ? "outline" : "default"}
-                        className={cn(tokens.control.primaryButton, "min-h-11 w-full justify-center sm:min-h-9 sm:w-auto")}
+                        className={cn(tokens.control.primaryButton, "min-h-11 w-full justify-center sm:min-h-9 sm:w-auto pointer-coarse:min-h-11")}
                         disabled={uploadBusy || ["paid", "cancelled"].includes(detail.status)}
                         onClick={() => {
                           dispatchInvoicesState({ uploadError: "", uploadOpen: true });
@@ -1640,7 +1640,7 @@ function usePatientInvoicesPageContent() {
                     )}
                   </div>
                   {detailIsThirdParty && !(Number(detail.payment_proof_count ?? 0) > 0) ? null : (
-                    <div className="mt-3 grid grid-cols-2 gap-2">
+                    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)} label={t.portal_invoices_uploaded_proofs} value={String(detail.payment_proof_count ?? 0)} />
                       <InfoRow className={cn("rounded-lg px-3 py-2", tokens.surface.mutedCard)}
                         label={t.portal_invoices_latest_upload}
@@ -1705,13 +1705,13 @@ function usePatientInvoicesPageContent() {
               <Button
                 type="button"
                 variant="outline"
-                className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto"
+                className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto pointer-coarse:min-h-11"
                 disabled={uploadBusy}
                 onClick={() => dispatchInvoicesState({ uploadOpen: false, uploadFile: null, uploadNote: "", uploadError: "" })}
               >
                 {t.portal_invoices_cancel}
               </Button>
-              <Button type="submit" className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto" disabled={uploadBusy}>
+              <Button type="submit" className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto pointer-coarse:min-h-11" disabled={uploadBusy}>
                 {uploadBusy ? <LoaderCircle className="size-4 animate-spin" /> : <Upload className="size-4" />}
                 {t.portal_invoices_send_proof}
               </Button>
@@ -1737,7 +1737,7 @@ function usePatientInvoicesPageContent() {
             <Field label={t.portal_invoices_note} htmlFor="invoice-payment-proof-note">
               <textarea
                 id="invoice-payment-proof-note"
-                className={cn(textareaClass, "min-h-24 text-base md:text-sm")}
+                className={cn(textareaClass, "min-h-24 text-base md:text-sm pointer-coarse:text-base")}
                 placeholder={t.portal_invoices_optional_transfer_reference_payment_date_or_clarification}
                 value={uploadNote}
                 onChange={(event) => dispatchInvoicesState({ uploadNote: event.target.value })}

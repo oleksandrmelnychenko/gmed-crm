@@ -98,7 +98,7 @@ export function LeadPayerPaperQuestionnaireDialog({
             {tx("Ответы плательщика с бумажной анкеты", "Angaben des Zahlers vom Papierfragebogen")}
           </DialogTitle>
         </DialogHeader>
-        <div className="max-h-[75vh] space-y-4 overflow-y-auto bg-muted/30 p-4 sm:p-5">
+        <div className="max-h-[calc(var(--vvh,100dvh)*0.75)] space-y-4 overflow-y-auto bg-muted/30 p-4 pb-[max(1rem,var(--safe-area-bottom))] sm:p-5">
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200" data-testid="lead-payer-paper-questionnaire-hint">
             {tx(
               "Перенесите ответы из подписанной плательщиком Selbstauskunft так, как их отметил плательщик.",

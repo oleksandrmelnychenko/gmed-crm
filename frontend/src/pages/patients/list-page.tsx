@@ -130,7 +130,7 @@ function PatientsPager({
           type="button"
           variant="outline"
           size="icon-sm"
-          className="size-7 rounded-md"
+          className="size-7 rounded-md pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           disabled={pageIndex === 0}
           aria-label={previousLabel}
           title={previousLabel}
@@ -145,7 +145,7 @@ function PatientsPager({
           type="button"
           variant="outline"
           size="icon-sm"
-          className="size-7 rounded-md"
+          className="size-7 rounded-md pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           disabled={pageIndex >= totalPages - 1}
           aria-label={nextLabel}
           title={nextLabel}

@@ -129,7 +129,7 @@ export function LeadWizardHeader({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             title={tx("Архивировать обращение", "Lead archivieren")}
             aria-label={tx("Архивировать обращение", "Lead archivieren")}
             disabled={loading || disabled}
@@ -143,6 +143,7 @@ export function LeadWizardHeader({
             type="button"
             variant="ghost"
             size="icon-sm"
+            className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             title={tx("Подробности обращения", "Lead-Details")}
             aria-label={tx("Подробности обращения", "Lead-Details")}
             disabled={loading || disabled}
@@ -156,6 +157,7 @@ export function LeadWizardHeader({
             type="button"
             variant="outline"
             size="icon-sm"
+            className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             title={tx("Обновить", "Aktualisieren")}
             aria-label={tx("Обновить", "Aktualisieren")}
             disabled={loading || disabled}
@@ -229,7 +231,7 @@ export function LeadWizardNextActionBar({
           type="button"
           variant="outline"
           size="xs"
-          className="h-7 shrink-0 border-current/20 bg-card/85 text-foreground hover:bg-card"
+          className="h-7 shrink-0 border-current/20 bg-card/85 text-foreground hover:bg-card pointer-coarse:min-h-11"
           disabled={disabled}
           data-testid="lead-wizard-next-action-cta"
           onClick={() => onJump(action.targetStep!, action.targetSubtab, action.targetFieldId)}

@@ -16,7 +16,7 @@ import {
 } from "../../data/clinical-import-constructor";
 
 const controlClass =
-  "w-full rounded-lg border border-border bg-field px-3 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring aria-[invalid=true]:border-destructive";
+  "w-full rounded-lg border border-border bg-field px-3 text-base lg:text-sm pointer-coarse:text-base outline-none focus:border-ring focus:ring-2 focus:ring-ring aria-[invalid=true]:border-destructive";
 
 const DETAIL_FIELDS: Partial<Record<ClinicalDocumentImportTarget, string[]>> = {
   examination: ["title", "performed_on"],
@@ -176,7 +176,7 @@ export function ClinicalImportConstructorForm({
                   aria-invalid={invalid}
                   placeholder={placeholder}
                   // Tall enough to read a pasted finding; grows with its text.
-                  className={cn(controlClass, "min-h-48 max-h-[45vh] resize-y py-2 leading-6 [field-sizing:content]")}
+                  className={cn(controlClass, "min-h-40 max-h-[calc(var(--vvh,100dvh)*0.45)] resize-y py-2 leading-6 [field-sizing:content] sm:min-h-48")}
                   onChange={(event) => update(event.target.value)}
                 />
               ) : spec.kind === "select" ? (

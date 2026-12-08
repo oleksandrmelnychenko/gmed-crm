@@ -255,14 +255,14 @@ export function PatientPrivacyPage() {
         actions={
           <>
 
-            <span className="self-center max-lg:justify-self-start">
+            <span className="self-center max-lg:col-span-full max-lg:justify-self-start">
               <CountBadge>
                 {t.portal_privacy_open_requests}: {openRequests.length}
               </CountBadge>
             </span>
             <Button
               variant="outline"
-              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
+              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9 pointer-coarse:min-h-11")}
               onClick={() => {
                 clearApiCache("/me/privacy-requests");
                 dispatchPrivacyState((current) => ({ version: current.version + 1 }));
@@ -296,7 +296,7 @@ export function PatientPrivacyPage() {
                 onChange={(event) =>
                   dispatchPrivacyState({ requestType: event.target.value as RequestType | "" })
                 }
-                className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+                className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")}
               >
                 <option value="">{uiText("portal_privacy_request_type_choose", lang)}</option>
                 <option value="restriction">{t.portal_privacy_request_restriction}</option>
@@ -314,7 +314,7 @@ export function PatientPrivacyPage() {
                 value={reason}
                 onChange={(event) => dispatchPrivacyState({ reason: event.target.value })}
                 placeholder={t.portal_privacy_reason_placeholder}
-                className={cn(textareaClass, "min-h-24 text-base md:text-sm")}
+                className={cn(textareaClass, "min-h-24 text-base md:text-sm pointer-coarse:text-base")}
               />
             </Field>
             <Button

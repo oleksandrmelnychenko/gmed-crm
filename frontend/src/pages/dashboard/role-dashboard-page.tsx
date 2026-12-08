@@ -228,7 +228,7 @@ function MetricCard({
           {loading ? (
             <div className="mt-3 h-7 w-24 animate-pulse rounded bg-muted" />
           ) : (
-            <p className="mt-2 truncate text-[24px] font-semibold leading-none tracking-tight text-foreground">
+            <p className="mt-2 break-words text-[20px] font-semibold leading-tight tracking-tight tabular-nums text-foreground sm:truncate sm:text-[24px] sm:leading-none">
               {formatMetric(metric, value, lang)}
             </p>
           )}
@@ -601,13 +601,13 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
         ) : null}
 
         <article className="staff-overview-card min-w-0 overflow-hidden">
-          <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
             <h2><SectionHeading icon={CalendarClock}>{copy.priorities}</SectionHeading></h2>
             {showLiveFocus ? (
               <button
                 type="button"
                 onClick={() => staffGo(focusHeaderHref)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-2 py-1 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-2.5 py-1 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:px-3"
               >
                 {copy.live}
                 <ArrowRight className="size-3" />

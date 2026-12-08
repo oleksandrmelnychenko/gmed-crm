@@ -80,6 +80,86 @@ export function roleCanOpenReports(actor?: Actor) {
  * shown as the localized country name ("Германия" / "Deutschland"); the text
  * of a value naming no known country as stored; "not specified" translated.
  */
+export const BLOB_URL_REVOKE_DELAY_MS = 60_000;
+
+export function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  globalThis.setTimeout(() => URL.revokeObjectURL(url), BLOB_URL_REVOKE_DELAY_MS);
+}
+
+export const REPORTS_TABLE_MOBILE_DETAIL_COLUMNS = {
+  forecastQuotePipeline: ["quotes", "expiring", "gross", "weighted"],
+  forecastClinicCapacity: ["location", "doctors", "appointments", "followup", "patients", "orders"],
+  clinics: [
+    "gross",
+    "patients",
+    "appointments",
+    "delivered",
+    "feedback",
+    "followup",
+    "provider_type",
+    "location",
+    "taxonomy",
+  ],
+  serviceTypes: ["gross", "items", "orders", "patients"],
+  medicalProviders: [
+    "gross",
+    "patients",
+    "appointments",
+    "active_orders",
+    "delivered",
+    "doctors",
+    "last_activity",
+    "location",
+    "taxonomy",
+  ],
+  providerCosts: [
+    "provider",
+    "latest_value",
+    "avg",
+    "change",
+    "samples",
+    "first",
+    "last",
+    "location",
+    "taxonomy",
+  ],
+  nonMedicalProviders: [
+    "gross",
+    "internal_rating",
+    "services",
+    "patients",
+    "appointments",
+    "requests",
+    "open_requests",
+    "delivered",
+    "location",
+    "taxonomy",
+  ],
+  countries: ["gross", "patients", "orders"],
+  doctors: [
+    "provider",
+    "specialty",
+    "gross",
+    "patients",
+    "appointments",
+    "active_orders",
+    "delivered",
+    "treatment",
+    "feedback_count",
+    "response",
+    "followup",
+    "location",
+    "taxonomy",
+  ],
+} as const;
+
 export function leadCountryLabel(
   item: { country?: string | null; label?: string | null },
   lang: Lang,

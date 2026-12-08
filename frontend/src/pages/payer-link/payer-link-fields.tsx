@@ -113,7 +113,7 @@ export function TextInput({
   return (
     <Input
       {...controlProps(form, field)}
-      className={cn(inputClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+      className={cn(inputClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
       type={type}
       autoComplete={autoComplete}
       maxLength={maxLength}
@@ -130,8 +130,8 @@ export function TextArea({ context, field, describedBy }: { context: StepContext
     <textarea
       {...props}
       aria-describedby={[describedBy, props["aria-describedby"]].filter(Boolean).join(" ") || undefined}
-      // 16 px on phones: a smaller text makes iOS zoom into the field.
-      className={cn(textareaClass, "text-base md:text-sm")}
+      // 16 px on touch devices and small/medium viewports: smaller text triggers iOS auto-zoom.
+      className={cn(textareaClass, "text-base lg:text-sm pointer-coarse:text-base")}
       rows={3}
       maxLength={2000}
       autoComplete="off"
@@ -147,7 +147,7 @@ export function DateInput({ context, field, max }: { context: StepContext; field
     <Input
       key={`${field}-${lang}`}
       {...controlProps(form, field)}
-      className={cn(inputClass, "min-h-11 w-full min-w-0 max-w-full text-base md:min-h-9 md:text-sm")}
+      className={cn(inputClass, "h-11 w-full min-w-0 max-w-full text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
       type="date"
       autoComplete="off"
       pickerLang={asLeadCabinetLang(lang) ?? undefined}
@@ -164,7 +164,7 @@ export function CountryInput({ context, field }: { context: StepContext; field: 
     <CountrySelect
       value={form.draft[field] || null}
       lang={lang}
-      className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+      className={cn(selectClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
       aria-label={fieldLabel(context.text, field, context.payerType)}
       onChange={(code) => form.set(field, code ?? "")}
     />
@@ -188,7 +188,7 @@ export function ChoiceInput<Value extends string>({
   return (
     <NativeComboboxSelect
       {...controlProps(form, field)}
-      className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm")}
+      className={cn(selectClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base")}
       value={form.draft[field]}
       onChange={(event) => (onChange ? onChange(event.target.value) : form.set(field, event.target.value))}
     >

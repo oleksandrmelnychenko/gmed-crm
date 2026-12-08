@@ -296,7 +296,9 @@ export function OrderVisitPlanner({
   const popoverElement = useRef<HTMLDivElement | null>(null);
   const revealPopover = useCallback((element: HTMLDivElement | null) => {
     popoverElement.current = element;
-    element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (element && window.getComputedStyle(element).position !== "fixed") {
+      element.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }, []);
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -900,11 +902,21 @@ export function OrderVisitPlanner({
   const renderPopover = (day: string, dayIndex: number) => {
     if (!popover || popoverDate !== day || popoverStart === null) return null;
     const top = Math.max(0, Math.min(topOf(popoverStart), totalHeight - POPOVER_HEIGHT_PX));
-    const side = dayIndex < Math.ceil(days.length / 2) ? "left-full ml-1.5" : "right-full mr-1.5";
-    const editorSide = side;
+    const editorTop = Math.max(0, Math.min(topOf(popoverStart), totalHeight - EDITOR_HEIGHT_PX));
+    const side = dayIndex < Math.ceil(days.length / 2) ? "lg:left-full lg:ml-1.5" : "lg:right-full lg:mr-1.5";
+    const mobileAnchoredShell =
+      "fixed inset-x-2 left-[max(0.5rem,var(--safe-area-left))] right-[max(0.5rem,var(--safe-area-right))] bottom-[max(0.75rem,var(--safe-area-bottom))] top-auto z-50 mx-auto max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] pb-[max(0.75rem,var(--safe-area-bottom))] lg:absolute lg:inset-auto lg:bottom-auto lg:top-[var(--planner-popover-top)] lg:z-30 lg:mx-0 lg:max-h-none lg:overflow-visible lg:pb-3";
     const shell = cn(
-      "absolute z-30 w-72 space-y-2 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl",
+      "w-auto max-w-[min(22rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] space-y-2 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl lg:w-72",
+      mobileAnchoredShell,
       side,
+    );
+    const mobileBackdrop = (
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-40 bg-black/30 touch-none lg:hidden"
+        onClick={() => setPopover(null)}
+      />
     );
     if (popover.kind === "slot") {
       const slotDoctors = sortDoctorsForEstimateItem(doctors, selectedEstimateItem);
@@ -916,7 +928,14 @@ export function OrderVisitPlanner({
         : preferredSpecialtyCodes;
       const slotDuration = selectedEstimateItem?.durationMinutes ?? DEFAULT_VISIT_MINUTES;
       return (
-        <div data-testid="order-visit-planner-choose" ref={revealPopover} className={shell} style={{ top }}>
+        <>
+          {mobileBackdrop}
+          <div
+            data-testid="order-visit-planner-choose"
+            ref={revealPopover}
+            className={shell}
+            style={{ ["--planner-popover-top" as string]: `${top}px` }}
+          >
           <div className="font-semibold">
             {tx("Какой врач?", "Welcher Arzt?")}{" "}
             <span className="font-normal text-muted-foreground tabular-nums">
@@ -944,7 +963,7 @@ export function OrderVisitPlanner({
                 aria-label={tx("Поставить приём вне сметы", "Termin außerhalb des KV setzen")}
                 title={tx("Поставить приём вне сметы", "Termin außerhalb des KV setzen")}
                 onClick={() => setSelectedEstimateKey(null)}
-                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:size-11 lg:pointer-fine:size-6"
               >
                 <X aria-hidden="true" className="size-3.5" />
               </button>
@@ -973,7 +992,7 @@ export function OrderVisitPlanner({
                   data-testid="order-visit-planner-doctor"
                   onClick={() => placeDraft(doctor, popover.date, popover.start)}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left hover:border-orange-400 hover:bg-orange-50 dark:hover:bg-orange-950/30",
+                    "flex min-h-10 w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left hover:border-orange-400 hover:bg-orange-50 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 dark:hover:bg-orange-950/30",
                     fromEstimate ? "border-foreground/30 bg-muted/25" : "border-border/70",
                   )}
                 >
@@ -1013,7 +1032,7 @@ export function OrderVisitPlanner({
                 variant="outline"
                 size="sm"
                 data-testid="order-visit-planner-non-medical"
-                className="h-7 w-full justify-center gap-1.5 text-xs"
+                className="min-h-9 w-full justify-center gap-1.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
                 onClick={() => {
                   const slot = {
                     mode: "non_medical" as const,
@@ -1032,7 +1051,7 @@ export function OrderVisitPlanner({
                 variant="outline"
                 size="sm"
                 data-testid="order-visit-planner-concierge"
-                className="h-7 w-full justify-center gap-1.5 border-teal-300/80 text-xs text-teal-900 hover:bg-teal-50 dark:border-teal-800 dark:text-teal-200 dark:hover:bg-teal-950/40"
+                className="min-h-9 w-full justify-center gap-1.5 border-teal-300/80 text-xs text-teal-900 hover:bg-teal-50 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 dark:border-teal-800 dark:text-teal-200 dark:hover:bg-teal-950/40"
                 onClick={() => {
                   const slot = {
                     mode: "concierge" as const,
@@ -1048,24 +1067,34 @@ export function OrderVisitPlanner({
               </Button>
             </div>
           ) : null}
-          <Button type="button" variant="outline" size="sm" className="h-7 w-full" onClick={() => setPopover(null)}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-9 w-full pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
+            onClick={() => setPopover(null)}
+          >
             {tx("Отмена", "Abbrechen")}
           </Button>
-        </div>
+          </div>
+        </>
       );
     }
     if (!activeDraft || !activeSpan) return null;
     const activeEndDate = activeSpan.end_date;
     return (
-      <div
-        data-testid="order-visit-planner-editor"
-        ref={revealPopover}
-        className={cn(
-          "absolute z-30 w-[26rem] max-w-[calc(100vw-2rem)] space-y-2 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl",
-          editorSide,
-        )}
-        style={{ top: Math.max(0, Math.min(topOf(popoverStart), totalHeight - EDITOR_HEIGHT_PX)) }}
-      >
+      <>
+        {mobileBackdrop}
+        <div
+          data-testid="order-visit-planner-editor"
+          ref={revealPopover}
+          className={cn(
+            "w-auto max-w-[min(26rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] space-y-2 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl lg:w-[26rem] lg:max-w-[calc(100vw-2rem)]",
+            mobileAnchoredShell,
+            side,
+          )}
+          style={{ ["--planner-popover-top" as string]: `${editorTop}px` }}
+        >
         <div>
           {popover.kind === "visit" ? (
             <NativeComboboxSelect
@@ -1104,7 +1133,7 @@ export function OrderVisitPlanner({
           placeholder={tx("Название приёма", "Bezeichnung des Termins")}
           aria-invalid={!activeDraft.title.trim() ? true : undefined}
           onChange={(event) => updateDraft(activeDraft.key, { title: event.target.value })}
-          className="h-8 text-[13px]"
+          className="h-9 text-base pointer-coarse:text-base lg:h-8 lg:text-[13px]"
         />
         {estimateItems.length > 0 ? (
           <NativeComboboxSelect
@@ -1148,7 +1177,7 @@ export function OrderVisitPlanner({
                 variant={activeDraft.duration === minutes ? "default" : "outline"}
                 aria-pressed={activeDraft.duration === minutes}
                 disabled={activeDraft.start + minutes > SAME_DAY_END_MINUTES}
-                className="h-7 px-2 text-xs"
+                className="min-h-9 px-2 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
                 onClick={() => {
                   setEndTimeError(null);
                   updateDraft(activeDraft.key, { duration: minutes });
@@ -1159,7 +1188,7 @@ export function OrderVisitPlanner({
             ))}
           </div>
         )}
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="space-y-1 text-xs text-muted-foreground">
             <span className="block">{tx("Дата начала", "Startdatum")}</span>
             <Input
@@ -1170,7 +1199,7 @@ export function OrderVisitPlanner({
               onChange={(event) => {
                 if (event.target.value) changeDraftStart(activeDraft, event.target.value, activeSpan.time_start);
               }}
-              className="h-8 text-[13px] text-foreground"
+              className="h-9 text-base text-foreground pointer-coarse:text-base lg:h-8 lg:text-[13px]"
             />
           </label>
           <label className="space-y-1 text-xs text-muted-foreground">
@@ -1183,7 +1212,7 @@ export function OrderVisitPlanner({
               onChange={(event) => {
                 if (event.target.value) changeDraftStart(activeDraft, activeDraft.date, event.target.value);
               }}
-              className="h-8 text-[13px] text-foreground"
+              className="h-9 text-base text-foreground pointer-coarse:text-base lg:h-8 lg:text-[13px]"
             />
           </label>
           <label className="space-y-1 text-xs text-muted-foreground">
@@ -1199,7 +1228,7 @@ export function OrderVisitPlanner({
                 aria-invalid={endDateRefusal.message ? true : undefined}
                 onPickerValidation={endDateRefusal.onPickerValidation}
                 onChange={(event) => changeDraftEnd(activeDraft, event.target.value, activeSpan.time_end)}
-                className="h-8 text-[13px] text-foreground"
+                className="h-9 text-base text-foreground pointer-coarse:text-base lg:h-8 lg:text-[13px]"
               />,
             )}
           </label>
@@ -1215,7 +1244,7 @@ export function OrderVisitPlanner({
                 // A half-typed time is no end yet: the visit keeps the one it has.
                 if (event.target.value) changeDraftEndTime(activeDraft, event.target.value);
               }}
-              className="h-8 text-[13px] text-foreground"
+              className="h-9 text-base text-foreground pointer-coarse:text-base lg:h-8 lg:text-[13px]"
             />
           </label>
         </div>
@@ -1224,7 +1253,7 @@ export function OrderVisitPlanner({
             {endDateRefusal.message ?? endTimeError}
           </p>
         ) : null}
-        <label className="flex items-center gap-2">
+        <label className="flex min-h-9 items-center gap-2 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0">
           <input
             type="checkbox"
             checked={activeDraft.interpreterNeeded}
@@ -1259,7 +1288,7 @@ export function OrderVisitPlanner({
           aria-label={tx("Текст для пациента", "Text für den Patienten")}
           placeholder={tx("Текст для пациента (строка в плане)", "Text für den Patienten (Zeile im Plan)")}
           onChange={(event) => updateDraft(activeDraft.key, { patientPlanText: event.target.value.replace(/[\r\n]+/g, " ") })}
-          className={cn(appointmentTextareaControlClassName, "min-h-[3.25rem] resize-y text-[13px]")}
+          className={cn(appointmentTextareaControlClassName, "min-h-[3.25rem] resize-y text-base pointer-coarse:text-base lg:text-[13px]")}
         />
         <textarea
           rows={2}
@@ -1267,7 +1296,7 @@ export function OrderVisitPlanner({
           aria-label={tx("Примечание", "Hinweis")}
           placeholder={tx("Примечание, напр. «Пожалуйста, не завтракайте!»", "Hinweis, z. B. «Bitte nicht frühstücken!»")}
           onChange={(event) => updateDraft(activeDraft.key, { patientPreparationNote: event.target.value.replace(/[\r\n]+/g, " ") })}
-          className={cn(appointmentTextareaControlClassName, "min-h-[3.25rem] resize-y text-[13px]")}
+          className={cn(appointmentTextareaControlClassName, "min-h-[3.25rem] resize-y text-base pointer-coarse:text-base lg:text-[13px]")}
         />
         {popover.kind === "visit" ? (
           <>
@@ -1276,12 +1305,12 @@ export function OrderVisitPlanner({
                 {visitError}
               </p>
             ) : null}
-            <div className="flex items-center justify-end gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-7"
+                className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
                 disabled={visitSaving}
                 onClick={() => setPopover(null)}
               >
@@ -1290,7 +1319,7 @@ export function OrderVisitPlanner({
               <Button
                 type="button"
                 size="sm"
-                className="h-7 gap-1"
+                className="min-h-9 gap-1 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
                 data-testid="order-visit-planner-editor-save"
                 disabled={visitSaving}
                 onClick={saveVisit}
@@ -1301,12 +1330,12 @@ export function OrderVisitPlanner({
             </div>
           </>
         ) : (
-        <div className="flex items-center justify-between gap-2 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="h-7 gap-1"
+            className="min-h-9 gap-1 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
             onClick={() => removeDraft(activeDraft.key)}
           >
             <Trash2 className="size-3.5" />
@@ -1315,7 +1344,7 @@ export function OrderVisitPlanner({
           <Button
             type="button"
             size="sm"
-            className="h-7"
+            className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0"
             onClick={() => {
               // End date or end time was refused: the editor stays and says why
               // instead of closing over the visit's previous end.
@@ -1327,7 +1356,8 @@ export function OrderVisitPlanner({
           </Button>
         </div>
         )}
-      </div>
+        </div>
+      </>
     );
   };
 
@@ -1569,7 +1599,7 @@ export function OrderVisitPlanner({
         </div>
       ) : null}
 
-      <div ref={gridScrollRef} className="max-h-[36rem] overflow-auto rounded-lg border border-border/70">
+      <div ref={gridScrollRef} className="max-h-[36rem] overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] rounded-lg border border-border/70">
         <div
           className="grid min-w-[40rem]"
           style={{ gridTemplateColumns: `3rem repeat(${days.length}, minmax(7rem, 1fr))` }}
@@ -1982,55 +2012,113 @@ export function OrderVisitPlanner({
             {tx("План пуст", "Plan ist leer")}
           </p>
         ) : (
-          <table className="w-full text-[13px]">
-            <thead className="bg-muted/40 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="px-3 py-1.5 font-semibold">{tx("День", "Tag")}</th>
-                <th className="px-3 py-1.5 font-semibold">{tx("Время", "Zeit")}</th>
-                <th className="px-3 py-1.5 font-semibold">{tx("Врач", "Arzt")}</th>
-                <th className="px-3 py-1.5 font-semibold">{tx("Название", "Bezeichnung")}</th>
-                <th className="px-3 py-1.5 font-semibold">{tx("Переводчик", "Dolmetscher")}</th>
-                <th className="px-3 py-1.5 font-semibold" />
-              </tr>
-            </thead>
-            <tbody>
+          <>
+            <ul className="divide-y divide-border/60 md:hidden">
               {sortedDrafts.map((draft) => {
                 const problem = conflictText(draft);
+                const interpreterText = draft.interpreterNeeded
+                  ? (draft.interpreterId ? interpreterNameById.get(draft.interpreterId) : null) ||
+                    tx("нужен", "benötigt")
+                  : "—";
                 return (
-                  <tr
-                    key={draft.key}
-                    data-testid="order-visit-planner-plan-row"
-                    onClick={() => {
-                      if (!days.includes(draft.date)) setStartDay(draft.date);
-                      setPopover({ kind: "draft", key: draft.key });
-                    }}
-                    className="cursor-pointer border-t border-border/60 hover:bg-muted/30"
-                  >
-                    <td className="px-3 py-1.5">{plannedDayLabel(draft.date, lang)}</td>
-                    <td className="px-3 py-1.5 tabular-nums">{draftSpanLabel(draft)}</td>
-                    <td className="px-3 py-1.5">{doctorName(draft.doctor)}</td>
-                    <td className="px-3 py-1.5">{draft.title || "—"}</td>
-                    <td className="px-3 py-1.5">
-                      {draft.interpreterNeeded
-                        ? (draft.interpreterId ? interpreterNameById.get(draft.interpreterId) : null) ||
-                          tx("нужен", "benötigt")
-                        : "—"}
-                    </td>
-                    <td className="px-3 py-1.5 text-xs" title={problem?.title}>
-                      {problem ? (
-                        <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-400">
-                          <TriangleAlert className="size-3.5" />
-                          {problem.text}
+                  <li key={draft.key}>
+                    <button
+                      type="button"
+                      data-testid="order-visit-planner-plan-card"
+                      onClick={() => {
+                        if (!days.includes(draft.date)) setStartDay(draft.date);
+                        setPopover({ kind: "draft", key: draft.key });
+                      }}
+                      className="flex min-h-11 w-full flex-col gap-1.5 px-3 py-2.5 text-left text-[13px] transition-colors hover:bg-muted/30"
+                    >
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <span className="font-semibold text-foreground">{plannedDayLabel(draft.date, lang)}</span>
+                        <span className="font-mono text-xs tabular-nums text-muted-foreground">{draftSpanLabel(draft)}</span>
+                      </div>
+                      <div className="min-w-0 break-words font-medium text-foreground">
+                        {doctorName(draft.doctor)}
+                        {draft.title ? <span className="font-normal text-muted-foreground"> · {draft.title}</span> : null}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-muted-foreground">
+                          {tx("Переводчик", "Dolmetscher")}: <span className="text-foreground">{interpreterText}</span>
                         </span>
-                      ) : (
-                        <Check className="size-4 text-emerald-600" aria-label={tx("без накладок", "keine Überschneidung")} />
-                      )}
-                    </td>
-                  </tr>
+                        <span title={problem?.title}>
+                          {problem ? (
+                            <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-400">
+                              <TriangleAlert className="size-3.5 shrink-0" />
+                              <span className="break-words">{problem.text}</span>
+                            </span>
+                          ) : (
+                            <Check className="size-4 text-emerald-600" aria-label={tx("без накладок", "keine Überschneidung")} />
+                          )}
+                        </span>
+                      </div>
+                    </button>
+                  </li>
                 );
               })}
-            </tbody>
-          </table>
+            </ul>
+            <div className="hidden overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] md:block">
+              <table className="w-full min-w-[40rem] text-[13px]">
+                <thead className="bg-muted/40 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-1.5 font-semibold">{tx("День", "Tag")}</th>
+                    <th className="px-3 py-1.5 font-semibold">{tx("Время", "Zeit")}</th>
+                    <th className="px-3 py-1.5 font-semibold">{tx("Врач", "Arzt")}</th>
+                    <th className="px-3 py-1.5 font-semibold">{tx("Название", "Bezeichnung")}</th>
+                    <th className="px-3 py-1.5 font-semibold">{tx("Переводчик", "Dolmetscher")}</th>
+                    <th className="px-3 py-1.5 font-semibold" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedDrafts.map((draft) => {
+                    const problem = conflictText(draft);
+                    return (
+                      <tr
+                        key={draft.key}
+                        data-testid="order-visit-planner-plan-row"
+                        tabIndex={0}
+                        onClick={() => {
+                          if (!days.includes(draft.date)) setStartDay(draft.date);
+                          setPopover({ kind: "draft", key: draft.key });
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            if (!days.includes(draft.date)) setStartDay(draft.date);
+                            setPopover({ kind: "draft", key: draft.key });
+                          }
+                        }}
+                        className="cursor-pointer border-t border-border/60 hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      >
+                        <td className="px-3 py-1.5">{plannedDayLabel(draft.date, lang)}</td>
+                        <td className="px-3 py-1.5 tabular-nums">{draftSpanLabel(draft)}</td>
+                        <td className="px-3 py-1.5">{doctorName(draft.doctor)}</td>
+                        <td className="px-3 py-1.5">{draft.title || "—"}</td>
+                        <td className="px-3 py-1.5">
+                          {draft.interpreterNeeded
+                            ? (draft.interpreterId ? interpreterNameById.get(draft.interpreterId) : null) ||
+                              tx("нужен", "benötigt")
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-1.5 text-xs" title={problem?.title}>
+                          {problem ? (
+                            <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-400">
+                              <TriangleAlert className="size-3.5" />
+                              {problem.text}
+                            </span>
+                          ) : (
+                            <Check className="size-4 text-emerald-600" aria-label={tx("без накладок", "keine Überschneidung")} />
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
       )}

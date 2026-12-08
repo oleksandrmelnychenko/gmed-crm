@@ -128,13 +128,13 @@ export function EmployeesPage() {
             return <span className="text-muted-foreground">—</span>;
           }
           return (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {canManageAccess ? (
                 <Button
                   type="button"
                   size="xs"
                   variant="default"
-                  className="h-6 gap-1 rounded-md px-2 text-xs"
+                  className="min-h-10 gap-1 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-6 lg:pointer-fine:px-2"
                   onClick={(event) => {
                     event.stopPropagation();
                     setAccessEmployee(row);
@@ -149,7 +149,7 @@ export function EmployeesPage() {
                   to={`/interpreters/${encodeURIComponent(row.id)}`}
                   className={cn(
                     buttonVariants({ variant: "outline", size: "xs" }),
-                    "h-6 gap-1 rounded-md px-2 text-xs",
+                    "min-h-10 gap-1 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-6 lg:pointer-fine:px-2",
                   )}
                   onClick={(event) => {
                     event.stopPropagation();
@@ -206,20 +206,23 @@ export function EmployeesPage() {
             columns={columns}
             rowId={(row) => row.id}
             defaultDensity="compact"
+            rowsGrowWithContent
+            mobilePrimaryColumnId="name"
+            mobileDetailColumnIds={["role", "email", "access"]}
             defaultFrozenColumns={["name"]}
             dictionary={tr}
             // ~380 staff rows rendered at once (QA 2026-11-12 system-D F8):
             // pages of 50, back to page 1 when the search changes.
             pagination={{ pageSize: DEFAULT_DATA_TABLE_PAGE_SIZE, resetKey: search }}
             toolbarStart={
-              <ToolbarField label={t.common_search} className="min-w-[240px] flex-1 sm:max-w-sm">
+              <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:min-w-[240px] sm:max-w-sm">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                     placeholder={t.common_search}
-                    className="h-8 rounded-md bg-field pl-8 text-xs"
+                    className="h-10 rounded-md bg-field pl-8 text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-8 lg:pointer-fine:text-xs"
                   />
                 </div>
               </ToolbarField>

@@ -72,7 +72,7 @@ export function DesktopSchedulerToolbar({
             }
             aria-label={patientFilterLabel}
             title={patientFilterLabel}
-            className="h-8 w-[220px] shrink-0 rounded-md border-border bg-field px-3 text-xs"
+            className="h-8 w-full shrink-0 rounded-md border-border bg-field px-3 text-base sm:w-[220px] lg:text-xs pointer-coarse:h-11 pointer-coarse:text-base"
           >
             <option value="__all__">{patientFilterLabel}</option>
             {patientOptions.map((option) => (

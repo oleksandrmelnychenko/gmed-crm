@@ -153,7 +153,7 @@ export function SettingsTab({
             type="number"
             min={1}
             max={50}
-            className="h-7 w-20 rounded-md bg-field text-xs"
+            className="h-10 w-24 rounded-md bg-field text-base pointer-coarse:h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-20 lg:pointer-fine:text-xs"
             aria-label={`${t.personnel_retention_years}: ${categoryLabel(t, category.code, category.file_label)}`}
             value={years[category.code] ?? ""}
             onClick={(event) => event.stopPropagation()}

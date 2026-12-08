@@ -3,7 +3,10 @@
   background: var(--background);
   border: 0;
   margin: 0;
-  padding: 16px;
+  padding-top: 16px;
+  padding-right: max(1rem, var(--safe-area-right));
+  padding-bottom: max(1rem, var(--safe-area-bottom));
+  padding-left: max(1rem, var(--safe-area-left));
   border-radius: 0;
 }
 
@@ -128,7 +131,73 @@
 .staff-portal-theme .patient-workspace .space-y-4 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-block-start: 12px; margin-block-end: 0; }
 .staff-portal-theme [data-slot="patient-form-section"] > div:first-child { padding: 10px 12px; }
 .staff-portal-theme [data-slot="patient-form-section"] > div:last-child { padding: 12px; }
+/* Prevent iOS Safari/WebKit auto-zoom across portrait phones, landscape phones,
+   and coarse-pointer tablets across all staff modules. */
+@media (max-width: 767px), (pointer: coarse) and (hover: none) {
+  .staff-portal-theme :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="hidden"]),
+    textarea,
+    select
+  ) {
+    font-size: 16px;
+  }
+  .staff-portal-theme .MuiPickersInputBase-root {
+    min-height: 44px;
+    height: auto;
+  }
+  .staff-portal-theme :is(
+    .MuiPickersInputBase-input,
+    .MuiPickersInputBase-sectionsContainer,
+    .MuiPickersSectionList-sectionContent,
+    .MuiPickersInputBase-sectionContent
+  ) {
+    font-size: 16px;
+  }
+  .staff-portal-theme .MuiPickersInputBase-root .MuiIconButton-root {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
 @media (max-width: 639px) {
-  .staff-portal-theme .navigation-section-label { min-height: 40px; }
-  .staff-portal-theme #main-content { padding: 12px; }
+  .staff-portal-theme #main-content {
+    padding-top: 12px;
+    padding-right: max(0.75rem, var(--safe-area-right));
+    padding-bottom: max(0.75rem, var(--safe-area-bottom));
+    padding-left: max(0.75rem, var(--safe-area-left));
+  }
+}
+
+/* Keep staff touch targets comfortable on phones, landscape phones, and tablets. */
+@media (max-width: 639px), (pointer: coarse) {
+  .staff-portal-theme .navigation-section-label { min-height: 44px; }
+  .staff-portal-theme [data-slot="button"]:is([data-size="sm"], [data-size="default"], [data-size="lg"]) {
+    min-height: 44px;
+  }
+  :where(.staff-portal-theme) [data-slot="button"][data-size^="icon"]:not([data-size="icon-xs"]) {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .staff-portal-theme [data-slot="tabs-list"] {
+    min-height: 44px;
+    height: auto;
+  }
+  .staff-portal-theme [data-slot="tabs-trigger"] {
+    min-height: 40px;
+  }
+  .staff-portal-theme [data-slot="file-picker-button"] {
+    min-height: 44px;
+  }
+  .staff-portal-theme aside[data-workspace-rail] nav a,
+  .staff-portal-theme aside[data-workspace-rail] a[aria-current] {
+    height: auto;
+    min-height: 44px;
+  }
+}
+
+@media (pointer: coarse) {
+  :where(.staff-portal-theme) [data-slot="button"][data-size^="icon"]:not([data-size="icon-xs"]) {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }

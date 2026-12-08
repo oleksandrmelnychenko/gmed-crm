@@ -53,7 +53,7 @@ export function LeadConfirmDialog({
         if (!nextOpen && !busy) onCancel();
       }}
     >
-      <DialogContent className="max-w-md" data-testid={testId}>
+      <DialogContent className="sm:max-w-md" data-testid={testId}>
         <DialogHeader>
           <DialogTitle><SectionHeading icon={destructive ? TriangleAlert : CircleHelp}>{title}</SectionHeading></DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}

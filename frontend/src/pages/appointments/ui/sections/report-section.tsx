@@ -406,7 +406,7 @@ function useAppointmentReportSectionContent({
                   <Button
                     type="button"
                     size="sm"
-                    className="ml-auto h-8 shrink-0 gap-1.5 rounded-lg"
+                    className="ml-auto min-h-10 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                     onClick={() => dispatchReportState({ editorOpen: true, formError: "" })}
                   >
                     {reportOpenButtonLabel}
@@ -523,7 +523,7 @@ function useAppointmentReportSectionContent({
                   <Button
                     type="button"
                     size="sm"
-                    className="h-8 shrink-0 gap-1.5 rounded-lg"
+                    className="min-h-10 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                     disabled={disableOpenNewReportEditor}
                     title={disableOpenNewReportEditor ? reportTooEarlyHint : undefined}
                     onClick={() => dispatchReportState({ editorOpen: true, formError: "" })}
@@ -571,7 +571,7 @@ function useAppointmentReportSectionContent({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-8 rounded-lg"
+                  className="min-h-10 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                   onClick={() => dispatchReportState({ editorOpen: false, formError: "" })}
                 >
                   {t.common_cancel}
@@ -581,7 +581,7 @@ function useAppointmentReportSectionContent({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8 gap-1.5 rounded-lg border-rose-200 text-rose-700 hover:bg-rose-50"
+                    className="min-h-10 gap-1.5 rounded-lg border-rose-200 text-rose-700 hover:bg-rose-50 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                     disabled={busyAction === "report-reject"}
                     onClick={handleRejectReport}
                   >
@@ -595,7 +595,7 @@ function useAppointmentReportSectionContent({
                   <Button
                     type="button"
                     size="sm"
-                    className="h-8 gap-1.5 rounded-lg"
+                    className="min-h-10 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                     disabled={busyAction === "report-approve" || reportTooEarly}
                     title={reportTooEarly ? reportTooEarlyHint : undefined}
                     onClick={handleApproveReport}
@@ -612,7 +612,7 @@ function useAppointmentReportSectionContent({
                   <Button
                     type="submit"
                     size="sm"
-                    className="h-8 gap-1.5 rounded-lg"
+                    className="min-h-10 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                     disabled={busyAction === "report-submit" || reportTooEarly}
                     title={reportTooEarly ? reportTooEarlyHint : undefined}
                   >
@@ -669,7 +669,10 @@ function useAppointmentReportSectionContent({
                         formError: "",
                       }))
                     }
-                    className={appointmentFilterControlClassName}
+                    className={cn(
+                      appointmentFilterControlClassName,
+                      "text-base lg:text-sm pointer-coarse:text-base",
+                    )}
                   />
                 </Field>
                 <Field label={reportTextLabel}>
@@ -683,7 +686,10 @@ function useAppointmentReportSectionContent({
                         },
                       }))
                     }
-                    className={appointmentTextareaControlClassName}
+                    className={cn(
+                      appointmentTextareaControlClassName,
+                      "text-base lg:text-sm pointer-coarse:text-base",
+                    )}
                     rows={5}
                     placeholder={reportTextPlaceholder}
                   />
@@ -719,7 +725,10 @@ function useAppointmentReportSectionContent({
                     onChange={(event) =>
                       dispatchReportState({ rejectReason: event.target.value, formError: "" })
                     }
-                    className={appointmentTextareaControlClassName}
+                    className={cn(
+                      appointmentTextareaControlClassName,
+                      "text-base lg:text-sm pointer-coarse:text-base",
+                    )}
                     rows={4}
                     placeholder={reviewCommentPlaceholder}
                     data-testid="report-review-note"

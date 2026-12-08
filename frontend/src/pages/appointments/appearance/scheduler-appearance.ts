@@ -13,7 +13,7 @@ export const appointmentSchedulerToolbarQueueButtonClassName =
 export const appointmentMobileAgendaCardClassName =
   "rounded-lg border border-border/70 bg-card p-4";
 export const appointmentMobileAgendaSearchInputClassName =
-  "h-10 rounded-xl bg-field";
+  "h-10 rounded-xl bg-field text-base lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base";
 export const appointmentMobileAgendaInfoBadgeClassName =
   "rounded-full border border-sky-200 bg-sky-50 px-2 py-1 text-[10px] font-semibold text-sky-700";
 export const appointmentMobileAgendaNeutralBadgeClassName =

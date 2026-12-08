@@ -420,7 +420,7 @@ export function OrderPlanAgreement({
                 data-testid="order-plan-note"
                 value={noteDraft}
                 onChange={(event) => setNoteDraft(event.target.value)}
-                className="h-9 w-full rounded-lg border border-input bg-field px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
+                className="h-9 w-full rounded-lg border border-input bg-field px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 pointer-coarse:text-base lg:text-sm"
                 placeholder={tx(
                   "Ответ пациента или необходимые изменения",
                   "Antwort des Patienten oder nötige Änderungen",
@@ -474,8 +474,8 @@ export function OrderPlanAgreement({
       />
 
       <Dialog open={Boolean(planPreview)} onOpenChange={(nextOpen) => !nextOpen && closePlanPreview()}>
-        <DialogContent className="flex h-[86vh] w-[94vw] max-w-none flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1500px]">
-          <DialogHeader className="border-b border-border/70 px-5 py-4">
+        <DialogContent className="flex h-[calc(var(--vvh,100dvh)-1.5rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem)] max-w-none flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[min(92vw,1500px)] sm:max-w-[1500px]">
+          <DialogHeader className="shrink-0 border-b border-border/70 px-5 py-4 pr-14">
             <DialogTitle className="truncate text-base">
               <SectionHeading icon={FileSearch}>{planTitle}</SectionHeading>
             </DialogTitle>
@@ -483,7 +483,7 @@ export function OrderPlanAgreement({
             {planDocument ? (
               <div className="flex flex-wrap items-center gap-2 pt-2">
                 <DetachDocumentButton
-                  className="size-8 rounded-lg"
+                  className="size-9 rounded-lg pointer-coarse:size-11 lg:pointer-fine:size-8"
                   documentId={planDocument.id}
                   title={planTitle}
                   onDetached={closePlanPreview}
@@ -491,9 +491,9 @@ export function OrderPlanAgreement({
               </div>
             ) : null}
           </DialogHeader>
-          <div className="min-h-0 flex-1 bg-muted p-3" data-testid="order-plan-preview">
+          <div className="min-h-0 flex-1 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]" data-testid="order-plan-preview">
             {planPreview ? (
-              <DocumentPreviewSurface preview={planPreview} title={planTitle} className="h-full min-h-[560px] w-full" />
+              <DocumentPreviewSurface preview={planPreview} title={planTitle} className="h-full min-h-0 w-full" />
             ) : null}
           </div>
         </DialogContent>

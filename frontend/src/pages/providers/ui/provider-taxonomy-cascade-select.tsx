@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type CSSProperties } from "react";
 
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { useLang } from "@/lib/i18n";
@@ -134,8 +134,13 @@ export function ProviderTaxonomyCascadeSelect({
               data-search-text={`${node.code} ${searchText}`}
             >
               <span
-                className="flex min-w-0 items-center truncate"
-                style={{ paddingLeft: `${depth * 18}px` }}
+                className="flex min-w-0 items-start pl-[var(--cascade-indent-mobile)] md:items-center md:pl-[var(--cascade-indent-desktop)]"
+                style={
+                  {
+                    "--cascade-indent-mobile": `${Math.min(depth, 2) * 12}px`,
+                    "--cascade-indent-desktop": `${depth * 18}px`,
+                  } as CSSProperties
+                }
                 title={`${levelPlaceholder}: ${label}`}
               >
                 {depth > 0 ? (
@@ -144,11 +149,11 @@ export function ProviderTaxonomyCascadeSelect({
                     <span className="h-px w-3 bg-border/80" />
                   </span>
                 ) : (
-                  <span className="mr-2 h-4 w-1 shrink-0 rounded-full bg-foreground/35" aria-hidden="true" />
+                  <span className="mt-0.5 mr-2 h-4 w-1 shrink-0 rounded-full bg-foreground/35 md:mt-0" aria-hidden="true" />
                 )}
                 <span
                   className={cn(
-                    "min-w-0 truncate",
+                    "min-w-0 whitespace-normal break-words md:truncate",
                     depth === 0 && "font-medium text-foreground",
                     depth === 1 && "text-foreground/90",
                     depth >= 2 && "text-muted-foreground",

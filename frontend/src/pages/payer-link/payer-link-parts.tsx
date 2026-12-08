@@ -7,10 +7,13 @@ import { selectClass, tokens } from "@/components/record-workspace/primitives/de
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import { useUnsavedGuard } from "@/lib/use-unsaved-guard";
 import { cn } from "@/lib/utils";
-import { LEAD_UPLOAD_ACCEPT } from "@/pages/patient-lead/lead-request-model";
 
 import type { PayerDocument } from "./payer-link-api";
 import type { PayerLinkText } from "./payer-link-text";
+
+// Include MIME types alongside extensions so Android Chrome/Opera offers native
+// camera capture and iOS Safari transcodes HEIC reliably into JPEG.
+const PAYER_UPLOAD_ACCEPT = "application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png";
 
 // Small building blocks of the payer page. They follow the lead cabinet's
 // (`patient-lead/lead-request-parts.tsx`) but live here: that module brings
@@ -115,7 +118,7 @@ export function YesNoSelect({
   return (
     <NativeComboboxSelect
       id={id}
-      className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm", className)}
+      className={cn(selectClass, "h-11 text-base lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base", className)}
       value={value}
       aria-label={label}
       aria-invalid={invalid || undefined}
@@ -232,7 +235,7 @@ export function UploadBlock({
         id={id}
         type="file"
         multiple
-        accept={LEAD_UPLOAD_ACCEPT}
+        accept={PAYER_UPLOAD_ACCEPT}
         className="sr-only"
         aria-labelledby={`${id}-label`}
         disabled={disabled || busy}
@@ -246,7 +249,7 @@ export function UploadBlock({
         type="button"
         variant="outline"
         // The label may wrap on a phone instead of widening the page.
-        className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2 text-center sm:min-h-8 sm:w-auto sm:justify-start sm:py-1.5 sm:text-left"
+        className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal py-2 text-center sm:w-auto sm:justify-start sm:text-left lg:min-h-8 lg:py-1.5 pointer-coarse:min-h-11 pointer-coarse:py-2"
         disabled={disabled || busy}
         onClick={() => input.current?.click()}
       >
@@ -296,7 +299,7 @@ export function DocumentList({
               </span>
             </span>
             {onRemove && document.can_delete ? (
-              <Button type="button" variant="ghost" size="sm" className="min-h-10 shrink-0 gap-1 px-2.5 text-xs sm:h-8 sm:min-h-0" onClick={() => onRemove(document.id)}>
+              <Button type="button" variant="ghost" size="sm" className="min-h-11 shrink-0 gap-1 px-2.5 text-xs lg:h-8 lg:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11" onClick={() => onRemove(document.id)}>
                 <Trash2 aria-hidden="true" className="size-3.5" />
                 {text.removeDocument}
               </Button>

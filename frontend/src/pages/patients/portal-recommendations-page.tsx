@@ -271,10 +271,10 @@ export function PatientRecommendationsPage() {
           <>
             <ScreenTranslateButton translation={translation} lang={lang} />
 
-            <span className="self-center max-lg:justify-self-start"><CountBadge>{t.portal_recommendations_active}: {activeCount}</CountBadge></span>
+            <span className="self-center max-lg:col-span-full max-lg:justify-self-start"><CountBadge>{t.portal_recommendations_active}: {activeCount}</CountBadge></span>
             <Button
               variant="outline"
-              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9")}
+              className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9 pointer-coarse:min-h-11")}
               onClick={() => {
                 clearApiCache("/me/recommendations");
                 clearApiCache("/me/next-actions");

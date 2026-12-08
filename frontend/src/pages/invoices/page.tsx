@@ -107,7 +107,7 @@ import { ReadOnlyScope } from "@/components/read-only-scope";
 import { IssuerTaxRegistrationBanner } from "@/components/issuer-tax-registration-banner";
 import { PdfPreview } from "@/components/pdf-pages-preview";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
-import { openDocumentPreview, pdfPreviewBlob } from "@/pages/documents/data/document-api";
+import { fetchDocumentBlob, openDocumentPreview, pdfPreviewBlob } from "@/pages/documents/data/document-api";
 import { describeCashMovement } from "@/pages/company-finance/table-model";
 import { splitOrderBasketItem } from "@/pages/orders/data/order-basket-api";
 import { seedTaxProfileNameByText, seedTaxProfileText } from "@/lib/tax-profile-labels";
@@ -472,52 +472,19 @@ function cappedPrepaymentAmount(available: unknown, balanceDue: unknown) {
   return moneyInputText(Math.max(0, Math.min(availableAmount, balanceAmount)));
 }
 
-async function downloadInvoicePdf(
-  invoiceId: string,
-  filename: string,
-  fallbackFilename: string,
-) {
-  const blob = await fetchInvoicePdfBlob(invoiceId);
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename || fallbackFilename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+function isStandalonePwa(): boolean {
+  return (
+    (typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: standalone)").matches) ||
+    Boolean(
+      typeof window !== "undefined" &&
+        (window.navigator as Navigator & { standalone?: boolean }).standalone,
+    )
+  );
 }
 
-/** Anchor of the credit note section the status dialog of a paid invoice points to. */
-const INVOICE_CREDIT_NOTE_SECTION_ID = "invoice-credit-note-section";
-
-async function downloadCreditNotePdf(invoiceId: string, creditNoteId: string, documentNumber: string) {
-  const blob = await fetchCreditNotePdfBlob(invoiceId, creditNoteId);
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `RECHNUNGSKORREKTUR-${documentNumber || creditNoteId}.pdf`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-
-/** E-invoice XML of a credit note or its reversal (owner 2026-11-17). */
-async function downloadCreditNoteZugferdXml(invoiceId: string, creditNoteId: string, documentNumber: string) {
-  const blob = await fetchCreditNoteZugferdXmlBlob(invoiceId, creditNoteId);
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${documentNumber || creditNoteId}-factur-x.xml`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-
-async function downloadDunningLetter(invoiceId: string, dunningEventId: string, filename: string) {
-  const blob = await fetchDunningLetterBlob(invoiceId, dunningEventId);
+function triggerBlobDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -525,31 +492,45 @@ async function downloadDunningLetter(invoiceId: string, dunningEventId: string, 
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function downloadInvoicePdf(
+  invoiceId: string,
+  filename: string,
+  fallbackFilename: string,
+) {
+  const blob = await fetchInvoicePdfBlob(invoiceId);
+  triggerBlobDownload(blob, filename || fallbackFilename);
+}
+
+/** Anchor of the credit note section the status dialog of a paid invoice points to. */
+const INVOICE_CREDIT_NOTE_SECTION_ID = "invoice-credit-note-section";
+
+async function downloadCreditNotePdf(invoiceId: string, creditNoteId: string, documentNumber: string) {
+  const blob = await fetchCreditNotePdfBlob(invoiceId, creditNoteId);
+  triggerBlobDownload(blob, `RECHNUNGSKORREKTUR-${documentNumber || creditNoteId}.pdf`);
+}
+
+/** E-invoice XML of a credit note or its reversal (owner 2026-11-17). */
+async function downloadCreditNoteZugferdXml(invoiceId: string, creditNoteId: string, documentNumber: string) {
+  const blob = await fetchCreditNoteZugferdXmlBlob(invoiceId, creditNoteId);
+  triggerBlobDownload(blob, `${documentNumber || creditNoteId}-factur-x.xml`);
+}
+
+async function downloadDunningLetter(invoiceId: string, dunningEventId: string, filename: string) {
+  const blob = await fetchDunningLetterBlob(invoiceId, dunningEventId);
+  triggerBlobDownload(blob, filename);
 }
 
 async function downloadInvoiceZugferdXml(invoiceId: string, invoiceNumber: string) {
   const blob = await fetchInvoiceZugferdXmlBlob(invoiceId);
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${invoiceNumber || "invoice"}-factur-x.xml`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `${invoiceNumber || "invoice"}-factur-x.xml`);
 }
 
 async function downloadAccountingLedgerExport(year: string, currency: string) {
   const blob = await fetchAccountingLedgerExportBlob(year, currency);
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `accounting-ledger-${year}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `accounting-ledger-${year}.csv`);
 }
 
 type InvoiceUiState = {
@@ -2823,10 +2804,20 @@ function useStaffInvoicesPageContent() {
   }
 
   async function openAccountingOriginal(documentId: string) {
-    const previewWindow = window.open("", "_blank");
+    const standalonePwa = isStandalonePwa();
+    const previewWindow = standalonePwa ? null : window.open("", "_blank");
+    if (!standalonePwa && !previewWindow) {
+      dispatchWorkspaceState({ accountingError: text.pdfOpenError });
+      return;
+    }
     if (previewWindow) previewWindow.opener = null;
     try {
-      await openDocumentPreview(documentId, text.pdfOpenError, previewWindow);
+      if (standalonePwa) {
+        const { blob, filename } = await fetchDocumentBlob(documentId, true);
+        triggerBlobDownload(blob, filename || `document-${documentId.slice(0, 8)}.pdf`);
+      } else {
+        await openDocumentPreview(documentId, text.pdfOpenError, previewWindow);
+      }
     } catch (error) {
       previewWindow?.close();
       dispatchWorkspaceState({
@@ -2887,21 +2878,21 @@ function useStaffInvoicesPageContent() {
 
         <IssuerTaxRegistrationBanner refreshKey={reloadToken} />
 
-        <div className="-mx-2.5 overflow-x-auto overflow-y-hidden px-2.5 pb-1 sm:mx-0 sm:px-0">
+        <div className="-mx-2.5 overflow-x-auto overflow-y-hidden overscroll-x-contain [-webkit-overflow-scrolling:touch] px-2.5 pb-1 sm:mx-0 sm:px-0">
           <nav aria-label={lang === "de" ? "Rechnungsquelle" : "Источник счетов"} className="flex w-max min-w-full justify-center gap-1">
-            <Button type="button" size="sm" className="h-9 min-w-0 rounded-md px-3 text-xs sm:h-8" variant="ghost" data-workspace-tab aria-current={!datevActive && !incomingActive && !settlementsActive && !conciergeActive && !basketsActive ? "page" : undefined} onClick={() => syncQuery({ source: null, datev_mode: null }, { replace: false })}><FileOutput className="size-4" aria-hidden />{lang === "de" ? "Ausgangsrechnungen" : "Исходящие"}</Button>
-            <Button type="button" size="sm" className="h-9 min-w-0 rounded-md px-3 text-xs sm:h-8" variant="ghost" data-workspace-tab aria-current={incomingActive ? "page" : undefined} onClick={() => syncQuery({ source: "incoming", invoice: null, datev_mode: null }, { replace: false })}><FileInput className="size-4" aria-hidden />{lang === "de" ? "Eingangsrechnungen" : "Входящие"}</Button>
-            <Button type="button" size="sm" className="h-9 min-w-0 rounded-md px-3 text-xs sm:h-8" variant="ghost" data-workspace-tab aria-current={datevActive ? "page" : undefined} onClick={() => syncQuery({ source: "datev", invoice: null }, { replace: false })}><Landmark className="size-4" aria-hidden />{lang === "de" ? "Aus DATEV" : "Из DATEV"}</Button>
-            <Button type="button" size="sm" className="h-9 min-w-0 rounded-md px-3 text-xs sm:h-8" variant="ghost" data-workspace-tab aria-current={settlementsActive ? "page" : undefined} onClick={() => syncQuery({ source: "settlements", invoice: null, datev_mode: null }, { replace: false })}><FileWarning className="size-4" aria-hidden />{lang === "de" ? "Abrechnung bei Kündigung" : "Расчёты при расторжении"}</Button>
+            <Button type="button" size="sm" className="min-h-9 min-w-0 rounded-md px-3 text-xs pointer-coarse:min-h-11 sm:h-8 sm:min-h-0" variant="ghost" data-workspace-tab aria-current={!datevActive && !incomingActive && !settlementsActive && !conciergeActive && !basketsActive ? "page" : undefined} onClick={() => syncQuery({ source: null, datev_mode: null }, { replace: false })}><FileOutput className="size-4" aria-hidden />{lang === "de" ? "Ausgangsrechnungen" : "Исходящие"}</Button>
+            <Button type="button" size="sm" className="min-h-9 min-w-0 rounded-md px-3 text-xs pointer-coarse:min-h-11 sm:h-8 sm:min-h-0" variant="ghost" data-workspace-tab aria-current={incomingActive ? "page" : undefined} onClick={() => syncQuery({ source: "incoming", invoice: null, datev_mode: null }, { replace: false })}><FileInput className="size-4" aria-hidden />{lang === "de" ? "Eingangsrechnungen" : "Входящие"}</Button>
+            <Button type="button" size="sm" className="min-h-9 min-w-0 rounded-md px-3 text-xs pointer-coarse:min-h-11 sm:h-8 sm:min-h-0" variant="ghost" data-workspace-tab aria-current={datevActive ? "page" : undefined} onClick={() => syncQuery({ source: "datev", invoice: null }, { replace: false })}><Landmark className="size-4" aria-hidden />{lang === "de" ? "Aus DATEV" : "Из DATEV"}</Button>
+            <Button type="button" size="sm" className="min-h-9 min-w-0 rounded-md px-3 text-xs pointer-coarse:min-h-11 sm:h-8 sm:min-h-0" variant="ghost" data-workspace-tab aria-current={settlementsActive ? "page" : undefined} onClick={() => syncQuery({ source: "settlements", invoice: null, datev_mode: null }, { replace: false })}><FileWarning className="size-4" aria-hidden />{lang === "de" ? "Abrechnung bei Kündigung" : "Расчёты при расторжении"}</Button>
             {canReadBasketBillingQueue(user?.role) ? (
-              <Button type="button" size="sm" className="h-9 min-w-0 rounded-md px-3 text-xs sm:h-8" variant="ghost" data-workspace-tab aria-current={basketsActive ? "page" : undefined} onClick={() => syncQuery({ source: "baskets", invoice: null, datev_mode: null }, { replace: false })}>
+              <Button type="button" size="sm" className="min-h-9 min-w-0 rounded-md px-3 text-xs pointer-coarse:min-h-11 sm:h-8 sm:min-h-0" variant="ghost" data-workspace-tab aria-current={basketsActive ? "page" : undefined} onClick={() => syncQuery({ source: "baskets", invoice: null, datev_mode: null }, { replace: false })}>
                 <ShoppingBasket className="size-4" aria-hidden />
                 {lang === "de" ? "Körbe zur Abrechnung" : "Корзины к выставлению"}
                 {basketBadge ? <Badge variant="secondary" className="ml-1 rounded-full px-1.5 py-0 text-[11px] tabular-nums" data-testid="basket-billing-badge">{basketBadge}</Badge> : null}
               </Button>
             ) : null}
             {canReadConciergeBillingQueue(user?.role) ? (
-              <Button type="button" size="sm" className="h-9 min-w-0 rounded-md px-3 text-xs sm:h-8" variant="ghost" data-workspace-tab aria-current={conciergeActive ? "page" : undefined} onClick={() => syncQuery({ source: "concierge", invoice: null, datev_mode: null }, { replace: false })}>
+              <Button type="button" size="sm" className="min-h-9 min-w-0 rounded-md px-3 text-xs pointer-coarse:min-h-11 sm:h-8 sm:min-h-0" variant="ghost" data-workspace-tab aria-current={conciergeActive ? "page" : undefined} onClick={() => syncQuery({ source: "concierge", invoice: null, datev_mode: null }, { replace: false })}>
                 <ConciergeBell className="size-4" aria-hidden />
                 {lang === "de" ? "Concierge zur Abrechnung" : "Concierge к выставлению"}
                 {conciergeBadge ? <Badge variant="secondary" className="ml-1 rounded-full px-1.5 py-0 text-[11px] tabular-nums" data-testid="concierge-billing-badge">{conciergeBadge}</Badge> : null}
@@ -2961,14 +2952,25 @@ function useStaffInvoicesPageContent() {
             loading={listBusy}
             maxFrozenColumns={INVOICE_MAX_FROZEN_COLUMNS}
             defaultHiddenColumns={INVOICE_DEFAULT_HIDDEN_COLUMNS}
+            mobilePrimaryColumnId="invoice_number"
+            mobileDetailColumnIds={[
+              "patient_name",
+              "invoice_type",
+              "status",
+              "due_date",
+              "paid_amount",
+              "balance_due",
+              "total_gross",
+              "order_number",
+            ]}
             toolbarClassName="sm:flex-wrap sm:overflow-x-visible"
             toolbarStart={
               <>
             <span className="flex h-8 shrink-0 items-center self-end text-[13px] font-semibold tracking-tight text-foreground">
               <SectionHeading icon={FileOutput}>{lang === "de" ? "Ausgangsrechnungen" : "Исходящие счета"}</SectionHeading>
             </span>
-            <span aria-hidden className="mx-1 mb-2 h-4 w-px shrink-0 self-end bg-border" />
-            <ToolbarField label={t.common_search} className="w-full min-w-[200px] flex-1 sm:w-auto sm:max-w-xs">
+            <span aria-hidden className="mx-1 mb-2 hidden h-4 w-px shrink-0 self-end bg-border sm:block" />
+            <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[200px] sm:max-w-xs">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -2985,13 +2987,13 @@ function useStaffInvoicesPageContent() {
                     (event.target as HTMLInputElement).blur();
                   }
                 }}
-                className={cn(shellInputClassName, "h-8 rounded-md bg-field pl-8 text-xs")}
+                className={cn(shellInputClassName, "h-9 rounded-md bg-field pl-8 text-base pointer-coarse:text-base lg:h-8 lg:text-xs")}
                 placeholder={text.searchPlaceholder}
               />
             </div>
             </ToolbarField>
 
-            <ToolbarField label={t.invoices_patient}>
+            <ToolbarField label={t.invoices_patient} className="w-full sm:w-auto">
             <NativeComboboxSelect
               value={filters.patientId || "__all__"}
               onChange={(event) => {
@@ -3013,7 +3015,7 @@ function useStaffInvoicesPageContent() {
                 setInvoicePage(1);
                 syncQuery({ patient: patientId || null, order: null, quote: null });
               }}
-              className={cn(selectClassName, "h-8 rounded-md w-[200px] bg-field text-xs")}
+              className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[200px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
             >
               <option value="__all__">{t.invoices_patient}</option>
               {patients.map((patient) => (
@@ -3026,7 +3028,7 @@ function useStaffInvoicesPageContent() {
             </NativeComboboxSelect>
             </ToolbarField>
 
-            <ToolbarField label={t.orders_title}>
+            <ToolbarField label={t.orders_title} className="w-full sm:w-auto">
             <NativeComboboxSelect
               value={filters.orderId || "__all__"}
               onChange={(event) => {
@@ -3043,7 +3045,7 @@ function useStaffInvoicesPageContent() {
                 setInvoicePage(1);
                 syncQuery({ order: orderId || null, quote: null });
               }}
-              className={cn(selectClassName, "h-8 rounded-md w-[200px] bg-field text-xs")}
+              className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[200px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
             >
               <option value="__all__">{text.allOrders}</option>
               {filteredOrders.map((order) => (
@@ -3054,7 +3056,7 @@ function useStaffInvoicesPageContent() {
             </NativeComboboxSelect>
             </ToolbarField>
 
-            <ToolbarField label={text.allQuotes}>
+            <ToolbarField label={text.allQuotes} className="w-full sm:w-auto">
             <NativeComboboxSelect
               value={filters.quoteId || "__all__"}
               onChange={(event) => {
@@ -3063,7 +3065,7 @@ function useStaffInvoicesPageContent() {
                 setInvoicePage(1);
                 syncQuery({ quote: quoteId || null });
               }}
-              className={cn(selectClassName, "h-8 rounded-md w-[170px] bg-field text-xs")}
+              className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[170px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
             >
               <option value="__all__">{text.allQuotes}</option>
               {filteredQuotes.map((quote) => (
@@ -3074,7 +3076,7 @@ function useStaffInvoicesPageContent() {
             </NativeComboboxSelect>
             </ToolbarField>
 
-            <ToolbarField label={t.invoices_status}>
+            <ToolbarField label={t.invoices_status} className="w-full sm:w-auto">
             <NativeComboboxSelect
               value={filters.status || "__all__"}
               onChange={(event) => {
@@ -3087,7 +3089,7 @@ function useStaffInvoicesPageContent() {
                 }));
                 setInvoicePage(1);
               }}
-              className={cn(selectClassName, "h-8 rounded-md w-[140px] bg-field text-xs")}
+              className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[140px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
             >
               <option value="__all__">{t.invoices_status}</option>
               {INVOICE_FILTER_STATUSES.map((status) => (
@@ -3098,7 +3100,7 @@ function useStaffInvoicesPageContent() {
             </NativeComboboxSelect>
             </ToolbarField>
 
-            <ToolbarField label={lang === "de" ? "Empfängergruppe" : "Категория"}>
+            <ToolbarField label={lang === "de" ? "Empfängergruppe" : "Категория"} className="w-full sm:w-auto">
             <NativeComboboxSelect
               value={filters.scope || "__all__"}
               data-testid="invoices-scope-filter"
@@ -3110,7 +3112,7 @@ function useStaffInvoicesPageContent() {
                 setFilters((current) => ({ ...current, scope }));
                 setInvoicePage(1);
               }}
-              className={cn(selectClassName, "h-8 rounded-md w-[180px] bg-field text-xs")}
+              className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[180px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
             >
               <option value="__all__">{lang === "de" ? "Alle Rechnungen" : "Все счета"}</option>
               <option value="patient">{lang === "de" ? "Patienten" : "Пациенты"}</option>
@@ -3120,7 +3122,7 @@ function useStaffInvoicesPageContent() {
             </NativeComboboxSelect>
             </ToolbarField>
 
-            <ToolbarField label={t.invoices_type}>
+            <ToolbarField label={t.invoices_type} className="w-full sm:w-auto">
             <NativeComboboxSelect
               value={filters.invoiceType || "__all__"}
               onChange={(event) => {
@@ -3133,7 +3135,7 @@ function useStaffInvoicesPageContent() {
                 }));
                 setInvoicePage(1);
               }}
-              className={cn(selectClassName, "h-8 rounded-md w-[140px] bg-field text-xs")}
+              className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[140px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
             >
               <option value="__all__">{t.invoices_type}</option>
               {INVOICE_TYPES.map((invoiceType) => (
@@ -3281,18 +3283,28 @@ function useStaffInvoicesPageContent() {
                   dictionary={t as unknown as Record<string, string>}
                   groupLabels={accountingColumnGroups}
                   maxFrozenColumns={ACCOUNTING_MAX_FROZEN_COLUMNS}
+                  mobilePrimaryColumnId="entry_date"
+                  mobileDetailColumnIds={[
+                    "direction",
+                    "invoice_number",
+                    "description",
+                    "patient_name",
+                    "amount_net",
+                    "amount_vat",
+                    "amount_gross",
+                  ]}
                   toolbarStart={
                     <>
                       <span className="flex h-8 shrink-0 items-center self-end text-[13px] font-semibold tracking-tight text-foreground">
                         <SectionHeading icon={BookOpen}>{text.accountingTitle}</SectionHeading>
                       </span>
-                      <span aria-hidden className="mx-1 mb-2 h-4 w-px shrink-0 self-end bg-border" />
+                      <span aria-hidden className="mx-1 mb-2 hidden h-4 w-px shrink-0 self-end bg-border sm:block" />
                       <ToolbarField label={lang === "de" ? "Währung" : "Валюта"}>
                         <NativeComboboxSelect
                           value={accountingCurrency}
                           onChange={(event) => setAccountingCurrency(event.target.value)}
                           aria-label={lang === "de" ? "Währung" : "Валюта"}
-                          className={cn(shellInputClassName, "h-8 w-24 rounded-md text-xs")}
+                          className={cn(shellInputClassName, "min-h-9 w-24 rounded-md text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
                         >
                           {[...new Set([accountingCurrency, "EUR", ...(accountingLedger?.available_currencies ?? [])])].sort().map((currency) => (
                             <option key={currency} value={currency}>{currency}</option>
@@ -3307,13 +3319,14 @@ function useStaffInvoicesPageContent() {
                         value={accountingYear}
                         onChange={(event) => setAccountingYear(event.target.value || currentYear)}
                         aria-label={text.accountingTitle}
-                        className={cn(shellInputClassName, "h-8 w-24 shrink-0 rounded-md bg-field text-xs")}
+                        className={cn(shellInputClassName, "h-9 w-24 shrink-0 rounded-md bg-field text-base pointer-coarse:text-base lg:h-8 lg:text-xs")}
                       />
                       </ToolbarField>
                       <Button
                         type="button"
                         variant="outline"
                         size="icon-sm"
+                        className="size-9 pointer-coarse:size-11 lg:pointer-fine:size-8"
                         title={text.refreshLedger}
                         aria-label={text.refreshLedger}
                         onClick={() => setReloadToken((current) => current + 1)}
@@ -3324,6 +3337,7 @@ function useStaffInvoicesPageContent() {
                         type="button"
                         variant="outline"
                         size="sm"
+                        className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                         onClick={() =>
                           void downloadAccountingLedgerExport(accountingYear, accountingCurrency).catch((error) =>
                             setAccountingError(
@@ -5638,10 +5652,10 @@ function useStaffInvoicesPageContent() {
           if (!open) setInvoicePdfPreview(null);
         }}
       >
-        <DialogContent className="flex h-[90vh] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden rounded-lg p-0 duration-0 data-closed:animate-none data-open:animate-none sm:h-[min(88vh,52rem)] sm:w-[min(96vw,84rem)] sm:max-w-[84rem]">
-          <DialogHeader className="border-b border-border px-4 py-3 pr-14 sm:px-5 sm:pr-14">
-            <div className="flex min-w-0 items-center justify-between gap-3">
-              <div className="min-w-0">
+        <DialogContent className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem)] max-w-none flex-col gap-0 overflow-hidden rounded-lg p-0 duration-0 data-closed:animate-none data-open:animate-none sm:h-[min(calc(var(--vvh,100dvh)-2rem),52rem)] sm:w-[min(96vw,84rem)] sm:max-w-[84rem]">
+          <DialogHeader className="shrink-0 border-b border-border px-4 py-3 pr-14 sm:px-5 sm:pr-14">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:gap-3">
+              <div className="min-w-0 flex-1">
                 <DialogTitle className="truncate text-base">
                   <SectionHeading icon={FileSearch}>{invoicePdfPreview?.title ?? text.previewPdf}</SectionHeading>
                 </DialogTitle>
@@ -5654,7 +5668,7 @@ function useStaffInvoicesPageContent() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-8 shrink-0 gap-1.5 rounded-lg"
+                  className="min-h-9 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
                   onClick={() =>
                     void downloadInvoicePdf(
                       detail.id,
@@ -5673,11 +5687,11 @@ function useStaffInvoicesPageContent() {
               ) : null}
             </div>
           </DialogHeader>
-          <div className="min-h-0 flex-1 bg-muted p-3">
+          <div className="min-h-0 flex-1 bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]">
             {invoicePdfPreview ? (
               <PdfPreview
                 source={invoicePdfPreview.data}
-                className="h-full overflow-y-auto rounded-lg border border-border bg-muted/40 p-3"
+                className="h-full overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] rounded-lg border border-border bg-muted/40 p-3"
               />
             ) : null}
           </div>
@@ -5694,12 +5708,11 @@ function useStaffInvoicesPageContent() {
           }
         }}
       >
-        <DialogContent className="overflow-hidden p-0 sm:max-w-xl">
-          <div>
-            <DialogHeader className="border-b border-border px-6 py-4 pr-12">
+        <DialogContent className="flex max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+            <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12 sm:px-6">
               <DialogTitle><SectionHeading icon={BellRing}>{text.nextEscalation}</SectionHeading></DialogTitle>
             </DialogHeader>
-            <div className="space-y-4 px-6 py-5">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] px-5 py-4 sm:px-6 sm:py-5">
               {dunningError ? (
                 <ShellBanner tone="error">
                   <div className="space-y-2">
@@ -5777,10 +5790,11 @@ function useStaffInvoicesPageContent() {
                 />
               </Field>
             </div>
-            <div className="flex flex-wrap justify-end gap-2 border-t border-border bg-muted/40 px-6 py-4">
+            <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border bg-muted/40 px-5 py-3 pb-[max(0.75rem,var(--safe-area-bottom))] sm:px-6 sm:py-4">
               <Button
                 type="button"
                 variant="outline"
+                className="min-h-9 pointer-coarse:min-h-11"
                 disabled={dunningBusy}
                 onClick={() => {
                   setDunningDialogOpen(false);
@@ -5792,6 +5806,7 @@ function useStaffInvoicesPageContent() {
               </Button>
               <Button
                 type="button"
+                className="min-h-9 pointer-coarse:min-h-11"
                 disabled={!canCreateDunning || !dunningOverrideReady}
                 onClick={() => void handleCreateDunning()}
               >
@@ -5799,7 +5814,6 @@ function useStaffInvoicesPageContent() {
                 {dunningActionLabel}
               </Button>
             </div>
-          </div>
         </DialogContent>
       </Dialog>
 
