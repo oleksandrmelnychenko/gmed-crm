@@ -177,6 +177,15 @@ describe("localizeInvoiceError", () => {
     expect(localizeInvoiceError(incomplete, "ru", "x")).toContain("Не хватает: индекс, страна.");
     expect(invoiceConfirmationField(incomplete)).toBeNull();
 
+    // A counterparty invoice has no patient card (QA 2026-12-08, T5-07).
+    const counterpartyRu = localizeInvoiceError(incomplete, "ru", "x", null, { counterparty: true });
+    expect(counterpartyRu).not.toMatch(/пациент/i);
+    expect(counterpartyRu).toContain("«Получатель счёта»");
+    expect(counterpartyRu).toContain("Не хватает: индекс, страна.");
+    const counterpartyDe = localizeInvoiceError(incomplete, "de", "x", null, { counterparty: true });
+    expect(counterpartyDe).not.toMatch(/patient/i);
+    expect(counterpartyDe).toContain("Es fehlt: PLZ, Land.");
+
     const minor = {
       code: "minor_patient_recipient",
       body: { error: "minor_patient_recipient", confirm_field: "confirm_minor_recipient" },

@@ -563,6 +563,17 @@ const CODES: Record<string, Pair> = {
   ],
 };
 
+/**
+ * Counterparty invoices (clinic, doctor, contact) have no patient card: the
+ * address is completed in the invoice's own recipient block (QA T5-07).
+ */
+const COUNTERPARTY_CODES: Record<string, Pair> = {
+  recipient_address_incomplete: [
+    "Für die Ausstellung fehlen Name oder vollständige Anschrift des Rechnungsempfängers (Straße, PLZ, Ort, Land). Ergänzen Sie sie unter „Rechnungsempfänger“.",
+    "Для выпуска счёта нужны имя и полный адрес получателя счёта: улица, индекс, город и страна. Дополните их в блоке «Получатель счёта».",
+  ],
+};
+
 /** Address parts named in `recipient_address_incomplete.missing`. */
 const ADDRESS_PARTS: Record<string, Pair> = {
   name: ["Name", "имя"],
@@ -755,6 +766,7 @@ export function localizeInvoiceError(
   lang: string,
   fallback: string,
   currency?: string | null,
+  options: { counterparty?: boolean } = {},
 ) {
   // A refund, payment reversal or lower corrected receipt booked on a cash
   // default account (Kasse) never takes it below zero (2026-10-12).
@@ -773,7 +785,7 @@ export function localizeInvoiceError(
   if (errorCode(error) === "dunning_previous_deadline_running") {
     return dunningDeadlineText(errorBody(error), lang);
   }
-  const coded = CODES[errorCode(error)];
+  const coded = (options.counterparty ? COUNTERPARTY_CODES[errorCode(error)] : undefined) ?? CODES[errorCode(error)];
   if (coded) {
     const text = lang === "de" ? coded[0] : coded[1];
     if (errorCode(error) === "advance_recipient_mismatch") {

@@ -64,6 +64,11 @@ export interface FinanceBalancesTranslations {
   finance_credit_transfer_reversal_reason: string;
   finance_credit_transfer_reversed: string;
   finance_payment_overpayment_notice: string;
+  /** Counterparty invoices (clinic, doctor, contact): no patient behind the credit (QA T5-07). */
+  finance_credit_balance_amount_recipient: string;
+  finance_credit_transfer_no_targets_recipient: string;
+  finance_credit_transfer_error_exceeds_credit_recipient: string;
+  finance_payment_overpayment_notice_recipient: string;
   finance_payment_method_credit_transfer: string;
   finance_payment_credit_transfer_from: string;
   finance_refund_credit_transfer_to: string;
@@ -154,6 +159,12 @@ export const financeBalancesRu: FinanceBalancesTranslations = {
   finance_credit_transfer_reversed: "Отменён",
   finance_payment_overpayment_notice:
     "Поступление больше остатка на {amount}. Переплата останется кредитом пациента: её можно вернуть или зачесть в другой счёт.",
+  finance_credit_balance_amount_recipient: "Переплата получателя счёта",
+  finance_credit_transfer_no_targets_recipient:
+    "Других открытых счетов у получателя нет — переплату можно вернуть в разделе «Возвраты».",
+  finance_credit_transfer_error_exceeds_credit_recipient: "Сумма больше переплаты получателя счёта.",
+  finance_payment_overpayment_notice_recipient:
+    "Поступление больше остатка на {amount}. Переплата останется у получателя счёта: её можно вернуть или зачесть в другой счёт.",
   finance_payment_method_credit_transfer: "Зачёт переплаты",
   finance_payment_credit_transfer_from: "Зачёт переплаты из счёта {number}",
   finance_refund_credit_transfer_to: "Зачтено в счёт {number}",
@@ -245,6 +256,13 @@ export const financeBalancesDe: FinanceBalancesTranslations = {
   finance_credit_transfer_reversed: "Storniert",
   finance_payment_overpayment_notice:
     "Der Zahlungseingang übersteigt den offenen Betrag um {amount}. Die Überzahlung bleibt als Patientenguthaben stehen und kann erstattet oder verrechnet werden.",
+  finance_credit_balance_amount_recipient: "Guthaben des Rechnungsempfängers",
+  finance_credit_transfer_no_targets_recipient:
+    "Der Rechnungsempfänger hat keine weiteren offenen Rechnungen – das Guthaben kann unter „Rückzahlungen“ zurückgezahlt werden.",
+  finance_credit_transfer_error_exceeds_credit_recipient:
+    "Der Betrag übersteigt das Guthaben des Rechnungsempfängers.",
+  finance_payment_overpayment_notice_recipient:
+    "Der Zahlungseingang übersteigt den offenen Betrag um {amount}. Die Überzahlung bleibt als Guthaben des Rechnungsempfängers stehen und kann erstattet oder verrechnet werden.",
   finance_payment_method_credit_transfer: "Guthabenverrechnung",
   finance_payment_credit_transfer_from: "Guthaben aus Rechnung {number}",
   finance_refund_credit_transfer_to: "Verrechnet mit Rechnung {number}",

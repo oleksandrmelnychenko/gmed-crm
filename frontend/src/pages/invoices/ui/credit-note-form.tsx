@@ -48,6 +48,8 @@ type CreditNoteFormProps = {
   /** Invoice date: a correction cannot precede it. */
   minDate: string;
   busy: boolean;
+  /** Offers «Показывать в портале пациента»; off for a counterparty invoice (no patient portal). */
+  portalOption?: boolean;
   onSubmit: () => void;
 };
 
@@ -75,6 +77,7 @@ export function CreditNoteForm({
   currency,
   minDate,
   busy,
+  portalOption = true,
   onSubmit,
 }: CreditNoteFormProps) {
   const { t, lang } = useLang();
@@ -313,14 +316,16 @@ export function CreditNoteForm({
           />
         </Field>
       </div>
-      <label className="flex items-center gap-2 text-sm text-foreground">
-        <input
-          type="checkbox"
-          checked={draft.portalVisible}
-          onChange={(event) => onChange((current) => ({ ...current, portalVisible: event.target.checked }))}
-        />
-        {t.finance_credit_note_portal_visible}
-      </label>
+      {portalOption ? (
+        <label className="flex items-center gap-2 text-sm text-foreground">
+          <input
+            type="checkbox"
+            checked={draft.portalVisible}
+            onChange={(event) => onChange((current) => ({ ...current, portalVisible: event.target.checked }))}
+          />
+          {t.finance_credit_note_portal_visible}
+        </label>
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="text-sm tabular-nums text-muted-foreground" aria-live="polite">
           {showError ? (

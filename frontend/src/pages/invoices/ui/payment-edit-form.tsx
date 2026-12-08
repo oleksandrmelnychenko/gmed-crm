@@ -29,10 +29,12 @@ type PaymentEditFormProps = {
   payment: InvoicePaymentTransaction;
   /**
    * What the invoice asks for from this receipt: open balance plus this
-   * payment. More is recorded as the patient's credit (overpayment).
+   * payment. More is recorded as the recipient's credit (overpayment).
    */
   maxAmount: number;
   currency?: string;
+  /** Counterparty invoice: the overpayment stays with the invoice recipient, not a patient. */
+  counterparty?: boolean;
   methodLabels: Record<string, string>;
   busy: boolean;
   cancelLabel: string;
@@ -58,6 +60,7 @@ export function PaymentEditForm({
   payment,
   maxAmount,
   currency = "EUR",
+  counterparty = false,
   methodLabels,
   busy,
   cancelLabel,
@@ -169,7 +172,10 @@ export function PaymentEditForm({
       </div>
       {overpayment > 0 ? (
         <p className="text-xs text-amber-700" aria-live="polite">
-          {t.finance_payment_overpayment_notice.replace("{amount}", formatMoneyAmount(overpayment, currency))}
+          {(counterparty ? t.finance_payment_overpayment_notice_recipient : t.finance_payment_overpayment_notice).replace(
+            "{amount}",
+            formatMoneyAmount(overpayment, currency),
+          )}
         </p>
       ) : null}
       <div className="flex justify-end gap-2">

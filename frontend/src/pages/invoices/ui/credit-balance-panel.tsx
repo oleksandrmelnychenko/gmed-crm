@@ -50,12 +50,14 @@ type CreditBalancePanelProps = {
   targets: InvoiceCreditTransferTarget[] | undefined;
   canManage: boolean;
   released: boolean;
+  /** Counterparty invoice: the credit belongs to the invoice recipient, not a patient. */
+  counterparty?: boolean;
   onChanged: () => void;
 };
 
 /**
- * The patient's credit balance on an invoice and its moves to other open
- * invoices of the patient. Refunds of the credit stay in the refund section.
+ * The recipient's credit balance on an invoice and its moves to other open
+ * invoices of the recipient. Refunds of the credit stay in the refund section.
  */
 export function CreditBalancePanel({
   invoiceId,
@@ -65,6 +67,7 @@ export function CreditBalancePanel({
   targets,
   canManage,
   released,
+  counterparty = false,
   onChanged,
 }: CreditBalancePanelProps) {
   const { t, lang } = useLang();
@@ -148,7 +151,9 @@ export function CreditBalancePanel({
       {hasCredit ? (
         <div className="flex flex-wrap items-start justify-end gap-3 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2">
           <div className="text-right">
-            <div className="text-xs text-muted-foreground">{t.finance_credit_balance_amount}</div>
+            <div className="text-xs text-muted-foreground">
+              {counterparty ? t.finance_credit_balance_amount_recipient : t.finance_credit_balance_amount}
+            </div>
             <div className="font-mono font-semibold tabular-nums text-emerald-700">{money(credit)}</div>
           </div>
         </div>
@@ -157,7 +162,7 @@ export function CreditBalancePanel({
       {hasCredit && canManage && released ? (
         openTargets.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border px-3 py-3 text-sm text-muted-foreground">
-            {t.finance_credit_transfer_no_targets}
+            {counterparty ? t.finance_credit_transfer_no_targets_recipient : t.finance_credit_transfer_no_targets}
           </div>
         ) : (
           <div className="grid gap-3 rounded-lg border border-border/70 bg-muted/20 p-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -201,7 +206,9 @@ export function CreditBalancePanel({
               <span className="text-sm text-rose-700" aria-live="polite">
                 {/* The field names an unreadable or zero amount itself. */}
                 {problem && amountGross && !(problem === "invalid_amount" && moneyInputProblem(amountGross))
-                  ? t[PROBLEM_KEYS[problem]]
+                  ? counterparty && problem === "exceeds_credit"
+                    ? t.finance_credit_transfer_error_exceeds_credit_recipient
+                    : t[PROBLEM_KEYS[problem]]
                   : null}
               </span>
               <Button type="button" disabled={busy || problem !== null || !transferredOn || dateRefused} onClick={() => void submit()}>

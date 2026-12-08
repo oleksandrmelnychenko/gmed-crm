@@ -804,6 +804,10 @@ function useStaffInvoicesPageContent() {
         ? "Der Zahler steht auf der ausgestellten Rechnung. Für einen anderen Zahler die Rechnung stornieren und neu ausstellen."
         : "Плательщик указан в выпущенном счёте. Чтобы сменить плательщика, отмените счёт и выпустите новый.",
     payerRole: lang === "de" ? "Rechnungsempfänger" : "Получатель счёта",
+    // Counterparty invoices: no patient behind the recipient (QA T5-07).
+    recipientAddress: lang === "de" ? "Rechnungsanschrift" : "Адрес в счёте",
+    recipientNotes: lang === "de" ? "Notizen zum Rechnungsempfänger" : "Примечания по получателю счёта",
+    saveRecipient: lang === "de" ? "Empfänger speichern" : "Сохранить получателя",
     payerRoleContractingParty:
       lang === "de" ? "Rechnungsempfänger ist Vertragspartner" : "Получатель счёта — сторона договора",
     payerRoleRecipientOnly:
@@ -851,7 +855,7 @@ function useStaffInvoicesPageContent() {
     reversalReason: lang === "de" ? "Stornogrund" : "Причина сторнирования",
     reversed: lang === "de" ? "Storniert" : "Сторнирован",
     correctionNotePrefix: lang === "de" ? "Korrektur: " : "Исправление: ",
-    refunds: lang === "de" ? "Rückzahlungen" : "Возвраты пациенту",
+    refunds: lang === "de" ? "Rückzahlungen" : "Возвраты",
     recordRefund: lang === "de" ? "Rückzahlung erfassen" : "Записать возврат",
     refundEntry: lang === "de" ? "Rückzahlung" : "Возврат",
     refundAmount: lang === "de" ? "Rückzahlung brutto" : "Сумма возврата брутто",
@@ -2488,7 +2492,8 @@ function useStaffInvoicesPageContent() {
         ...creditNoteSelectionPayload(detail.creditable_lines, creditNoteSelection),
         reason: creditNoteForm.reason.trim(),
         issued_on: creditNoteForm.issuedOn,
-        portal_visible: creditNoteForm.portalVisible,
+        // No patient portal behind a counterparty invoice (QA T5-07).
+        portal_visible: isCounterpartyInvoice(detail) ? false : creditNoteForm.portalVisible,
       })) as {
         advance_credit_notes?: { document_number: string; invoice_number: string | null; amount_gross: string }[];
       } | null;
@@ -2707,7 +2712,11 @@ function useStaffInvoicesPageContent() {
           confirmed,
         });
       } else {
-        setStatusError(localizeInvoiceError(error, lang, t.common_error, detail?.currency));
+        setStatusError(
+          localizeInvoiceError(error, lang, t.common_error, detail?.currency, {
+            counterparty: isCounterpartyInvoice(detail),
+          }),
+        );
       }
     } finally {
       setStatusBusy(false);
@@ -2872,6 +2881,9 @@ function useStaffInvoicesPageContent() {
   }
 
   const paidByOther = invoicePaidByOtherThanRecipient(detail?.payer);
+  // A clinic, doctor or contact: recipient wording, no patient portal (QA T5-07).
+  const counterpartyDetail = isCounterpartyInvoice(detail);
+  const payerSectionTitle = paidByOther || counterpartyDetail ? text.payerRole : t.revenue_invoices_current_payer;
 
   return (
     <>
@@ -3958,7 +3970,13 @@ function useStaffInvoicesPageContent() {
                       ) : null}
                       {Number(detail.credit_balance ?? 0) > 0 ? (
                         <SummaryLine
-                          label={lang === "de" ? "Guthaben des Patienten" : "Переплата пациента"}
+                          label={
+                            counterpartyDetail
+                              ? t.finance_credit_balance_amount_recipient
+                              : lang === "de"
+                                ? "Guthaben des Patienten"
+                                : "Переплата пациента"
+                          }
                           value={formatMoney(detail.credit_balance, detail?.currency)}
                         />
                       ) : null}
@@ -4160,7 +4178,10 @@ function useStaffInvoicesPageContent() {
                         <div className="flex flex-wrap items-end justify-between gap-3 sm:col-span-2 lg:col-span-3">
                           <p className="max-w-xl text-xs text-amber-700" aria-live="polite">
                             {paymentOverpayment(paymentForm.amountGross, detail.balance_due) > 0
-                              ? t.finance_payment_overpayment_notice.replace(
+                              ? (counterpartyDetail
+                                  ? t.finance_payment_overpayment_notice_recipient
+                                  : t.finance_payment_overpayment_notice
+                                ).replace(
                                   "{amount}",
                                   formatMoney(
                                     paymentOverpayment(paymentForm.amountGross, detail.balance_due),
@@ -4377,6 +4398,7 @@ function useStaffInvoicesPageContent() {
                                   payment={payment}
                                   maxAmount={paymentCorrectionLimit(detail, payment)}
                                   currency={detail.currency ?? "EUR"}
+                                  counterparty={counterpartyDetail}
                                   methodLabels={text.paymentMethods}
                                   busy={paymentBusy}
                                   cancelLabel={t.common_cancel}
@@ -4444,6 +4466,7 @@ function useStaffInvoicesPageContent() {
                         currency={detail.currency ?? "EUR"}
                         minDate={appDateKeyOf(detail.issued_at)}
                         busy={creditNoteBusy}
+                        portalOption={!counterpartyDetail}
                         onSubmit={() => void handleCreateCreditNote()}
                       />
                     ) : null}
@@ -4493,9 +4516,11 @@ function useStaffInvoicesPageContent() {
                                     {credit.is_reversed ? <StatusBadge tone="neutral">{text.reversed}</StatusBadge> : null}
                                   </div>
                                   <div className="mt-1 text-xs text-muted-foreground">{formatDate(credit.issued_on, locale, t.common_not_set)} · {credit.reason}</div>
-                                  <div className="mt-1 text-xs text-muted-foreground">
-                                    {credit.portal_visible ? t.finance_credit_note_visible_in_portal : t.finance_credit_note_staff_only}
-                                  </div>
+                                  {counterpartyDetail ? null : (
+                                    <div className="mt-1 text-xs text-muted-foreground">
+                                      {credit.portal_visible ? t.finance_credit_note_visible_in_portal : t.finance_credit_note_staff_only}
+                                    </div>
+                                  )}
                                   <CreditNoteLinesSummary credit={credit} currency={detail.currency ?? "EUR"} invoiceLines={detail.line_items} />
                                 </div>
                                 <div className="text-right">
@@ -4573,6 +4598,7 @@ function useStaffInvoicesPageContent() {
                       targets={detail.credit_transfer_targets}
                       canManage={access.canManage}
                       released={!["draft", "cancelled"].includes(detail.status)}
+                      counterparty={counterpartyDetail}
                       onChanged={() => setReloadToken((current) => current + 1)}
                     />
                   </SectionCard>
@@ -5096,7 +5122,7 @@ function useStaffInvoicesPageContent() {
 
                     <section className="relative rounded-lg border border-border/70 bg-card p-6">
                       <h2 className={tokens.text.sectionTitle}>
-                        <SectionHeading icon={Wallet}>{paidByOther ? text.payerRole : t.revenue_invoices_current_payer}</SectionHeading>
+                        <SectionHeading icon={Wallet}>{payerSectionTitle}</SectionHeading>
                       </h2>
                       <Button
                         type="button"
@@ -5137,15 +5163,18 @@ function useStaffInvoicesPageContent() {
                             t.common_not_set,
                           )}
                         /> : null}
-                        <MiniMetric
-                          label={t.revenue_invoices_relationship}
-                          value={invoicePayerRelationshipLabel(
-                            detail.payer?.contact_relationship,
-                            detail.payer?.relation_type,
-                            patientRelationTypeLabel,
-                            lang === "de" ? "de" : "ru",
-                          ) || t.common_not_set}
-                        />
+                        {/* The relationship is the payer's to the patient. */}
+                        {counterpartyDetail ? null : (
+                          <MiniMetric
+                            label={t.revenue_invoices_relationship}
+                            value={invoicePayerRelationshipLabel(
+                              detail.payer?.contact_relationship,
+                              detail.payer?.relation_type,
+                              patientRelationTypeLabel,
+                              lang === "de" ? "de" : "ru",
+                            ) || t.common_not_set}
+                          />
+                        )}
                         <MiniMetric
                           label={t.revenue_invoices_email}
                           value={detail.payer?.contact_email ?? t.common_not_set}
@@ -5160,6 +5189,8 @@ function useStaffInvoicesPageContent() {
                           <p className="text-xs text-muted-foreground">
                             {paidByOther
                               ? text.payerRole
+                              : counterpartyDetail
+                              ? text.recipientAddress
                               : detail.recipient.is_payer
                               ? t.revenue_invoices_recipient_payer
                               : t.revenue_invoices_recipient_patient}
@@ -6239,7 +6270,7 @@ function useStaffInvoicesPageContent() {
         <DialogContent className="sm:max-w-2xl">
           <div className="space-y-5">
             <DialogHeader>
-              <DialogTitle><SectionHeading icon={Wallet}>{paidByOther ? text.payerRole : t.revenue_invoices_current_payer}</SectionHeading></DialogTitle>
+              <DialogTitle><SectionHeading icon={Wallet}>{payerSectionTitle}</SectionHeading></DialogTitle>
             </DialogHeader>
             <div className="space-y-4 rounded-xl p-4">
               {payerError ? <ShellBanner tone="error">{payerError}</ShellBanner> : null}
@@ -6448,19 +6479,21 @@ function useStaffInvoicesPageContent() {
                     disabled={!access.canEditPayer || payerBusy}
                   />
                 </Field>
-                <Field label={t.revenue_invoices_relationship}>
-                  <Input
-                    className={shellInputClassName}
-                    value={payerForm.contactRelationship}
-                    onChange={(event) =>
-                      setPayerForm((current) => ({
-                        ...current,
-                        contactRelationship: event.target.value,
-                      }))
-                    }
-                    disabled={!access.canEditPayer || payerBusy}
-                  />
-                </Field>
+                {counterpartyDetail ? null : (
+                  <Field label={t.revenue_invoices_relationship}>
+                    <Input
+                      className={shellInputClassName}
+                      value={payerForm.contactRelationship}
+                      onChange={(event) =>
+                        setPayerForm((current) => ({
+                          ...current,
+                          contactRelationship: event.target.value,
+                        }))
+                      }
+                      disabled={!access.canEditPayer || payerBusy}
+                    />
+                  </Field>
+                )}
                 <Field label={t.revenue_invoices_payer_address_supplement} className="sm:col-span-2">
                   <Input
                     className={shellInputClassName}
@@ -6571,7 +6604,7 @@ function useStaffInvoicesPageContent() {
                     disabled={!access.canEditPayer || payerBusy}
                   />
                 </Field>
-                <Field label={t.revenue_invoices_payer_notes} className="sm:col-span-2">
+                <Field label={counterpartyDetail ? text.recipientNotes : t.revenue_invoices_payer_notes} className="sm:col-span-2">
                   <textarea
                     className={textareaClassName}
                     value={payerForm.notes}
@@ -6592,7 +6625,7 @@ function useStaffInvoicesPageContent() {
                   onClick={() => void handleSavePayer()}
                 >
                   {payerBusy ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : null}
-                  {t.revenue_invoices_save_payer}
+                  {counterpartyDetail ? text.saveRecipient : t.revenue_invoices_save_payer}
                 </Button>
               </div>
             </div>
