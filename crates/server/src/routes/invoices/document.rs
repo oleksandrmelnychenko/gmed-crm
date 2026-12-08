@@ -1077,6 +1077,7 @@ mod tests {
             comment: None,
             service_day: None,
             quantity: "1".to_string(),
+            unit: None,
             unit_price: net.to_string(),
             vat_rate: rate.to_string(),
             vat_rate_value: Decimal::from_str_exact(rate).unwrap(),

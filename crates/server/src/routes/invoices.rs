@@ -912,6 +912,10 @@ struct InvoicePdfLineItem {
     /// the first column of the positions table.
     service_day: Option<line_dates::ServiceDays>,
     quantity: String,
+    /// The unit typed on a counterparty line («Stk», «Std.»), printed after
+    /// the quantity (QA 2026-12-08, T5-10). Lines billed from an estimate
+    /// carry catalogue labels (`hour`, `service`) that are not printed.
+    unit: Option<String>,
     unit_price: String,
     vat_rate: String,
     vat_rate_value: Decimal,
@@ -3965,6 +3969,13 @@ fn parse_invoice_pdf_line_items(line_items: &Value) -> Vec<InvoicePdfLineItem> {
                 comment: line_comments::line_comment(item),
                 service_day: None,
                 quantity: invoice_pdf_value_to_string(item.get("quantity")),
+                unit: (item.get("source").and_then(Value::as_str)
+                    == Some(counterparty::COUNTERPARTY_LINE_SOURCE))
+                .then(|| item.get("unit").and_then(Value::as_str))
+                .flatten()
+                .map(str::trim)
+                .filter(|unit| !unit.is_empty())
+                .map(str::to_string),
                 unit_price: invoice_pdf_value_to_string(item.get("unit_price")),
                 vat_rate: invoice_pdf_value_to_string(item.get("vat_rate")),
                 vat_rate_value,
@@ -8708,6 +8719,10 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
                 "1".to_string()
             } else {
                 format_invoice_pdf_number(language, &item.quantity)
+            };
+            let quantity = match &item.unit {
+                Some(unit) => format!("{quantity} {unit}"),
+                None => quantity,
             };
             let quantity = quantity.as_str();
             let vat_rate = if item.vat_rate.trim().is_empty() {
@@ -21140,6 +21155,41 @@ mod tests {
         assert!(text.contains("385,56"), "{text}");
         // A position without a discount has no such line.
         assert!(!pdf_text(&sample_context()).contains("Скидка"));
+    }
+
+    /// QA 2026-12-08, T5-10: the unit typed on a counterparty line was saved
+    /// and sent in the e-invoice, the PDF printed the bare number.
+    #[test]
+    fn a_counterparty_line_prints_its_typed_unit_after_the_quantity() {
+        let mut context = sample_context();
+        context.language = "de".to_string();
+        context.line_items = super::parse_invoice_pdf_line_items(&serde_json::json!([
+            {
+                "source": "counterparty_manual", "description": "Beratung",
+                "quantity": "2.5", "unit": " Std. ", "unit_price": "100", "vat_rate": "19",
+                "line_net": "250", "line_vat": "47.5", "line_gross": "297.5"
+            },
+            {
+                "source": "counterparty_manual", "description": "Pauschale ohne Einheit",
+                "quantity": "4", "unit_price": "10", "vat_rate": "19",
+                "line_net": "40", "line_vat": "7.6", "line_gross": "47.6"
+            },
+            {
+                "description": "Dolmetscherbetreuung", "quantity": "3", "unit": "hour",
+                "unit_price": "95", "vat_rate": "19",
+                "line_net": "285", "line_vat": "54.15", "line_gross": "339.15"
+            }
+        ]));
+        let text = pdf_text(&context);
+        assert!(text.contains("2,5 Std."), "{text}");
+        // A line of an estimate keeps its bare quantity: `hour` is a catalogue label.
+        assert!(!text.contains("hour"), "{text}");
+        let units = context
+            .line_items
+            .iter()
+            .map(|line| line.unit.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(units, [Some("Std."), None, None]);
     }
 
     #[test]
