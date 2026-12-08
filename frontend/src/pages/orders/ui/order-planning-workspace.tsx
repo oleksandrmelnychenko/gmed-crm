@@ -332,6 +332,10 @@ export function OrderPlanningWorkspace({
   const canCreateConciergeService =
     Boolean(detailPatientId && !orderStepsLocked) &&
     (canCreateNonMedicalAppointment || servicesPermissions(user).canCreateService);
+  // A paused order takes no new appointments or services (QA T2-34): the
+  // buttons stay in place, disabled, as the server refuses them.
+  const orderPaused = orderDetail.status === "paused";
+  const pausedTitle = tx("Заказ на паузе", "Auftrag pausiert");
 
   return (
     <section
@@ -383,7 +387,18 @@ export function OrderPlanningWorkspace({
               <ArrowUpRight className="size-3.5" />
             </StaffLink>
           ) : null}
-          {detailNewAppointmentHref ? (
+          {detailNewAppointmentHref && orderPaused ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled
+              title={pausedTitle}
+              data-testid="order-planning-new-appointment-paused"
+            >
+              <Plus className="size-3.5" />
+              {newAppointmentLabel}
+            </Button>
+          ) : detailNewAppointmentHref ? (
             <StaffLink
               to={detailNewAppointmentHref}
               data-slot="button"
@@ -599,11 +614,12 @@ export function OrderPlanningWorkspace({
               onPortalStateChange={handlePortalStateChange}
               canPlan={Boolean(detailNewAppointmentHref)}
               canDraft={canDraftOrderPlan}
+              createPaused={orderPaused}
               onAddToEstimate={onAddToEstimate}
               leadId={detailLeadId}
               patientId={detailPatientId}
               onAddNonMedical={
-                canCreateNonMedicalAppointment
+                canCreateNonMedicalAppointment && !orderPaused
                   ? (seed) => {
                       setNonMedicalNotice("");
                       setNonMedicalDialogSeed(seed);
@@ -686,6 +702,8 @@ export function OrderPlanningWorkspace({
                       size="sm"
                       data-testid="order-planning-add-non-medical-appointment"
                       className="h-7 gap-1 text-xs"
+                      disabled={orderPaused}
+                      title={orderPaused ? pausedTitle : undefined}
                       onClick={() => {
                         setNonMedicalNotice("");
                         setNonMedicalDialogSeed({ mode: "non_medical" });
@@ -702,6 +720,8 @@ export function OrderPlanningWorkspace({
                       size="sm"
                       data-testid="order-planning-add-concierge-service"
                       className="h-7 gap-1 border-teal-300/80 bg-background text-xs text-teal-900 hover:bg-teal-50 dark:border-teal-800 dark:text-teal-200 dark:hover:bg-teal-950/40"
+                      disabled={orderPaused}
+                      title={orderPaused ? pausedTitle : undefined}
                       onClick={() => {
                         setNonMedicalNotice("");
                         setNonMedicalDialogSeed({ mode: "concierge" });

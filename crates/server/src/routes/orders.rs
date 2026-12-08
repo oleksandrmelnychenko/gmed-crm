@@ -7612,6 +7612,27 @@ async fn update_status(
         return cancel_order(&state, &auth, order_id, &reason).await;
     }
 
+    // A pause carries its reason, as a cancellation does (QA T2-34). It is
+    // kept as the note of the status change in the audit trail.
+    let pause_reason = if requested_status == "paused" {
+        let reason = body
+            .reason
+            .as_deref()
+            .or(body.note.as_deref())
+            .map(str::trim)
+            .unwrap_or_default();
+        if !(3..=1000).contains(&reason.chars().count()) {
+            return coded_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "order_pause_reason_length",
+                "A pause reason of 3 to 1000 characters is required",
+            );
+        }
+        Some(reason.to_string())
+    } else {
+        None
+    };
+
     if requested_status == "completed" {
         if current_phase != "followup" {
             return lifecycle_gate_err(
@@ -7643,12 +7664,13 @@ async fn update_status(
         }
     }
 
-    let note = body
-        .note
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
+    let note = pause_reason.or_else(|| {
+        body.note
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    });
     let payload = serde_json::json!({
         "from_status": current_status,
         "status": requested_status,
@@ -12308,6 +12330,10 @@ async fn add_leistung(
     if matches!(order_status.as_str(), "completed" | "cancelled") {
         return order_closed_for_new_services();
     }
+    // A paused order takes no new planned services either (QA T2-34).
+    if order_status == "paused" {
+        return order_paused_for_new_work();
+    }
 
     let resolved_agency_price = if let Some(agency_service_id) = body.agency_service_id {
         let result = if let Some(price_version_id) = body.agency_service_price_version_id {
@@ -16729,6 +16755,17 @@ pub(crate) fn order_closed_for_new_services() -> axum::response::Response {
         StatusCode::CONFLICT,
         "order_closed_for_new_services",
         "A completed or cancelled order cannot receive new services",
+    )
+}
+
+/// The refusal of new appointments and new planned services on a paused order
+/// (owner 2026-12-08, QA T2-34). Delivered work (basket, outlays, receipts)
+/// stays open.
+pub(crate) fn order_paused_for_new_work() -> axum::response::Response {
+    coded_err(
+        StatusCode::CONFLICT,
+        "order_paused",
+        "A paused order cannot receive new appointments or services",
     )
 }
 

@@ -1179,6 +1179,10 @@ test("successful phase and status changes update the workspace", async ({page}) 
   await expect(page.locator('[data-workspace-rail="order"]').getByRole("link", {name:"Исполнение", exact:true})).toBeVisible();
   await openOrderActions(page);
   await page.getByRole("menuitem", {name:/^Приостановить/}).click();
+  // A pause needs its reason (QA T2-34).
+  const pauseDialog = page.getByTestId("order-pause-dialog");
+  await pauseDialog.getByTestId("order-pause-reason").fill("Synthetic pause reason");
+  await pauseDialog.getByRole("button", {name:"На паузу", exact:true}).click();
   await expect.poll(() => order.status).toBe("paused");
   await expect(page.getByRole("button", {name:/Перейти в Исполнение/})).toBeDisabled();
   expect(writes.filter(write => write.path.endsWith("/phase"))).toHaveLength(1);

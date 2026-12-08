@@ -506,7 +506,9 @@ async fn post_order_status(
         .header("Authorization", bearer)
         .header("Content-Type", "application/json")
         .body(Body::from(
-            serde_json::to_vec(&json!({ "status": status })).unwrap(),
+            // A pause needs its reason (QA T2-34).
+            serde_json::to_vec(&json!({ "status": status, "note": "Synthetic status change" }))
+                .unwrap(),
         ))
         .unwrap();
     let response = app.clone().oneshot(request).await.unwrap();

@@ -75,6 +75,8 @@ pub enum ServiceGroupLinesError {
     SignedTermsChange(axum::response::Response),
     /// A completed or cancelled order takes no new planned work (409).
     OrderClosed,
+    /// A paused order takes no new planned work either (409, QA T2-34).
+    OrderPaused,
     /// Amounts of the group outside the rules of a service line (422).
     InvalidLine(&'static str),
 }
@@ -139,6 +141,9 @@ pub async fn generate_order_service_group_lines(
         Err(ServiceGroupLinesError::OrderClosed) => Err(sqlx::Error::Protocol(
             "order_closed_for_new_services".to_string(),
         )),
+        Err(ServiceGroupLinesError::OrderPaused) => {
+            Err(sqlx::Error::Protocol("order_paused".to_string()))
+        }
         Err(ServiceGroupLinesError::InvalidLine(message)) => {
             Err(sqlx::Error::Protocol(message.to_string()))
         }
@@ -200,6 +205,9 @@ pub async fn generate_order_service_group_lines_checked(
         .await?;
     if matches!(order_status.as_str(), "completed" | "cancelled") {
         return Err(ServiceGroupLinesError::OrderClosed);
+    }
+    if order_status == "paused" {
+        return Err(ServiceGroupLinesError::OrderPaused);
     }
 
     let participants = sqlx::query(

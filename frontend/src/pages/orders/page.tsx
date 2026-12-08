@@ -379,6 +379,7 @@ import {
   OrderCancellationBanner,
   OrderCancellationDialog,
 } from "./ui/order-cancellation";
+import { OrderPauseDialog } from "./ui/order-pause-dialog";
 import { normalizeOrderCancellationSettlement } from "./model/order-cancellation";
 import { debtRecheckCopy } from "./model/debt-recheck";
 import { OrderFollowupMilestones } from "./ui/order-followup-milestones";
@@ -1312,6 +1313,7 @@ function useOrdersPageContent() {
   const [plannedCostSaving, setPlannedCostSaving] = useState(false);
   const [plannedCostError, setPlannedCostError] = useState<string | null>(null);
   const [cancelOrderOpen, setCancelOrderOpen] = useState(false);
+  const [pauseOrderOpen, setPauseOrderOpen] = useState(false);
   const [completeOrderAsk, setCompleteOrderAsk] = useState(false);
   const [completeOrderOpenTasks, setCompleteOrderOpenTasks] = useState<string[]>([]);
   const [completeOrderOpenServices, setCompleteOrderOpenServices] = useState<string[]>([]);
@@ -3109,6 +3111,11 @@ function useOrdersPageContent() {
       setCancelOrderOpen(true);
       return;
     }
+    // A pause needs its reason (QA T2-34); the dialog sends it.
+    if (status === "paused") {
+      setPauseOrderOpen(true);
+      return;
+    }
     // Completing closes the order for good: asked first (QA 2026-11-11 L8).
     if (status === "completed" && !confirmed) {
       setCompleteOrderAsk(true);
@@ -3223,6 +3230,10 @@ function useOrdersPageContent() {
   // The steps of a completed or cancelled order are locked on the server.
   const orderStepsLocked =
     orderDetail?.status === "completed" || orderDetail?.status === "cancelled";
+  // A paused order takes no new appointments or planned services; delivering
+  // and the basket stay open (QA T2-34, refused on the server too).
+  const orderPaused = orderDetail?.status === "paused";
+  const orderPausedTitle = lang === "de" ? "Auftrag pausiert" : "Заказ на паузе";
   const basketRole =
     user?.role === "ceo" || user?.role === "patient_manager" || user?.role === "billing";
   // Completed orders still accept late outlays (Kostenübernahme) and delivered
@@ -4897,7 +4908,7 @@ function useOrdersPageContent() {
                     onReload={triggerReload}
                     onInterpreterDaysEmptyChange={setInterpreterDaysEmpty}
                     onAddToEstimate={
-                      permissions.canAddLeistung && !orderStepsLocked
+                      permissions.canAddLeistung && !orderStepsLocked && !orderPaused
                         ? (appointment) => {
                             setLeistungError(null);
                             const base = {
@@ -5750,6 +5761,8 @@ function useOrdersPageContent() {
                               type="button"
                               size="sm"
                               className="h-8 rounded-lg px-3"
+                              disabled={orderPaused}
+                              title={orderPaused ? orderPausedTitle : undefined}
                               onClick={() => resetLeistungDialog(true)}
                             >
                               <Plus className="size-4" />
@@ -5760,6 +5773,8 @@ function useOrdersPageContent() {
                               variant="outline"
                               size="sm"
                               className="h-8 rounded-lg px-3"
+                              disabled={orderPaused}
+                              title={orderPaused ? orderPausedTitle : undefined}
                               onClick={() => setServiceGroupWizardOpen(true)}
                             >
                               <Plus className="size-4" />
@@ -6438,7 +6453,7 @@ function useOrdersPageContent() {
                             preview={serviceGroupPreviews[group.id] ?? null}
                             generating={generatingServiceGroupId === group.id}
                             onGenerate={
-                              permissions.canAddLeistung && !orderStepsLocked
+                              permissions.canAddLeistung && !orderStepsLocked && !orderPaused
                                 ? (overrideDuplicates) =>
                                     void handleGenerateServiceGroupLines(
                                       group.id,
@@ -6933,6 +6948,16 @@ function useOrdersPageContent() {
         lang={lang}
         onClose={() => setCancelOrderOpen(false)}
         onCancelled={() => {
+          if (orderDetail) clearApiCache(`/orders/${orderDetail.id}`);
+          triggerReload();
+        }}
+      />
+      <OrderPauseDialog
+        orderId={orderDetail?.id ?? null}
+        open={pauseOrderOpen}
+        lang={lang}
+        onClose={() => setPauseOrderOpen(false)}
+        onPaused={() => {
           if (orderDetail) clearApiCache(`/orders/${orderDetail.id}`);
           triggerReload();
         }}

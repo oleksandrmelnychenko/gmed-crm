@@ -881,3 +881,152 @@ async fn a_planner_turns_the_ceos_own_draft_booking_into_visits() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(failure_codes(&body), vec![(0, "invalid".to_string())]);
 }
+
+// A paused order (owner 2026-12-08, QA T2-34): no new visits and no new
+// planned services until it is resumed; what was planned is still delivered.
+#[tokio::test]
+async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let status_path = format!("/api/v1/orders/{}/status", fx.order_id);
+    let planned: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, description, quantity, unit_price, currency, vat_rate, status
+           ) VALUES ($1, $2, 'Synthetic planned service', 1, 100, 'EUR', 19, 'planned')
+           RETURNING id"#,
+    )
+    .bind(fx.order_id)
+    .bind(fx.patient_id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+
+    // The pause needs its reason; the reason is kept with the status change.
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &status_path,
+        &fx.pm,
+        Some(json!({ "status": "paused", "reason": " x " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "order_pause_reason_length");
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &status_path,
+        &fx.pm,
+        Some(json!({ "status": "paused", "reason": "  Patient travels later  " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let note: Option<String> = sqlx::query_scalar(
+        r#"SELECT context ->> 'note' FROM audit_log
+           WHERE action = 'update_order_status' AND entity_type = 'order' AND entity_id = $1
+             AND context ->> 'status' = 'paused'"#,
+    )
+    .bind(fx.order_id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(note.as_deref(), Some("Patient travels later"));
+
+    // No visits from the grid, not even as a dry run, and no single visit.
+    let (status, body) = post_batch(
+        &fx,
+        &fx.pm,
+        true,
+        vec![visit(&fx, fx.doctor_a, day(40), "09:00", "10:00")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "order_paused");
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        "/api/v1/appointments",
+        &fx.pm,
+        Some(json!({
+            "patient_id": fx.patient_id,
+            "order_id": fx.order_id,
+            "provider_id": fx.provider_id,
+            "doctor_id": fx.doctor_a,
+            "appointment_type": "medical",
+            "title": "Visit while paused",
+            "date": day(40).to_string(),
+            "time_start": "11:00",
+            "time_end": "12:00",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "order_paused");
+    assert_eq!(order_visit_count(&fx).await, 0);
+
+    // No new planned service either.
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/orders/{}/leistungen", fx.order_id),
+        &fx.pm,
+        Some(json!({
+            "description": "Synthetic transfer",
+            "quantity": 1.0,
+            "unit_price": 120.0,
+            "vat_rate": 19.0,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "order_paused");
+    let lines: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM order_leistungen WHERE order_id = $1")
+            .bind(fx.order_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(lines, 1);
+
+    // What was planned is still marked delivered.
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &format!(
+            "/api/v1/orders/{}/leistungen/{planned}/deliver",
+            fx.order_id
+        ),
+        &fx.pm,
+        Some(json!({ "service_date": day(-1).to_string() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let delivered: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT delivered_at FROM order_leistungen WHERE id = $1")
+            .bind(planned)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert!(delivered.is_some());
+
+    // Resumed, the order plans again; resuming needs no reason.
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &status_path,
+        &fx.pm,
+        Some(json!({ "status": "active" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = post_batch(
+        &fx,
+        &fx.pm,
+        true,
+        vec![visit(&fx, fx.doctor_a, day(40), "09:00", "10:00")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true);
+}

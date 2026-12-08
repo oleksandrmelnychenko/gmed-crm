@@ -53,6 +53,11 @@ type OrderPlannedAppointmentsProps = {
    * grid as a draft that becomes visits once the order has its patient.
    */
   canDraft?: boolean;
+  /**
+   * The order is paused (QA T2-34): the grid that creates visits is not
+   * offered; the list keeps confirming and cancelling the existing ones.
+   */
+  createPaused?: boolean;
   /** The order's lead: its requested specializations lead the doctor picker. */
   leadId?: string | null;
   patientId?: string | null;
@@ -228,6 +233,7 @@ export function OrderPlannedAppointments({
   canReleasePlan = false,
   canPlan = false,
   canDraft = false,
+  createPaused = false,
   leadId = null,
   patientId = null,
   onChanged,
@@ -244,7 +250,7 @@ export function OrderPlannedAppointments({
   // Planners start with the doctors: visits are added under them.
   // Planners start on the grid (stage 6): doctors laid out on days and hours.
   const drafting = canDraft && !planning;
-  const gridAllowed = planning || drafting;
+  const gridAllowed = (planning || drafting) && !createPaused;
   const [groupBy, setGroupBy] = useState<GroupBy>(gridAllowed ? "grid" : "day");
   const effectiveGroupBy: GroupBy =
     gridAllowed ? groupBy : groupBy === "grid" ? "day" : groupBy;

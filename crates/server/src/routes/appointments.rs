@@ -7879,6 +7879,29 @@ async fn update_appointment(
                 );
             }
         };
+        // Extending a series adds new visits: a paused order takes none
+        // (QA T2-34).
+        if let Some(series_order_id) = order_id {
+            let paused = match sqlx::query_scalar::<_, bool>(
+                "SELECT status = 'paused' FROM orders WHERE id = $1",
+            )
+            .bind(series_order_id)
+            .fetch_optional(&mut *tx)
+            .await
+            {
+                Ok(value) => value.unwrap_or(false),
+                Err(e) => {
+                    tracing::error!(error = %e, order_id = %series_order_id, "Failed to load order status for series extension");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to validate appointment order",
+                    );
+                }
+            };
+            if paused {
+                return crate::routes::orders::order_paused_for_new_work();
+            }
+        }
         for target_date in recurrence_dates.iter().skip(targets.len()).copied() {
             if let Err(resp) = acquire_appointment_schedule_locks(
                 &mut tx,
@@ -16388,6 +16411,10 @@ async fn ensure_appointment_order_link_allowed(
             StatusCode::CONFLICT,
             "Cannot link an appointment to a completed or cancelled order",
         ));
+    }
+    // A paused order takes no new appointments (owner 2026-12-08, QA T2-34).
+    if order_status == "paused" {
+        return Err(crate::routes::orders::order_paused_for_new_work());
     }
     let intake_state: String = row.try_get("intake_state").unwrap_or_default();
     if intake_state == "draft" {

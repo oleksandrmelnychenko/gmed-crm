@@ -585,6 +585,9 @@ async fn generate_service_group_lines(
         Err(ServiceGroupLinesError::OrderClosed) => {
             crate::routes::orders::order_closed_for_new_services()
         }
+        Err(ServiceGroupLinesError::OrderPaused) => {
+            crate::routes::orders::order_paused_for_new_work()
+        }
         Err(ServiceGroupLinesError::InvalidLine(message)) => {
             err(StatusCode::UNPROCESSABLE_ENTITY, message)
         }
@@ -1219,6 +1222,8 @@ async fn ensure_order_open_in_tx(
         Some("completed" | "cancelled") => {
             Err(crate::routes::orders::order_closed_for_new_services())
         }
+        // A paused order takes no new planned work either (QA T2-34).
+        Some("paused") => Err(crate::routes::orders::order_paused_for_new_work()),
         Some(_) => Ok(()),
     }
 }
