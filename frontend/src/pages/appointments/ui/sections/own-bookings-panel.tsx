@@ -203,7 +203,7 @@ export function OwnInterpreterBookingsPanel({
                           className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover:text-[var(--brand)]"
                         />
                       </button>
-                      <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                      <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
                         <StatusChip tone={ownBookingTone(booking.response)}>
                           {ownBookingLabel(booking.response, de)}
                         </StatusChip>
