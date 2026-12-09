@@ -104,11 +104,14 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
   const showModeSwitch = quoteEnabled && counterpartyEnabled;
   const [mode, setMode] = useState<OutgoingInvoiceMode>(quoteEnabled ? "quote" : "counterparty");
   const [counterpartyBusy, setCounterpartyBusy] = useState(false);
+  // Unsaved entries of the counterparty form guard the dialog's close (QA T5-26).
+  const [counterpartyDirty, setCounterpartyDirty] = useState(false);
 
   useEffect(() => {
     if (open) {
       setMode(quoteEnabled ? "quote" : "counterparty");
       setCounterpartyBusy(false);
+      setCounterpartyDirty(false);
     }
   }, [open, quoteEnabled]);
 
@@ -309,7 +312,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
     && !isQuoteAvailableForInvoice(quote, "final") && !isQuoteAvailableForInvoice(quote, "advance");
 
   return (
-    <Dialog dirty={mode === "quote" ? dirty : false} open={open} onOpenChange={(nextOpen) => { if (!activeBusy) onOpenChange(nextOpen); }}>
+    <Dialog dirty={mode === "quote" ? dirty : counterpartyDirty} open={open} onOpenChange={(nextOpen) => { if (!activeBusy) onOpenChange(nextOpen); }}>
       <DialogContent
         showCloseButton={!activeBusy}
         overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
@@ -385,6 +388,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
             lang={lang}
             canLinkOrder={counterparty.canLinkOrder}
             onBusyChange={setCounterpartyBusy}
+            onDirtyChange={setCounterpartyDirty}
             onCreated={counterparty.onCreated}
           />
         ) : (
