@@ -164,7 +164,7 @@ function ProviderIdentityCell({
 
   return (
     <div
-      className="flex min-w-0 items-center gap-2"
+      className="flex w-full min-w-0 items-center gap-2"
       style={{ paddingLeft: depth > 0 ? Math.min(depth, 8) * 18 : 0 }}
     >
       {hasChildren ? (
@@ -187,9 +187,10 @@ function ProviderIdentityCell({
           .map((word) => word[0]?.toUpperCase() ?? "")
           .join("")}
       </div>
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-xs font-medium text-foreground">{provider.name}</span>
+          {/* A long name wraps on a phone card instead of running out of it (QA T8-26). */}
+          <span className="min-w-0 truncate text-xs font-medium text-foreground [overflow-wrap:anywhere]" title={provider.name}>{provider.name}</span>
           {childCount > 0 ? (
             <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
               {childCount}

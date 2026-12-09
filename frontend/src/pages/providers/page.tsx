@@ -6758,8 +6758,8 @@ function ProviderSheetHero({
       <div className="space-y-2">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
           <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 className="min-w-0 truncate text-xl font-semibold leading-tight text-foreground" title={detail.name}>
+          <div className="flex min-w-0 items-start gap-2">
+            <h2 className="min-w-0 text-xl font-semibold leading-tight text-foreground [overflow-wrap:anywhere]">
               {detail.name}
             </h2>
             <span className="shrink-0">
