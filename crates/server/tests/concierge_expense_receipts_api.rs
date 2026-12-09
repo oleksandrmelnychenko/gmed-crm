@@ -2439,6 +2439,17 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
     let billing_id = seed_user(&context.pool, "billing", &format!("once-review-{tag}")).await;
     let (patient_id, _provider_id, service_id, order_id, _order_leistung_id) =
         seed_financial_fixture(&context.pool, context.admin_id, concierge_id, &tag).await;
+    // A released invoice needs the recipient's postal address.
+    sqlx::query(
+        r#"UPDATE patients
+           SET address_street = 'Teststraße 1', address_zip = '10115',
+               address_city = 'Berlin', address_country = 'Deutschland'
+           WHERE id = $1"#,
+    )
+    .bind(patient_id)
+    .execute(&context.pool)
+    .await
+    .unwrap();
     // The service follows its task: the task is completed first.
     sqlx::query(
         "UPDATE tasks SET provider_id = NULL, status = 'completed' WHERE concierge_service_id = $1",
