@@ -344,6 +344,8 @@ export type OrderServiceEconomics = {
   currency: string;
   currency_matches_order: boolean;
   calculation_valid: boolean;
+  /** Cancelled: kept for the record, out of the plan (no planned figures). */
+  cancelled?: boolean;
   /** Re-billed at cost: no agency margin of its own (`margin_net` is null). */
   is_cost_passthrough?: boolean;
   planned_revenue_net: string | null;

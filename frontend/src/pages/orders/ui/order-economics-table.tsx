@@ -1,4 +1,5 @@
 import { ChartNoAxesCombined } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
 import type { ColumnDef } from "@/components/data-table/types";
@@ -20,7 +21,8 @@ export function OrderEconomicsTable({ economics, lang, formatMoney }: {
       const value = service[id];
       return value === null || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
     },
-    render: service => <span className={`whitespace-nowrap font-mono tabular-nums ${strong ? "font-semibold" : ""}`}>{formatMoney(service[id], economics.currency)}</span>,
+    // A cancelled line has no planned figures: a dash, not «cannot be calculated» (QA T2-21).
+    render: service => <span className={`whitespace-nowrap font-mono tabular-nums ${strong ? "font-semibold" : ""}`}>{service.cancelled && (service[id] === null || service[id] === "") ? "—" : formatMoney(service[id], economics.currency)}</span>,
   });
   // A pass-through service is re-billed at cost: it has no agency margin.
   const passthroughLabel = de ? "Durchlaufposten" : "Транзит";
@@ -36,7 +38,10 @@ export function OrderEconomicsTable({ economics, lang, formatMoney }: {
   };
   const columns: ColumnDef<OrderServiceEconomics>[] = [
     { id: "name", label: de ? "Leistung" : "Услуга", accessor: service => serviceName(service), required: true, minWidth: 280,
-      render: service => <span className="block min-w-0 truncate font-medium" title={serviceName(service)}>{serviceName(service)}</span> },
+      render: service => <span className="flex min-w-0 items-center gap-2">
+        <span className={`min-w-0 truncate font-medium ${service.cancelled ? "text-muted-foreground line-through" : ""}`} title={serviceName(service)}>{serviceName(service)}</span>
+        {service.cancelled ? <Badge variant="outline" data-testid="order-economics-cancelled" className="shrink-0 rounded-full border-rose-200 bg-rose-50 text-rose-700">{de ? "Storniert" : "Отменена"}</Badge> : null}
+      </span> },
     moneyColumn("planned_revenue_net", de ? "Geplanter Erlös" : "Плановый доход", 165),
     moneyColumn("actual_revenue_net", de ? "Abgerechneter Erlös" : "Выставленный доход", 180),
     ...(economics.margin_visible ? [
