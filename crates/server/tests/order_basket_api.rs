@@ -3999,3 +3999,74 @@ async fn an_undated_outlay_stays_undated_and_its_later_day_moves_the_supplier_in
     let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
     assert!(text.contains("Kostenübernahme"), "{text}");
 }
+
+/// The basket's sums are what is still to bill: an item a draft invoice
+/// bills leaves them (QA 2026-12-08, T3-15: the footer counted it while
+/// Billing's queue did not).
+#[tokio::test]
+async fn an_item_on_a_draft_invoice_leaves_the_basket_sums() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let hours = case
+        .add_ok(
+            &case.manager,
+            json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                    "quantity": 2, "service_date": days_ago(1) }),
+        )
+        .await;
+    let outlay = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "kostenuebernahme",
+                "description": "Klinik Rechnung 5",
+                "amount_gross": "80.00",
+                "paid_on": days_ago(1),
+                "outlay_kind": "subcontractor",
+            }),
+        )
+        .await;
+    let before = case.basket(&case.billing).await;
+    let hours_gross = money(&item(&before, hours)["gross"]);
+    assert_eq!(money(&before["sums"]["services"]["gross"]), hours_gross);
+    assert_eq!(
+        money(&before["sums"]["kostenuebernahme"]["gross"]),
+        dec("80.00")
+    );
+    assert_eq!(
+        money(&before["sums"]["total_gross"]),
+        hours_gross + dec("80.00")
+    );
+
+    let (status, draft) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/patients/{}/billing-invoices", case.patient_id),
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "interim",
+            "line_items": [],
+            "external_invoice_ids": [],
+            "order_services": [{ "order_leistung_id": outlay, "quantity": 1 }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft:?}");
+    let after = case.basket(&case.billing).await;
+    assert_eq!(item(&after, outlay)["on_invoice"], true, "{after:?}");
+    assert_eq!(
+        money(&after["sums"]["kostenuebernahme"]["gross"]),
+        Decimal::ZERO,
+        "{after:?}"
+    );
+    assert_eq!(
+        money(&after["sums"]["kostenuebernahme_subcontractor"]["gross"]),
+        Decimal::ZERO
+    );
+    assert_eq!(money(&after["sums"]["services"]["gross"]), hours_gross);
+    assert_eq!(money(&after["sums"]["total_gross"]), hours_gross);
+}

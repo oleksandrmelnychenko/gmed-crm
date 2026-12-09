@@ -486,17 +486,25 @@ pub(super) async fn list_basket(
         if let Ok(value) = row.try_get::<String, _>("currency") {
             currency = value;
         }
+        let on_invoice = row.try_get::<bool, _>("on_invoice").unwrap_or(false);
+        let billed_quantity = row
+            .try_get::<Decimal, _>("billed_quantity")
+            .unwrap_or_default();
+        let open = open_quantity(quantity, on_invoice, billed_quantity);
+        let open_amounts = line_amounts(open, unit_price, vat_rate, discount, pass_through);
+        // The sums are what is still to bill: an item a draft invoice bills
+        // counts only with its rest, like Billing's queue (QA 2026-12-08, T3-15).
         if !billable {
-            internal.add(amounts);
+            internal.add(open_amounts);
         } else if pass_through {
-            outlays.add(amounts);
+            outlays.add(open_amounts);
             match outlay_kind.as_deref() {
-                Some(OUTLAY_PATIENT_INVOICE) => outlays_patient_invoice.add(amounts),
-                Some(OUTLAY_SUBCONTRACTOR) => outlays_subcontractor.add(amounts),
+                Some(OUTLAY_PATIENT_INVOICE) => outlays_patient_invoice.add(open_amounts),
+                Some(OUTLAY_SUBCONTRACTOR) => outlays_subcontractor.add(open_amounts),
                 _ => {}
             }
         } else {
-            services.add(amounts);
+            services.add(open_amounts);
         }
         let basket_added_at = row
             .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("basket_added_at")
@@ -522,12 +530,6 @@ pub(super) async fn list_basket(
         } else {
             "order"
         };
-        let on_invoice = row.try_get::<bool, _>("on_invoice").unwrap_or(false);
-        let billed_quantity = row
-            .try_get::<Decimal, _>("billed_quantity")
-            .unwrap_or_default();
-        let open = open_quantity(quantity, on_invoice, billed_quantity);
-        let open_amounts = line_amounts(open, unit_price, vat_rate, discount, pass_through);
         // A Kostenübernahme added without its payment day shows none, not
         // the day it was added (QA 2026-12-08, T3-10).
         let undated_outlay = pass_through && basket_added_at.is_some();
