@@ -184,7 +184,6 @@ export type OrderCommandHeaderProps = {
   detailSubjectReference: string | null;
   detailSubjectHref: string;
   detailDocumentsHref: string;
-  detailContractsHref: string;
   documentsLabel: string;
   totalServicesCount: number;
   orderNextStep: OrderNextStep | null;
@@ -222,7 +221,6 @@ export function OrderCommandHeader({
   detailSubjectReference,
   detailSubjectHref,
   detailDocumentsHref,
-  detailContractsHref,
   documentsLabel,
   totalServicesCount,
   orderNextStep,
@@ -723,14 +721,6 @@ export function OrderCommandHeader({
                   >
                     {tx("Открыть сметы заказа", "Angebote des Auftrags öffnen")}
                   </button>
-                  {detailContractsHref ? (
-                    <>
-                      {" · "}
-                      <StaffLink to={detailContractsHref} className="font-medium underline">
-                        {tx("Все предложения", "Alle Angebote")}
-                      </StaffLink>
-                    </>
-                  ) : null}
                 </span>
               </Banner>
             </div>

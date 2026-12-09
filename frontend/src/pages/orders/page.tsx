@@ -3968,9 +3968,6 @@ function useOrdersPageContent() {
   const detailDocumentsHref = orderDetail
     ? `/documents?${detailOrderHref}${detailPatientQuery}`
     : "";
-  const detailContractsHref = orderDetail
-    ? `/contracts?${detailOrderHref}${detailPatientQuery}&tab=quotes`
-    : "";
   const detailInvoicesHref = orderDetail
     ? `/invoices?${detailOrderHref}${detailPatientQuery}`
     : "";
@@ -4510,7 +4507,6 @@ function useOrdersPageContent() {
                   detailSubjectReference={detailSubjectReference}
                   detailSubjectHref={detailSubjectHref}
                   detailDocumentsHref={detailDocumentsHref}
-                  detailContractsHref={detailContractsHref}
                   documentsLabel={l("orders_dokumente")}
                   totalServicesCount={leistungMetrics.total}
                   orderNextStep={orderNextStep}
@@ -5803,7 +5799,6 @@ function useOrdersPageContent() {
                   <>
                     <OrderQuotesEmbeddedPanel
                       orderId={orderDetail.id}
-                      patientId={detailPatientId}
                       currency={orderDetail.currency || "EUR"}
                       lang={lang}
                       reloadNonce={reloadNonce}

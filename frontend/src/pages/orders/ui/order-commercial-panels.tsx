@@ -325,7 +325,6 @@ function invoiceStatusMeta(status: string, de: boolean): { label: string; tone: 
 
 export function OrderQuotesEmbeddedPanel({
   orderId,
-  patientId,
   currency,
   lang,
   reloadNonce,
@@ -334,7 +333,6 @@ export function OrderQuotesEmbeddedPanel({
   onChanged,
 }: {
   orderId: string;
-  patientId: string | null;
   currency: string;
   lang: Lang;
   reloadNonce: number;
@@ -573,9 +571,6 @@ export function OrderQuotesEmbeddedPanel({
             const fullQuote = quoteDetails[quote.id] ?? quote;
             const rowBusy = busyQuoteId === quote.id;
             const quoteCurrency = quote.currency || currency;
-            const quoteHref = `/contracts?order=${encodeURIComponent(orderId)}${
-              patientId ? `&patient=${encodeURIComponent(patientId)}` : ""
-            }&tab=quotes&quote=${encodeURIComponent(quote.id)}`;
             const canSend = canCreateQuote && quote.status === "draft";
             // A draft that replaced earlier quotes is part of their history:
             // the server refuses to delete it, it is rejected (QA T1-03).
@@ -743,16 +738,6 @@ export function OrderQuotesEmbeddedPanel({
                           {fullQuote.notes.trim()}
                         </p>
                       ) : null}
-
-                      <div className="flex justify-end border-t border-border/50 pt-2">
-                        <StaffLink
-                          to={quoteHref}
-                          className={buttonVariants({ variant: "ghost", size: "sm" })}
-                        >
-                          {tx("Открыть в «Договоры»", "In «Verträge» öffnen")}
-                          <ArrowUpRight className="size-3.5" />
-                        </StaffLink>
-                      </div>
                     </div>
                   </div>
                 </div>
