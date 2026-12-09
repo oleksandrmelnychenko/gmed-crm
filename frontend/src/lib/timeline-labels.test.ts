@@ -133,6 +133,18 @@ describe("timeline labels", () => {
     expect(localizeTimelineTitle("Profile updated:", lr)).toBe("Профиль изменён");
   });
 
+  it("names the identity document's fields of a profile edit (QA T6-13)", () => {
+    const ru = translateCatalog("ru").uiText;
+    const de = translateCatalog("de").uiText;
+    const title = "Profile updated: id_document_type, id_issued_on, id_issuing_authority, id_issuing_country";
+    expect(localizeTimelineTitle(title, (key) => ru[key] ?? key)).toBe(
+      "Профиль изменён: Вид документа, Дата выдачи документа, Кем выдан документ, Страна выдачи документа",
+    );
+    expect(localizeTimelineTitle(title, (key) => de[key] ?? key)).toBe(
+      "Profil geändert: Ausweisart, Ausstellungsdatum, Ausstellende Behörde, Ausstellungsstaat",
+    );
+  });
+
   it("localizes workflow keys returned as task titles", () => {
     expect(localizeTimelineTitle("workflow_item_scope_review", l)).toBe(
       "Проверить объём заказа",

@@ -241,6 +241,11 @@ const PROFILE_FIELD_KEYS: Record<string, string> = {
   emergency_contact_relation: "timeline_profile_field_emergency_contact_relation",
   passport_number: "timeline_profile_field_passport_number",
   passport_expiry: "timeline_profile_field_passport_expiry",
+  // The identity document's data of the profile (QA T6-13: shown as «Id Issued On»).
+  id_document_type: "timeline_profile_field_id_document_type",
+  id_issuing_authority: "timeline_profile_field_id_issuing_authority",
+  id_issuing_country: "timeline_profile_field_id_issuing_country",
+  id_issued_on: "timeline_profile_field_id_issued_on",
   notes: "timeline_profile_field_notes",
   clinical_warnings: "timeline_profile_field_clinical_warnings",
 };
