@@ -253,8 +253,11 @@ async fn company_position_separates_receivables_payables_expected_costs_and_cash
     .await
     .unwrap();
 
+    // Only an approved invoice is a debt to the supplier; one still in review
+    // is listed apart (owner 2026-12-09, QA T5-39).
     for (number, status, gross) in [
-        ("PAYABLE", "received", 25_i64),
+        ("PAYABLE", "approved", 25_i64),
+        ("IN-REVIEW", "received", 40_i64),
         ("EXPECTED", "expected", 15_i64),
     ] {
         sqlx::query(
@@ -375,7 +378,9 @@ async fn company_position_separates_receivables_payables_expected_costs_and_cash
     assert_eq!(status, StatusCode::OK, "position: {result:?}");
     assert_eq!(result["summary"]["patient_receivables_calculated"], "45");
     assert_eq!(result["summary"]["patient_credits"], "12");
+    // The 40 in review is neither «Долг поставщикам» nor part of the position.
     assert_eq!(result["summary"]["provider_payables"], "25");
+    assert_eq!(result["summary"]["provider_in_review"], "40");
     assert_eq!(result["summary"]["expected_provider_costs"], "15");
     assert_eq!(result["summary"]["calculated_net_position"], "8");
     assert!(result["summary"]["confirmed_net_position"].is_null());
@@ -396,7 +401,7 @@ async fn company_position_separates_receivables_payables_expected_costs_and_cash
         "credit transfers are not cash movements: {result:?}"
     );
     assert_eq!(result["patient_positions"].as_array().unwrap().len(), 2);
-    assert_eq!(result["provider_liabilities"].as_array().unwrap().len(), 3);
+    assert_eq!(result["provider_liabilities"].as_array().unwrap().len(), 4);
     let liabilities = result["provider_liabilities"].as_array().unwrap();
     let settled = liabilities
         .iter()
@@ -411,6 +416,14 @@ async fn company_position_separates_receivables_payables_expected_costs_and_cash
         .unwrap();
     assert_eq!(payable["source_document_id"], json!(source_document_id));
     assert_eq!(payable["source_document_name"], "original.pdf");
+    assert_eq!(payable["status"], "approved");
+    let in_review = liabilities
+        .iter()
+        .find(|row| row["external_invoice_number"] == format!("EXT-IN-REVIEW-{tag}"))
+        .unwrap();
+    assert_eq!(in_review["liability_kind"], "in_review");
+    assert_eq!(in_review["status"], "received");
+    assert_eq!(in_review["remaining_gross"], "40");
     let expected = liabilities
         .iter()
         .find(|row| row["liability_kind"] == "expected")
@@ -420,12 +433,14 @@ async fn company_position_separates_receivables_payables_expected_costs_and_cash
     assert_eq!(result["provider_positions"].as_array().unwrap().len(), 1);
     let provider_position = &result["provider_positions"][0];
     assert!(provider_position["provider_id"].is_null());
-    assert_eq!(provider_position["invoice_total_gross"], "70");
+    assert_eq!(provider_position["invoice_total_gross"], "110");
     assert_eq!(provider_position["company_paid_gross"], "30");
     assert_eq!(provider_position["payable_remaining_gross"], "25");
     assert_eq!(provider_position["expected_remaining_gross"], "15");
-    assert_eq!(provider_position["invoice_count"], 3);
+    assert_eq!(provider_position["in_review_remaining_gross"], "40");
+    assert_eq!(provider_position["invoice_count"], 4);
     assert_eq!(provider_position["open_invoice_count"], 1);
+    assert_eq!(provider_position["in_review_invoice_count"], 1);
     assert_eq!(provider_position["settled_invoice_count"], 1);
     assert!(
         result["available_currencies"]

@@ -98,6 +98,7 @@ const textByLanguage = {
     counterpartyReceivables: "Долг контрагентов",
     counterpartyCredits: "Переплаты контрагентов",
     providerPayables: "Долг поставщикам",
+    providerInReview: "Счета на проверке",
     expectedCosts: "Ожидаемые расходы",
     calculatedPosition: "Расчетная позиция",
     confirmedPosition: "Подтвержденная позиция",
@@ -150,6 +151,7 @@ const textByLanguage = {
     dueDate: "Срок оплаты",
     amount: "Сумма",
     payable: "К оплате",
+    inReview: "На проверке",
     overdue: "Просрочен",
     expected: "Ожидается",
     partiallyPaid: "Частично оплачено",
@@ -207,6 +209,7 @@ const textByLanguage = {
     counterpartyReceivables: "Forderungen an Geschäftspartner",
     counterpartyCredits: "Guthaben von Geschäftspartnern",
     providerPayables: "Verbindlichkeiten",
+    providerInReview: "Rechnungen zu prüfen",
     expectedCosts: "Erwartete Kosten",
     calculatedPosition: "Berechnete Position",
     confirmedPosition: "Bestätigte Position",
@@ -259,6 +262,7 @@ const textByLanguage = {
     dueDate: "Fällig am",
     amount: "Betrag",
     payable: "Zu zahlen",
+    inReview: "Zu prüfen",
     overdue: "Überfällig",
     expected: "Erwartet",
     partiallyPaid: "Teilweise bezahlt",
@@ -677,6 +681,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     { id: "invoice_total", label: text.originalAmount, accessor: (row) => parseAmount(row.invoice_total_gross), filterType: "number", sortable: true, width: 160, render: (row) => <span className="money">{money(row.invoice_total_gross)}</span> },
     { id: "company_paid", label: text.companyPaid, accessor: (row) => parseAmount(row.company_paid_gross), filterType: "number", sortable: true, width: 180, render: (row) => <span className="money text-emerald-700 dark:text-emerald-400">{money(row.company_paid_gross)}</span> },
     { id: "remaining", label: text.remainingAmount, accessor: (row) => parseAmount(row.payable_remaining_gross), filterType: "number", sortable: true, width: 170, render: (row) => <span className={cn("money font-semibold", parseAmount(row.payable_remaining_gross) > 0 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400")}>{money(row.payable_remaining_gross)}</span> },
+    { id: "in_review", label: text.inReview, accessor: (row) => parseAmount(row.in_review_remaining_gross ?? "0"), filterType: "number", sortable: true, width: 150, render: (row) => <span className="money">{money(row.in_review_remaining_gross ?? "0")}</span> },
     { id: "expected", label: text.expectedCosts, accessor: (row) => parseAmount(row.expected_remaining_gross), filterType: "number", sortable: true, width: 160, render: (row) => <span className="money">{money(row.expected_remaining_gross)}</span> },
     { id: "open_count", label: text.openDocuments, accessor: (row) => row.open_invoice_count, filterType: "number", sortable: true, width: 150 },
     { id: "partial_count", label: text.partialDocuments, accessor: (row) => row.partial_invoice_count, filterType: "number", sortable: true, width: 190 },
@@ -770,6 +775,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       filterType: "enum",
       filterOptions: [
         { value: "payable", label: text.payable },
+        { value: "in_review", label: text.inReview },
         { value: "overdue", label: text.overdue },
         { value: "partial", label: text.partiallyPaid },
         { value: "settled", label: text.settledProvider },
@@ -781,18 +787,20 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
           <Badge variant="outline" className={cn(
             "rounded-full text-[10px]",
             row.liability_kind === "settled" && "border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400",
-            row.liability_kind === "expected" && "border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400",
+            (row.liability_kind === "expected" || row.liability_kind === "in_review") && "border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400",
             row.liability_kind === "payable" && "border-rose-200 bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400",
           )}>
             {row.liability_kind === "settled"
               ? text.settledProvider
               : row.liability_kind === "expected"
                 ? text.expected
-                : row.status === "overdue"
-                  ? text.overdue
-                  : row.settlement_status === "partial"
-                    ? text.partiallyPaid
-                    : text.payable}
+                : row.liability_kind === "in_review"
+                  ? text.inReview
+                  : row.status === "overdue"
+                    ? text.overdue
+                    : row.settlement_status === "partial"
+                      ? text.partiallyPaid
+                      : text.payable}
           </Badge>
       ),
     },
@@ -987,6 +995,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
             {parseAmount(summary.counterparty_credits ?? "0") > 0 ? <SummaryCard label={text.counterpartyCredits} value={money(summary.counterparty_credits ?? "0")} tone="info" /> : null}
             <SummaryCard label={text.providerPayables} value={money(summary.provider_payables)} tone={parseAmount(summary.provider_payables) > 0 ? "negative" : "default"} />
             <SummaryCard label={text.expectedCosts} value={money(summary.expected_provider_costs)} tone="warning" />
+            {parseAmount(summary.provider_in_review ?? "0") > 0 ? <SummaryCard label={text.providerInReview} value={money(summary.provider_in_review ?? "0")} tone="warning" /> : null}
             <SummaryCard
               label={text.calculatedPosition}
               value={money(summary.calculated_net_position)}
@@ -1149,6 +1158,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                   <div className="flex min-w-0 flex-wrap items-center gap-1">
                     {([
                       ["open", text.openProviderPayments],
+                      ["in_review", text.inReview],
                       ["partial", text.partiallyPaid],
                       ["settled", text.settledProvider],
                       ["expected", text.expected],
@@ -1174,7 +1184,8 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                 rowActionsWidth={185}
                 rowActions={(row) => {
                   // Read-only roles open the settlement to look, not to pay.
-                  const pay = !readOnly && Number(row.remaining_gross) > 0;
+                  // An invoice in review is paid only once approved (QA T5-39).
+                  const pay = !readOnly && row.liability_kind === "payable" && Number(row.remaining_gross) > 0;
                   return <Button type="button" size="sm" variant={pay ? "default" : "outline"} onClick={(event) => { event.stopPropagation(); setSelectedProviderLiability(row); }}>{pay ? text.recordPayment : text.providerSettlements}</Button>;
                 }}
                 defaultSort={[{ field: "due_date", dir: "asc" }]}
@@ -1185,6 +1196,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                   <div className="flex min-w-0 flex-wrap items-center gap-1">
                     {([
                       ["open", text.openProviderPayments],
+                      ["in_review", text.inReview],
                       ["partial", text.partiallyPaid],
                       ["settled", text.settledProvider],
                       ["expected", text.expected],

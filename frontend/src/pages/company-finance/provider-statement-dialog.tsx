@@ -43,6 +43,7 @@ const copy = {
     paid: "Выплачено компанией",
     reversed: "Отменённые выплаты",
     expected: "Ожидаемые расходы, ещё не подтверждённые",
+    inReview: "Счета на проверке",
     closing: "Осталось выплатить партнёру / исполнителю",
     date: "Дата",
     operation: "Операция",
@@ -64,6 +65,7 @@ const copy = {
     paid: "Vom Unternehmen bezahlt",
     reversed: "Stornierte Zahlungen",
     expected: "Erwartete, noch nicht freigegebene Kosten",
+    inReview: "Rechnungen zu prüfen",
     closing: "Noch an Partner / Leistungserbringer zu zahlen",
     date: "Datum",
     operation: "Vorgang",
@@ -175,6 +177,10 @@ export function ProviderStatementDialog({
                 [text.paid, statement.summary.paid_gross, "positive"],
                 [text.reversed, statement.summary.reversed_gross, "negative"],
                 [text.expected, statement.summary.expected_gross, "warning"],
+                // Not charged until approved (QA T5-39).
+                ...(Number(statement.summary.in_review_gross ?? 0) > 0
+                  ? [[text.inReview, statement.summary.in_review_gross ?? "0", "warning"] as const]
+                  : []),
                 [text.closing, statement.summary.closing_balance, closingBalance > 0 ? "negative" : "positive"],
               ] as const).map(([label, value, tone]) => (
                 <div key={label} className="min-w-0">

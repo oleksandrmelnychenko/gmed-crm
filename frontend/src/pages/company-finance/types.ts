@@ -1,6 +1,7 @@
 export type CompanyBalanceSide = "debit" | "credit" | "settled";
 export type CompanyCashMovementKind = "inflow" | "outflow";
-export type CompanyLiabilityKind = "payable" | "expected" | "settled";
+/** `in_review`: received, not approved yet; not a debt (owner 2026-12-09, QA T5-39). */
+export type CompanyLiabilityKind = "payable" | "in_review" | "expected" | "settled";
 export type CompanyProviderSettlementStatus =
   | "unpaid"
   | "partial"
@@ -19,8 +20,11 @@ export type CompanyFinancialSummary = {
   /** Cash counterparties paid above their invoices. */
   counterparty_credits?: string;
   counterparty_overdue?: string;
+  /** Approved supplier invoices only. */
   provider_payables: string;
   expected_provider_costs: string;
+  /** Supplier invoices still in review: neither payable nor in the position. */
+  provider_in_review?: string;
   unreconciled_external_receivables: string;
   reconciliation_required: boolean;
   reconciliation_patient_count: number;
@@ -104,8 +108,10 @@ export type CompanyProviderPosition = {
   company_paid_gross: string;
   payable_remaining_gross: string;
   expected_remaining_gross: string;
+  in_review_remaining_gross?: string;
   invoice_count: number;
   open_invoice_count: number;
+  in_review_invoice_count?: number;
   partial_invoice_count: number;
   settled_invoice_count: number;
   latest_payment_on: string | null;
@@ -181,6 +187,8 @@ export type CompanyProviderStatement = {
     paid_gross: string;
     reversed_gross: string;
     expected_gross: string;
+    /** Invoices in review: not charged until approved. */
+    in_review_gross?: string;
     closing_balance: string;
   };
   movements: CompanyProviderStatementMovement[];

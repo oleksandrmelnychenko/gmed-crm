@@ -75,11 +75,32 @@ struct ProviderPositionAccumulator {
     company_paid_gross: Decimal,
     payable_remaining_gross: Decimal,
     expected_remaining_gross: Decimal,
+    in_review_remaining_gross: Decimal,
     invoice_count: i64,
     open_invoice_count: i64,
+    in_review_invoice_count: i64,
     partial_invoice_count: i64,
     settled_invoice_count: i64,
     latest_payment_on: Option<NaiveDate>,
+}
+
+/// The statuses of a supplier invoice that is a debt to the supplier: only an
+/// approved one and its later states count as payable (owner 2026-12-09, QA
+/// T5-39). One still in review («На проверке», `received`) is not.
+const PAYABLE_PROVIDER_INVOICE_STATUSES: [&str; 3] = ["approved", "overdue", "paid"];
+
+/// How an open supplier invoice counts in the company position: settled,
+/// expected (no invoice yet), in review (received, not approved) or payable.
+fn provider_liability_kind(status: &str, remaining_gross: Decimal) -> &'static str {
+    if remaining_gross <= Decimal::ZERO {
+        "settled"
+    } else if status == "expected" {
+        "expected"
+    } else if PAYABLE_PROVIDER_INVOICE_STATUSES.contains(&status) {
+        "payable"
+    } else {
+        "in_review"
+    }
 }
 
 fn provider_position_key(id: Option<Uuid>, name: Option<&str>) -> (Option<Uuid>, Option<String>) {
@@ -795,6 +816,7 @@ async fn get_company_financial_position(
     };
     let mut provider_payables = Decimal::ZERO;
     let mut expected_provider_costs = Decimal::ZERO;
+    let mut provider_in_review = Decimal::ZERO;
     let mut provider_liabilities = Vec::with_capacity(provider_rows.len());
     let mut provider_position_map = HashMap::<_, ProviderPositionAccumulator>::new();
     for row in provider_rows {
@@ -820,15 +842,13 @@ async fn get_company_financial_position(
         let provider_name = row
             .try_get::<Option<String>, _>("provider_name")
             .unwrap_or_default();
-        let liability_kind = if remaining_gross <= Decimal::ZERO {
-            "settled"
-        } else if status == "expected" {
-            expected_provider_costs += remaining_gross;
-            "expected"
-        } else {
-            provider_payables += remaining_gross;
-            "payable"
-        };
+        let liability_kind = provider_liability_kind(&status, remaining_gross);
+        match liability_kind {
+            "expected" => expected_provider_costs += remaining_gross,
+            "in_review" => provider_in_review += remaining_gross,
+            "payable" => provider_payables += remaining_gross,
+            _ => {}
+        }
         let position = provider_position_map
             .entry(provider_position_key(provider_id, provider_name.as_deref()))
             .or_insert_with(|| ProviderPositionAccumulator {
@@ -844,6 +864,9 @@ async fn get_company_financial_position(
             position.open_invoice_count += 1;
         } else if liability_kind == "expected" {
             position.expected_remaining_gross += remaining_gross;
+        } else if liability_kind == "in_review" {
+            position.in_review_remaining_gross += remaining_gross;
+            position.in_review_invoice_count += 1;
         } else {
             position.settled_invoice_count += 1;
         }
@@ -902,8 +925,10 @@ async fn get_company_financial_position(
                 "company_paid_gross": decimal_to_string(position.company_paid_gross),
                 "payable_remaining_gross": decimal_to_string(position.payable_remaining_gross),
                 "expected_remaining_gross": decimal_to_string(position.expected_remaining_gross),
+                "in_review_remaining_gross": decimal_to_string(position.in_review_remaining_gross),
                 "invoice_count": position.invoice_count,
                 "open_invoice_count": position.open_invoice_count,
+                "in_review_invoice_count": position.in_review_invoice_count,
                 "partial_invoice_count": position.partial_invoice_count,
                 "settled_invoice_count": position.settled_invoice_count,
                 "latest_payment_on": position.latest_payment_on.map(|value| value.to_string()),
@@ -1125,6 +1150,7 @@ async fn get_company_financial_position(
     payer_credits = payer_credits.round_cents();
     provider_payables = provider_payables.round_cents();
     expected_provider_costs = expected_provider_costs.round_cents();
+    provider_in_review = provider_in_review.round_cents();
     unreconciled_external_receivables = unreconciled_external_receivables.round_cents();
     let calculated_net_position = (calculated_net_position(
         patient_receivables,
@@ -1155,6 +1181,7 @@ async fn get_company_financial_position(
             "payer_credits": decimal_to_string(payer_credits),
             "provider_payables": decimal_to_string(provider_payables),
             "expected_provider_costs": decimal_to_string(expected_provider_costs),
+            "provider_in_review": decimal_to_string(provider_in_review),
             "unreconciled_external_receivables": decimal_to_string(unreconciled_external_receivables),
             "reconciliation_required": reconciliation_required,
             "reconciliation_patient_count": reconciliation_count,
@@ -1221,6 +1248,20 @@ mod provider_group_tests {
         assert_ne!(
             provider_position_key(Some(id), Some("Telekom")),
             provider_position_key(Some(Uuid::new_v4()), Some("Telekom"))
+        );
+    }
+
+    #[test]
+    fn only_approved_supplier_invoices_are_payable() {
+        let open = Decimal::new(100, 0);
+        assert_eq!(provider_liability_kind("received", open), "in_review");
+        assert_eq!(provider_liability_kind("expected", open), "expected");
+        for status in PAYABLE_PROVIDER_INVOICE_STATUSES {
+            assert_eq!(provider_liability_kind(status, open), "payable");
+        }
+        assert_eq!(
+            provider_liability_kind("received", Decimal::ZERO),
+            "settled"
         );
     }
 

@@ -2123,3 +2123,84 @@ async fn economics_planned_excludes_basket_actuals_when_planned_services_exist()
     assert_eq!(basket_only["planned"]["revenue_net"], "360");
     assert_eq!(basket_only["planned"]["revenue_gross"], "428.4");
 }
+
+/// Owner 2026-12-09 (QA T5-39): a supplier invoice still in review is a cost
+/// of the delivered service but nothing GMED owes yet; «Осталось выплатить
+/// партнёрам» counts it only once it is approved.
+#[tokio::test]
+async fn economics_counts_only_approved_supplier_invoices_as_still_to_pay() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let (app, pool, admin_id) = (context.app, context.pool, context.admin_id);
+    let ceo = auth_header(admin_id, "ceo");
+    let tag = Uuid::new_v4().simple().to_string();
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let order_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
+           VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("ORD-REV-{tag}"))
+    .bind(patient_id)
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let service_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO order_leistungen (
+               order_id, patient_id, description, quantity, unit_price, currency,
+               vat_rate, is_cost_passthrough, patient_billable, status
+           ) VALUES ($1, $2, 'Diagnostik', 1, 200, 'EUR', 19, false, true, 'planned')
+           RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let external_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO external_invoices (
+               order_id, patient_id, order_leistung_id, external_invoice_number,
+               amount_net, amount_vat, amount_gross, currency, status, paid_by,
+               service_delivered, created_by
+           ) VALUES ($1, $2, $3, $4, 100, 19, 119, 'EUR', 'received', 'unpaid', true, $5)
+           RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(service_id)
+    .bind(format!("EXT-REV-{tag}"))
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let economics_path = format!("/api/v1/orders/{order_id}/economics");
+
+    let (status, in_review) = json_request(&app, "GET", &economics_path, &ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{in_review:?}");
+    assert_eq!(in_review["actual"]["partner_cost_net"], "100");
+    assert_eq!(in_review["actual"]["unpaid_to_partner_gross"], "0");
+    assert_eq!(
+        economics_service(&in_review, service_id)["partner_unpaid_gross"],
+        "0"
+    );
+
+    let (status, approved) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/external-invoices/{external_id}/approve"),
+        &ceo,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{approved:?}");
+    let (status, payable) = json_request(&app, "GET", &economics_path, &ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{payable:?}");
+    assert_eq!(payable["actual"]["partner_cost_net"], "100");
+    assert_eq!(payable["actual"]["unpaid_to_partner_gross"], "119");
+    assert_eq!(
+        economics_service(&payable, service_id)["partner_unpaid_gross"],
+        "119"
+    );
+}

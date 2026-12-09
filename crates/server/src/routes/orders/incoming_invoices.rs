@@ -87,7 +87,9 @@ async fn list(
                 'remaining_receivable_gross', remaining_receivable_gross::text,
                 'order_service_billed', order_service_billed,
                 'settlement_status', settlement_status, 'latest_payment_on', latest_payment_on, 'payment_count', payment_count,
-                'liability_kind', CASE WHEN remaining_provider_liability_gross <= 0 THEN 'settled' WHEN status = 'expected' THEN 'expected' ELSE 'payable' END,
+                -- Only an approved invoice is payable (owner 2026-12-09, QA T5-39).
+                'liability_kind', CASE WHEN remaining_provider_liability_gross <= 0 THEN 'settled' WHEN status = 'expected' THEN 'expected'
+                                       WHEN status IN ('approved', 'overdue', 'paid') THEN 'payable' ELSE 'in_review' END,
                 'order_id', order_id, 'order_number', order_number, 'patient_id', patient_id, 'patient_pid', patient_pid,
                 'patient_name', patient_name, 'provider_id', provider_id, 'provider_name', provider_name
             ) ORDER BY created_at DESC, id DESC) FROM paged

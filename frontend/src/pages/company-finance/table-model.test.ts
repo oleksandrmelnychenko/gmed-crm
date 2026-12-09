@@ -23,6 +23,14 @@ describe("company finance table identity and filters", () => {
       expect(filterProviderDocuments(documents, status, providerGroupKey(supplier)).map(row => row.id)).toEqual(ids);
     }
   });
+  it("lists an invoice in review apart from the open payables (QA T5-39)", () => {
+    const reviewing = { ...supplier, in_review_remaining_gross: "80", in_review_invoice_count: 1 };
+    const rows = [...documents, invoice("REVIEW", { liability_kind: "in_review", status: "received", amount_gross: "80", remaining_gross: "80" })];
+    expect(filterProviderDocuments(rows, "open", providerGroupKey(supplier)).map(row => row.id)).toEqual(["OPEN", "PARTIAL"]);
+    expect(filterProviderDocuments(rows, "in_review", providerGroupKey(supplier)).map(row => row.id)).toEqual(["REVIEW"]);
+    expect(filterProviderPositions([reviewing], rows, "in_review", null, "")).toEqual([reviewing]);
+    expect(filterProviderPositions([supplier], documents, "in_review", null, "")).toEqual([]);
+  });
   it("combines status, selected supplier and text search without changing totals", () => {
     const other = { ...supplier, provider_id: "provider-2", provider_name: "Other Clinic" };
     const rows = [...documents, invoice("OTHER", { provider_id: other.provider_id, provider_name: other.provider_name })];

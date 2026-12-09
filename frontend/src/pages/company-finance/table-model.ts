@@ -1,7 +1,7 @@
 import type { CompanyBalanceSide, CompanyCashMovement, CompanyCounterpartyBalance, CompanyPatientPosition, CompanyProviderLiability, CompanyProviderPosition } from "./types";
 
 export type PatientSideFilter = "all" | CompanyBalanceSide | "reconciliation";
-export type ProviderSettlementFilter = "open" | "partial" | "settled" | "expected" | "all";
+export type ProviderSettlementFilter = "open" | "in_review" | "partial" | "settled" | "expected" | "all";
 type ProviderIdentity = Pick<CompanyProviderPosition, "provider_id" | "provider_name">;
 const normalize = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
 
@@ -45,6 +45,7 @@ export function filterProviderPositions(rows: readonly CompanyProviderPosition[]
   return rows.filter(row => {
     if (selectedGroup !== null && providerGroupKey(row) !== selectedGroup) return false;
     if (status === "open" && Number(row.payable_remaining_gross) <= 0) return false;
+    if (status === "in_review" && Number(row.in_review_remaining_gross ?? 0) <= 0) return false;
     if (status === "expected" && Number(row.expected_remaining_gross) <= 0) return false;
     if (status === "partial" && row.partial_invoice_count <= 0) return false;
     // A supplier may have paid and unpaid invoices at the same time.

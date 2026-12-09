@@ -6043,10 +6043,12 @@ async fn get_order_economics(
                      AND external.amount_net >= 0 AND external.amount_vat >= 0 AND external.amount_gross >= 0
                      AND external.amount_net + external.amount_vat = external.amount_gross
                ), 0) AS company_paid_gross,
+               -- Still to pay: approved invoices only; one in review is a
+               -- cost of a delivered service but no debt yet (owner
+               -- 2026-12-09, QA T5-39).
                COALESCE(SUM(settlement.remaining_provider_liability_gross) FILTER (
-                   WHERE external.status <> 'cancelled'
+                   WHERE external.status IN ('approved', 'overdue', 'paid')
                      AND external.paid_by <> 'patient'
-                     AND (external.service_delivered OR external.status IN ('approved', 'overdue', 'paid'))
                      AND UPPER(external.currency) = $2
                      AND external.amount_net >= 0 AND external.amount_vat >= 0 AND external.amount_gross >= 0
                      AND external.amount_net + external.amount_vat = external.amount_gross
@@ -6242,7 +6244,10 @@ async fn get_order_economics(
                       COALESCE(SUM(external.amount_vat), 0) AS amount_vat,
                       COALESCE(SUM(external.amount_gross), 0) AS amount_gross,
                       COALESCE(SUM(settlement.company_paid_gross), 0) AS paid_gross,
-                      COALESCE(SUM(settlement.remaining_provider_liability_gross), 0) AS unpaid_gross
+                      -- Approved invoices only (QA T5-39), as in the order total.
+                      COALESCE(SUM(settlement.remaining_provider_liability_gross) FILTER (
+                          WHERE external.status IN ('approved', 'overdue', 'paid')
+                      ), 0) AS unpaid_gross
                FROM external_invoices external
                JOIN external_invoice_provider_settlement_balances settlement
                  ON settlement.external_invoice_id = external.id

@@ -262,6 +262,23 @@ async fn provider_settlements_are_partial_retry_safe_reversible_and_account_boun
             .fetch_one(&ctx.pool)
             .await
             .unwrap();
+    // A second invoice of the provider is still in review: listed apart,
+    // neither owed nor charged (owner 2026-12-09, QA T5-39).
+    sqlx::query(
+        r#"INSERT INTO external_invoices (
+               order_id, patient_id, provider_id, external_invoice_number,
+               invoice_date, amount_net, amount_vat, amount_gross,
+               currency, status, paid_by, created_by
+           )
+           SELECT order_id, patient_id, provider_id, external_invoice_number || '-review',
+                  CURRENT_DATE, 35, 0, 35, 'EUR', 'received', 'unpaid', created_by
+           FROM external_invoices
+           WHERE id = $1"#,
+    )
+    .bind(external_invoice_id)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
     let statement_path = format!(
         "/api/v1/company-provider-statements/{provider_id}?currency=EUR&from=2020-01-01&to=2099-12-31"
     );
@@ -276,12 +293,14 @@ async fn provider_settlements_are_partial_retry_safe_reversible_and_account_boun
     );
     assert_eq!(financial_summary["provider_id"], provider_id.to_string());
     assert_eq!(financial_summary["currency"], "EUR");
-    assert_eq!(financial_summary["invoice_total_gross"], "100");
+    assert_eq!(financial_summary["invoice_total_gross"], "135");
     assert_eq!(financial_summary["company_paid_gross"], "40");
     assert_eq!(financial_summary["payable_remaining_gross"], "60");
     assert_eq!(financial_summary["expected_remaining_gross"], "0");
-    assert_eq!(financial_summary["invoice_count"], 1);
+    assert_eq!(financial_summary["in_review_remaining_gross"], "35");
+    assert_eq!(financial_summary["invoice_count"], 2);
     assert_eq!(financial_summary["open_invoice_count"], 1);
+    assert_eq!(financial_summary["in_review_invoice_count"], 1);
     assert_eq!(financial_summary["partial_invoice_count"], 1);
     assert_eq!(financial_summary["settled_invoice_count"], 0);
 
@@ -293,6 +312,7 @@ async fn provider_settlements_are_partial_retry_safe_reversible_and_account_boun
     assert_eq!(statement["summary"]["paid_gross"], "100");
     assert_eq!(statement["summary"]["reversed_gross"], "60");
     assert_eq!(statement["summary"]["expected_gross"], "0");
+    assert_eq!(statement["summary"]["in_review_gross"], "35");
     assert_eq!(statement["summary"]["closing_balance"], "60");
     let statement_movements = statement["movements"].as_array().unwrap();
     assert_eq!(statement_movements.len(), 4);

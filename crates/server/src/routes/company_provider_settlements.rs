@@ -411,7 +411,9 @@ async fn get_provider_statement(
                LEFT JOIN patients patient ON patient.id = external.patient_id
                WHERE external.provider_id = $1
                  AND UPPER(external.currency) = $2
-                 AND external.status NOT IN ('cancelled', 'expected')
+                 -- Only an approved invoice is owed (owner 2026-12-09, QA
+                 -- T5-39); one in review is listed as `in_review_gross`.
+                 AND external.status IN ('approved', 'overdue', 'paid')
                  AND external.paid_by <> 'patient'
 
                UNION ALL
@@ -518,12 +520,13 @@ async fn get_provider_statement(
         }
     };
 
-    let expected_gross = match sqlx::query_scalar::<_, Decimal>(
-        r#"SELECT COALESCE(SUM(external.amount_gross), 0)
+    let (expected_gross, in_review_gross) = match sqlx::query_as::<_, (Decimal, Decimal)>(
+        r#"SELECT COALESCE(SUM(external.amount_gross) FILTER (WHERE external.status = 'expected'), 0),
+                  COALESCE(SUM(external.amount_gross) FILTER (WHERE external.status = 'received'), 0)
            FROM external_invoices external
            WHERE external.provider_id = $1
              AND UPPER(external.currency) = $2
-             AND external.status = 'expected'
+             AND external.status IN ('expected', 'received')
              AND external.paid_by <> 'patient'
              AND COALESCE(external.invoice_date, external.created_at::date) <= $3"#,
     )
@@ -610,6 +613,7 @@ async fn get_provider_statement(
             "paid_gross": decimal_to_string(paid_gross),
             "reversed_gross": decimal_to_string(reversed_gross),
             "expected_gross": decimal_to_string(expected_gross),
+            "in_review_gross": decimal_to_string(in_review_gross),
             "closing_balance": decimal_to_string(running_balance),
         },
         "movements": movements,
@@ -667,10 +671,12 @@ async fn get_provider_financial_summary(
         r#"SELECT COUNT(*)::bigint AS invoice_count,
                   COALESCE(SUM(external.amount_gross), 0) AS invoice_total_gross,
                   COALESCE(SUM(settlement.company_paid_gross), 0) AS company_paid_gross,
+                  -- Only an approved invoice is payable (owner 2026-12-09,
+                  -- QA T5-39); one in review (`received`) is counted apart.
                   COALESCE(SUM(
                       CASE
                           WHEN settlement.remaining_provider_liability_gross > 0
-                           AND external.status <> 'expected'
+                           AND external.status IN ('approved', 'overdue', 'paid')
                               THEN settlement.remaining_provider_liability_gross
                           ELSE 0
                       END
@@ -683,10 +689,22 @@ async fn get_provider_financial_summary(
                           ELSE 0
                       END
                   ), 0) AS expected_remaining_gross,
+                  COALESCE(SUM(
+                      CASE
+                          WHEN settlement.remaining_provider_liability_gross > 0
+                           AND external.status = 'received'
+                              THEN settlement.remaining_provider_liability_gross
+                          ELSE 0
+                      END
+                  ), 0) AS in_review_remaining_gross,
                   COUNT(*) FILTER (
                       WHERE settlement.remaining_provider_liability_gross > 0
-                        AND external.status <> 'expected'
+                        AND external.status IN ('approved', 'overdue', 'paid')
                   )::bigint AS open_invoice_count,
+                  COUNT(*) FILTER (
+                      WHERE settlement.remaining_provider_liability_gross > 0
+                        AND external.status = 'received'
+                  )::bigint AS in_review_invoice_count,
                   COUNT(*) FILTER (
                       WHERE settlement.settlement_status = 'partial'
                   )::bigint AS partial_invoice_count,
@@ -726,8 +744,10 @@ async fn get_provider_financial_summary(
         "company_paid_gross": decimal_to_string(summary.try_get::<Decimal, _>("company_paid_gross").unwrap_or(Decimal::ZERO)),
         "payable_remaining_gross": decimal_to_string(summary.try_get::<Decimal, _>("payable_remaining_gross").unwrap_or(Decimal::ZERO)),
         "expected_remaining_gross": decimal_to_string(summary.try_get::<Decimal, _>("expected_remaining_gross").unwrap_or(Decimal::ZERO)),
+        "in_review_remaining_gross": decimal_to_string(summary.try_get::<Decimal, _>("in_review_remaining_gross").unwrap_or(Decimal::ZERO)),
         "invoice_count": summary.try_get::<i64, _>("invoice_count").unwrap_or(0),
         "open_invoice_count": summary.try_get::<i64, _>("open_invoice_count").unwrap_or(0),
+        "in_review_invoice_count": summary.try_get::<i64, _>("in_review_invoice_count").unwrap_or(0),
         "partial_invoice_count": summary.try_get::<i64, _>("partial_invoice_count").unwrap_or(0),
         "settled_invoice_count": summary.try_get::<i64, _>("settled_invoice_count").unwrap_or(0),
         "latest_payment_on": summary.try_get::<Option<NaiveDate>, _>("latest_payment_on").unwrap_or_default().map(|value| value.to_string()),
