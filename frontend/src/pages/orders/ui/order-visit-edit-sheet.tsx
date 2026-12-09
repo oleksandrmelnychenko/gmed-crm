@@ -16,6 +16,7 @@ import type { VisitOrderPeriod } from "@/pages/appointments/model/visit-date-war
 import { MemoizedEditAppointmentSection } from "@/pages/appointments/ui/sections/edit-appointment-section";
 
 import { confirmationResetNotice } from "../model/order-visit-update";
+import { VISIT_PROVIDER_EXCLUDED_TAXONOMY } from "./order-appointment-entry";
 
 type OrderVisitEditSheetProps = {
   orderId: string;
@@ -46,8 +47,12 @@ export default function OrderVisitEditSheet({
   const tx = (ru: string, german: string) => (de ? german : ru);
   const { t } = useLang();
   const { user } = useAuth();
+  // Same provider scope as the add-visit picker: no pharmacies (QA T2-28).
   const { providers, taxonomyNodes, staff, interpreters, providersError, metadataLoading } =
-    useAppointmentsMetadata({ failedLoadMessage: t.common_failed_load });
+    useAppointmentsMetadata({
+      failedLoadMessage: t.common_failed_load,
+      excludeTaxonomyCode: VISIT_PROVIDER_EXCLUDED_TAXONOMY,
+    });
   const [detail, setDetail] = useState<AppointmentDetail | null>(null);
   const permissions = appointmentRecordPermissions(appointmentPermissions(user ?? undefined), detail);
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { buildAppointmentsMetadataState } from "./use-appointments-metadata";
+import {
+  appointmentsMetadataProvidersPath,
+  buildAppointmentsMetadataState,
+} from "./use-appointments-metadata";
 
 describe("buildAppointmentsMetadataState", () => {
   it("keeps first-load providers even when unrelated metadata falls back", () => {
@@ -63,5 +66,17 @@ describe("buildAppointmentsMetadataState", () => {
     expect(state.taxonomyNodes).toEqual([]);
     expect(state.providersError).toBe("Failed to load metadata");
     expect(state.metadataError).toBe("Failed to load metadata");
+  });
+});
+
+// QA T2-28: the order visit editor leaves pharmacies out; the appointments
+// page keeps asking for every provider.
+describe("appointmentsMetadataProvidersPath", () => {
+  it("asks for every provider unless a taxonomy group is left out", () => {
+    expect(appointmentsMetadataProvidersPath()).toBe("/providers");
+    expect(appointmentsMetadataProvidersPath("  ")).toBe("/providers");
+    expect(appointmentsMetadataProvidersPath("medical_pharmacies_supply")).toBe(
+      "/providers?exclude_taxonomy_code=medical_pharmacies_supply",
+    );
   });
 });
