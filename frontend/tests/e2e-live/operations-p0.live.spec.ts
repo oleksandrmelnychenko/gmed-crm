@@ -216,7 +216,9 @@ test.describe("P0 operations modules", () => {
       scenario.credentials.billing.email,
       scenario.credentials.password,
     );
-    const vendor = `P0 Hotel ${scenario.tag}`;
+    // The unpaid receipt is the partner's own: a receipt of another vendor is
+    // refused until that vendor is a registered partner (QA T7-03).
+    const vendor = "Premium Medical Travel GmbH";
 
     const serviceResponse = await request.post(
       `${ceoApi.backendUrl}/api/v1/concierge-services`,
