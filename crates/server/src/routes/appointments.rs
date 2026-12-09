@@ -14078,14 +14078,28 @@ pub(crate) async fn sync_interpreter_assignment_task(
         return;
     }
 
+    // The team lead assigned to the patient takes the search, then the team
+    // lead who scheduled the visit; only without either the oldest active
+    // team lead (QA T2-31: an arbitrary team lead got the task).
     let assignee_id: Uuid = sqlx::query_scalar(
-        r#"SELECT id
-           FROM users
-           WHERE role = 'teamlead_interpreter'
-             AND is_active = true
-           ORDER BY created_at ASC, id ASC
+        r#"SELECT teamlead.id
+           FROM users teamlead
+           WHERE teamlead.role = 'teamlead_interpreter'
+             AND teamlead.is_active = true
+           ORDER BY EXISTS (
+                        SELECT 1
+                        FROM patient_assignments assignment
+                        WHERE assignment.patient_id = $1
+                          AND assignment.user_id = teamlead.id
+                          AND assignment.revoked_at IS NULL
+                    ) DESC,
+                    teamlead.id = $2 DESC,
+                    teamlead.created_at ASC,
+                    teamlead.id ASC
            LIMIT 1"#,
     )
+    .bind(patient_id)
+    .bind(actor_id)
     .fetch_optional(&state.db)
     .await
     .ok()

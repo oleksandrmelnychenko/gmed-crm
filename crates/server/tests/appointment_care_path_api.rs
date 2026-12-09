@@ -525,3 +525,56 @@ async fn create_appointment_validates_doctor_provider_relationship() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 }
+
+/// QA T2-31: the search for an interpreter goes to the interpreter team lead
+/// assigned to the patient, not to whichever team lead is the oldest.
+#[tokio::test]
+async fn interpreter_search_task_goes_to_the_patients_team_lead() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("interpreter-search-teamlead");
+    // An older team lead exists that has nothing to do with the patient.
+    let _other_teamlead = seed_user(&pool, &format!("{tag}-other"), "teamlead_interpreter").await;
+    let patient_teamlead = seed_user(&pool, &format!("{tag}-own"), "teamlead_interpreter").await;
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let provider_id = seed_provider(&pool, &tag).await;
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
+    seed_patient_assignment(&pool, patient_id, patient_teamlead, admin_id).await;
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/appointments",
+        &auth_header_for(pm_id, "patient_manager"),
+        Some(json!({
+            "patient_id": patient_id,
+            "provider_id": provider_id,
+            "owner_user_id": pm_id,
+            "appointment_type": "medical",
+            "care_path_kind": "regular",
+            "title": format!("Visit needing an interpreter {tag}"),
+            "date": "2027-03-10",
+            "time_start": "09:00",
+            "time_end": "10:00",
+            "interpreter_needed": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let appointment_id: Uuid = body["id"].as_str().unwrap().parse().unwrap();
+
+    let assignees: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT assigned_to FROM tasks
+           WHERE appointment_id = $1
+             AND title LIKE 'Подобрать переводчика:%'
+             AND deleted_at IS NULL"#,
+    )
+    .bind(appointment_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(assignees, vec![patient_teamlead]);
+}
