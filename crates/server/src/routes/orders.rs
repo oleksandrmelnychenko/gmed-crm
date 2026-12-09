@@ -3349,6 +3349,9 @@ async fn load_order_execution_readiness(
             "non_medical_completed": non_medical_completed,
             "non_medical_open": non_medical_open,
             "interpreter_completed": interpreter_completed,
+            // Open visits with a booked or needed interpreter: the tile of
+            // interpreter reports counts them like the visit cards (QA T2-18).
+            "interpreter_open": interpreter_open,
             "interpreter_confirmed_completed": interpreter_confirmed_completed,
             "approved_interpreter_reports": approved_interpreter_reports,
             "delivered_leistungen": delivered_leistungen,

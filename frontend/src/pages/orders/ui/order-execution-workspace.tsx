@@ -19,6 +19,7 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import type { Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
+import { interpreterReportsTile } from "../model/order-after-visits";
 import type { OrderDetail, OrderExecutionFormState } from "../model/types";
 import { OrderAfterVisits } from "./order-after-visits";
 import { OrderConciergeServicesList } from "./order-concierge-services";
@@ -120,6 +121,7 @@ export function OrderExecutionWorkspace({
   const medicalOpen = flow.medical_open ?? 0;
   const medicalTotal = (flow.medical_completed ?? 0) + medicalOpen;
   const nonMedicalOpen = (flow.non_medical_open ?? 0) + (flow.concierge_open ?? 0);
+  const interpreterReports = interpreterReportsTile(flow);
   const nonMedicalCompleted = flow.non_medical_completed + flow.concierge_completed;
   // The server leaves the medical visit counts out for roles without medical
   // access (billing): no «null» in the tile (QA T2-17).
@@ -348,9 +350,11 @@ export function OrderExecutionWorkspace({
             </dt>
             <dd className="mt-0.5 flex items-center justify-between gap-2 font-mono text-sm font-semibold text-foreground">
               <span>
-                {flow.interpreter_required
-                  ? String(flow.approved_interpreter_reports)
-                  : l("orders_nicht_erforderlich")}
+                {interpreterReports.kind === "not_required"
+                  ? l("orders_nicht_erforderlich")
+                  : interpreterReports.visits != null
+                    ? `${interpreterReports.approved} / ${interpreterReports.visits}`
+                    : String(interpreterReports.approved)}
               </span>
               {flow.interpreter_execution_ready ? (
                 <CheckCircle2 aria-hidden="true" className="size-4 text-emerald-600" />

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   documentsOf,
   hoursLabel,
+  interpreterReportsTile,
   interpreterState,
   invoicesOf,
   missingAfterVisit,
@@ -158,5 +159,24 @@ describe("order after visits", () => {
         (item) => item.id,
       ),
     ).toEqual(["free"]);
+  });
+});
+
+describe("interpreterReportsTile", () => {
+  const flow = { interpreter_required: false, interpreter_completed: 0, interpreter_open: 0, approved_interpreter_reports: 0 };
+
+  it("says «not required» only when no visit had or needs an interpreter", () => {
+    expect(interpreterReportsTile(flow)).toEqual({ kind: "not_required" });
+    expect(interpreterReportsTile({ ...flow, interpreter_open: undefined })).toEqual({ kind: "not_required" });
+  });
+
+  it("counts reports once a visit has a booked interpreter, required by the planning or not (QA T2-18)", () => {
+    expect(interpreterReportsTile({ ...flow, interpreter_completed: 2, approved_interpreter_reports: 1 })).toEqual({
+      kind: "count",
+      approved: 1,
+      visits: 2,
+    });
+    expect(interpreterReportsTile({ ...flow, interpreter_open: 3 })).toEqual({ kind: "count", approved: 0, visits: null });
+    expect(interpreterReportsTile({ ...flow, interpreter_required: true })).toEqual({ kind: "count", approved: 0, visits: null });
   });
 });

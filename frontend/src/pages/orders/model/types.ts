@@ -569,6 +569,8 @@ export type OrderExecutionFlow = {
   non_medical_completed: number;
   non_medical_open?: number;
   interpreter_completed: number;
+  /** Open visits with a booked or needed interpreter. */
+  interpreter_open?: number;
   interpreter_confirmed_completed: number;
   approved_interpreter_reports: number;
   delivered_leistungen: number;

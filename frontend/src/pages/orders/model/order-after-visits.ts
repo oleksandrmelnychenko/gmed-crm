@@ -155,3 +155,29 @@ export function hoursLabel(hours: number, lang: string) {
   const value = hours.toLocaleString("de-DE", { maximumFractionDigits: 2 });
   return lang === "de" ? `${value} Std.` : `${value} ч`;
 }
+
+/**
+ * The tile «Отчёты переводчика» of the execution section. «Не требуется»
+ * only when no visit of the order had or needs an interpreter: a visit with a
+ * booked interpreter waits for the report, as its card says, even when the
+ * order's planning does not require an interpreter (QA T2-18).
+ */
+export function interpreterReportsTile(flow: {
+  interpreter_required: boolean;
+  interpreter_completed: number;
+  interpreter_open?: number;
+  approved_interpreter_reports: number;
+}): { kind: "not_required" } | { kind: "count"; approved: number; visits: number | null } {
+  const completed = flow.interpreter_completed ?? 0;
+  const involved =
+    flow.interpreter_required ||
+    completed > 0 ||
+    (flow.interpreter_open ?? 0) > 0 ||
+    flow.approved_interpreter_reports > 0;
+  if (!involved) return { kind: "not_required" };
+  return {
+    kind: "count",
+    approved: flow.approved_interpreter_reports,
+    visits: completed > 0 ? completed : null,
+  };
+}
