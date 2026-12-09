@@ -136,6 +136,7 @@ import {
   type UiTextValues,
   useLang,
 } from "@/lib/i18n";
+import { formatCount } from "@/lib/i18n/plural";
 import { localizeDocumentCode } from "@/lib/required-document-labels";
 import { useDebouncedRealtimeSubscription } from "@/lib/realtime";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
@@ -5440,7 +5441,7 @@ function useOrdersPageContent() {
                                         <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                                           <span className="inline-flex items-center gap-1">
                                             <ClipboardList className="size-3.5 shrink-0 text-muted-foreground/65" />
-                                            {group.items.length} {l("orders_eintrage")}
+                                            {formatCount(lang, group.items.length, { ru: ["запись", "записи", "записей"], de: ["Eintrag", "Einträge"] })}
                                           </span>
                                           {completedItems > 0 ? (
                                             <>
@@ -5904,7 +5905,7 @@ function useOrdersPageContent() {
                       <div className="space-y-2 p-3">
                         {estimateLeistungen.length === 0 ? (
                           <EmptyState
-                            title={tx.common_not_set}
+                            title={lang === "de" ? "Noch keine Leistungen hinzugefügt" : "Услуги ещё не добавлены"}
                           />
                         ) : (
                           estimateLeistungen.map((leistung, index) => {

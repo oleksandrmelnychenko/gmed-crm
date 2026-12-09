@@ -172,7 +172,7 @@ export function OrderExecutionWorkspace({
                     )
                   : orderDetail.phase === "discovery"
                     ? tx(
-                        "Заказ ещё на этапе «Выявление потребности». Завершите базовые условия заказа и планирование приёмов.",
+                        "Заказ ещё на этапе «Уточнение потребности». Завершите базовые условия заказа и планирование приёмов.",
                         "Der Auftrag befindet sich noch in der Phase „Bedarfsklärung“. Schließen Sie zuerst die Grundbedingungen und die Terminplanung ab.",
                       )
                     : tx(

@@ -1011,9 +1011,10 @@ export function OrderPlanningWorkspace({
                   {!prepDirty && (!prepDocsReady || !briefingReady) && !orderStepsLocked ? (
                     <span className="text-xs text-amber-900 dark:text-amber-200">
                       {!prepDocsReady
-                        ? tx(
-                            "Выберите «Отправлены» или «Не требуются» для подготовительных документов и нажмите «Сохранить подготовку».",
-                            "Wählen Sie bei Vorbereitungsunterlagen „Versendet“ oder „Nicht erforderlich“ und klicken Sie auf „Vorbereitung speichern“.",
+                        ? // The option names as the select shows them (QA T2-26).
+                          tx(
+                            `Выберите «${preparationDocumentStatusLabel("sent")}» или «${preparationDocumentStatusLabel("not_required")}» для подготовительных документов и нажмите «Сохранить подготовку».`,
+                            `Wählen Sie bei Vorbereitungsunterlagen „${preparationDocumentStatusLabel("sent")}“ oder „${preparationDocumentStatusLabel("not_required")}“ und klicken Sie auf „Vorbereitung speichern“.`,
                           )
                         : tx(
                             "Отметьте брифинг переводчика как завершённый и нажмите «Сохранить подготовку».",
