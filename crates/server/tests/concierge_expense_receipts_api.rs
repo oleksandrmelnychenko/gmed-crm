@@ -2631,6 +2631,57 @@ async fn a_concierge_service_is_billed_by_its_sale_price_or_its_receipt_never_bo
         Some("concierge_service_billed_once"),
         "{error}"
     );
+
+    // QA T7-11: the order no longer offers the sale price as «готово к
+    // выставлению счёта»; the billing list shows «По чеку» while the
+    // re-billing invoice is a draft and drops the service once it is issued.
+    let (status, economics) = json_request(
+        &context.app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}/economics"),
+        &billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{economics}");
+    assert!(
+        !economics["concierge_sales"]["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == service_id.to_string()),
+        "{economics}"
+    );
+    let queue_path = format!("/api/v1/concierge-billing-queue?patient_id={patient_id}");
+    let (status, queue) = json_request(&context.app, "GET", &queue_path, &billing, None).await;
+    assert_eq!(status, StatusCode::OK, "{queue}");
+    let queued = queue["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == service_id.to_string())
+        .expect("the draft re-billing keeps the service listed")
+        .clone();
+    assert_eq!(queued["receipt_invoice_id"], receipt_draft_id.to_string());
+    let (status, body) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/invoices/{receipt_draft_id}/status"),
+        &billing,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, queue) = json_request(&context.app, "GET", &queue_path, &billing, None).await;
+    assert_eq!(status, StatusCode::OK, "{queue}");
+    assert!(
+        !queue["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == service_id.to_string()),
+        "{queue}"
+    );
 }
 
 /// Owner 2026-11-30: a Concierge receipt posted onto an order with

@@ -7,7 +7,8 @@
 //! service, date and sale price so Billing can bill them from the patient's
 //! billing tab. Read only: Billing, CEO and CEO assistant see every patient,
 //! a patient manager only the patients assigned to them. The list never
-//! changes a service; billing happens on the patient card.
+//! changes a service; billing happens on the patient card. A service whose
+//! receipt an issued invoice re-bills at cost is billed and leaves the list.
 
 use axum::{
     Json, Router,
@@ -137,6 +138,23 @@ async fn list_ready_concierge_services(
            ) receipt_rebilling ON true
            WHERE service.billing_status = 'ready'
              AND service.status <> 'cancelled'
+             -- An issued invoice that re-bills its receipt has billed the
+             -- service (QA T7-11); a draft one still shows as «По чеку».
+             AND NOT EXISTS (
+                 SELECT 1
+                 FROM concierge_receipt_services receipt_service
+                 JOIN external_invoices receipt_external
+                   ON receipt_external.id = receipt_service.external_invoice_id
+                  AND receipt_external.status <> 'cancelled'
+                 JOIN external_invoice_patient_invoice_allocations allocation
+                   ON allocation.external_invoice_id = receipt_service.external_invoice_id
+                  AND allocation.reversed_at IS NULL
+                 JOIN invoices invoice ON invoice.id = allocation.patient_invoice_id
+                 WHERE receipt_service.concierge_service_id = service.id
+                   AND invoice.status NOT IN ('draft', 'cancelled')
+                   AND (invoice.total_gross <= 0
+                        OR COALESCE(invoice.credited_amount, 0) < invoice.total_gross)
+             )
              AND ($1::uuid IS NULL OR service.patient_id = $1::uuid)
              AND (NOT $2 OR EXISTS (
                  SELECT 1

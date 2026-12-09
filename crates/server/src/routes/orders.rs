@@ -6329,6 +6329,24 @@ async fn get_order_economics(
              AND service.unit_price IS NOT NULL
              AND service.unit_price > 0
              AND service.quantity > 0
+             -- A service whose receipt a live invoice re-bills is billed at
+             -- cost, not at its sale price (QA D-02); it is not «готово к
+             -- выставлению счёта» any more (QA T7-11), as in the budget.
+             AND NOT EXISTS (
+                 SELECT 1
+                 FROM concierge_receipt_services receipt_service
+                 JOIN external_invoices external
+                   ON external.id = receipt_service.external_invoice_id
+                  AND external.status <> 'cancelled'
+                 JOIN external_invoice_patient_invoice_allocations allocation
+                   ON allocation.external_invoice_id = receipt_service.external_invoice_id
+                  AND allocation.reversed_at IS NULL
+                 JOIN invoices rebilling ON rebilling.id = allocation.patient_invoice_id
+                 WHERE receipt_service.concierge_service_id = service.id
+                   AND rebilling.status <> 'cancelled'
+                   AND NOT (rebilling.total_gross > 0
+                            AND COALESCE(rebilling.credited_amount, 0) >= rebilling.total_gross)
+             )
            ORDER BY service.starts_at NULLS LAST, service.created_at, service.id"#,
     )
     .bind(order_id)
