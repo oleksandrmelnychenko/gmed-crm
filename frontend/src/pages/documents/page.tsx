@@ -1272,9 +1272,14 @@ function StaffDocumentsPage({
   const [arts, setArts] = useState<string[]>([]);
 
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [uploadForm, setUploadForm] = useState<UploadFormState>(() =>
-    emptyUploadForm(searchParams.get("patient") ?? ""),
-  );
+  // Opened from an order (`?order=…&patient=…`): the upload dialog starts
+  // with that order too, like the template dialog (QA 2026-12-08 T2-23).
+  const [uploadForm, setUploadForm] = useState<UploadFormState>(() => ({
+    ...emptyUploadForm(searchParams.get("patient") ?? ""),
+    orderId: searchParams.get("patient")
+      ? (searchParams.get("order") ?? searchParams.get("order_id") ?? "")
+      : "",
+  }));
   const [uploadOrders, setUploadOrders] = useState<OrderOption[]>([]);
   const [uploadAppointments, setUploadAppointments] = useState<
     AppointmentOption[]
