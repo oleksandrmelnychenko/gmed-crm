@@ -699,8 +699,8 @@ test.describe("patient portal smoke flows", () => {
 
     await page.goto("/invoices");
     await expect(page).toHaveURL(/\/invoices$/);
-    await expect(page.getByText("INV-PORTAL-1").first()).toBeVisible();
-    await expect(page.getByText("ORD-PORTAL-1").first()).toBeVisible();
+    await expect(page.getByText("INV-PORTAL-1").filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText("ORD-PORTAL-1").filter({ visible: true }).first()).toBeVisible();
   });
 
   test("patient can upload payment proof from invoice detail", async ({ page }) => {

@@ -37,7 +37,7 @@ function escapeRegExp(value: string) {
 
 async function openInvoiceDetail(page: Page, invoiceNumber: string) {
   await page.goto("/invoices");
-  await expect(page.getByText(invoiceNumber).first()).toBeVisible();
+  await expect(page.getByText(invoiceNumber).filter({ visible: true }).first()).toBeVisible();
 
   const invoicePattern = new RegExp(escapeRegExp(invoiceNumber), "i");
   const invoiceButton = page.getByRole("button", { name: invoicePattern }).first();

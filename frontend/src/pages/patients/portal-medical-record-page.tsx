@@ -376,11 +376,13 @@ export function PatientMedicalRecordPage() {
                     )}
                   </div>
                 </div>
-                <div className="min-w-0" data-testid="portal-medical-medications">
+                {/* Table or cards by the column's own width: beside the menu and the side column a
+                    1024 px window left the 760 px table scrolling sideways (QA 2026-12-08, T6-17). */}
+                <div className="@container min-w-0" data-testid="portal-medical-medications">
                   {columnTitle(Pill, tx("Назначенные препараты", "Verordnete Medikamente"), medicationList.length)}
                   {medicationList.length === 0 ? dash : (
                     <>
-                    <div className="space-y-3 lg:hidden" data-testid="portal-medical-medications-mobile">
+                    <div className="space-y-3 @3xl:hidden" data-testid="portal-medical-medications-mobile">
                       {medicationGroups.map((group) => (
                         <div key={group.key} className="space-y-2">
                           {medicationGroups.length > 1 || group.key === "planned" || group.key === "hold" || group.key === "ended" ? (
@@ -461,7 +463,7 @@ export function PatientMedicalRecordPage() {
                         </div>
                       ))}
                     </div>
-                    <div className="hidden overflow-hidden rounded-lg border border-border/60 lg:block">
+                    <div className="hidden overflow-hidden rounded-lg border border-border/60 @3xl:block">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] border-collapse text-left text-xs">
               <thead className="border-b border-border/40">

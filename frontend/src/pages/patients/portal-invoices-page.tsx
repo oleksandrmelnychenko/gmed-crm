@@ -873,8 +873,10 @@ function usePatientInvoicesPageContent() {
                   {statementSplit.own.length + statementSplit.thirdParty.reduce((sum, group) => sum + group.items.length, 0)}
                 </CountBadge>
               </summary>
-              <div className="border-t border-border/60 p-3">
-          <div className="hidden overflow-x-auto rounded-xl border border-border/70 lg:block">
+              {/* Table or cards by the room the section has, not by the window: beside the menu a
+                  1024–1280 px window left the 860 px table scrolling sideways (QA 2026-12-08, T6-17). */}
+              <div className="@container border-t border-border/60 p-3">
+          <div className="hidden overflow-x-auto rounded-xl border border-border/70 @[54rem]:block">
             <table className="w-full min-w-[860px] border-collapse text-left text-sm">
               <thead className="bg-muted/45 text-[11px] font-semibold text-muted-foreground">
                 <tr>
@@ -931,7 +933,7 @@ function usePatientInvoicesPageContent() {
               </tbody>
             </table>
           </div>
-          <div className="space-y-2 lg:hidden">
+          <div className="space-y-2 @[54rem]:hidden">
             {statementSplit.own.map((item) => {
               const isCreditAdjustment = item.kind === "credit_note" || item.kind === "credit_note_reversal";
               const openAmount = portalStatementOpenAmount(item);
@@ -1063,8 +1065,8 @@ function usePatientInvoicesPageContent() {
             </p>
           </EmptyCell>
         ) : (
-          <>
-          <div className="hidden overflow-x-auto rounded-xl border border-border/70 lg:block">
+          <div className="@container">
+          <div className="hidden overflow-x-auto rounded-xl border border-border/70 @[61.5rem]:block">
             <table className="w-full min-w-[980px] border-collapse text-left text-sm">
               <thead className="bg-muted/45 text-[11px] font-semibold text-muted-foreground">
                 <tr>
@@ -1127,7 +1129,7 @@ function usePatientInvoicesPageContent() {
               </tbody>
             </table>
           </div>
-          <div className="grid gap-3 lg:hidden">
+          <div className="grid gap-3 @[61.5rem]:hidden">
             {invoices.map((invoice) => {
               const amountsVisible = invoiceAmountsVisible(invoice);
               const openInvoice = () => dispatchInvoicesState({ selectedInvoiceId: invoice.id });
@@ -1203,7 +1205,7 @@ function usePatientInvoicesPageContent() {
               );
             })}
           </div>
-          </>
+          </div>
         )}
       </Section>
 
