@@ -75,6 +75,8 @@ type OrderPlannedAppointmentsProps = {
   onEditNonMedical?: (appointmentId: string) => void;
   /** The order's programme start (`date_from`): the grid opens there while it has no visit. */
   programStart?: string | null;
+  /** The order's programme end (`date_to`): a visit outside the period is warned (QA T2-12). */
+  programEnd?: string | null;
 };
 
 type GroupBy = "grid" | "day";
@@ -243,6 +245,7 @@ export function OrderPlannedAppointments({
   onAddNonMedical,
   onEditNonMedical,
   programStart = null,
+  programEnd = null,
 }: OrderPlannedAppointmentsProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -650,6 +653,7 @@ export function OrderPlannedAppointments({
             key={orderId}
             orderId={orderId}
             lang={lang}
+            orderPeriod={{ date_from: programStart, date_to: programEnd }}
             doctors={gridDoctors}
             onAddDoctor={addDoctor}
             firstDay={gridFirstDay}

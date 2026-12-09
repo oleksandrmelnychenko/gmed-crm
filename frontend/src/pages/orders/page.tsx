@@ -320,6 +320,7 @@ import {
   supplierInvoiceServiceRequiredText,
   useOrderLabels,
 } from "./model/order-model";
+import { orderPeriodPastWarning } from "./model/order-date-warnings";
 import type {
   CreateOrderFormState,
   DoctorOption,
@@ -1714,6 +1715,8 @@ function useOrdersPageContent() {
         ]
       : []),
   ];
+  // A programme that already ended is warned in the create dialog, not refused (QA T2-12).
+  const createPeriodWarning = orderPeriodPastWarning(createForm, appDateKey(), lang);
   const orderNeedSummary = useMemo(
     () => summarizeOrderNeeds(orderDetail?.needs_description),
     [orderDetail?.needs_description],
@@ -7876,6 +7879,11 @@ function useOrdersPageContent() {
                       />
                     </Field>
                   </div>
+                  {createPeriodWarning ? (
+                    <p data-testid="order-create-period-warning" className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+                      {createPeriodWarning}
+                    </p>
+                  ) : null}
                 </OrderSheetSection>
 
                 <OrderSheetSection icon={NotebookText} title={l("orders_zusatzlich")}>

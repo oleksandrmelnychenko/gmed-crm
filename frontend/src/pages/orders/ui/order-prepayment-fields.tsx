@@ -1,9 +1,10 @@
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { Field, checkboxClass } from "@/components/ui-shell";
-import { appDateKeyOf } from "@/lib/app-time-zone";
+import { appDateKey, appDateKeyOf } from "@/lib/app-time-zone";
 import { formatMoneyAmount, parseMoneyInput } from "@/lib/money";
 
+import { prepaymentDuePastWarning } from "../model/order-date-warnings";
 import type { OrderPrepaymentTerms } from "../model/order-prepayment";
 
 /** Required prepayment of an order: flag, amount in the order currency and due date. */
@@ -34,6 +35,10 @@ export function OrderPrepaymentFields({
     maxAmount > 0 &&
     Number.isFinite(parsedAmount) &&
     parsedAmount > maxAmount + 0.005;
+  // A due date in the past is likely a typo: warned, still saved (QA T2-12).
+  const dueDateWarning = value.prepayment_required
+    ? prepaymentDuePastWarning(appDateKeyOf(value.prepayment_due_at), appDateKey(), lang)
+    : null;
   return (
     <>
       <label className="flex items-center gap-2 text-xs font-medium">
@@ -76,6 +81,11 @@ export function OrderPrepaymentFields({
                 })
               }
             />
+            {dueDateWarning ? (
+              <p data-testid="order-prepayment-due-warning" className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                {dueDateWarning}
+              </p>
+            ) : null}
           </Field>
         </div>
       ) : null}

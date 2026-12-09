@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { formatAppDate } from "@/lib/app-time-zone";
+import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
 
@@ -22,6 +22,7 @@ import {
   signedTermsChangeConfirmText,
   withSignedTermsConfirmation,
 } from "../model/client-signature";
+import { orderPeriodPastWarning } from "../model/order-date-warnings";
 
 /** What is wrong with a programme period typed in the dialog, or null. */
 export function orderPeriodError(
@@ -63,6 +64,7 @@ export function OrderPeriodCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [signedTermsAsk, setSignedTermsAsk] = useState<{ text: string; resolve: (yes: boolean) => void } | null>(null);
+  const periodWarning = form ? orderPeriodPastWarning(form, appDateKey(), lang) : null;
 
   async function save() {
     if (!form || busy) return;
@@ -166,6 +168,12 @@ export function OrderPeriodCard({
                   />
                 </Field>
               </div>
+              {/* An end in the past is warned, not refused (QA T2-12). */}
+              {periodWarning && !error ? (
+                <p data-testid="order-period-warning" className="text-xs text-amber-700 dark:text-amber-400">
+                  {periodWarning}
+                </p>
+              ) : null}
               {error ? (
                 <div
                   role="alert"

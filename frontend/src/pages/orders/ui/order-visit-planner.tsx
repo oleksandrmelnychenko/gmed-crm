@@ -28,6 +28,7 @@ import type {
   OrderPipelineAppointment,
   OrderPipelineEstimateService,
 } from "../model/order-pipeline";
+import { appointmentDateWarning } from "../model/order-date-warnings";
 import type { PlanningDoctor } from "../model/order-planned-appointments";
 import { plannedDayLabel } from "../model/order-planned-appointments";
 import {
@@ -126,6 +127,8 @@ const DOCTOR_SWATCHES = ["bg-sky-500", "bg-violet-500", "bg-teal-500", "bg-amber
 type OrderVisitPlannerProps = {
   orderId: string;
   lang: string;
+  /** The order's programme period: a visit outside it is warned (QA T2-12). */
+  orderPeriod?: { date_from?: string | null; date_to?: string | null };
   doctors: PlanningDoctor[];
   onAddDoctor: (doctor: PlanningDoctor) => void;
   /** The day the grid opens on: the order's next planned day, else today. */
@@ -211,6 +214,7 @@ function failuresOf(error: unknown): BatchFailure[] | null {
 export function OrderVisitPlanner({
   orderId,
   lang,
+  orderPeriod,
   doctors,
   onAddDoctor,
   firstDay,
@@ -862,6 +866,12 @@ export function OrderVisitPlanner({
         ? editingVisit.draft
         : null;
   const activeSpan = activeDraft ? draftSpan(activeDraft) : null;
+  // A visit moved into the past or out of the order's period is warned, still
+  // saved (QA T2-12); a stored visit kept on its day is not warned again.
+  const startDateWarning =
+    !activeDraft || (popover?.kind === "visit" && editingVisit?.detail.date === activeDraft.date)
+      ? null
+      : appointmentDateWarning(activeDraft.date, orderPeriod ?? {}, appDateKey(), lang);
   // The doctors the opened visit can move to: the grid's, with its own first.
   const visitDoctorOptions =
     popover?.kind === "visit" && activeDraft
@@ -1201,6 +1211,11 @@ export function OrderVisitPlanner({
               }}
               className="h-9 text-base text-foreground pointer-coarse:text-base lg:h-8 lg:text-[13px]"
             />
+            {startDateWarning ? (
+              <span data-testid="order-visit-planner-date-warning" className="block text-amber-700 dark:text-amber-400">
+                {startDateWarning}
+              </span>
+            ) : null}
           </label>
           <label className="space-y-1 text-xs text-muted-foreground">
             <span className="block">{tx("Время начала", "Startzeit")}</span>

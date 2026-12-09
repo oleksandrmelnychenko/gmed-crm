@@ -645,6 +645,7 @@ export function OrderPlanningWorkspace({
               }
               onChanged={onReload}
               programStart={orderDetail.date_from ?? null}
+              programEnd={orderDetail.date_to ?? null}
             />
           </div>
           {nonMedicalNotice ? <Banner tone="warning">{nonMedicalNotice}</Banner> : null}
@@ -1073,6 +1074,7 @@ export function OrderPlanningWorkspace({
           seed={nonMedicalDialogSeed}
           lang={lang}
           canCreateCalendarSlot={canCreateNonMedicalAppointment}
+          orderPeriod={{ date_from: orderDetail.date_from, date_to: orderDetail.date_to }}
           onClose={() => setNonMedicalDialogSeed(null)}
           onCreated={(notice) => {
             setNonMedicalNotice(notice);

@@ -52,6 +52,7 @@ import {
 import { serializeAppointmentTimes } from "@/pages/appointments/model/date-time";
 import { toRfc3339 } from "@/pages/appointments/model/workflow-helpers";
 
+import { appointmentDateWarning } from "../model/order-date-warnings";
 import { confirmationResetNotice, saveVisitUpdate } from "../model/order-visit-update";
 import { useEndDateRefusal } from "./end-date-refusal";
 
@@ -82,6 +83,8 @@ type OrderNonMedicalAppointmentDialogProps = {
   seed: NonMedicalAppointmentSeed | null;
   lang: string;
   canCreateCalendarSlot?: boolean;
+  /** The order's programme period: a date outside it is warned (QA T2-12). */
+  orderPeriod?: { date_from?: string | null; date_to?: string | null };
   onClose: () => void;
   onCreated: (notice: string) => void;
 };
@@ -107,6 +110,7 @@ export function OrderNonMedicalAppointmentDialog({
   seed,
   lang,
   canCreateCalendarSlot = true,
+  orderPeriod,
   onClose,
   onCreated,
 }: OrderNonMedicalAppointmentDialogProps) {
@@ -162,6 +166,12 @@ export function OrderNonMedicalAppointmentDialog({
   const [editing, setEditing] = useState<AppointmentDetail | null>(null);
   const isConcierge = !editId && (!canCreateCalendarSlot || mode === "concierge");
   const effectiveWithoutCalendarSlot = !canCreateCalendarSlot || withoutCalendarSlot;
+  // A date in the past or outside the order's period is warned, still saved
+  // (QA T2-12); a stored visit whose date is kept is not warned again.
+  const dateWarning =
+    editing && editing.date === date
+      ? null
+      : appointmentDateWarning(date, orderPeriod ?? {}, appDateKey(), lang);
   const createsCalendarSlot = !isConcierge || !effectiveWithoutCalendarSlot;
   const controlsDisabled = busy || loadingEdit;
   const canWaiveBilling = user?.role === "ceo" || user?.role === "patient_manager";
@@ -808,6 +818,11 @@ export function OrderNonMedicalAppointmentDialog({
                   if (next && endDate && endDate <= next) setEndDate("");
                 }}
               />
+              {dateWarning ? (
+                <p data-testid="order-non-medical-date-warning" className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                  {dateWarning}
+                </p>
+              ) : null}
             </Field>
             <Field htmlFor={`${idPrefix}-start`} label={appointmentText("appointments_start")}>
               <Input
