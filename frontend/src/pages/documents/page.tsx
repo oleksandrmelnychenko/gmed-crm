@@ -227,6 +227,7 @@ import {
   canUploadDocuments,
   canViewDocumentShares,
   canViewDocuments,
+  DOCUMENT_LANGUAGE_OPTIONS,
   detailToEditForm,
   documentTemplateRequiresOrder,
   documentTemplateSupportsAppointmentContext,
@@ -242,6 +243,7 @@ import {
   intakeReviewNeedsClassification,
   isMedicalDocumentClassification,
   normalizeTemplateLanguage,
+  offeredDocumentLanguage,
   patientDocumentAddresseeLabel,
   patientOptionLabel,
   resolveGeneratedDocumentAccessCategory,
@@ -2857,7 +2859,7 @@ function StaffDocumentsPage({
       documentDirection: document.document_direction ?? "outgoing",
       documentVariant: document.document_variant ?? "original",
       documentLanguage:
-        document.document_language ??
+        offeredDocumentLanguage(document.document_language) ??
         resolveTemplateLanguage(document.patient_id, template, patients),
       accessCategory:
         document.access_category ??
@@ -4766,7 +4768,7 @@ function StaffDocumentsPage({
                   }
                   className={selectClassName}
                 >
-                  {["de", "en", "uk", "ru"].map((language) => (
+                  {DOCUMENT_LANGUAGE_OPTIONS.map((language) => (
                     <option key={language} value={language}>
                       {formatLanguageLabel(language, lang)}
                     </option>
@@ -5589,7 +5591,7 @@ function StaffDocumentsPage({
                         className={selectClassName}
                       >
                         <option value="">{t.common_not_set}</option>
-                        {["de", "en", "uk", "ru"].map((language) => (
+                        {DOCUMENT_LANGUAGE_OPTIONS.map((language) => (
                           <option key={language} value={language}>
                             {formatLanguageLabel(language, lang)}
                           </option>
@@ -6478,9 +6480,10 @@ function StaffDocumentsPage({
                         )
                       }
                       className={selectClassName}
+                      missingValueLabel={(value) => formatLanguageLabel(value, lang)}
                     >
                       <option value="">{t.common_not_set}</option>
-                      {["de", "en", "uk", "ru"].map((language) => (
+                      {DOCUMENT_LANGUAGE_OPTIONS.map((language) => (
                         <option key={language} value={language}>
                           {formatLanguageLabel(language, lang)}
                         </option>

@@ -1560,7 +1560,8 @@ const DOCUMENT_TEMPLATES: &[DocumentTemplateDefinition] = &[
         mime_type: "application/pdf",
         file_extension: "pdf",
         is_medical: false,
-        languages: &["de", "en", "uk", "ru"],
+        // No Ukrainian (owner 2026-12-09, QA T9-15).
+        languages: &["de", "en", "ru"],
         text_block_keys: &[],
     },
     DocumentTemplateDefinition {

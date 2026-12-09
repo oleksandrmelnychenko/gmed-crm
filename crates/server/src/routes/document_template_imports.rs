@@ -56,7 +56,9 @@ const MAX_DOCX_XML_EVENTS: usize = 400_000;
 const MAX_TEMPLATE_BODY_CHARS: usize = 20_000;
 const MAX_LABEL_CHARS: usize = 200;
 const MAX_DESCRIPTION_CHARS: usize = 1_000;
-const LANGUAGES: &[&str] = &["de", "en", "uk", "ru"];
+/// No Ukrainian template is imported or changed to it any more (owner
+/// 2026-12-09, QA T9-15); one imported before keeps its language and loads.
+const LANGUAGES: &[&str] = &["de", "en", "ru"];
 const ENTITY_TYPE: &str = "agency_document_template";
 
 /// The variables a template may use as `{{key}}`, with the sample value of
@@ -623,6 +625,17 @@ fn normalize_language(value: Option<&str>) -> Result<&'static str, &'static str>
         .ok_or("Unknown template language")
 }
 
+/// The language a document is generated in from a stored template: one
+/// imported in Ukrainian before generates as German (owner 2026-12-09, QA
+/// T9-15).
+fn generation_language(stored: String) -> String {
+    if LANGUAGES.contains(&stored.as_str()) {
+        stored
+    } else {
+        "de".to_string()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Rows
 // ---------------------------------------------------------------------------
@@ -723,7 +736,7 @@ pub(crate) async fn catalog_entries(state: &AppState) -> Result<Vec<Value>, sqlx
                 "default_status": "draft",
                 "default_visibility": "internal",
                 "is_medical": false,
-                "supported_languages": [row.get::<String, _>("language")],
+                "supported_languages": [generation_language(row.get("language"))],
                 "text_block_keys": Vec::<String>::new(),
             })
         })
@@ -952,7 +965,7 @@ pub(crate) async fn render_for_generation(
     Ok(RenderedAgencyTemplate {
         public_id: public_id(template.get::<Uuid, _>("id")),
         label: template.get("label"),
-        language: template.get("language"),
+        language: generation_language(template.get("language")),
         text: render_body(&body, &values),
         patient_name,
         docx,

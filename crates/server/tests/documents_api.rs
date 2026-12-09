@@ -9273,10 +9273,7 @@ async fn document_templates_are_german_only_even_when_patient_prefers_another_la
                 json!(["de", "ru", "de-ru"])
             );
         } else if template["id"] == "free_text_document" {
-            assert_eq!(
-                template["supported_languages"],
-                json!(["de", "en", "uk", "ru"])
-            );
+            assert_eq!(template["supported_languages"], json!(["de", "en", "ru"]));
         } else {
             assert_eq!(template["supported_languages"], json!(["de"]));
         }

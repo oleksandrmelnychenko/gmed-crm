@@ -477,6 +477,139 @@ async fn template_import_checks_roles_and_file_types() {
     assert_eq!(stored, 0);
 }
 
+/// QA T9-15 (owner 2026-12-09: no Ukrainian at all): no template is imported
+/// in or changed to Ukrainian; one imported in Ukrainian before still loads,
+/// keeps its language on an edit and generates a German document.
+#[tokio::test]
+async fn ukrainian_is_no_template_language_but_a_stored_one_still_loads() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let (app, pool) = (ctx.app, ctx.pool);
+    let tag = format!("tpl-uk-{}", Uuid::new_v4().simple());
+    let ceo_id = seed_user(&pool, &tag, "ceo").await;
+    let ceo = auth_header_for(ceo_id, "ceo");
+    let patient_id = seed_patient(&pool, ceo_id, &tag).await;
+
+    let (status, body) = import(
+        &app,
+        &ceo,
+        &[("language", "uk")],
+        "vorlage.txt",
+        "text/plain",
+        b"Text {{patient_name}}",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    let label = format!("Vorlage {tag}");
+    let (status, body) = import(
+        &app,
+        &ceo,
+        &[("label", label.as_str()), ("language", "de")],
+        "vorlage.txt",
+        "text/plain",
+        b"Text {{patient_name}}",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let template_id = body["template"]["id"].as_str().unwrap().to_string();
+    let public_id = body["template"]["public_id"].as_str().unwrap().to_string();
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("{BASE}/{template_id}/update"),
+        &ceo,
+        Some(json!({ "language": "uk" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // A template imported in Ukrainian before.
+    sqlx::query("UPDATE agency_document_templates SET language = 'uk' WHERE id = $1::uuid")
+        .bind(&template_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("{BASE}/{template_id}/update"),
+        &ceo,
+        Some(json!({ "body": "Neuer Text {{patient_name}}" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["template"]["language"], "uk");
+    let (status, list) = json_request(&app, "GET", BASE, &ceo, None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert!(
+        list["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == template_id.as_str() && entry["language"] == "uk"),
+        "{list}"
+    );
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("{BASE}/{template_id}/activate"),
+        &ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, catalog) = json_request(&app, "GET", "/api/v1/documents/templates", &ceo, None).await;
+    let entry = catalog["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == public_id.as_str())
+        .expect("active template in the catalog")
+        .clone();
+    assert_eq!(entry["supported_languages"], json!(["de"]));
+    let (status, generated) = json_request(
+        &app,
+        "POST",
+        "/api/v1/documents/generate",
+        &ceo,
+        Some(json!({ "template_id": public_id, "patient_id": patient_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{generated}");
+    assert_eq!(generated["language"], "de");
+
+    // The free document offers no Ukrainian either.
+    let free = catalog["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == "free_text_document")
+        .expect("free document in the catalog")
+        .clone();
+    assert_eq!(free["supported_languages"], json!(["de", "en", "ru"]));
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        "/api/v1/documents/generate",
+        &ceo,
+        Some(json!({
+            "template_id": "free_text_document",
+            "patient_id": patient_id,
+            "language": "uk",
+            "manual_text": "Text"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(
+        refused["message"], "Language is not supported by the selected template",
+        "{refused}"
+    );
+}
+
 fn word_file(document_xml: &str) -> Vec<u8> {
     use std::io::Write;
     let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

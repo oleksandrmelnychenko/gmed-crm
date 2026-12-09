@@ -22,6 +22,8 @@ import {
   intakeReviewNeedsClassification,
   isMedicalDocumentClassification,
   isTranslationAssigneeRole,
+  DOCUMENT_LANGUAGE_OPTIONS,
+  offeredDocumentLanguage,
   patientDocumentAddresseeLabel,
   sortTranslationAssignees,
   reviewEditForm,
@@ -950,5 +952,18 @@ describe("uploads of a payer or a legal representative", () => {
     expect(documentPartyUploadTypeLabel("identity")).toBeNull();
     expect(documentPartyUploadTypeLabel("cost_estimate")).toBeNull();
     expect(documentPartyUploadTypeLabel(null)).toBeNull();
+  });
+});
+
+describe("document languages without Ukrainian (owner 2026-12-09, QA T9-15)", () => {
+  it("offers no Ukrainian and treats a stored one as none", () => {
+    expect(DOCUMENT_LANGUAGE_OPTIONS).toEqual(["de", "en", "ru"]);
+    for (const stored of ["uk", "UA", "uk-UA", " ukrainian "]) {
+      expect(offeredDocumentLanguage(stored)).toBeNull();
+    }
+    expect(offeredDocumentLanguage("")).toBeNull();
+    expect(offeredDocumentLanguage(null)).toBeNull();
+    expect(offeredDocumentLanguage("ru")).toBe("ru");
+    expect(offeredDocumentLanguage("de-ru")).toBe("de-ru");
   });
 });

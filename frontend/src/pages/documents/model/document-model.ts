@@ -1250,6 +1250,15 @@ export function normalizeTemplateLanguage(value?: string | null) {
   return null;
 }
 
+/** The languages a document is marked with; no Ukrainian (owner 2026-12-09, QA T9-15). */
+export const DOCUMENT_LANGUAGE_OPTIONS = ["de", "en", "ru"] as const;
+
+/** A stored document language as a new choice: a Ukrainian one counts as none (owner 2026-12-09, QA T9-15). */
+export function offeredDocumentLanguage(value?: string | null): string | null {
+  const trimmed = value?.trim() ?? "";
+  return trimmed === "" || normalizeTemplateLanguage(trimmed) === "uk" ? null : trimmed;
+}
+
 export function resolveTemplateLanguage(
   patientId: string,
   template: DocumentTemplate | null,

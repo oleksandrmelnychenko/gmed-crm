@@ -47,6 +47,7 @@ import {
   type ImportedTemplate,
   type ImportedTemplateVariable,
 } from "../data/template-import-api";
+import { offeredDocumentLanguage } from "../model/document-model";
 import { PdfPagesPreview } from "@/components/pdf-pages-preview";
 
 /**
@@ -316,7 +317,8 @@ export function TemplateImportDialog({
         file,
         label: target ? "" : templateLabelFromFileName(file.name),
         description: "",
-        language: target?.language ?? "de",
+        // A new version of a template imported in Ukrainian before is German (owner 2026-12-09, QA T9-15).
+        language: offeredDocumentLanguage(target?.language) ?? "de",
         familyId: target?.family_id ?? null,
       });
       setReplaceTarget(null);
