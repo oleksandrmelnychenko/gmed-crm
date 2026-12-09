@@ -4,10 +4,24 @@ import { describe, expect, it } from "vitest";
 import type { ExternalInvoice, Leistung } from "../model/types";
 import {
   OrderSupplierInvoicesPanel,
+  activeSupplierInvoiceTotals,
   distinctLinkedServiceLabel,
   supplierInvoicePayerChip,
   supplierInvoiceSubAmount,
 } from "./order-supplier-invoices-panel";
+
+describe("activeSupplierInvoiceTotals", () => {
+  it("leaves cancelled invoices out of the tab's totals (QA T3-16)", () => {
+    expect(
+      activeSupplierInvoiceTotals([
+        { status: "paid", amount_gross: "100.00" },
+        { status: "cancelled", amount_gross: "80.00" },
+        { status: "received", amount_gross: "20.50" },
+      ]),
+    ).toEqual({ total: 2, paid: 1, gross: 120.5 });
+    expect(activeSupplierInvoiceTotals([{ status: "cancelled", amount_gross: "80.00" }])).toEqual({ total: 0, paid: 0, gross: 0 });
+  });
+});
 
 describe("distinctLinkedServiceLabel", () => {
   it("hides Kostenübernahme labels that only repeat the provider name", () => {

@@ -56,6 +56,20 @@ export type SupplierInvoiceMetrics = {
   liability: number;
 };
 
+/**
+ * Count, paid count and gross of the tab's summary without cancelled
+ * invoices: a cancelled one stays listed, struck through, and counts nowhere
+ * (QA T3-16: «Всего» and «Оплачено 0 / 2» included it).
+ */
+export function activeSupplierInvoiceTotals(invoices: readonly { status: string; amount_gross?: unknown }[]) {
+  const active = invoices.filter((invoice) => invoice.status !== "cancelled");
+  return {
+    total: active.length,
+    paid: active.filter((invoice) => invoice.status === "paid").length,
+    gross: active.reduce((sum, invoice) => sum + (numberFromUnknown(invoice.amount_gross) ?? 0), 0),
+  };
+}
+
 export type SupplierInvoicesPanelLabels = {
   sectionTitle: string;
   createTitle: string;
@@ -324,6 +338,7 @@ export function OrderSupplierInvoicesPanel({
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [cancelTarget, setCancelTarget] = useState<ExternalInvoice | null>(null);
   const serviceRequired = supplierInvoiceServiceRequired(leistungen);
+  const totals = activeSupplierInvoiceTotals(invoices);
 
   const toggleExpanded = (invoiceId: string) => {
     setExpandedIds((current) => ({ ...current, [invoiceId]: !current[invoiceId] }));
@@ -339,18 +354,18 @@ export function OrderSupplierInvoicesPanel({
           <h2 className={tokens.text.sectionTitle}>
             <SectionHeading icon={Inbox}>{labels.sectionTitle}</SectionHeading>
           </h2>
-          {metrics.total > 0 ? (
+          {totals.total > 0 ? (
             <StatusChip
               tone={
                 metrics.overdue > 0
                   ? "error"
-                  : metrics.paid === metrics.total
+                  : totals.paid === totals.total
                     ? "success"
                     : "neutral"
               }
               className="py-0 text-[11px] leading-5 tabular-nums"
             >
-              {metrics.total}
+              {totals.total}
             </StatusChip>
           ) : null}
           {metrics.overdue > 0 ? (
@@ -379,12 +394,12 @@ export function OrderSupplierInvoicesPanel({
         >
           <SummaryFigure
             label={de ? "Gesamt" : "Всего"}
-            value={formatMoney(metrics.gross, currency)}
+            value={formatMoney(totals.gross, currency)}
           />
           <SummaryFigure
             label={de ? "Bezahlt" : "Оплачено"}
-            value={`${metrics.paid} / ${metrics.total}`}
-            tone={metrics.paid === metrics.total ? "success" : "default"}
+            value={`${totals.paid} / ${totals.total}`}
+            tone={totals.total > 0 && totals.paid === totals.total ? "success" : "default"}
           />
           {metrics.liability > 0 ? (
             <SummaryFigure
