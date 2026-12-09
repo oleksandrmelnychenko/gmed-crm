@@ -663,6 +663,16 @@ function useStaffInvoicesPageContent() {
   const settlementsActive = searchParams.get("source") === "settlements";
   const conciergeActive = searchParams.get("source") === "concierge";
   const basketsActive = searchParams.get("source") === "baskets";
+  // On a phone the source strip scrolls sideways: the active tab is brought
+  // into view when the page opens on it or switches to it (QA T8-17).
+  const sourceStripRef = useRef<HTMLDivElement | null>(null);
+  const activeSource = searchParams.get("source") ?? "";
+  useEffect(() => {
+    const active = sourceStripRef.current?.querySelector<HTMLElement>('[data-workspace-tab][aria-current="page"]');
+    if (active && typeof active.scrollIntoView === "function") {
+      active.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [activeSource]);
   const datevDemo = searchParams.get("datev_mode") === "demo";
   const access = invoicesPermissions(user);
   const locale = lang === "de" ? "de-DE" : "ru-RU";
@@ -2962,7 +2972,7 @@ function useStaffInvoicesPageContent() {
 
         <IssuerTaxRegistrationBanner refreshKey={reloadToken} />
 
-        <div className="-mx-2.5 overflow-x-auto overflow-y-hidden overscroll-x-contain [-webkit-overflow-scrolling:touch] px-2.5 pb-1 sm:mx-0 sm:px-0">
+        <div ref={sourceStripRef} className="-mx-2.5 overflow-x-auto overflow-y-hidden overscroll-x-contain [-webkit-overflow-scrolling:touch] px-2.5 pb-1 sm:mx-0 sm:px-0">
           <nav aria-label={lang === "de" ? "Rechnungsquelle" : "Источник счетов"} className="flex w-max min-w-full justify-center gap-1">
             <Button type="button" size="sm" className="min-h-9 min-w-0 rounded-md px-3 text-xs pointer-coarse:min-h-11 sm:h-8 sm:min-h-0" variant="ghost" data-workspace-tab aria-current={!datevActive && !incomingActive && !settlementsActive && !conciergeActive && !basketsActive ? "page" : undefined} onClick={() => syncQuery({ source: null, datev_mode: null }, { replace: false })}><FileOutput className="size-4" aria-hidden />{lang === "de" ? "Ausgangsrechnungen" : "Исходящие"}</Button>
             <Button type="button" size="sm" className="min-h-9 min-w-0 rounded-md px-3 text-xs pointer-coarse:min-h-11 sm:h-8 sm:min-h-0" variant="ghost" data-workspace-tab aria-current={incomingActive ? "page" : undefined} onClick={() => syncQuery({ source: "incoming", invoice: null, datev_mode: null }, { replace: false })}><FileInput className="size-4" aria-hidden />{lang === "de" ? "Eingangsrechnungen" : "Входящие"}</Button>
