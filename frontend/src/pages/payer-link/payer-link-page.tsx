@@ -19,6 +19,7 @@ import {
 } from "./payer-link-api";
 import { PayerCodeStep } from "./payer-link-code-step";
 import { PayerLinkForm, type LinkProblem } from "./payer-link-form";
+import { PageLanguageSwitch } from "./page-language-switch";
 import {
   LINK_STORAGE_KEY,
   PayerSecrets,
@@ -390,7 +391,7 @@ export function PayerLinkPage() {
               <GmedWordmark className="h-6 w-auto text-[#04060c] dark:text-foreground" />
               <span className="sr-only">GMED</span>
             </span>
-            <LanguageSwitch lang={lang} label={text.language} onChange={chooseLang} />
+            <PageLanguageSwitch lang={lang} label={text.language} options={LEAD_CABINET_LANGS} onChange={chooseLang} testId="payer-link-language" />
           </div>
         </header>
         <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
@@ -403,29 +404,5 @@ export function PayerLinkPage() {
         </main>
       </div>
     </ComboboxTextContext.Provider>
-  );
-}
-
-function LanguageSwitch({ lang, label, onChange }: { lang: LeadCabinetLang; label: string; onChange: (lang: LeadCabinetLang) => void }) {
-  return (
-    <div role="radiogroup" aria-label={label} className="inline-flex shrink-0 rounded-lg border border-border bg-card p-0.5" data-testid="payer-link-language">
-      {LEAD_CABINET_LANGS.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={lang === option.value}
-          title={option.name}
-          lang={option.value}
-          className={cn(
-            "min-h-11 min-w-11 rounded-md px-2.5 py-1 text-xs font-medium transition-colors lg:min-h-8 lg:min-w-9 lg:px-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:px-2.5",
-            lang === option.value ? "bg-[var(--brand)] text-white" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-          )}
-          onClick={() => onChange(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
   );
 }

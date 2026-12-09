@@ -39,6 +39,38 @@ export function payLangFrom(languages: readonly string[]): PayLang {
   return "de";
 }
 
+/** The page's own switch, like the payer page (QA 2026-12-08, T9-16). */
+export const PAY_LANGS: readonly { value: PayLang; label: string; name: string }[] = [
+  { value: "de", label: "DE", name: "Deutsch" },
+  { value: "en", label: "EN", name: "English" },
+  { value: "uk", label: "UA", name: "Українська" },
+  { value: "ru", label: "RU", name: "Русский" },
+];
+
+const PAY_LANG_STORAGE_KEY = "gmed_pay_link_lang";
+
+type LangStorage = Pick<Storage, "getItem" | "setItem">;
+
+/** The language chosen on this page before; the browser's languages otherwise. */
+export function initialPayLang(storage: LangStorage | null, languages: readonly string[]): PayLang {
+  try {
+    const stored = storage?.getItem(PAY_LANG_STORAGE_KEY);
+    if (PAY_LANGS.some((option) => option.value === stored)) return stored as PayLang;
+  } catch {
+    // Blocked site data: the browser's languages decide.
+  }
+  return payLangFrom(languages);
+}
+
+/** Remembers the choice; without storage it lasts for this visit. */
+export function storePayLang(storage: LangStorage | null, lang: PayLang): void {
+  try {
+    storage?.setItem(PAY_LANG_STORAGE_KEY, lang);
+  } catch {
+    // The choice then lasts for this page only.
+  }
+}
+
 export class PayLinkError extends Error {
   readonly status: number;
   readonly code: string | null;
@@ -82,6 +114,7 @@ export function formatPayAmount(amount: string | null, currency: string, lang: P
 }
 
 type PayText = {
+  language: string;
   title: string;
   invoice: string;
   amount: string;
@@ -102,6 +135,7 @@ type PayText = {
 
 export const PAY_TEXT: Record<PayLang, PayText> = {
   de: {
+    language: "Sprache",
     title: "Rechnung online bezahlen",
     invoice: "Rechnung",
     amount: "Zu zahlen",
@@ -120,6 +154,7 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
     toWebsite: "Zur GMED-Website",
   },
   en: {
+    language: "Language",
     title: "Pay your invoice online",
     invoice: "Invoice",
     amount: "Amount due",
@@ -138,6 +173,7 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
     toWebsite: "GMED website",
   },
   ru: {
+    language: "Язык",
     title: "Оплата счёта онлайн",
     invoice: "Счёт",
     amount: "К оплате",
@@ -156,6 +192,7 @@ export const PAY_TEXT: Record<PayLang, PayText> = {
     toWebsite: "На сайт GMED",
   },
   uk: {
+    language: "Мова",
     title: "Оплата рахунку онлайн",
     invoice: "Рахунок",
     amount: "До сплати",

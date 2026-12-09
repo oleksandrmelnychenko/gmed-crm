@@ -6,19 +6,32 @@ import { GmedWordmark } from "@/components/gmed-wordmark";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+import { PageLanguageSwitch } from "@/pages/payer-link/page-language-switch";
+
 import {
+  PAY_LANGS,
   PAY_TEXT,
   PayLinkError,
   fetchPayLink,
   formatPayAmount,
-  payLangFrom,
+  initialPayLang,
   payLinkMessage,
   payLinkStartErrorMessage,
   startPayLinkPayment,
+  storePayLang,
+  type PayLang,
   type PayLinkInfo,
 } from "./pay-link-model";
 
 const GMED_WEBSITE = "https://gmed-health.com";
+
+function browserLocalStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 const LOADING_TEXT = {
   de: "Wird geladen…",
@@ -32,10 +45,26 @@ export function PayLinkPage() {
   const { token = "" } = useParams();
   const [params] = useSearchParams();
   const returned = params.get("done") === "1";
-  const lang = payLangFrom(typeof navigator === "undefined" ? [] : navigator.languages ?? [navigator.language]);
+  // A switch like the payer page's, and <html lang> follows the text shown (QA 2026-12-08, T9-16).
+  const [lang, setLang] = useState(() =>
+    initialPayLang(browserLocalStorage(), typeof navigator === "undefined" ? [] : navigator.languages ?? [navigator.language]),
+  );
+  const chooseLang = (next: PayLang) => {
+    setLang(next);
+    storePayLang(browserLocalStorage(), next);
+  };
+  useEffect(() => {
+    const root = document.documentElement;
+    const before = root.lang;
+    root.lang = lang;
+    return () => {
+      root.lang = before;
+    };
+  }, [lang]);
   const text = PAY_TEXT[lang];
   const [info, setInfo] = useState<PayLinkInfo | null>(null);
-  const [problem, setProblem] = useState("");
+  // What went wrong, said in the language shown at the time (it can change on the page).
+  const [problem, setProblem] = useState<null | "notFound" | "failed" | { error: unknown }>(null);
   const [busy, setBusy] = useState(false);
   const [polling, setPolling] = useState(true);
   const [checkingStatus, setCheckingStatus] = useState(false);
@@ -44,7 +73,7 @@ export function PayLinkPage() {
     let cancelled = false;
     setPolling(true);
     setInfo(null);
-    setProblem("");
+    setProblem(null);
     void (async () => {
       try {
         const attempts = returned ? 4 : 1;
@@ -57,9 +86,9 @@ export function PayLinkPage() {
             if (!cancelled) {
               if (error instanceof PayLinkError && error.status === 404) {
                 setInfo(null);
-                setProblem(text.notFound);
+                setProblem("notFound");
               } else {
-                setProblem(text.failed);
+                setProblem("failed");
               }
             }
             return;
@@ -90,12 +119,12 @@ export function PayLinkPage() {
     return () => {
       cancelled = true;
     };
-  }, [token, returned, text.notFound, text.failed]);
+  }, [token, returned]);
 
   async function pay() {
     if (busy) return;
     setBusy(true);
-    setProblem("");
+    setProblem(null);
     try {
       const started = await startPayLinkPayment(token);
       window.location.assign(started.checkout_url);
@@ -103,10 +132,10 @@ export function PayLinkPage() {
       setBusy(false);
       if (error instanceof PayLinkError && error.status === 404) {
         setInfo(null);
-        setProblem(text.notFound);
+        setProblem("notFound");
         return;
       }
-      setProblem(payLinkStartErrorMessage(error, lang));
+      setProblem({ error });
       if (error instanceof PayLinkError && error.status === 409) {
         try {
           const refreshed = await fetchPayLink(token, false);
@@ -114,7 +143,7 @@ export function PayLinkPage() {
         } catch (refreshError) {
           if (refreshError instanceof PayLinkError && refreshError.status === 404) {
             setInfo(null);
-            setProblem(text.notFound);
+            setProblem("notFound");
           }
           // Keep the localized 409 message if refreshing fails otherwise.
         }
@@ -125,16 +154,16 @@ export function PayLinkPage() {
   async function checkStatus() {
     if (checkingStatus) return;
     setCheckingStatus(true);
-    setProblem("");
+    setProblem(null);
     try {
       const latest = await fetchPayLink(token, true);
       setInfo(latest);
     } catch (error) {
       if (error instanceof PayLinkError && error.status === 404) {
         setInfo(null);
-        setProblem(text.notFound);
+        setProblem("notFound");
       } else {
-        setProblem(text.failed);
+        setProblem("failed");
       }
     } finally {
       setCheckingStatus(false);
@@ -142,12 +171,17 @@ export function PayLinkPage() {
   }
 
   const message = info ? payLinkMessage(info, lang) : null;
+  const problemText =
+    problem === null ? "" : problem === "notFound" ? text.notFound : problem === "failed" ? text.failed : payLinkStartErrorMessage(problem.error, lang);
   return (
     <div lang={lang} className="flex h-dvh flex-col overflow-x-clip overflow-y-auto overscroll-contain bg-background text-foreground [-webkit-overflow-scrolling:touch]" data-testid="pay-link-page">
       <header className="shrink-0 border-b border-border bg-card pt-[var(--safe-area-top,env(safe-area-inset-top))]">
-        <div className="mx-auto flex w-full max-w-xl items-center py-3 pl-[max(1rem,var(--safe-area-left,env(safe-area-inset-left)))] pr-[max(1rem,var(--safe-area-right,env(safe-area-inset-right)))]">
-          <GmedWordmark className="h-6 w-auto text-[#04060c] dark:text-foreground" />
-          <span className="sr-only">GMED</span>
+        <div className="mx-auto flex w-full max-w-xl items-center justify-between gap-3 py-3 pl-[max(1rem,var(--safe-area-left,env(safe-area-inset-left)))] pr-[max(1rem,var(--safe-area-right,env(safe-area-inset-right)))]">
+          <span className="inline-flex shrink-0 items-center">
+            <GmedWordmark className="h-6 w-auto text-[#04060c] dark:text-foreground" />
+            <span className="sr-only">GMED</span>
+          </span>
+          <PageLanguageSwitch lang={lang} label={text.language} options={PAY_LANGS} onChange={chooseLang} testId="pay-link-language" />
         </div>
       </header>
       <main className="mx-auto w-full max-w-xl flex-1 pt-6 pb-[max(2rem,var(--safe-area-bottom,env(safe-area-inset-bottom)))] pl-[max(1rem,var(--safe-area-left,env(safe-area-inset-left)))] pr-[max(1rem,var(--safe-area-right,env(safe-area-inset-right)))] sm:pt-8">
@@ -192,7 +226,7 @@ export function PayLinkPage() {
               <p role="status" className="text-sm leading-6 text-muted-foreground">{message}</p>
             )
           ) : null}
-          {problem ? <p role="alert" className="text-sm leading-6 text-destructive">{problem}</p> : null}
+          {problemText ? <p role="alert" className="text-sm leading-6 text-destructive">{problemText}</p> : null}
           {info?.state === "processing" && !polling ? (
             <Button
               type="button"
