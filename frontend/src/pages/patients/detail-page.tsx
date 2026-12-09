@@ -1844,12 +1844,13 @@ function usePatientDetailPageContent() {
     setRelationEditorOpen(true);
   }
 
+  // Asked first in the relations tab, naming the person and the payer role (QA T6-20).
   async function handleDeleteRelation(relationId: string) {
-    if (!id || !window.confirm(t.common_delete)) return;
+    if (!id) return;
     setTabActionError("");
     try {
       await deletePatientRelation(id, relationId);
-      toast.success(t.common_active);
+      toast.success(lang === "de" ? "Verbindung gelöscht" : "Связь удалена");
       reload();
     } catch (error) {
       setTabActionError(error instanceof Error ? error.message : t.common_failed_update);

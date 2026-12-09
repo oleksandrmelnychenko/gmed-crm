@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { ExternalLink, Link2, Pencil, Plus, Trash2, UserRoundPlus } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { countryNameForDisplay } from "@/components/ui/country-select";
 import { TabsContent } from "@/components/ui/tabs";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -79,6 +80,28 @@ export function relationCitizenshipsLabel(
     .join(", ");
 }
 
+/**
+ * The question before a relation is deleted: it names the person and, for the
+ * default payer, says that the invoices then go to the patient (QA T6-20).
+ */
+export function relationDeleteConfirmText(
+  relation: Pick<RelationItem, "related_display_name" | "related_name" | "is_default_payer">,
+  lang: string,
+): { title: string; message: string } {
+  const name = (relation.related_display_name || relation.related_name || "").trim();
+  const de = lang === "de";
+  return {
+    title: de ? `Verbindung zu «${name}» löschen?` : `Удалить связь с «${name}»?`,
+    message: relation.is_default_payer
+      ? de
+        ? `«${name}» ist der Zahler. Ohne diese Verbindung gehen die Rechnungen an den Patienten selbst.`
+        : `«${name}» — плательщик. Без этой связи счета будут выставляться самому пациенту.`
+      : de
+        ? "Die Verbindung wird aus der Patientenakte entfernt."
+        : "Связь будет удалена из карточки пациента.",
+  };
+}
+
 export function PatientRelationsTab({
   canManageRelations,
   formatDateTime,
@@ -94,6 +117,8 @@ export function PatientRelationsTab({
   tabLoading,
 }: PatientRelationsTabProps) {
   const { lang, t } = useLang();
+  // The relation asked about before it is deleted (QA T6-20: a bare browser «Удалить»).
+  const [pendingDelete, setPendingDelete] = useState<RelationItem | null>(null);
   const newRequestLabel = lang === "de" ? "Neue Anfrage für diese Person" : "Новая заявка для этого человека";
   const linkLabel = lang === "de" ? "Verknüpfen" : "Привязать";
   const pagination = useDataTablePagination(
@@ -351,7 +376,7 @@ export function PatientRelationsTab({
                       variant="ghost"
                       size="icon-sm"
                       className="size-7 rounded-full text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                      onClick={() => onDeleteRelation(relation.id)}
+                      onClick={() => setPendingDelete(relation)}
                       aria-label={l("patients_delete")}
                       title={l("patients_delete")}
                     >
@@ -375,6 +400,22 @@ export function PatientRelationsTab({
             }
           />
         )}
+      {pendingDelete ? (
+        <DirtyDismissConfirmDialog
+          open
+          destructive
+          title={relationDeleteConfirmText(pendingDelete, lang).title}
+          message={relationDeleteConfirmText(pendingDelete, lang).message}
+          cancelLabel={t.common_cancel}
+          confirmLabel={t.common_delete}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => {
+            const relationId = pendingDelete.id;
+            setPendingDelete(null);
+            onDeleteRelation(relationId);
+          }}
+        />
+      ) : null}
     </TabsContent>
   );
 }

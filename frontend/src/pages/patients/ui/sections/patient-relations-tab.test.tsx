@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { Tabs } from "@/components/ui/tabs";
 
-import { PatientRelationsTab, localizeRelationNotes } from "./patient-relations-tab";
+import { PatientRelationsTab, localizeRelationNotes, relationDeleteConfirmText } from "./patient-relations-tab";
 
 const noop = () => undefined;
 
@@ -111,5 +111,22 @@ describe("localizeRelationNotes", () => {
     );
     expect(localizeRelationNotes(notes, "de")).toContain("Geburtsdatum: 02.05.1985");
     expect(localizeRelationNotes(null, "ru")).toBe("");
+  });
+});
+
+describe("relationDeleteConfirmText (QA T6-20)", () => {
+  it("names the person and warns when it is the payer", () => {
+    const payer = relation({ related_display_name: "Max Payer", is_default_payer: true });
+    expect(relationDeleteConfirmText(payer, "ru")).toEqual({
+      title: "Удалить связь с «Max Payer»?",
+      message: "«Max Payer» — плательщик. Без этой связи счета будут выставляться самому пациенту.",
+    });
+    expect(relationDeleteConfirmText(payer, "de").message).toContain("Rechnungen an den Patienten selbst");
+  });
+
+  it("asks plainly for anyone else", () => {
+    const text = relationDeleteConfirmText(relation(), "de");
+    expect(text.title).toBe("Verbindung zu «Anna Muster» löschen?");
+    expect(text.message).not.toContain("Zahler");
   });
 });

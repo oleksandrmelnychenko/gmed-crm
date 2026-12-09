@@ -44,6 +44,10 @@ test("relationship row opens its editor; row actions stay independent", async ({
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await row.getByRole("button", { name: "Удалить", exact: true }).click();
+  // The app asks first and names the person (QA T6-20), no browser confirm.
+  const confirmDelete = page.getByRole("alertdialog", { name: /Удалить связь с «Alex Example»\?/ });
+  await expect(confirmDelete).toBeVisible();
+  await confirmDelete.getByRole("button", { name: "Удалить", exact: true }).click();
   await expect(page.getByTestId("relation-action")).toHaveText("delete");
   await expect(dialog).toHaveCount(0);
   await row.getByRole("button", { name: "Открыть пациента", exact: true }).click();
