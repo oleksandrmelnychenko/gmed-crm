@@ -779,6 +779,8 @@ export function CreateCounterpartyInvoiceDialog({
                       </Field>
                       <Field className="min-w-0" htmlFor={`counterparty-${line.key}-unitPriceNet`} label={de ? "Nettopreis *" : "Цена нетто *"}>
                         <MoneyInput
+                          allowZero
+                          hideMessage
                           id={`counterparty-${line.key}-unitPriceNet`}
                           className={`${inputClass} text-right`}
                           value={line.unitPriceNet}

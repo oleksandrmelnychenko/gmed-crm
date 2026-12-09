@@ -125,6 +125,7 @@ const COPY: Record<"ru" | "de", Copy> = {
     documentLanguage: "Язык документа",
     freeFormLines: "Позиции счёта",
     addLine: "Добавить позицию",
+    removeLine: "Удалить позицию",
     description: "Описание",
     serviceDate: "Дата услуги",
     unit: "Ед.",
@@ -189,6 +190,7 @@ const COPY: Record<"ru" | "de", Copy> = {
     documentLanguage: "Dokumentensprache",
     freeFormLines: "Rechnungspositionen",
     addLine: "Position hinzufügen",
+    removeLine: "Position entfernen",
     description: "Beschreibung",
     serviceDate: "Leistungsdatum",
     unit: "Einheit",
@@ -523,7 +525,8 @@ export function DraftInvoiceEditorDialog({
                                   : current,
                               )
                             }
-                            aria-label="Remove line"
+                            aria-label={`${copy.removeLine} ${index + 1}`}
+                            title={copy.removeLine}
                           >
                             <Trash2 className="size-4" />
                           </Button>
@@ -551,7 +554,10 @@ export function DraftInvoiceEditorDialog({
                             value={line.unit}
                             onChange={(event) => setFreeFormLine(index, { unit: event.target.value })}
                           />
+                          {/* 0,00 is a valid price; a negative one is named once, by the form (QA 2026-12-08 T5-21). */}
                           <MoneyInput
+                            allowZero
+                            hideMessage
                             className={`${inputClass} text-right`}
                             placeholder={copy.unitPriceNet}
                             aria-label={`${copy.unitPriceNet} ${index + 1}`}
