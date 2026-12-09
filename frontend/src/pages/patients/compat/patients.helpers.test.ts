@@ -140,7 +140,10 @@ describe("the title is not part of the name (QA T6-10)", () => {
   it("offers the titles as a list and keeps a stored title from before", () => {
     expect(patientTitleOptions("")).toEqual(["Dr.", "Prof.", "Prof. Dr."]);
     expect(patientTitleOptions("Dr.")).toEqual(["Dr.", "Prof.", "Prof. Dr."]);
-    expect(patientTitleOptions(" Frau ")).toEqual(["Dr.", "Prof.", "Prof. Dr.", "Frau"]);
+    expect(patientTitleOptions("Frau")).toEqual(["Dr.", "Prof.", "Prof. Dr.", "Frau"]);
+    // The option is the stored text itself, so the select's value matches it.
+    expect(patientTitleOptions(" Frau ")).toEqual(["Dr.", "Prof.", "Prof. Dr.", " Frau "]);
+    expect(patientTitleOptions("   ")).toEqual(["Dr.", "Prof.", "Prof. Dr."]);
   });
 });
 

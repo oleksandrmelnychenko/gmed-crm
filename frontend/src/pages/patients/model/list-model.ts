@@ -670,9 +670,10 @@ export function patientInitials(
 export const PATIENT_TITLE_OPTIONS = ["Dr.", "Prof.", "Prof. Dr."] as const;
 
 export function patientTitleOptions(current: string | null | undefined): string[] {
-  const value = current?.trim() ?? "";
+  // The stored text as it is, so the select's value finds its option.
+  const value = current ?? "";
   const options: string[] = [...PATIENT_TITLE_OPTIONS];
-  return value && !options.includes(value) ? [...options, value] : options;
+  return value.trim() && !options.includes(value) ? [...options, value] : options;
 }
 
 export function buildPatientsPath(filters: PatientFilters) {
