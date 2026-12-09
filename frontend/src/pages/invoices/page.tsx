@@ -3881,11 +3881,13 @@ function useStaffInvoicesPageContent() {
                       ) : (
                         <>
                           <SummaryLine
+                            wide
                             label={lang === "de" ? "Empfänger" : "Получатель"}
                             value={invoiceSubjectName(detail, t.common_not_set)}
                           />
                           {isCounterpartyInvoice(detail) ? (
                             <SummaryLine
+                              wide
                               label={lang === "de" ? "Auftrag" : "Заказ"}
                               value={
                                 <CounterpartyOrderLink
@@ -6721,9 +6723,17 @@ function MiniMetric({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-function SummaryLine({ label, value }: { label: string; value: ReactNode }) {
+/** `wide`: the row spans both columns of the overview, for a long name or a picker (QA T5-24, T8-14). */
+function SummaryLine({ label, value, wide = false }: { label: string; value: ReactNode; wide?: boolean }) {
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] items-start gap-3 border-b border-border/60 py-2.5">
+    <div
+      className={cn(
+        "grid min-w-0 items-start gap-3 border-b border-border/60 py-2.5",
+        wide
+          ? "grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:col-span-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,3fr)]"
+          : "grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]",
+      )}
+    >
       <span className="text-xs leading-5 text-muted-foreground">{label}</span>
       <span className={cn("min-w-0 break-words text-right text-sm font-medium leading-5 text-foreground", typeof value === "string" && value.includes("€") && "whitespace-nowrap font-mono tabular-nums")}>{value}</span>
     </div>
