@@ -278,6 +278,40 @@ export const DEFAULT_FILTERS: Filters = {
   invoiceType: "",
 };
 
+/**
+ * The list filters of /invoices kept in the URL, so a reload or a shared link
+ * keeps them (QA T4-06): `q` search, `status`, `scope`, `type`. `invoice_type`
+ * is not used: it starts a new invoice of that type.
+ */
+export function invoiceListFiltersFromUrl(
+  params: Pick<URLSearchParams, "get">,
+): Pick<Filters, "search" | "status" | "scope" | "invoiceType"> {
+  const status = params.get("status") ?? "";
+  const scope = params.get("scope") ?? "";
+  const invoiceType = params.get("type") ?? "";
+  return {
+    search: params.get("q") ?? "",
+    status: (INVOICE_FILTER_STATUSES as string[]).includes(status) ? status : "",
+    scope: scope === "patient" || scope === "counterparty" ? scope : "",
+    invoiceType: (INVOICE_TYPES as string[]).includes(invoiceType) ? invoiceType : "",
+  };
+}
+
+/**
+ * The URL patch for a list filter value; an empty value leaves the URL. A
+ * changed filter starts at the first page, like the quick filters.
+ */
+export function invoiceListFilterQuery(
+  filters: Partial<Pick<Filters, "search" | "status" | "scope" | "invoiceType">>,
+): Record<string, string | null> {
+  const patch: Record<string, string | null> = { page: null };
+  if (filters.search !== undefined) patch.q = filters.search.trim() || null;
+  if (filters.status !== undefined) patch.status = filters.status || null;
+  if (filters.scope !== undefined) patch.scope = filters.scope || null;
+  if (filters.invoiceType !== undefined) patch.type = filters.invoiceType || null;
+  return patch;
+}
+
 /** Whether an invoice is a standalone counterparty / clinic / B2B invoice without a patient context. */
 export function isCounterpartyInvoice(
   invoice: Pick<InvoiceItem, "invoice_scope" | "patient_id"> | null | undefined,

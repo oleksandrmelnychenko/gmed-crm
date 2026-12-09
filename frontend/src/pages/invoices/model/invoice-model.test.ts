@@ -33,6 +33,8 @@ import {
   invoiceIssuedAt,
   invoiceDocumentState,
   invoiceStatusFormProblem,
+  invoiceListFilterQuery,
+  invoiceListFiltersFromUrl,
   isInvoiceReleased,
   invoiceRecipientAddressLines,
   invoiceToPayerForm,
@@ -186,6 +188,28 @@ describe("invoice release and numbering", () => {
     // A draft is deleted or cancelled without a Storno document and reason.
     const draft = { status: "draft", released_at: null, due_date: null };
     expect(invoiceStatusFormProblem(draft, { status: "cancelled", dueDate: "", reason: "" }, today)).toBeNull();
+  });
+});
+
+describe("list filters in the URL (QA T4-06)", () => {
+  it("reads only known values back from the URL", () => {
+    expect(
+      invoiceListFiltersFromUrl(new URLSearchParams("q=0016&status=overdue&scope=counterparty&type=interim")),
+    ).toEqual({ search: "0016", status: "overdue", scope: "counterparty", invoiceType: "interim" });
+    expect(
+      invoiceListFiltersFromUrl(new URLSearchParams("status=gone&scope=all&type=storno&invoice_type=interim")),
+    ).toEqual({ search: "", status: "", scope: "", invoiceType: "" });
+  });
+
+  it("writes a value and drops an empty one", () => {
+    expect(invoiceListFilterQuery({ search: "  CN-2026 ", status: "", scope: "patient", invoiceType: "final" })).toEqual({
+      page: null,
+      q: "CN-2026",
+      status: null,
+      scope: "patient",
+      type: "final",
+    });
+    expect(invoiceListFilterQuery({ status: "draft" })).toEqual({ page: null, status: "draft" });
   });
 });
 

@@ -231,6 +231,8 @@ import {
   DEFAULT_INVOICE_PAGE_SIZE,
   INVOICE_STATUSES,
   INVOICE_FILTER_STATUSES,
+  invoiceListFilterQuery,
+  invoiceListFiltersFromUrl,
   invoiceDisplayStatus,
   activeDunningBlock,
   statusChangeReasonKind,
@@ -959,12 +961,14 @@ function useStaffInvoicesPageContent() {
   const initialCreateOpen = searchParams.get("create") === "1";
   const initialPage = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
 
-  // A dashboard counter opens the list filtered like the counter (QA 2026-11-12, B S3-4).
-  const initialStatus = INVOICE_FILTER_STATUSES.find((status) => status === searchParams.get("status")) ?? "";
+  // A dashboard counter opens the list filtered like the counter (QA 2026-11-12,
+  // B S3-4); search, status, category and type stay in the URL over a reload
+  // (QA T4-06).
+  const initialListFilters = invoiceListFiltersFromUrl(searchParams);
   const createdWithinDays = parseCreatedWithinDays(searchParams.get("created_within_days"));
   // «Запрошенные авансы» of the Billing home: open advance invoices (release QA 2026-11-13, C F2).
   const openAdvances = searchParams.get("open_advances") === "1";
-  const [filters, setFilters] = useState<Filters>({ ...DEFAULT_FILTERS, patientId: initialPatientId, orderId: initialOrderId, quoteId: initialQuoteId, status: initialStatus });
+  const [filters, setFilters] = useState<Filters>({ ...DEFAULT_FILTERS, ...initialListFilters, patientId: initialPatientId, orderId: initialOrderId, quoteId: initialQuoteId });
   const [workspaceState, dispatchWorkspaceState] = useReducer(
     invoiceWorkspaceReducer,
     undefined,
@@ -1305,6 +1309,18 @@ function useStaffInvoicesPageContent() {
       replace: options.replace ?? true,
     });
   };
+  // The typed search reaches the URL once typing pauses (QA T4-06).
+  const urlSearch = searchParams.get("q") ?? "";
+  useEffect(() => {
+    if (filters.search.trim() === urlSearch) return;
+    const timer = window.setTimeout(() => {
+      setSearchParams(
+        (current) => buildSearchParams(current, invoiceListFilterQuery({ search: filters.search })),
+        { replace: true },
+      );
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [filters.search, urlSearch, setSearchParams]);
 
   const filteredOrders = useMemo(() => {
     if (!filters.patientId) return orders;
@@ -3174,14 +3190,10 @@ function useStaffInvoicesPageContent() {
             <NativeComboboxSelect
               value={filters.status || "__all__"}
               onChange={(event) => {
-                setFilters((current) => ({
-                  ...current,
-                  status:
-                    event.target.value && event.target.value !== "__all__"
-                      ? event.target.value
-                      : "",
-                }));
+                const status = event.target.value && event.target.value !== "__all__" ? event.target.value : "";
+                setFilters((current) => ({ ...current, status }));
                 setInvoicePage(1);
+                syncQuery(invoiceListFilterQuery({ status }));
               }}
               className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[140px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
             >
@@ -3205,6 +3217,7 @@ function useStaffInvoicesPageContent() {
                     : "";
                 setFilters((current) => ({ ...current, scope }));
                 setInvoicePage(1);
+                syncQuery(invoiceListFilterQuery({ scope }));
               }}
               className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[180px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
             >
@@ -3220,14 +3233,10 @@ function useStaffInvoicesPageContent() {
             <NativeComboboxSelect
               value={filters.invoiceType || "__all__"}
               onChange={(event) => {
-                setFilters((current) => ({
-                  ...current,
-                  invoiceType:
-                    event.target.value && event.target.value !== "__all__"
-                      ? event.target.value
-                      : "",
-                }));
+                const invoiceType = event.target.value && event.target.value !== "__all__" ? event.target.value : "";
+                setFilters((current) => ({ ...current, invoiceType }));
                 setInvoicePage(1);
+                syncQuery(invoiceListFilterQuery({ invoiceType }));
               }}
               className={cn(selectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:w-[140px] lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
             >
@@ -3293,7 +3302,7 @@ function useStaffInvoicesPageContent() {
                   onClick={() => {
                     setFilters(DEFAULT_FILTERS);
                     setInvoicePage(1);
-                    syncQuery({ patient: null, order: null, quote: null, page: null, status: null, created_within_days: null, open_advances: null });
+                    syncQuery({ patient: null, order: null, quote: null, page: null, status: null, q: null, scope: null, type: null, created_within_days: null, open_advances: null });
                   }}
                 >
                   <X className="size-3.5" />
