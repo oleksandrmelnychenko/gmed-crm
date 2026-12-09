@@ -122,6 +122,17 @@ export function creditableVatRates(lines: readonly InvoiceCreditableLine[] | und
     .sort((left, right) => Number(left.rate) - Number(right.rate));
 }
 
+/**
+ * An empty amount of a credit by amount or by VAT rate is not wrong yet,
+ * only missing: the form asks for it instead of «Сумма должна быть больше
+ * нуля», also after a typed amount was cleared (QA T4-12).
+ */
+export function creditNoteAmountUntouched(
+  selection: Pick<CreditNoteSelectionDraft, "mode" | "amountGross">,
+) {
+  return (selection.mode === "amount" || selection.mode === "vat_rate") && selection.amountGross.trim() === "";
+}
+
 export function emptyCreditNoteSelection(
   lines: readonly InvoiceCreditableLine[] | undefined,
   limit: number | null = null,

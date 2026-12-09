@@ -12,6 +12,7 @@ import { formatMoneyAmount, moneyInputText, toCents } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
 import {
+  creditNoteAmountUntouched,
   creditNoteLineIsPartial,
   creditableVatRates,
   creditsByAmount,
@@ -100,8 +101,7 @@ export function CreditNoteForm({
     }));
   // An empty amount field is not an error yet: the hint appears once the
   // user has typed something.
-  const amountUntouched =
-    selection.mode === "amount" && selection.amountGross.trim() === "";
+  const amountUntouched = creditNoteAmountUntouched(selection);
   const showError =
     preview.error &&
     preview.error !== "nothing_selected" &&

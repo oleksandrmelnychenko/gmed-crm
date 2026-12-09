@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   creditedSupplierCostGross,
+  creditNoteAmountUntouched,
   creditNoteLineIsPartial,
   creditNoteLimit,
   creditNoteSelectionPayload,
@@ -191,5 +192,16 @@ describe("credited line label", () => {
     expect(creditNoteLineIsPartial({ invoice_line_index: 1, quantity: null, line_gross: "50.00" }, invoice)).toBe(true);
     expect(creditNoteLineIsPartial({ invoice_line_index: 1, quantity: "1", line_gross: "200.00" }, invoice)).toBe(false);
     expect(creditNoteLineIsPartial({ invoice_line_index: 5, quantity: null, line_gross: "1.00" }, invoice)).toBe(true);
+  });
+});
+
+describe("an empty credit amount is missing, not wrong (QA T4-12)", () => {
+  it("holds back the zero-amount error for amount and VAT-rate credits, also after clearing", () => {
+    expect(creditNoteAmountUntouched({ mode: "vat_rate", amountGross: "" })).toBe(true);
+    expect(creditNoteAmountUntouched({ mode: "vat_rate", amountGross: "  " })).toBe(true);
+    expect(creditNoteAmountUntouched({ mode: "amount", amountGross: "" })).toBe(true);
+    expect(creditNoteAmountUntouched({ mode: "vat_rate", amountGross: "0" })).toBe(false);
+    // Lines: an empty line amount credits the rest of the line; no amount is asked.
+    expect(creditNoteAmountUntouched({ mode: "lines", amountGross: "" })).toBe(false);
   });
 });
