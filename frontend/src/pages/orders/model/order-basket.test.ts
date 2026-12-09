@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   amountInputText,
+  basketCatalogServiceLabel,
   basketDateLabel,
   basketInvoiceSelection,
   basketItemPartlyBilled,
@@ -85,6 +86,13 @@ describe("order basket", () => {
     expect(dayFarBeforeOrder("2026-12-09", "2026-12-08")).toBe(false);
     expect(dayFarBeforeOrder("", "2026-12-08")).toBe(false);
     expect(dayFarBeforeOrder("2019-01-01", null)).toBe(false);
+  });
+
+  it("names a catalogue service in the Russian picker with the German name the row carries (QA T3-21)", () => {
+    const service = { service_name: "Dolmetscherbetreuung", name_ru: "Услуги переводчика" };
+    expect(basketCatalogServiceLabel(service, false)).toBe("Услуги переводчика · Dolmetscherbetreuung");
+    expect(basketCatalogServiceLabel(service, true)).toBe("Dolmetscherbetreuung");
+    expect(basketCatalogServiceLabel({ service_name: "Dolmetscherbetreuung", name_ru: null }, false)).toBe("Dolmetscherbetreuung");
   });
 
   it("names the kind of a Kostenübernahme in both languages", () => {

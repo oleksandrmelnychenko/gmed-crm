@@ -63,6 +63,7 @@ import {
 } from "../data/order-basket-api";
 import {
   amountInputText,
+  basketCatalogServiceLabel,
   basketDateLabel,
   basketItemBillable,
   basketItemPartlyBilled,
@@ -1839,7 +1840,7 @@ export function BasketItemDialog({
                     <option value="">{tx("Выберите услугу", "Leistung wählen")}</option>
                     {catalog.map((service) => (
                       <option key={service.id} value={service.id}>
-                        {(de ? service.service_name : service.name_ru || service.service_name)}
+                        {basketCatalogServiceLabel(service, de)}
                       </option>
                     ))}
                   </NativeComboboxSelect>

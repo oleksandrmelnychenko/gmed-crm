@@ -33,7 +33,7 @@ import {
   parseStoredQuantity,
   type DeliveryRowDraft,
 } from "../model/deliver-leistung";
-import { serviceBillingUnitLabel } from "../model/order-service-presentation";
+import { serviceBillingUnitCountLabel } from "../model/order-service-presentation";
 
 export type DeliverLeistungTarget = {
   id: string;
@@ -99,7 +99,6 @@ export function DeliverLeistungDialog({
   onDelivered: () => void;
 }) {
   const de = lang === "de";
-  const tx = (ru: string, german: string) => (de ? german : ru);
   const fieldId = useId();
   const today = appDateKey(new Date());
   const nextRowIdRef = useRef(2);
@@ -109,7 +108,7 @@ export function DeliverLeistungDialog({
   const plannedQuantity = parseStoredQuantity(leistung?.plannedQuantity);
   const canSplit = !correcting && Boolean(leistung?.allowSplit) && plannedQuantity !== null;
   const unitPrice = parseOptionalUnitPrice(leistung?.unitPrice);
-  const unitText = leistung?.unitLabel ? serviceBillingUnitLabel(leistung.unitLabel, tx) : null;
+  const unitLabel = leistung?.unitLabel ?? null;
 
   const [serviceDate, setServiceDate] = useState(initialDate || today);
   const [rows, setRows] = useState<DeliveryRowDraft[]>(() =>
@@ -222,8 +221,9 @@ export function DeliverLeistungDialog({
   }
 
   const formatQty = (value: number) => formatDeliveryQuantityDisplay(value, lang);
+  // «+1 день», «2 дня»: the unit takes the form of its count (QA T3-21).
   const qtyWithUnit = (value: number) =>
-    unitText ? `${formatQty(value)} ${unitText}` : formatQty(value);
+    unitLabel ? `${formatQty(value)} ${serviceBillingUnitCountLabel(unitLabel, value, lang)}` : formatQty(value);
 
   return (
     <Dialog open={Boolean(leistung)} onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>

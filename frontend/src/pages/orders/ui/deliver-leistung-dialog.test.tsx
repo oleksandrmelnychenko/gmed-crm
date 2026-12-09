@@ -97,7 +97,7 @@ describe("DeliverLeistungDialog", () => {
     ).not.toContain("deliver-leistung-unsigned-order");
   });
 
-  it("renders planned summary, pre-filled full delivery row, and add-date button in RU and DE", () => {
+  it("renders planned summary, pre-filled full delivery row, and add-date button in RU and DE, the unit in the form of its count (QA T3-21)", () => {
     const target: DeliverLeistungTarget = {
       id: "line-1",
       name: "Dolmetscher-/ Betreuungsleistungen",
@@ -111,17 +111,17 @@ describe("DeliverLeistungDialog", () => {
     const ruHtml = renderDialog(target, "ru");
     expect(ruHtml).toContain("Dolmetscher-/ Betreuungsleistungen");
     expect(ruHtml).toContain("Запланировано");
-    expect(ruHtml).toContain("9 час");
+    expect(ruHtml).toContain("9 часов");
     expect(ruHtml).toContain("80,00");
     expect(ruHtml).toContain('value="9"');
     expect(ruHtml).toContain("Добавить дату");
-    expect(ruHtml).toContain("По плану: 9 час из 9");
+    expect(ruHtml).toContain("По плану: 9 часов из 9");
 
     const deHtml = renderDialog(target, "de");
     expect(deHtml).toContain("Geplant");
-    expect(deHtml).toContain("9 Stunde");
+    expect(deHtml).toContain("9 Stunden");
     expect(deHtml).toContain("Datum hinzufügen");
-    expect(deHtml).toContain("Planmäßig: 9 Stunde von 9");
+    expect(deHtml).toContain("Planmäßig: 9 Stunden von 9");
   });
 
   it("omits unit price when not provided (price-restricted roles such as concierge)", () => {
@@ -135,7 +135,7 @@ describe("DeliverLeistungDialog", () => {
       },
       "ru",
     );
-    expect(html).toContain("2 поездка");
+    expect(html).toContain("2 поездки");
     expect(html).not.toContain("€");
   });
 

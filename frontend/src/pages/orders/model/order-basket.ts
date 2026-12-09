@@ -203,6 +203,17 @@ export function dayFarBeforeOrder(day: string | null | undefined, orderCreatedOn
   return created - stated > DAY_BEFORE_ORDER_WARNING_DAYS * 86_400_000;
 }
 
+/**
+ * A catalogue service in the basket picker. The row and the invoice carry its
+ * German name, so the Russian picker names both (QA T3-21: «Услуги
+ * переводчика» was picked, «Dolmetscherbetreuung» stood in the row).
+ */
+export function basketCatalogServiceLabel(service: { service_name: string; name_ru?: string | null }, de: boolean): string {
+  const ru = service.name_ru?.trim();
+  if (de || !ru || ru === service.service_name.trim()) return service.service_name;
+  return `${ru} · ${service.service_name}`;
+}
+
 export function outlayKindLabel(kind: OutlayKind | null, de: boolean): string {
   if (kind === "patient_invoice") return de ? "Rechnung des Patienten, von uns bezahlt" : "Счёт пациента, оплачен нами";
   if (kind === "subcontractor") return de ? "Subunternehmer" : "Субподрядчик";

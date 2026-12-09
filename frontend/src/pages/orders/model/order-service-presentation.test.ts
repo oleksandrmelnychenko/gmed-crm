@@ -4,8 +4,21 @@ import {
   orderServiceDescriptionText,
   priceVersionDisplayName,
   serviceBillingUnitBadgeClass,
+  serviceBillingUnitCountLabel,
   serviceBillingUnitLabel,
 } from "./order-service-presentation";
+
+describe("serviceBillingUnitCountLabel", () => {
+  it("puts the unit in the form of its count (QA T3-21: «2 день»)", () => {
+    expect(serviceBillingUnitCountLabel("day", 1, "ru")).toBe("день");
+    expect(serviceBillingUnitCountLabel("Tag", 2, "ru")).toBe("дня");
+    expect(serviceBillingUnitCountLabel("day", 5, "ru")).toBe("дней");
+    expect(serviceBillingUnitCountLabel("hour", 2.5, "ru")).toBe("часа");
+    expect(serviceBillingUnitCountLabel("day", 2, "de")).toBe("Tage");
+    expect(serviceBillingUnitCountLabel("hour", 1, "de")).toBe("Stunde");
+    expect(serviceBillingUnitCountLabel("Sitzung", 3, "de")).toBe("Sitzung");
+  });
+});
 
 describe("priceVersionDisplayName", () => {
   it("drops the automatic name and writes other dates DD.MM.YYYY", () => {

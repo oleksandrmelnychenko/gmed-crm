@@ -1,3 +1,5 @@
+import type { Lang } from "@/lib/i18n";
+import { pluralWord, type PluralWords } from "@/lib/i18n/plural";
 import type { ServiceDescriptionItem } from "@/lib/service-description";
 type Tx = (ru: string, de: string) => string;
 const SERVICE_PRICE_OPTION_SEPARATOR = "::price::";
@@ -164,6 +166,23 @@ export function serviceBillingUnitLabel(
     default:
       return unitLabel?.trim() || tx("единица", "Einheit");
   }
+}
+
+const SERVICE_BILLING_UNIT_WORDS: Record<Exclude<ServiceBillingUnitKind, "other">, PluralWords> = {
+  hour: { ru: ["час", "часа", "часов"], de: ["Stunde", "Stunden"] },
+  day: { ru: ["день", "дня", "дней"], de: ["Tag", "Tage"] },
+  unit: { ru: ["единица", "единицы", "единиц"], de: ["Einheit", "Einheiten"] },
+  item: { ru: ["шт.", "шт.", "шт."], de: ["Stk.", "Stk."] },
+  ride: { ru: ["поездка", "поездки", "поездок"], de: ["Fahrt", "Fahrten"] },
+  appointment: { ru: ["приём", "приёма", "приёмов"], de: ["Termin", "Termine"] },
+  package: { ru: ["пакет", "пакета", "пакетов"], de: ["Paket", "Pakete"] },
+};
+
+/** The unit in the form its count takes: «2 дня», «5 дней», «2 Tage» (QA T3-21: «2 день»). */
+export function serviceBillingUnitCountLabel(unitLabel: string | null | undefined, count: number, lang: Lang) {
+  const kind = serviceBillingUnitKind(unitLabel);
+  if (kind === "other") return unitLabel?.trim() || pluralWord(lang, count, SERVICE_BILLING_UNIT_WORDS.unit);
+  return pluralWord(lang, count, SERVICE_BILLING_UNIT_WORDS[kind]);
 }
 
 /** The unit on its own badge, in sentence case («Единица», QA round 14); inline («/ единица») stays lowercase. */
