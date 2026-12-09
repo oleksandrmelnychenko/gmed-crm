@@ -1232,6 +1232,30 @@ async fn a_credit_note_on_a_final_sets_released_advance_money_off_and_its_revers
         Decimal::ZERO,
         "{advance:?}"
     );
+    // The advance's credit note names the credit note on the final as its
+    // cause, not the release of the final (QA T4-11).
+    let credit_number: String = sqlx::query_scalar(
+        "SELECT document_number FROM invoice_credit_note_transactions WHERE id = $1::uuid",
+    )
+    .bind(&credit_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    let advance_reasons: Vec<String> = sqlx::query_scalar(
+        r#"SELECT reason FROM invoice_credit_note_transactions
+           WHERE invoice_id = $1::uuid AND transaction_type = 'credit_note'"#,
+    )
+    .bind(&advance_id)
+    .fetch_all(&ctx.pool)
+    .await
+    .unwrap();
+    assert!(!advance_reasons.is_empty());
+    for reason in &advance_reasons {
+        assert!(
+            reason.contains(&format!("freigegeben durch die Gutschrift {credit_number}")),
+            "{reason}"
+        );
+    }
 
     let (status, reversal) = call(
         &ctx.app,

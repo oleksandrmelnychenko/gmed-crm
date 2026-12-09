@@ -15764,11 +15764,15 @@ async fn issue_credit_note_locked(
         .fetch_one(&mut **transaction)
         .await
         .unwrap_or(false);
+    // The advance credit notes below name this credit note as their cause,
+    // not the release of the final (QA T4-11).
+    let credit_note_number = issued.document_number.clone();
     if is_final {
         match advance_settlement::apply_advance_rests_tx(
             transaction,
             context.invoice_id,
             issue.user_id,
+            Some(&credit_note_number),
         )
         .await
         {
@@ -15791,6 +15795,7 @@ async fn issue_credit_note_locked(
             issue.user_id,
             advance_settlement::AdvanceRest::Unused,
             is_final.then_some(context.invoice_id),
+            Some(&credit_note_number),
         )
         .await
         {
@@ -20799,6 +20804,7 @@ async fn update_invoice_status(
                     &mut transaction,
                     invoice_id,
                     auth.user_id,
+                    None,
                 )
                 .await
                 {

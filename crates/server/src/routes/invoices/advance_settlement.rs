@@ -257,7 +257,9 @@ fn failed_response(error: sqlx::Error, invoice_id: Uuid, step: &str) -> axum::re
 /// Closes what the advance still asks for (`scope`) with a credit note,
 /// inside the caller's transaction. `None` when nothing is left. The caller
 /// discards the document when its commit fails and publishes the credit note
-/// after it.
+/// after it. `freed_by_credit_note` is the number of the credit note on the
+/// final whose deduction release left this rest: the reason names it instead
+/// of the final's settlement (QA T4-11).
 pub(super) async fn close_advance_rest_tx(
     transaction: &mut Transaction<'_, Postgres>,
     advance_invoice_id: Uuid,
@@ -265,6 +267,7 @@ pub(super) async fn close_advance_rest_tx(
     actor_id: Uuid,
     scope: AdvanceRest,
     final_release_invoice_id: Option<Uuid>,
+    freed_by_credit_note: Option<&str>,
 ) -> Result<Option<IssuedCreditNote>, axum::response::Response> {
     let Some((context, _)) = load_invoice_for_credit_note(transaction, advance_invoice_id, true)
         .await
@@ -323,11 +326,19 @@ pub(super) async fn close_advance_rest_tx(
         return Ok(None);
     };
     let request_selection = selection.to_json();
-    let reason = format!(
-        "Restbetrag der Anzahlungsrechnung {} – abgerechnet mit der Schlussrechnung {}",
-        context.invoice_number.trim(),
-        final_invoice_number.trim()
-    );
+    let reason = match freed_by_credit_note.map(str::trim) {
+        Some(credit_note_number) if !credit_note_number.is_empty() => format!(
+            "Restbetrag der Anzahlungsrechnung {} – freigegeben durch die Gutschrift {} zur Rechnung {}",
+            context.invoice_number.trim(),
+            credit_note_number,
+            final_invoice_number.trim()
+        ),
+        _ => format!(
+            "Restbetrag der Anzahlungsrechnung {} – abgerechnet mit der Schlussrechnung {}",
+            context.invoice_number.trim(),
+            final_invoice_number.trim()
+        ),
+    };
     let issue = CreditNoteIssue {
         selection: &selection,
         request_selection: &request_selection,
@@ -464,6 +475,7 @@ pub(super) async fn close_settled_advances_tx(
             actor_id,
             AdvanceRest::Unpaid,
             Some(final_invoice_id),
+            None,
         )
         .await
         {
@@ -540,10 +552,14 @@ impl ReleaseRests {
 /// stays on the advance for the close-rest / refund path, fix-96) or the
 /// advance belongs to another recipient (credit never moves to another
 /// person, owner 2026-11-12). Advances in release order, oldest first.
+/// `freed_by_credit_note`: the credit note on the final that released the
+/// deductions, named by the advance credit notes (QA T4-11); `None` at the
+/// release.
 pub(super) async fn apply_advance_rests_tx(
     transaction: &mut Transaction<'_, Postgres>,
     final_invoice_id: Uuid,
     actor_id: Uuid,
+    freed_by_credit_note: Option<&str>,
 ) -> Result<ReleaseRests, axum::response::Response> {
     let mut done = ReleaseRests::default();
     let sql = format!(
@@ -625,6 +641,7 @@ pub(super) async fn apply_advance_rests_tx(
             actor_id,
             AdvanceRest::Unused,
             Some(final_invoice_id),
+            freed_by_credit_note,
         )
         .await
         {
@@ -1600,6 +1617,7 @@ pub(super) async fn close_advance_rest(
         &settling.invoice_number,
         auth.user_id,
         AdvanceRest::Unused,
+        None,
         None,
     )
     .await
