@@ -128,8 +128,9 @@ def test_translate_endpoint_applies_dynamic_glossary_overrides_without_mutating_
     assert baseline_resp.status_code == 200
     baseline_text = baseline_resp.json()["text"]
     assert baseline_text.startswith("Diagnósticos:\n")
-    assert "lesión ocupante de espacio" in baseline_text
-    assert "masa focal (glosario)" not in baseline_text
+    # The term starts the line here, so the engine capitalises it.
+    assert "lesión ocupante de espacio" in baseline_text.lower()
+    assert "masa focal (glosario)" not in baseline_text.lower()
 
 
 def test_translate_endpoint_handles_regex_metacharacters_literally(api_client) -> None:
