@@ -528,10 +528,16 @@ pub(super) async fn list_basket(
             .unwrap_or_default();
         let open = open_quantity(quantity, on_invoice, billed_quantity);
         let open_amounts = line_amounts(open, unit_price, vat_rate, discount, pass_through);
+        // A Kostenübernahme added without its payment day shows none, not
+        // the day it was added (QA 2026-12-08, T3-10).
+        let undated_outlay = pass_through && basket_added_at.is_some();
         let service_date = row
             .try_get::<Option<NaiveDate>, _>("service_date")
             .unwrap_or_default()
             .or_else(|| {
+                if undated_outlay {
+                    return None;
+                }
                 row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("delivered_at")
                     .unwrap_or_default()
                     .map(crate::app_time::date_of)
@@ -1283,7 +1289,7 @@ pub(super) async fn create_basket_item(
                 "quantity": item.quantity.to_string(),
                 "unit_price": item.unit_price.to_string(),
                 "vat_rate": vat_rate.to_string(),
-                "service_date": item.service_date.to_string(),
+                "service_date": item.service_date.map(|day| day.to_string()),
                 "service_date_to": item.service_date_to.map(|day| day.to_string()),
                 "outlay_kind": item.outlay_kind,
                 "patient_billable": patient_billable,
@@ -1351,7 +1357,9 @@ struct NewItem {
     quantity: Decimal,
     unit_price: Decimal,
     vat_rate: Decimal,
-    service_date: NaiveDate,
+    /// A service's day; a Kostenübernahme's payment day, none when not known
+    /// (QA 2026-12-08, T3-10: an empty optional payment day became today).
+    service_date: Option<NaiveDate>,
     service_date_to: Option<NaiveDate>,
     outlay_kind: Option<&'static str>,
     document_id: Option<Uuid>,
@@ -1435,7 +1443,7 @@ async fn service_item(
         quantity,
         unit_price,
         vat_rate: catalog.vat_rate.round_commercial(2),
-        service_date,
+        service_date: Some(service_date),
         service_date_to,
         outlay_kind: None,
         document_id: None,
@@ -1551,7 +1559,7 @@ async fn outlay_item(
         quantity: Decimal::ONE,
         unit_price: amount,
         vat_rate: Decimal::ZERO,
-        service_date: paid_on.unwrap_or(today),
+        service_date: paid_on,
         service_date_to: None,
         outlay_kind: Some(outlay_kind),
         document_id: body.document_id,
@@ -1588,9 +1596,10 @@ async fn insert_outlay_supplier_invoice(
         .supplier_name
         .clone()
         .unwrap_or_else(|| what.chars().take(500).collect::<String>());
-    let invoice_date = item
-        .invoice_date
-        .or_else(|| (item.service_date <= crate::app_time::today()).then_some(item.service_date));
+    let invoice_date = item.invoice_date.or_else(|| {
+        item.service_date
+            .filter(|day| *day <= crate::app_time::today())
+    });
     let id = sqlx::query_scalar::<_, Uuid>(
         r#"INSERT INTO external_invoices (
                order_id, patient_id, order_leistung_id, provider_id,
@@ -1904,9 +1913,18 @@ pub(super) async fn update_basket_item(
         );
     }
 
-    // Day and period.
+    // Day and period. The payment day of a Kostenübernahme is optional: a
+    // blank one clears it, and an unknown one stays unknown instead of
+    // becoming today on any edit (QA 2026-12-08, T3-10).
+    let clears_day = current.pass_through
+        && body
+            .service_date
+            .as_deref()
+            .is_some_and(|raw| raw.trim().is_empty());
     let day = match parse_day(body.service_date.as_deref(), "service_date") {
-        Ok(day) => day.or(current.service_date),
+        Ok(Some(day)) => Some(day),
+        Ok(None) if clears_day => None,
+        Ok(None) => current.service_date,
         Err(message) => return unprocessable(&message),
     };
     let until = match &body.service_date_to {
@@ -1917,9 +1935,13 @@ pub(super) async fn update_basket_item(
         },
     };
     let (service_date, service_date_to) = if current.basket_item {
-        match period(day, until, today) {
-            Ok((day, until)) => (Some(day), until),
-            Err(message) => return unprocessable(message),
+        if current.pass_through && day.is_none() && until.is_none() {
+            (None, None)
+        } else {
+            match period(day, until, today) {
+                Ok((day, until)) => (Some(day), until),
+                Err(message) => return unprocessable(message),
+            }
         }
     } else {
         (current.service_date, current.service_date_to)
@@ -2135,6 +2157,26 @@ pub(super) async fn update_basket_item(
     .await
     {
         return failed(error, "update basket item");
+    }
+    // The supplier invoice keeps the payment day as its date when it had no
+    // date of its own (it stood in for it at filing), while it is open: the
+    // amount followed, the date did not (QA 2026-12-08, T3-06).
+    if current.pass_through
+        && service_date != current.service_date
+        && let Err(error) = sqlx::query(
+            r#"UPDATE external_invoices
+               SET invoice_date = $2
+               WHERE order_leistung_id = $1
+                 AND status IN ('expected', 'received')
+                 AND invoice_date IS NOT DISTINCT FROM $3"#,
+        )
+        .bind(line_id)
+        .bind(service_date)
+        .bind(current.service_date)
+        .execute(&mut *tx)
+        .await
+    {
+        return failed(error, "move the Kostenübernahme supplier invoice date");
     }
     // The supplier invoice of a Kostenübernahme follows its amount and linked
     // provider while nothing was paid or approved on it.

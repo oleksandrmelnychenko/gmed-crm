@@ -1443,11 +1443,15 @@ export function BasketItemDialog({
   // The price field names a negative or unreadable amount under itself: the
   // item is not sent while it does (QA T3-01).
   const unitPriceValid = !factsEditable || moneyInputProblem(unitPrice, { allowZero: true }) === null;
+  // GMED's payment needs its day: an empty optional payment day stays empty
+  // and is never recorded as today (QA T3-10).
+  const paymentDayMissing = recordsPayment && Boolean(accountId) && !from;
   const valid =
     !dateRefused &&
     (outlay || Boolean(from)) &&
     (!from || from <= today) &&
     periodValid &&
+    !paymentDayMissing &&
     (outlay
       ? Boolean(description.trim()) && amountValue !== null && amountValue > 0 && Boolean(outlayKind)
       : (editing || Boolean(serviceId)) && quantityValue !== null && quantityValue > 0 && unitPriceValid);
@@ -1493,14 +1497,14 @@ export function BasketItemDialog({
           // GMED paid this invoice: approve the supplier invoice the basket
           // filed and record the payment in the company balance (owner 2026-12-03).
           const externalInvoiceId = created.external_invoice_id;
-          if (recordsPayment && accountId && externalInvoiceId && amountValue !== null) {
+          if (recordsPayment && accountId && from && externalInvoiceId && amountValue !== null) {
             try {
               await approveProviderInvoice(externalInvoiceId).catch(() => undefined);
               await createCompanyProviderPayment(externalInvoiceId, {
                 request_id: paymentRequestId,
                 financial_account_id: accountId,
                 amount_gross: amountValue.toFixed(2),
-                paid_on: from || today,
+                paid_on: from,
                 payment_method: method,
                 reference: null,
                 note: description.trim().slice(0, 1000),
@@ -1530,7 +1534,8 @@ export function BasketItemDialog({
             ? {
                 description: description.trim(),
                 amount_gross: amountValue,
-                ...(from ? { service_date: from } : {}),
+                // A cleared payment day is sent blank: it stays unknown (QA T3-10).
+                ...(from !== (item.service_date ?? "") ? { service_date: from } : {}),
                 outlay_kind: outlayKind || undefined,
                 ...((selectedProvider?.id ?? null) !== (item.provider_id ?? null)
                   ? { provider_id: selectedProvider?.id ?? null }
@@ -1738,6 +1743,11 @@ export function BasketItemDialog({
           ) : null}
         </div>
         {from > today ? <p role="alert" className="text-xs text-destructive">{tx("Дата не может быть в будущем.", "Das Datum darf nicht in der Zukunft liegen.")}</p> : null}
+        {paymentDayMissing ? (
+          <p role="alert" className="text-xs text-destructive" data-testid="basket-outlay-payment-day-missing">
+            {tx("Укажите дату оплаты.", "Bitte das Zahlungsdatum angeben.")}
+          </p>
+        ) : null}
         {!periodValid ? <p role="alert" className="text-xs text-destructive">{tx("Конец периода раньше начала.", "Das Ende liegt vor dem Beginn.")}</p> : null}
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         <DialogFooter>

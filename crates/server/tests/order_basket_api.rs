@@ -3845,3 +3845,157 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
     let basket = case.basket(&case.manager).await;
     assert!(item(&basket, line_id)["provider_id"].is_null());
 }
+
+async fn outlay_dates(
+    case: &Case,
+    line: Uuid,
+) -> (Option<chrono::NaiveDate>, Option<chrono::NaiveDate>) {
+    sqlx::query_as(
+        r#"SELECT line.service_date, external.invoice_date
+           FROM order_leistungen line
+           JOIN external_invoices external
+             ON external.order_leistung_id = line.id AND external.status <> 'cancelled'
+           WHERE line.id = $1"#,
+    )
+    .bind(line)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap()
+}
+
+/// A Kostenübernahme added without its payment day stays undated (QA
+/// 2026-12-08, T3-10: it became today in the row, on the invoice line and
+/// on its supplier invoice), also through an edit, a draft, the release and
+/// the print. A payment day given later moves the supplier invoice date it
+/// stood in for, not one of the invoice's own (T3-06).
+#[tokio::test]
+async fn an_undated_outlay_stays_undated_and_its_later_day_moves_the_supplier_invoice_date() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let (status, created) = case
+        .add(
+            &case.manager,
+            json!({
+                "kind": "kostenuebernahme",
+                "description": "Apotheke am Dom, Rezept 9",
+                "amount_gross": "45,10",
+                "outlay_kind": "patient_invoice",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    let outlay = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let basket = case.basket(&case.manager).await;
+    assert!(
+        item(&basket, outlay)["service_date"].is_null(),
+        "{basket:?}"
+    );
+    assert_eq!(outlay_dates(&case, outlay).await, (None, None));
+
+    // An edit of the note keeps it undated.
+    let (status, body) = case
+        .patch(&case.manager, outlay, json!({ "invoice_note": "Rezept 9" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(outlay_dates(&case, outlay).await, (None, None));
+
+    // The payment day given later is the supplier invoice's date too, and
+    // moves it again while it stood in for it; a blank one clears both.
+    let day = |text: String| chrono::NaiveDate::parse_from_str(&text, "%Y-%m-%d").unwrap();
+    let (status, body) = case
+        .patch(
+            &case.manager,
+            outlay,
+            json!({ "service_date": days_ago(2) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(
+        outlay_dates(&case, outlay).await,
+        (Some(day(days_ago(2))), Some(day(days_ago(2))))
+    );
+    let (status, body) = case
+        .patch(
+            &case.manager,
+            outlay,
+            json!({ "service_date": days_ago(3) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(
+        outlay_dates(&case, outlay).await,
+        (Some(day(days_ago(3))), Some(day(days_ago(3))))
+    );
+    let (status, body) = case
+        .patch(&case.manager, outlay, json!({ "service_date": "" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(outlay_dates(&case, outlay).await, (None, None));
+    // A date of the supplier invoice's own stays.
+    sqlx::query("UPDATE external_invoices SET invoice_date = $2 WHERE order_leistung_id = $1")
+        .bind(outlay)
+        .bind(day(days_ago(9)))
+        .execute(&case.ctx.pool)
+        .await
+        .unwrap();
+    let (status, body) = case
+        .patch(
+            &case.manager,
+            outlay,
+            json!({ "service_date": days_ago(1) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(
+        outlay_dates(&case, outlay).await,
+        (Some(day(days_ago(1))), Some(day(days_ago(9))))
+    );
+    let (status, body) = case
+        .patch(&case.manager, outlay, json!({ "service_date": "" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+
+    // Billed, released and printed undated.
+    let (status, invoice) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/patients/{}/billing-invoices", case.patient_id),
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "interim",
+            "line_items": [],
+            "external_invoice_ids": [],
+            "order_services": [{ "order_leistung_id": outlay, "quantity": 1 }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    let invoice_id = invoice["id"].as_str().unwrap().to_string();
+    let (status, released) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/status"),
+        &case.ceo,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released:?}");
+    assert_eq!(outlay_dates(&case, outlay).await.0, None);
+    let request = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/invoices/{invoice_id}/pdf"))
+        .header("Authorization", &case.ceo)
+        .body(Body::empty())
+        .unwrap();
+    let response = case.ctx.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 16 * 1024 * 1024)
+        .await
+        .unwrap();
+    let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+    assert!(text.contains("Kostenübernahme"), "{text}");
+}
