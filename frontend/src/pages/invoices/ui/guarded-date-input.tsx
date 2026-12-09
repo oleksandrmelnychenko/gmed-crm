@@ -41,7 +41,10 @@ export function GuardedDateInput({ onRefusedChange, ...inputProps }: GuardedDate
     setRefusal(null);
   }, [formValue]);
 
-  const text = dateEntryRefusalText(refusal, lang);
+  const text = dateEntryRefusalText(refusal, lang, {
+    min: typeof inputProps.min === "string" ? inputProps.min : null,
+    max: typeof inputProps.max === "string" ? inputProps.max : null,
+  });
   return (
     <>
       <Input {...inputProps} type="date" onPickerValidation={setRefusal} />
