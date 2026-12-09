@@ -25375,45 +25375,46 @@ fn build_order_cost_estimate_pdf_with_terms(
     let displayed_net =
         net_without_estimated_outlays(context.total_net.as_deref(), estimated_outlays);
     let displayed_outlays = estimated_outlays.map(format_eur);
-    let vat_label = format!(
-        "{}:",
-        contract_vat_total_label(&context.line_items.iter().collect::<Vec<_>>())
-    );
+    let vat_rows = contract_vat_total_rows(
+        &context.line_items.iter().collect::<Vec<_>>(),
+        context.total_vat.as_deref(),
+    )
+    .into_iter()
+    .map(|(label, value)| (format!("{label}:"), value))
+    .collect::<Vec<_>>();
     let zero_vat = contract_zero_vat_total(&context.line_items.iter().collect::<Vec<_>>());
     let zero_vat_label = zero_vat
         .as_ref()
         .map(|(label, _)| format!("{label}:"))
         .unwrap_or_default();
-    let totals = [
-        ("Nettowert:", displayed_net.as_deref(), false, false),
-        (
-            vat_label.as_str(),
-            context.total_vat.as_deref(),
-            false,
-            false,
-        ),
-        (
-            zero_vat_label.as_str(),
-            zero_vat.as_ref().map(|(_, value)| *value),
-            false,
-            false,
-        ),
-        (
-            "Voraussichtliche Auslagen:",
-            displayed_outlays.as_deref(),
-            false,
-            false,
-        ),
-        ("Gesamtsumme:", context.total_gross.as_deref(), true, true),
-    ]
-    .into_iter()
-    .filter_map(|(label, value, bold, shaded)| {
-        value
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(|value| (label, value, bold, shaded))
-    })
-    .collect::<Vec<_>>();
+    let totals = std::iter::once(("Nettowert:", displayed_net.as_deref(), false, false))
+        .chain(
+            vat_rows
+                .iter()
+                .map(|(label, value)| (label.as_str(), Some(value.as_str()), false, false)),
+        )
+        .chain([
+            (
+                zero_vat_label.as_str(),
+                zero_vat.as_ref().map(|(_, value)| *value),
+                false,
+                false,
+            ),
+            (
+                "Voraussichtliche Auslagen:",
+                displayed_outlays.as_deref(),
+                false,
+                false,
+            ),
+            ("Gesamtsumme:", context.total_gross.as_deref(), true, true),
+        ])
+        .filter_map(|(label, value, bold, shaded)| {
+            value
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(|value| (label, value, bold, shaded))
+        })
+        .collect::<Vec<_>>();
     for (index, (label, value, bold, shaded)) in totals.iter().copied().enumerate() {
         if shaded {
             layout.spacer(1.5);
@@ -25780,6 +25781,58 @@ fn contract_vat_total_label(items: &[&GeneratedContractLineItem]) -> String {
         [rate] => format!("MwSt. {}%", fmt_vat_rate(*rate)),
         _ => "MwSt.".to_string(),
     }
+}
+
+/// The VAT rows of an estimate's totals: one per taxed rate, each the sum of
+/// its lines' VAT (round(net × rate) per line, as the quote sums it) — 19 %
+/// and 7 % printed one «MwSt.» row while 19 % and 0 % were split (QA
+/// 2026-12-08, T1-28). One rate, or line amounts that do not add up to the
+/// document's VAT total (lines stored without amounts), keep the one row of
+/// [`contract_vat_total_label`] with that total. Nothing without a total.
+fn contract_vat_total_rows(
+    items: &[&GeneratedContractLineItem],
+    total_vat: Option<&str>,
+) -> Vec<(String, String)> {
+    let Some(total_text) = total_vat.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Vec::new();
+    };
+    let single = vec![(contract_vat_total_label(items), total_text.to_string())];
+    let mut per_rate: Vec<(Decimal, Decimal)> = Vec::new();
+    for item in items {
+        let ContractLineVat::Taxed(rate) = ContractLineVat::of(item) else {
+            continue;
+        };
+        let amount = item.line_gross.trim();
+        let Some(net) = parse_eur_decimal(amount) else {
+            return single;
+        };
+        let net = if amount.starts_with(['-', '−']) {
+            -net
+        } else {
+            net
+        };
+        let vat = money::vat_amount(net, rate);
+        match per_rate.iter_mut().find(|(known, _)| *known == rate) {
+            Some((_, sum)) => *sum += vat,
+            None => per_rate.push((rate, vat)),
+        }
+    }
+    if per_rate.len() < 2
+        || parse_eur_decimal(total_text)
+            != Some(per_rate.iter().map(|(_, vat)| *vat).sum::<Decimal>())
+    {
+        return single;
+    }
+    per_rate.sort_by(|left, right| right.0.cmp(&left.0));
+    per_rate
+        .into_iter()
+        .map(|(rate, vat)| {
+            (
+                format!("MwSt. {}%", fmt_vat_rate(rate)),
+                format_eur_decimal(vat),
+            )
+        })
+        .collect()
 }
 
 /// The 0 % line of the totals (QA2 S3, QA3 A S3-2): «MwSt. 0%» with 0,00 €
@@ -29533,45 +29586,46 @@ fn build_payer_cost_estimate_pdf_with_terms(
     let displayed_net =
         net_without_estimated_outlays(context.total_net.as_deref(), estimated_outlays);
     let displayed_outlays = estimated_outlays.map(format_eur);
-    let vat_label = format!(
-        "{}:",
-        contract_vat_total_label(&context.line_items.iter().collect::<Vec<_>>())
-    );
+    let vat_rows = contract_vat_total_rows(
+        &context.line_items.iter().collect::<Vec<_>>(),
+        context.total_vat.as_deref(),
+    )
+    .into_iter()
+    .map(|(label, value)| (format!("{label}:"), value))
+    .collect::<Vec<_>>();
     let zero_vat = contract_zero_vat_total(&context.line_items.iter().collect::<Vec<_>>());
     let zero_vat_label = zero_vat
         .as_ref()
         .map(|(label, _)| format!("{label}:"))
         .unwrap_or_default();
-    let totals = [
-        ("Nettowert:", displayed_net.as_deref(), false, false),
-        (
-            vat_label.as_str(),
-            context.total_vat.as_deref(),
-            false,
-            false,
-        ),
-        (
-            zero_vat_label.as_str(),
-            zero_vat.as_ref().map(|(_, value)| *value),
-            false,
-            false,
-        ),
-        (
-            "Voraussichtliche Auslagen:",
-            displayed_outlays.as_deref(),
-            false,
-            false,
-        ),
-        ("Gesamtsumme:", context.total_gross.as_deref(), true, true),
-    ]
-    .into_iter()
-    .filter_map(|(label, value, bold, shaded)| {
-        value
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(|value| (label, value, bold, shaded))
-    })
-    .collect::<Vec<_>>();
+    let totals = std::iter::once(("Nettowert:", displayed_net.as_deref(), false, false))
+        .chain(
+            vat_rows
+                .iter()
+                .map(|(label, value)| (label.as_str(), Some(value.as_str()), false, false)),
+        )
+        .chain([
+            (
+                zero_vat_label.as_str(),
+                zero_vat.as_ref().map(|(_, value)| *value),
+                false,
+                false,
+            ),
+            (
+                "Voraussichtliche Auslagen:",
+                displayed_outlays.as_deref(),
+                false,
+                false,
+            ),
+            ("Gesamtsumme:", context.total_gross.as_deref(), true, true),
+        ])
+        .filter_map(|(label, value, bold, shaded)| {
+            value
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(|value| (label, value, bold, shaded))
+        })
+        .collect::<Vec<_>>();
     for (index, (label, value, bold, shaded)) in totals.iter().copied().enumerate() {
         if shaded {
             layout.spacer(1.5);
@@ -49852,6 +49906,48 @@ mod tests {
             "Alle angegebenen Preise zzgl. MwSt. nach dem für die jeweilige Leistung geltenden Steuersatz: 19 % – Airport transfer; 7 % – Fachliteratur."
         );
         assert_eq!(super::contract_vat_total_label(&two_rates), "MwSt.");
+    }
+
+    /// QA 2026-12-08, T1-28: an estimate with 19 % and 7 % lines prints a VAT
+    /// row per rate that add up to the VAT total; one rate or amounts that do
+    /// not add up keep the single row.
+    #[test]
+    fn estimate_totals_print_a_vat_row_per_taxed_rate() {
+        // 360,00 × 19 % = 68,40; 760,00 × 19 % = 144,40; 20,00 × 7 % = 1,40;
+        // 33,33 × 7 % = 2,3331 → 2,33. Total 216,53 €.
+        let lines = [
+            priced_line("Airport transfer", "2", "180,00 €", "360,00 €", "19"),
+            priced_line("Interpreter", "8", "95,00 €", "760,00 €", "19.00"),
+            priced_line("Fachliteratur", "1", "20,00 €", "20,00 €", "7"),
+            priced_line("Fachbuch", "1", "33,33 €", "33.33", "7"),
+            priced_line(
+                "Organisation der Behandlung",
+                "1",
+                "550,00 €",
+                "550,00 €",
+                "0",
+            ),
+        ];
+        let all = lines.iter().collect::<Vec<_>>();
+        // Before: «MwSt.: 216,53 €»; after: one row per rate, same sum.
+        assert_eq!(
+            super::contract_vat_total_rows(&all, Some("216,53 €")),
+            vec![
+                ("MwSt. 19%".to_string(), "212,80 €".to_string()),
+                ("MwSt. 7%".to_string(), "3,73 €".to_string()),
+            ]
+        );
+        // A total the lines do not reproduce keeps the single row.
+        assert_eq!(
+            super::contract_vat_total_rows(&all, Some("216,54 €")),
+            vec![("MwSt.".to_string(), "216,54 €".to_string())]
+        );
+        // One taxed rate: the row it printed before.
+        assert_eq!(
+            super::contract_vat_total_rows(&all[..2], Some("212,80 €")),
+            vec![("MwSt. 19%".to_string(), "212,80 €".to_string())]
+        );
+        assert!(super::contract_vat_total_rows(&all, None).is_empty());
     }
 
     /// QA3 A S3-2: a KV with 19 % and pass-through lines prints «MwSt. 0%»
