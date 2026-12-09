@@ -102,6 +102,41 @@ pub(crate) fn discounted_unit_price_label_de(
     )
 }
 
+/// The price column of a discounted line of `quantity` units: as
+/// [`discounted_unit_price_label_de`] when the reduced unit price times the
+/// quantity gives the line amount (`money::line_amounts`), else without the
+/// reduced price, `"133,33 €, Rabatt 12,5 %"` — 1,5 × 116,66 € read 174,99 €
+/// next to the line amount of 175,00 € (1,5 × 133,33 = 200,00 less 12,5 %;
+/// QA 2026-12-08, T1-22). Without a quantity the label is printed as before.
+pub(crate) fn discounted_line_price_label_de(
+    price: Decimal,
+    currency: &str,
+    unit: &str,
+    discount_percent: Decimal,
+    quantity: Option<Decimal>,
+) -> String {
+    let label = discounted_unit_price_label_de(price, currency, unit, discount_percent);
+    let Some(quantity) = quantity.filter(|quantity| *quantity > Decimal::ZERO) else {
+        return label;
+    };
+    if discount_percent <= Decimal::ZERO || discount_percent >= Decimal::ONE_HUNDRED {
+        return label;
+    }
+    let reduced = crate::money::round_cents(
+        price * (Decimal::ONE_HUNDRED - discount_percent) / Decimal::ONE_HUNDRED,
+    );
+    let line_net = crate::money::line_list_net(quantity, price)
+        - crate::money::line_discount_amount(quantity, price, discount_percent);
+    if crate::money::round_cents(reduced * quantity) == line_net {
+        return label;
+    }
+    format!(
+        "{}, Rabatt {} %",
+        unit_price_label_de(price, currency, unit),
+        format_quantity_de(discount_percent)
+    )
+}
+
 /// English demo texts the seeded agency catalogue carried until migration
 /// 20261012000300 replaced them with German texts, and those German texts.
 /// Order and quote lines created before keep the English wording (they are
@@ -329,6 +364,37 @@ mod tests {
             "95,00 € / Std."
         );
         assert_eq!(unit_price_label_de(dec("95"), "EUR", ""), "95,00 €");
+    }
+
+    /// QA 2026-12-08, T1-22: the reduced unit price is printed only when it
+    /// times the quantity gives the line amount.
+    #[test]
+    fn a_reduced_unit_price_is_printed_only_when_it_gives_the_line_amount() {
+        // 1,5 × 133,33 € = 200,00 € less 12,5 % = 175,00 €; 1,5 × 116,66 €
+        // would read 174,99 €.
+        let net = crate::money::line_amounts(dec("1.5"), dec("133.33"), dec("19"), dec("12.5")).net;
+        assert_eq!(net, dec("175.00"));
+        assert_eq!(
+            discounted_unit_price_label_de(dec("133.33"), "EUR", "", dec("12.5")),
+            "133,33 €, Rabatt 12,5 % = 116,66 €"
+        );
+        assert_eq!(
+            discounted_line_price_label_de(dec("133.33"), "EUR", "", dec("12.5"), Some(dec("1.5"))),
+            "133,33 €, Rabatt 12,5 %"
+        );
+        // 3 × 85,50 € = 256,50 € = 3 × 95,00 € less 10 %: printed as before.
+        assert_eq!(
+            discounted_line_price_label_de(dec("95"), "EUR", "hour", dec("10"), Some(dec("3"))),
+            "95,00 € / Std., Rabatt 10 % = 85,50 € / Std."
+        );
+        assert_eq!(
+            discounted_line_price_label_de(dec("133.33"), "EUR", "", dec("12.5"), None),
+            "133,33 €, Rabatt 12,5 % = 116,66 €"
+        );
+        assert_eq!(
+            discounted_line_price_label_de(dec("95"), "EUR", "", dec("0"), Some(dec("1.5"))),
+            "95,00 €"
+        );
     }
 
     #[test]

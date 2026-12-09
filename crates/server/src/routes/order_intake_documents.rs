@@ -59,11 +59,16 @@ fn unit_fee(line: &Value, unit: &str) -> String {
         "" => "EUR",
         currency => currency,
     };
-    crate::order_document_texts::discounted_unit_price_label_de(
+    let quantity = line["quantity"]
+        .as_str()
+        .and_then(|value| value.trim().replace(',', ".").parse::<Decimal>().ok())
+        .or_else(|| line["quantity"].as_f64().and_then(Decimal::from_f64));
+    crate::order_document_texts::discounted_line_price_label_de(
         price,
         currency,
         unit,
         money::json_discount_percent(line),
+        quantity,
     )
 }
 

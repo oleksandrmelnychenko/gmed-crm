@@ -5526,11 +5526,12 @@ impl ServiceLineInput {
         let net = money::line_list_net(quantity, price)
             - money::line_discount_amount(quantity, price, discount);
         Ok(Some((
-            crate::order_document_texts::discounted_unit_price_label_de(
+            crate::order_document_texts::discounted_line_price_label_de(
                 price,
                 "EUR",
                 self.unit.as_deref().unwrap_or_default(),
                 discount,
+                Some(quantity),
             ),
             format_eur_decimal(net),
         )))
@@ -8095,8 +8096,15 @@ fn parse_quote_line_items(value: &Value) -> Vec<GeneratedContractLineItem> {
                         .and_then(parse_eur_decimal),
                 ) {
                     (discount, Some(price)) if discount > Decimal::ZERO => {
-                        crate::order_document_texts::discounted_unit_price_label_de(
-                            price, "EUR", "", discount,
+                        crate::order_document_texts::discounted_line_price_label_de(
+                            price,
+                            "EUR",
+                            "",
+                            discount,
+                            object
+                                .get("quantity")
+                                .and_then(Value::as_str)
+                                .and_then(|text| text.trim().parse::<Decimal>().ok()),
                         )
                     }
                     _ => object
