@@ -1680,6 +1680,25 @@ function normalizedLanguageCode(value: string | null | undefined) {
   return LANGUAGE_OPTIONS.some((option) => option.value === normalized) ? normalized : "";
 }
 
+/**
+ * A Ukrainian preferred language saved before (owner 2026-12-09, QA T9-15): the
+ * wizard shows none and keeps the stored one until staff pick another.
+ */
+function storedUkrainianLanguage(value: string | null | undefined) {
+  return Boolean(value?.trim()) && (offeredPreferredLanguage(value) === "" || normalizedLanguageCode(value) === "uk");
+}
+
+/** The autosave `payload` without an empty language that would clear a stored Ukrainian one (QA T9-15). */
+export function withoutClearedUkrainianLanguage<T extends Record<string, unknown>>(
+  payload: T,
+  storedLanguage: string | null | undefined,
+): T {
+  if (payload.primary_language !== "" || !storedUkrainianLanguage(storedLanguage)) return payload;
+  const next: Record<string, unknown> = { ...payload };
+  delete next.primary_language;
+  return next as T;
+}
+
 function clinicalRowsFromLead(lead: LeadDetail) {
   const clinical = recordFromUnknown(lead.wizard_state?.["clinical_draft"]);
   const rows = <T,>(key: string, map: (row: Record<string, unknown>, index: number) => T) => (
@@ -2150,7 +2169,9 @@ function draftFromLead(lead: LeadDetail): Draft {
     passportExpiry: inputString(lead.wizard_state?.["passport_expiry"]),
     amlEnhancedDueDiligence: amlEnhancedDueDiligenceFromLead(lead),
     // A Ukrainian one counts as none (owner 2026-12-09, QA T9-15).
-    language: offeredPreferredLanguage(normalizedLanguageCode(lead.primary_language)) || offeredPreferredLanguage(normalizedLanguageCode(lead.locale)),
+    language: storedUkrainianLanguage(lead.primary_language)
+      ? ""
+      : normalizedLanguageCode(lead.primary_language) || offeredPreferredLanguage(normalizedLanguageCode(lead.locale)),
     whatsappNumber: lead.whatsapp_number ?? "",
     hasInsurance: insuranceAnswerFromStored({
       hasInsurance: lead.has_insurance,
@@ -6292,12 +6313,12 @@ export function LeadWizard({
     const signature = knownSignature ?? autosaveSnapshotSignature(snapshot);
     const previousWizardState = wizardStateBaseRef.current;
     const knownClientFormAnswers = knownClientFormAnswersRef.current;
-    const payload = withoutUnchangedClientFormAnswers(autosavePayload(
+    const payload = withoutClearedUkrainianLanguage(withoutUnchangedClientFormAnswers(autosavePayload(
       snapshot,
       previousWizardState,
       !lead?.prospect_patient_id,
       !prospectMergeOnlyRef.current,
-    ), knownClientFormAnswers);
+    ), knownClientFormAnswers), lead?.primary_language);
 
     const run = async () => {
       if (!force && currentAutosaveSignatureRef.current !== signature) return;
@@ -6518,7 +6539,7 @@ export function LeadWizard({
       () => undefined,
     );
     return queued;
-  }, [existingPatient?.id, hydrateClinicalDraft, lead?.prospect_patient_id, leadId, loadPatientClinical, newLeadCustody, onCreated, sourcePerson, trustedContactsBase, tx]);
+  }, [existingPatient?.id, hydrateClinicalDraft, lead?.primary_language, lead?.prospect_patient_id, leadId, loadPatientClinical, newLeadCustody, onCreated, sourcePerson, trustedContactsBase, tx]);
 
   useEffect(() => {
     if (!open || !autosaveSnapshot || loading) return;

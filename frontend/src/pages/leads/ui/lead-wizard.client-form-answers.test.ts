@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { withoutUnchangedClientFormAnswers } from "./lead-wizard";
+import { withoutClearedUkrainianLanguage, withoutUnchangedClientFormAnswers } from "./lead-wizard";
 
 describe("wizard autosave and the client's form", () => {
   it("leaves out client's-form answers the wizard did not change (QA 2026-11-10)", () => {
@@ -19,5 +19,16 @@ describe("wizard autosave and the client's form", () => {
     expect(withoutUnchangedClientFormAnswers({ ...payload, has_insurance: true }, known)).toMatchObject({ has_insurance: true });
     // Nothing known yet (a new lead): everything goes.
     expect(withoutUnchangedClientFormAnswers(payload, null)).toEqual(payload);
+  });
+
+  it("does not clear a stored Ukrainian language the wizard shows as none (owner 2026-12-09, QA T9-15)", () => {
+    const payload = { city: "Potsdam", primary_language: "" };
+    for (const stored of ["uk", "UA", "uk-UA", "ukrainian"]) {
+      expect(withoutClearedUkrainianLanguage(payload, stored)).toEqual({ city: "Potsdam" });
+    }
+    // A language staff pick replaces it; an empty one still clears any other stored language.
+    expect(withoutClearedUkrainianLanguage({ ...payload, primary_language: "ru" }, "uk")).toEqual({ city: "Potsdam", primary_language: "ru" });
+    expect(withoutClearedUkrainianLanguage(payload, "fr")).toEqual(payload);
+    expect(withoutClearedUkrainianLanguage(payload, null)).toEqual(payload);
   });
 });
