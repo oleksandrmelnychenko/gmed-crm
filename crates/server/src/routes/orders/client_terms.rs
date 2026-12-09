@@ -26,6 +26,8 @@
 //! the signature, and the order shows the signed total next to the current
 //! one.
 
+use std::collections::HashMap;
+
 use axum::{Json, http::StatusCode, response::IntoResponse};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -221,13 +223,22 @@ fn total_of(terms: Option<&Value>) -> Option<Decimal> {
     amount_of(terms?, "total_gross")
 }
 
+/// How an order line counts towards the order total, by id: billed to the
+/// patient, a basket item (`order_service_total_gross`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LineFlags {
+    billable: bool,
+    basket: bool,
+}
+
 /// The gross of GMED's own services in a signed version: its lines without
 /// the pass-through costs (durchlaufende Posten), which the contract sum does
-/// not limit (owner 2026-11-17), summed like the budget's contract sum
-/// (`budget.rs`). The budget deviation of a signed order counts only these
-/// (QA 2026-12-08, T1-23). `None` without lines or with an unreadable
-/// quantity or price.
-fn own_total_of(terms: Option<&Value>) -> Option<Decimal> {
+/// not limit (owner 2026-11-17). Counted like its total
+/// (`order_service_total_gross`): lines billed to the patient, basket items
+/// only without a planned line; a line no longer stored counts as planned.
+/// The budget deviation of a signed order counts only these (QA 2026-12-08,
+/// T1-23). `None` without lines or with an unreadable quantity or price.
+fn own_total_of(terms: Option<&Value>, flags: &HashMap<Uuid, LineFlags>) -> Option<Decimal> {
     let lines = terms?.get("lines")?.as_array()?;
     let number = |line: &Value, key: &str| -> Option<Decimal> {
         match line.get(key)? {
@@ -236,9 +247,27 @@ fn own_total_of(terms: Option<&Value>) -> Option<Decimal> {
             _ => None,
         }
     };
+    let line_flags = |line: &Value| {
+        line.get("id")
+            .and_then(Value::as_str)
+            .and_then(|id| id.parse::<Uuid>().ok())
+            .and_then(|id| flags.get(&id).copied())
+            .unwrap_or(LineFlags {
+                billable: true,
+                basket: false,
+            })
+    };
+    let has_planned = lines.iter().any(|line| {
+        let flags = line_flags(line);
+        flags.billable && !flags.basket
+    });
     let mut total = Decimal::ZERO;
     for line in lines {
-        if crate::money::json_line_pass_through(line) {
+        let flags = line_flags(line);
+        if crate::money::json_line_pass_through(line)
+            || !flags.billable
+            || (has_planned && flags.basket)
+        {
             continue;
         }
         total += crate::money::line_amounts(
@@ -255,13 +284,45 @@ fn own_total_of(terms: Option<&Value>) -> Option<Decimal> {
 /// The own-services gross of the signed version: the recorded one, or (an
 /// order signed before the rule) the terms before this change without the
 /// billing actuals.
-fn signed_own_total(before: &TermsBefore) -> Option<Decimal> {
-    own_total_of(Some(
-        before
-            .signed_terms
-            .as_ref()
-            .unwrap_or(&before.recorded_terms),
-    ))
+async fn signed_own_total(
+    conn: &mut PgConnection,
+    before: &TermsBefore,
+) -> Result<Option<Decimal>, sqlx::Error> {
+    let terms = before
+        .signed_terms
+        .as_ref()
+        .unwrap_or(&before.recorded_terms);
+    let ids: Vec<Uuid> = terms
+        .get("lines")
+        .and_then(Value::as_array)
+        .map(|lines| {
+            lines
+                .iter()
+                .filter_map(|line| line.get("id")?.as_str()?.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut flags = HashMap::new();
+    if !ids.is_empty() {
+        let rows = sqlx::query(
+            r#"SELECT id, patient_billable, basket_added_at IS NOT NULL AS basket
+               FROM order_leistungen
+               WHERE id = ANY($1)"#,
+        )
+        .bind(&ids)
+        .fetch_all(conn)
+        .await?;
+        for row in rows {
+            flags.insert(
+                row.try_get::<Uuid, _>("id")?,
+                LineFlags {
+                    billable: row.try_get("patient_billable").unwrap_or(true),
+                    basket: row.try_get("basket").unwrap_or(false),
+                },
+            );
+        }
+    }
+    Ok(own_total_of(Some(terms), &flags))
 }
 
 /// The own-services gross of the order as it stands: `order_service_total_gross`
@@ -482,7 +543,9 @@ pub(crate) async fn settle(
             signed_total,
             new_total,
             (
-                signed_own_total(before),
+                signed_own_total(conn, before)
+                    .await
+                    .map_err(TermsError::Database)?,
                 current_own_total(conn, order_id)
                     .await
                     .map_err(TermsError::Database)?,
@@ -744,17 +807,62 @@ mod tests {
             ]
         });
         // 199,995 → 200,00 − 25,00 = 175,00 + 33,25 VAT = 208,25; + 99,99.
-        assert_eq!(own_total_of(Some(&terms)), Some(Decimal::new(30824, 2)));
-        assert_eq!(own_total_of(Some(&json!({"total_gross": 10}))), None);
+        let none = HashMap::new();
         assert_eq!(
-            own_total_of(Some(&json!({"lines": []}))),
+            own_total_of(Some(&terms), &none),
+            Some(Decimal::new(30824, 2))
+        );
+        assert_eq!(own_total_of(Some(&json!({"total_gross": 10})), &none), None);
+        assert_eq!(
+            own_total_of(Some(&json!({"lines": []})), &none),
             Some(Decimal::ZERO)
         );
         assert_eq!(
-            own_total_of(Some(
-                &json!({"lines": [{"quantity": "x", "unit_price": 1}]})
-            )),
+            own_total_of(
+                Some(&json!({"lines": [{"quantity": "x", "unit_price": 1}]})),
+                &none
+            ),
             None
+        );
+        // Like the order total: a basket item beside a planned line and a line
+        // not billed to the patient do not count.
+        let (planned, basket, unbilled) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let terms = json!({"lines": [
+            {"id": planned.to_string(), "quantity": 1, "unit_price": 100, "vat_rate": 0},
+            {"id": basket.to_string(), "quantity": 1, "unit_price": 40, "vat_rate": 0},
+            {"id": unbilled.to_string(), "quantity": 1, "unit_price": 7, "vat_rate": 0}
+        ]});
+        let flags = HashMap::from([
+            (
+                planned,
+                LineFlags {
+                    billable: true,
+                    basket: false,
+                },
+            ),
+            (
+                basket,
+                LineFlags {
+                    billable: true,
+                    basket: true,
+                },
+            ),
+            (
+                unbilled,
+                LineFlags {
+                    billable: false,
+                    basket: false,
+                },
+            ),
+        ]);
+        assert_eq!(own_total_of(Some(&terms), &flags), Some(Decimal::from(100)));
+        // Without a planned line the basket items are the order.
+        let basket_only = json!({"lines": [
+            {"id": basket.to_string(), "quantity": 1, "unit_price": 40, "vat_rate": 0}
+        ]});
+        assert_eq!(
+            own_total_of(Some(&basket_only), &flags),
+            Some(Decimal::from(40))
         );
     }
 
