@@ -4,8 +4,8 @@ import { orderLineFormula } from "./order-line-formula";
 
 // Intl puts a no-break space before the euro sign.
 const plain = (value: { formula: string; total: string }) => ({
-  formula: value.formula.replace(/ /g, " "),
-  total: value.total.replace(/ /g, " "),
+  formula: value.formula.replace(/\s/g, " "),
+  total: value.total.replace(/\s/g, " "),
 });
 
 describe("orderLineFormula (QA T1-10, T2-20)", () => {
