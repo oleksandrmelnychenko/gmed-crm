@@ -44,7 +44,7 @@ export function MedicationsPage() {
   const [saveError, setSaveError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<MedicationCatalogItem | null>(null);
   const [deleteError, setDeleteError] = useState("");
-  // The empty ACT field turns red once it was left or saving was tried, not before input (QA T3-20).
+  // The empty ACT field turns red once saving was tried, not before input (QA T3-20).
   const [showInvalid, setShowInvalid] = useState(false);
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const pending = useRef(false);
@@ -162,7 +162,6 @@ export function MedicationsPage() {
           maxLength={500}
           disabled={busy}
           aria-invalid={field === "wirkstoff" && showInvalid && !draft.wirkstoff.trim()}
-          onBlur={field === "wirkstoff" ? () => setShowInvalid(true) : undefined}
           className={cn(inputClass, "h-8 w-full min-w-0 rounded-md text-xs")}
           onChange={(event) => setDraft((current) => current ? { ...current, [field]: event.target.value } : null)}
           onKeyDown={(event) => {
