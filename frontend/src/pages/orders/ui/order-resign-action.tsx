@@ -6,6 +6,7 @@ import { toast } from "@/components/ui/toast";
 import { useAuth } from "@/lib/auth";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { fetchDocuments, generateDocument } from "@/pages/documents/data/document-api";
+import { regenerateOutdatedDocument } from "@/pages/documents/data/regenerate-document-version";
 import { isOutdatedCurrentVersion } from "@/pages/documents/model/outdated-document-version";
 
 /** Only these roles generate documents (`POST /documents/generate`). */
@@ -60,7 +61,8 @@ export function OrderResignAction({
       });
       // The blocker asks to re-sign the Einzelauftrag and the estimate: an
       // outdated Kostenvoranschlag of a patient's order gets its new version
-      // too (QA 2026-12-08, T1-08). Its failure keeps the new Einzelauftrag;
+      // too (QA 2026-12-08, T1-08), the way «Создать новую версию» of the
+      // «Устарел» banner makes it. Its failure keeps the new Einzelauftrag;
       // the estimate stays «Устарел» in the documents.
       const outdatedEstimate = patientId
         ? documents.find(
@@ -70,15 +72,9 @@ export function OrderResignAction({
               isOutdatedCurrentVersion(doc),
           )
         : undefined;
-      if (outdatedEstimate && patientId) {
+      if (outdatedEstimate) {
         try {
-          await generateDocument({
-            template_id: "order_cost_estimate",
-            order_id: orderId,
-            patient_id: patientId,
-            language: "de",
-            replace_document_id: outdatedEstimate.id,
-          });
+          await regenerateOutdatedDocument(outdatedEstimate.id);
         } catch (cause) {
           const reason = cause instanceof Error ? cause.message : String(cause);
           toast.error(

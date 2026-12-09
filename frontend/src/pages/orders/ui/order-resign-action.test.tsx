@@ -12,10 +12,14 @@ const state = vi.hoisted(() => ({
   generate: vi.fn(),
   navigate: vi.fn(),
   toastError: vi.fn(),
+  regenerate: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { role: state.role } }) }));
 vi.mock("@/components/ui/toast", () => ({ toast: { error: state.toastError } }));
+vi.mock("@/pages/documents/data/regenerate-document-version", () => ({
+  regenerateOutdatedDocument: state.regenerate,
+}));
 vi.mock("@/lib/use-staff-navigate", () => ({ useStaffNavigate: () => ({ staffGo: state.navigate }) }));
 vi.mock("@/pages/documents/data/document-api", () => ({
   fetchDocuments: state.fetch,
@@ -50,6 +54,7 @@ describe("OrderResignAction", () => {
     state.generate.mockReset().mockResolvedValue({ id: "new-document" });
     state.navigate.mockReset();
     state.toastError.mockReset();
+    state.regenerate.mockReset().mockResolvedValue({ kind: "created", id: "new-estimate", title: "KV", previousId: "estimate" });
   });
 
   it("also renews the order's outdated estimate, which the blocker asks to re-sign (QA T1-08)", async () => {
@@ -61,15 +66,20 @@ describe("OrderResignAction", () => {
     render("ru");
     state.click!();
     await vi.waitFor(() => expect(state.navigate).toHaveBeenCalledOnce());
-    expect(state.generate).toHaveBeenCalledTimes(2);
-    expect(state.generate).toHaveBeenLastCalledWith({
-      template_id: "order_cost_estimate",
-      order_id: "order-1",
-      patient_id: "patient-1",
-      language: "de",
-      replace_document_id: "estimate",
-    });
+    expect(state.generate).toHaveBeenCalledOnce();
+    expect(state.regenerate).toHaveBeenCalledExactlyOnceWith("estimate");
     expect(state.navigate).toHaveBeenCalledWith("/documents?order_id=order-1&document=new-document");
+  });
+
+  it("renews no estimate that is still current", async () => {
+    state.fetch.mockResolvedValue([
+      document({ id: "estimate", generated_template_id: "order_cost_estimate", terms_current: true }),
+      document(),
+    ]);
+    render("ru");
+    state.click!();
+    await vi.waitFor(() => expect(state.navigate).toHaveBeenCalledOnce());
+    expect(state.regenerate).not.toHaveBeenCalled();
   });
 
   it("keeps the new Einzelauftrag and names the estimate's failure", async () => {
@@ -77,9 +87,7 @@ describe("OrderResignAction", () => {
       document({ id: "estimate", generated_template_id: "order_cost_estimate", terms_current: false }),
       document(),
     ]);
-    state.generate
-      .mockResolvedValueOnce({ id: "new-document" })
-      .mockRejectedValueOnce(new Error("Synthetic estimate error"));
+    state.regenerate.mockRejectedValueOnce(new Error("Synthetic estimate error"));
     render("de");
     state.click!();
     await vi.waitFor(() => expect(state.navigate).toHaveBeenCalledOnce());
