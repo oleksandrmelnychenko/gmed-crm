@@ -37,10 +37,15 @@ type PlanningDoctorPickerProps = {
 
 type PickerProvider = Pick<ProviderSummary, "id" | "name" | "address_city">;
 
-/** Specializations with the requested ones first, the rest by the directory's order. */
+/**
+ * Specializations with the requested ones first, the rest alphabetically by
+ * the name shown in the UI language (QA 2026-12-08 T2-27: the directory's
+ * order follows the German names).
+ */
 export function orderSpecializations(
   items: readonly SpecializationItem[],
   preferredCodes: readonly string[],
+  lang = "ru",
 ): SpecializationItem[] {
   const rank = (item: SpecializationItem) => {
     // The lead wizard stores the code, or the English name when a code is missing.
@@ -50,7 +55,12 @@ export function orderSpecializations(
   return items
     .filter((item) => item.is_active)
     .slice()
-    .sort((a, b) => rank(a) - rank(b) || a.sort_order - b.sort_order);
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        specializationName(a, lang).localeCompare(specializationName(b, lang), lang === "de" ? "de" : "ru") ||
+        a.sort_order - b.sort_order,
+    );
 }
 
 export function specializationName(item: SpecializationItem, lang: string) {
@@ -110,7 +120,7 @@ export function PlanningDoctorPicker({
       .then((items) => {
         if (cancelled) return;
         const preferred = preferredKey ? preferredKey.split(",") : [];
-        const ordered = orderSpecializations(items, preferred);
+        const ordered = orderSpecializations(items, preferred, lang);
         setSpecializations(ordered);
         const first = ordered.find(
           (item) => preferred.includes(item.code) || preferred.includes(item.name_en),

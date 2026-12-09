@@ -17,6 +17,16 @@ describe("doctor picker specializations", () => {
     expect(ordered.map((item) => item.code)).toEqual(["orthopedics", "cardiology", "neurology"]);
   });
 
+  it("lists the rest alphabetically by the name in the UI language (QA T2-27)", () => {
+    const items = [
+      spec("a", 1, { name_de: "Augenheilkunde", name_ru: "Офтальмология" }),
+      spec("b", 2, { name_de: "Kardiologie", name_ru: "Кардиология" }),
+      spec("c", 3, { name_de: "Urologie", name_ru: "Андрология" }),
+    ];
+    expect(orderSpecializations(items, [], "ru").map((item) => item.code)).toEqual(["c", "b", "a"]);
+    expect(orderSpecializations(items, [], "de").map((item) => item.code)).toEqual(["a", "b", "c"]);
+  });
+
   it("matches a request stored by English name when the code is missing", () => {
     const ordered = orderSpecializations(
       [spec("a", 1), spec("", 2, { id: "x", name_en: "Dermatology" })],
