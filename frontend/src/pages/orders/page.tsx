@@ -1071,8 +1071,8 @@ function useOrdersPageContent() {
       const statusLabel =
         orderStatusLabels[blockingStatus as keyof typeof orderStatusLabels] ?? blockingStatus;
       return lang === "de"
-        ? `Der Auftrag muss aktiv sein (aktuell: ${statusLabel}). Den Status ändern Sie unter „Auftrag verwalten“.`
-        : `Заказ должен быть активным (сейчас: ${statusLabel}). Статус меняется в «Управление заказом».`;
+        ? `Der Auftrag muss aktiv sein (aktuell: ${statusLabel}). Den Status ändern Sie unter „Mehr“ in der Kopfzeile.`
+        : `Заказ должен быть активным (сейчас: ${statusLabel}). Статус меняется в меню «Ещё» в шапке заказа.`;
     }
     const translation = resolveOrderBlockingReason(reason);
     if (translation) return l(translation.key, translation.values);
