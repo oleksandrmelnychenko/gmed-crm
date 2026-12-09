@@ -355,24 +355,26 @@ export function DraftInvoiceEditorDialog({
                     onChange={(value) => setForm({ ...form, dueDate: value })}
                   />
                 </label>
-                <div className="space-y-1.5 text-sm">
-                  <span aria-hidden="true" className="hidden select-none font-medium sm:block">
-                    &nbsp;
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="h-9 w-full justify-start gap-1.5 rounded-lg"
-                    disabled={!canEditRecipient}
-                    onClick={() => {
-                      onOpenChange(false);
-                      onEditRecipient();
-                    }}
-                  >
-                    <UserRound className="size-4" />
-                    {copy.recipient}
-                  </Button>
-                </div>
+                {/* Shown only to those who may change the recipient (QA 2026-12-08 T4-07). */}
+                {canEditRecipient ? (
+                  <div className="space-y-1.5 text-sm">
+                    <span aria-hidden="true" className="hidden select-none font-medium sm:block">
+                      &nbsp;
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-9 w-full justify-start gap-1.5 rounded-lg"
+                      onClick={() => {
+                        onOpenChange(false);
+                        onEditRecipient();
+                      }}
+                    >
+                      <UserRound className="size-4" />
+                      {copy.recipient}
+                    </Button>
+                  </div>
+                ) : null}
                 {payload.invoice_scope === "counterparty" ? (
                   <label className="block space-y-1.5 text-sm">
                     <span className="block font-medium text-foreground">{copy.documentLanguage}</span>
