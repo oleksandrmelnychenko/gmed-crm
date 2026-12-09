@@ -139,7 +139,7 @@ export function billingReversalEffect(preview: BillingReversalPreview, tx: Bilin
     return `${base}${prepaymentNote}${supplierNote}`;
   }
   return tx(
-    "Счёт на услугу ещё не выпущен: утверждённая услуга будет отменена без кредит-ноты.",
+    "Счёт на услугу ещё не выпущен: услуга будет отменена без кредит-ноты.",
     "Die Leistung ist noch nicht abgerechnet: Sie wird ohne Gutschrift storniert.",
   );
 }
