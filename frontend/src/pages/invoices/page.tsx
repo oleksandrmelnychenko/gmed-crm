@@ -4380,10 +4380,11 @@ function useStaffInvoicesPageContent() {
                                     </div>
                                   ) : null}
                                 </div>
-                                <div className="ml-auto shrink-0 text-right">
+                                {/* On a phone the block takes its own line and its buttons wrap (QA T8-15). */}
+                                <div className="ml-auto min-w-0 max-w-full text-right">
                                   <div
                                     className={cn(
-                                      "font-mono font-semibold tabular-nums",
+                                      "whitespace-nowrap font-mono font-semibold tabular-nums",
                                       isReversal ? "text-rose-700" : "text-emerald-700",
                                     )}
                                   >
@@ -4545,8 +4546,9 @@ function useStaffInvoicesPageContent() {
                           const canReverse = access.canManage && !isReversal && !credit.is_reversed && detail.status !== "cancelled";
                           return (
                             <div key={credit.id} className={cn("rounded-lg border border-border/70 bg-background/70 p-3", credit.is_reversed && "opacity-70")}>
+                              {/* A long reason or number breaks inside the card on a phone (QA T8-15). */}
                               <div className="flex flex-wrap items-start justify-between gap-3">
-                                <div>
+                                <div className="min-w-[12rem] flex-1 [overflow-wrap:anywhere]">
                                   <div className="flex flex-wrap items-center gap-2">
                                     <span className="font-semibold text-foreground">{credit.document_number}</span>
                                     {isReversal ? <StatusBadge tone="info">{t.finance_credit_note_reversal}</StatusBadge> : null}
@@ -4560,7 +4562,7 @@ function useStaffInvoicesPageContent() {
                                   )}
                                   <CreditNoteLinesSummary credit={credit} currency={detail.currency ?? "EUR"} invoiceLines={detail.line_items} />
                                 </div>
-                                <div className="text-right">
+                                <div className="ml-auto min-w-0 max-w-full text-right">
                                   <div className={cn("font-mono font-semibold tabular-nums", isReversal ? "text-foreground" : "text-emerald-700")}>{isReversal ? "+" : "−"}{formatMoney(credit.amount_gross, detail?.currency)}</div>
                                   <div className="mt-1 text-xs tabular-nums text-muted-foreground">
                                     {t.finance_credit_note_preview
