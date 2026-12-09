@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  amountInputText,
   basketDateLabel,
   basketInvoiceSelection,
   basketItemPartlyBilled,
@@ -101,6 +102,14 @@ describe("order basket", () => {
     expect(conciergeReceiptStateLabel(receipt("on_patient_invoice", "ENTWURF-1", "draft"), false)).toBe("В черновике счёта");
     expect(conciergeReceiptStateLabel(receipt("billed_as_service"), false)).toBe("Через услугу заказа");
     expect(conciergeReceiptStateLabel(receipt("paid_by_patient"), true)).toBe("Vom Patienten bezahlt");
+  });
+
+  it("shows a stored amount with two decimals in the dialogs (QA T3-12)", () => {
+    expect(amountInputText("45.1")).toBe("45,10");
+    expect(amountInputText("45.10")).toBe("45,10");
+    expect(amountInputText("1234.5")).toBe("1234,50");
+    expect(amountInputText("")).toBe("");
+    expect(amountInputText(null)).toBe("");
   });
 
   it("reads typed amounts", () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -62,6 +62,7 @@ import {
   uploadOutlayDocument,
 } from "../data/order-basket-api";
 import {
+  amountInputText,
   basketDateLabel,
   basketItemBillable,
   basketItemPartlyBilled,
@@ -1338,6 +1339,16 @@ export function RemoveBasketItemDialog({ item, orderId, tx, money, onClose, onRe
   );
 }
 
+/** What is missing or wrong in one field of the item dialog. */
+function FieldProblem({ show, testId, children }: { show: boolean; testId: string; children: ReactNode }) {
+  if (!show) return null;
+  return (
+    <p role="alert" className="text-xs text-destructive" data-testid={testId}>
+      {children}
+    </p>
+  );
+}
+
 /** Add or edit a basket item: a catalogue service or a Kostenübernahme. */
 export function BasketItemDialog({
   mode,
@@ -1379,7 +1390,7 @@ export function BasketItemDialog({
   const [catalog, setCatalog] = useState<AgencyServiceItem[]>([]);
   const [serviceId, setServiceId] = useState(item?.agency_service_id ?? "");
   const [quantity, setQuantity] = useState(item ? item.quantity.replace(".", ",") : "1");
-  const [unitPrice, setUnitPrice] = useState(item && !outlay ? item.unit_price.replace(".", ",") : "");
+  const [unitPrice, setUnitPrice] = useState(item && !outlay ? amountInputText(item.unit_price) : "");
   const [discount, setDiscount] = useState(item && Number(item.discount_percent) > 0 ? item.discount_percent.replace(".", ",") : "");
   const [from, setFrom] = useState(item?.service_date ?? (outlay ? "" : today));
   const [to, setTo] = useState(item?.service_date_to ?? "");
@@ -1400,7 +1411,7 @@ export function BasketItemDialog({
   });
   const [providerSearch, setProviderSearch] = useState("");
   const [providerLookup, setProviderLookup] = useState<{ query: string; items: BasketProviderOption[]; error: boolean } | null>(null);
-  const [amount, setAmount] = useState(item && outlay ? item.unit_price.replace(".", ",") : draft?.amount ?? "");
+  const [amount, setAmount] = useState(item && outlay ? amountInputText(item.unit_price) : draft?.amount ?? "");
   const [outlayKind, setOutlayKind] = useState<OutlayKind | "">(item?.outlay_kind ?? "");
   const [file, setFile] = useState<File | null>(null);
   const [fileTooLarge, setFileTooLarge] = useState(false);
@@ -1410,12 +1421,20 @@ export function BasketItemDialog({
   const uploadedFile = useRef<{ file: File; id: string } | null>(null);
   const [dateRefused, setDateRefused] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ message: string; snapshot: string } | null>(null);
+  // What is missing shows once saving was tried, not before input (QA T3-12).
+  const [showErrors, setShowErrors] = useState(false);
   const [requestId] = useState(() => crypto.randomUUID());
   const [paymentRequestId] = useState(() => crypto.randomUUID());
   const [accounts, setAccounts] = useState<CompanyFinancialAccount[]>([]);
   const [accountId, setAccountId] = useState("");
   const [method, setMethod] = useState<PaymentMethod>("bank_transfer");
+  // A refusal of the server stands only until a field changes (QA T3-12).
+  const formSnapshot = [
+    serviceId, quantity, unitPrice, discount, from, to, note, performer, String(billable), reason, description,
+    selectedProvider?.id ?? "", amount, outlayKind, file ? `${file.name}:${file.size}:${file.lastModified}` : "", accountId, method,
+  ].join("\u0001");
+  const error = failure?.snapshot === formSnapshot ? failure.message : null;
   const recordsPayment = outlay && !editing && canRecordPayment;
   const currency = basket.currency || "EUR";
   const providerQuery = providerSearch.trim();
@@ -1494,15 +1513,24 @@ export function BasketItemDialog({
   // GMED's payment needs its day: an empty optional payment day stays empty
   // and is never recorded as today (QA T3-10).
   const paymentDayMissing = recordsPayment && Boolean(accountId) && !from;
+  // Each missing or wrong field is named under itself once saving was tried
+  // (QA T3-12: «Добавить» stayed grey without a word).
+  const problems = {
+    service: !outlay && !editing && !serviceId,
+    quantity: !outlay && (quantityValue === null || quantityValue <= 0),
+    description: outlay && !description.trim(),
+    amount: outlay && (amountValue === null || amountValue <= 0),
+    kind: outlay && !outlayKind,
+  };
   const valid =
     !dateRefused &&
     (outlay || Boolean(from)) &&
     (!from || from <= today) &&
     periodValid &&
     !paymentDayMissing &&
-    (outlay
-      ? Boolean(description.trim()) && amountValue !== null && amountValue > 0 && Boolean(outlayKind)
-      : (editing || Boolean(serviceId)) && quantityValue !== null && quantityValue > 0 && unitPriceValid);
+    (outlay || unitPriceValid) &&
+    !Object.values(problems).some(Boolean);
+  const shown = (problem: boolean) => showErrors && problem;
 
   /** Files the chosen receipt once; a retry after a refused item reuses the upload. */
   async function uploadedReceiptId(): Promise<string | null> {
@@ -1528,9 +1556,13 @@ export function BasketItemDialog({
   }
 
   async function submit() {
-    if (!valid || busy) return;
+    if (busy) return;
+    if (!valid) {
+      setShowErrors(true);
+      return;
+    }
     setBusy(true);
-    setError(null);
+    setFailure(null);
     try {
       const common = {
         invoice_note: note.trim() || null,
@@ -1625,7 +1657,7 @@ export function BasketItemDialog({
       onSaved();
       onClose();
     } catch (reason_) {
-      setError(errorText(reason_, tx("Не сохранено", "Nicht gespeichert")));
+      setFailure({ message: errorText(reason_, tx("Не сохранено", "Nicht gespeichert")), snapshot: formSnapshot });
     } finally {
       setBusy(false);
     }
@@ -1691,7 +1723,11 @@ export function BasketItemDialog({
               </Field>
               <Field htmlFor={ids.description} label={tx("Счёт: кем выставлен, №", "Rechnung: Aussteller, Nr.")} required className="sm:col-span-2">
                 <Input id={ids.description} value={description} maxLength={400} disabled={!factsEditable}
+                  aria-invalid={shown(problems.description) || undefined}
                   onChange={(event) => setDescription(event.target.value)} />
+                <FieldProblem show={shown(problems.description)} testId="basket-item-problem-description">
+                  {tx("Укажите, кем выставлен счёт.", "Bitte den Aussteller der Rechnung angeben.")}
+                </FieldProblem>
               </Field>
               <div className="sm:col-span-2">
                 <span className="mb-1.5 block text-xs font-medium">{tx("Вид счёта", "Art der Rechnung")} <span className="text-destructive">*</span></span>
@@ -1713,13 +1749,26 @@ export function BasketItemDialog({
                     </button>
                   ))}
                 </div>
+                <FieldProblem show={shown(problems.kind)} testId="basket-item-problem-kind">
+                  {tx("Выберите вид счёта.", "Bitte die Art der Rechnung wählen.")}
+                </FieldProblem>
               </div>
               <Field htmlFor={ids.amount} label={tx("Сумма (без НДС)", "Betrag (ohne USt.)")} required>
                 <MoneyInput id={ids.amount} value={amount} disabled={!factsEditable} className={NUMBER} onChange={(event) => setAmount(event.target.value)} />
+                <FieldProblem show={shown(outlay && amount.trim() === "")} testId="basket-item-problem-amount">
+                  {tx("Укажите сумму.", "Bitte den Betrag angeben.")}
+                </FieldProblem>
               </Field>
-              <Field htmlFor={ids.from} label={tx("Дата оплаты (необязательно)", "Zahlungsdatum (optional)")}>
+              <Field
+                htmlFor={ids.from}
+                label={recordsPayment && accountId ? tx("Дата оплаты", "Zahlungsdatum") : tx("Дата оплаты (необязательно)", "Zahlungsdatum (optional)")}
+                required={recordsPayment && Boolean(accountId)}
+              >
                 <GuardedDateInput id={ids.from} max={today} value={from} disabled={!factsEditable}
                   onChange={(event) => setFrom(event.target.value)} onRefusedChange={setDateRefused} />
+                <FieldProblem show={shown(paymentDayMissing)} testId="basket-outlay-payment-day-missing">
+                  {tx("Укажите дату оплаты.", "Bitte das Zahlungsdatum angeben.")}
+                </FieldProblem>
               </Field>
               {recordsPayment ? (
                 <>
@@ -1781,13 +1830,20 @@ export function BasketItemDialog({
                       </option>
                     ))}
                   </NativeComboboxSelect>
+                  <FieldProblem show={shown(problems.service)} testId="basket-item-problem-service">
+                    {tx("Выберите услугу.", "Bitte eine Leistung wählen.")}
+                  </FieldProblem>
                 </Field>
               ) : (
                 <p className="text-sm font-medium sm:col-span-2">{item.description}</p>
               )}
               <Field htmlFor={ids.quantity} label={tx("Кол-во", "Menge")} required>
                 <Input id={ids.quantity} className={NUMBER} inputMode="decimal" value={quantity} disabled={!factsEditable}
+                  aria-invalid={shown(problems.quantity) || undefined}
                   onChange={(event) => setQuantity(event.target.value)} />
+                <FieldProblem show={shown(problems.quantity)} testId="basket-item-problem-quantity">
+                  {tx("Введите количество больше нуля, например 1 или 0,5.", "Bitte eine Menge größer als null eingeben, z. B. 1 oder 0,5.")}
+                </FieldProblem>
               </Field>
               <Field htmlFor={ids.price} label={tx("Цена за ед.", "Einzelpreis")}>
                 <MoneyInput id={ids.price} className={NUMBER} value={unitPrice} disabled={!factsEditable} allowZero
@@ -1839,16 +1895,11 @@ export function BasketItemDialog({
             )}
           </p>
         ) : null}
-        {paymentDayMissing ? (
-          <p role="alert" className="text-xs text-destructive" data-testid="basket-outlay-payment-day-missing">
-            {tx("Укажите дату оплаты.", "Bitte das Zahlungsdatum angeben.")}
-          </p>
-        ) : null}
         {!periodValid ? <p role="alert" className="text-xs text-destructive">{tx("Конец периода раньше начала.", "Das Ende liegt vor dem Beginn.")}</p> : null}
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{tx("Отмена", "Abbrechen")}</Button>
-          <Button type="button" disabled={!valid || busy} onClick={() => void submit()} data-testid="basket-item-save">
+          <Button type="button" disabled={busy} onClick={() => void submit()} data-testid="basket-item-save">
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
             {editing ? tx("Сохранить", "Speichern") : tx("Добавить", "Hinzufügen")}
           </Button>

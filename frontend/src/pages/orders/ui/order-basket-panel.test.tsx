@@ -16,20 +16,22 @@ import {
 
 const state = vi.hoisted(() => ({
   removeItem: vi.fn(),
+  updateItem: vi.fn(),
+  addItem: vi.fn(),
   toastSuccess: vi.fn(),
   buttons: new Map<string, () => void>(),
   inputOnChange: null as ((value: string) => void) | null,
 }));
 
 vi.mock("../data/order-basket-api", () => ({
-  addOrderBasketItem: vi.fn(),
+  addOrderBasketItem: state.addItem,
   createBasketInvoice: vi.fn(),
   createOrderEstimate: vi.fn(),
   fetchOrderBasket: vi.fn(),
   fetchOrderQuotes: vi.fn(),
   removeOrderBasketItem: state.removeItem,
   splitOrderBasketItem: vi.fn(),
-  updateOrderBasketItem: vi.fn(),
+  updateOrderBasketItem: state.updateItem,
   uploadOutlayDocument: vi.fn(),
 }));
 
@@ -290,7 +292,8 @@ describe("OrderBasketPanel removal actions", () => {
     expect(html).toContain("disabled");
   });
 
-  it("keeps the save button disabled while the unit price is negative (QA T3-01)", () => {
+  it("does not send an item while the unit price is negative, and names it (QA T3-01, T3-12)", async () => {
+    state.updateItem.mockReset().mockResolvedValue({});
     const render = (unitPrice: string) =>
       renderToStaticMarkup(
         <BasketItemDialog
@@ -309,12 +312,20 @@ describe("OrderBasketPanel removal actions", () => {
     const saveButton = (html: string) =>
       html.match(/<button[^>]*data-testid="basket-item-save"[^>]*>/)?.[0] ?? "";
 
-    expect(saveButton(render("95.00"))).toContain("basket-item-save");
-    expect(saveButton(render("95.00"))).not.toContain("disabled");
-    expect(saveButton(render("0.00"))).not.toContain("disabled");
+    // The button stays enabled: a press names what is wrong instead of a grey button saying nothing.
     const negative = render("-25.00");
     expect(negative).toContain('data-testid="money-input-error"');
-    expect(saveButton(negative)).toContain("disabled");
+    expect(saveButton(negative)).not.toContain("disabled");
+    state.buttons.get("basket-item-save")?.();
+    await Promise.resolve();
+    expect(state.updateItem).not.toHaveBeenCalled();
+
+    // «45,1» read as «45,10» (T3-12).
+    expect(render("45.1")).toContain('value="45,10"');
+    render("95.00");
+    state.buttons.get("basket-item-save")?.();
+    await vi.waitFor(() => expect(state.updateItem).toHaveBeenCalledTimes(1));
+    expect(state.updateItem.mock.calls[0][2]).toMatchObject({ unit_price: 95 });
   });
 
   it("shows Concierge receipts and unpriced concierge services read-only (QA T7-19, T7-21)", () => {

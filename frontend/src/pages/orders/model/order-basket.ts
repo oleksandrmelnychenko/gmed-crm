@@ -181,6 +181,13 @@ export function receiptKindLabel(item: Pick<BasketItem, "document_mime_type" | "
   return extension && ["PDF", "JPG", "PNG"].includes(extension) ? extension : "PDF";
 }
 
+/** An amount as the dialogs show it: «45,10», never «45,1» (QA T3-12). */
+export function amountInputText(value: string | null | undefined): string {
+  const amount = Number(value);
+  if (value === null || value === undefined || value.trim() === "" || !Number.isFinite(amount)) return "";
+  return amount.toFixed(2).replace(".", ",");
+}
+
 /** How many days before the order a stated day is flagged: backdated outlays are real, a typo years back is not. */
 export const DAY_BEFORE_ORDER_WARNING_DAYS = 30;
 
