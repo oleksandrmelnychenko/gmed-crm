@@ -43,7 +43,9 @@ const VALID_ENTITY_TYPES: &[&str] = &[
     "custom",
 ];
 
-const VALID_LANGUAGES: &[&str] = &["de", "en", "ru", "uk"];
+/// The languages a document is written in; no Ukrainian (owner 2026-12-09, QA
+/// T9-15). A Ukrainian one saved before still loads and counts as none.
+const VALID_LANGUAGES: &[&str] = &["de", "en", "ru"];
 
 #[derive(Debug, Deserialize)]
 pub(super) struct CounterpartyLineItemInput {
@@ -166,7 +168,7 @@ pub(super) fn normalize_recipient_language(
     if VALID_LANGUAGES.contains(&lower.as_str()) {
         Ok(Some(lower))
     } else {
-        Err("recipient_language must be one of de, en, ru, uk")
+        Err("recipient_language must be one of de, en, ru")
     }
 }
 

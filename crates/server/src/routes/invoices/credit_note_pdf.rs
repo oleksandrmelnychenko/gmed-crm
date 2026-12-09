@@ -231,7 +231,7 @@ pub(crate) async fn load_credit_note_pdf_context(
         language: row
             .try_get::<Option<String>, _>("recipient_language")
             .unwrap_or_default()
-            .filter(|lang| !lang.trim().is_empty())
+            .filter(|lang| !lang.trim().is_empty() && !super::is_retired_document_language(lang))
             .unwrap_or_else(|| {
                 super::resolve_invoice_pdf_language(
                     &row.try_get::<Option<Vec<String>>, _>("languages")
@@ -388,7 +388,7 @@ pub(crate) async fn load_storno_pdf_context(
         language: row
             .try_get::<Option<String>, _>("recipient_language")
             .unwrap_or_default()
-            .filter(|lang| !lang.trim().is_empty())
+            .filter(|lang| !lang.trim().is_empty() && !super::is_retired_document_language(lang))
             .unwrap_or_else(|| {
                 super::resolve_invoice_pdf_language(
                     &row.try_get::<Option<Vec<String>>, _>("languages")

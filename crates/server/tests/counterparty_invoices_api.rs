@@ -1558,6 +1558,126 @@ async fn counterparty_invoice_without_an_amount_is_not_released() {
     assert_eq!(priced_released["status"], "sent");
 }
 
+/// QA T9-15 (owner 2026-12-09: no Ukrainian at all): a new invoice or a draft
+/// save refuses `uk` as document language; a draft that kept a `uk` saved
+/// before still loads, previews and is released in German.
+#[tokio::test]
+async fn ukrainian_is_no_document_language_but_a_stored_one_still_loads() {
+    let Some((app, pool, _admin_id)) = test_context().await else {
+        return;
+    };
+    ensure_issuer_tax_registration(&pool).await;
+    let tag = unique_tag("cp-uk");
+    let billing_auth = bearer(seed_user(&pool, &tag, "billing").await, "billing");
+    let provider_id = seed_provider(&pool, &tag).await;
+    let payload = |language: &str| {
+        json!({
+            "provider_id": provider_id,
+            "currency": "EUR",
+            "recipient_language": language,
+            "line_items": [{
+                "description": "Fallkoordination",
+                "quantity": "1",
+                "unit_price_net": "100.00",
+                "vat_rate": "19",
+                "vat_category": "standard"
+            }]
+        })
+    };
+
+    let (refused_status, refused) = json_request(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        &billing_auth,
+        Some(payload("uk")),
+    )
+    .await;
+    assert_eq!(
+        refused_status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{refused}"
+    );
+    assert!(
+        refused.to_string().contains("recipient_language"),
+        "{refused}"
+    );
+
+    let (create_status, draft) = json_request(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        &billing_auth,
+        Some(payload("en")),
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::CREATED, "{draft}");
+    let invoice_id = Uuid::parse_str(draft["id"].as_str().unwrap()).unwrap();
+
+    let (put_status, put_body) = json_request(
+        &app,
+        "PUT",
+        &format!("/api/v1/invoices/{invoice_id}/draft"),
+        &billing_auth,
+        Some(json!({ "due_date": null, "notes": null, "recipient_language": "uk" })),
+    )
+    .await;
+    assert_eq!(put_status, StatusCode::UNPROCESSABLE_ENTITY, "{put_body}");
+    assert!(
+        put_body.to_string().contains("recipient_language"),
+        "{put_body}"
+    );
+
+    // A draft saved in Ukrainian before still loads and previews, in German.
+    sqlx::query("UPDATE invoices SET recipient_language = 'uk' WHERE id = $1")
+        .bind(invoice_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (editor_status, editor) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices/{invoice_id}/draft"),
+        &billing_auth,
+        None,
+    )
+    .await;
+    assert_eq!(editor_status, StatusCode::OK, "{editor}");
+    assert_eq!(editor["recipient_language"], "uk");
+    let (preview_status, preview) = raw_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices/{invoice_id}/pdf"),
+        &billing_auth,
+    )
+    .await;
+    assert_eq!(preview_status, StatusCode::OK);
+    let text = pdf_extract::extract_text_from_mem(&preview).unwrap();
+    assert!(text.contains("Rechnungsempfänger"), "{text}");
+    assert!(
+        !text.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c)),
+        "{text}"
+    );
+
+    let (release_status, released) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/status"),
+        &billing_auth,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(release_status, StatusCode::OK, "{released}");
+    let stored_language: String = sqlx::query_scalar(
+        "SELECT document_language FROM invoice_documents WHERE invoice_id = $1 AND document_kind = 'invoice'",
+    )
+    .bind(invoice_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored_language, "de");
+}
+
 /// QA 2026-12-08 T5-37: `{}` on the order link or on the internal note
 /// cleared them. A body without the field is refused and both stay; an
 /// explicit `null` still clears.

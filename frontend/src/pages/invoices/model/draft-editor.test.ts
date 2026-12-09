@@ -22,6 +22,7 @@ import {
   freeFormVatChoices,
   freeFormVatValue,
   linePartAmounts,
+  storedRecipientLanguage,
   type DraftEditorPayload,
 } from "./draft-editor";
 
@@ -126,6 +127,19 @@ describe("draft invoice editor", () => {
     expect(advanceSplitProblem(advance, ["49,00", "150,00"])).toBe("sum_mismatch");
     expect(advanceSplitProblem(advance, ["150,00", "50,00"])).toBe("over_open");
     expect(defaultSplitForm(advance)).toEqual(["119,00", "81,00"]);
+  });
+
+  it("shows a Ukrainian document language saved before as none and never sends it (owner 2026-12-09, QA T9-15)", () => {
+    for (const stored of ["uk", "UA"]) {
+      const counterparty: DraftEditorPayload = { ...positions, invoice_scope: "counterparty", recipient_language: stored };
+      expect(storedRecipientLanguage(counterparty)).toBe("");
+      const form = draftFormFrom(counterparty);
+      expect(form.recipientLanguage).toBe("");
+      expect(draftFormDirty(counterparty, form)).toBe(false);
+      expect(draftUpdatePayload(counterparty, form)).not.toHaveProperty("recipient_language");
+      expect(draftUpdatePayload(counterparty, { ...form, recipientLanguage: "de" }).recipient_language).toBe("de");
+    }
+    expect(storedRecipientLanguage({ recipient_language: "en" })).toBe("en");
   });
 });
 

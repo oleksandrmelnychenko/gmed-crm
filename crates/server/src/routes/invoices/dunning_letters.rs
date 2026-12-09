@@ -199,7 +199,7 @@ pub(super) async fn load_dunning_letter_context(
         language: row
             .try_get::<Option<String>, _>("recipient_language")
             .unwrap_or_default()
-            .filter(|lang| !lang.trim().is_empty())
+            .filter(|lang| !lang.trim().is_empty() && !super::is_retired_document_language(lang))
             .unwrap_or_else(|| {
                 resolve_invoice_pdf_language(
                     &row.try_get::<Option<Vec<String>>, _>("languages")

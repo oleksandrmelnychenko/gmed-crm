@@ -3,7 +3,8 @@ import type { InvoiceCreditTransfer, InvoiceCreditTransferTarget } from "./overp
 
 export type InvoiceType = "advance" | "interim" | "final";
 export type InvoiceScope = "patient" | "counterparty";
-export type InvoiceDocumentLanguage = "de" | "en" | "ru" | "uk";
+/** The languages a new invoice document is written in; no Ukrainian (owner 2026-12-09, QA T9-15). */
+export type InvoiceDocumentLanguage = "de" | "en" | "ru";
 export type RecipientEntityType =
   | "provider"
   | "provider_doctor"

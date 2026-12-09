@@ -291,6 +291,16 @@ function freeFormLinesFrom(payload: DraftEditorPayload): DraftFreeFormLineForm[]
   }));
 }
 
+/**
+ * The stored document language as the select shows it: a Ukrainian one saved before counts as none
+ * (owner 2026-12-09, QA T9-15), so the draft prints in German unless another language is picked.
+ */
+export function storedRecipientLanguage(payload: Pick<DraftEditorPayload, "recipient_language">): string {
+  const stored = payload.recipient_language ?? "";
+  const code = stored.trim().toLowerCase();
+  return code === "uk" || code === "ua" ? "" : stored;
+}
+
 export function draftFormFrom(payload: DraftEditorPayload): DraftForm {
   const lines: Record<number, DraftLineForm> = {};
   for (const line of payload.quote_lines) {
@@ -303,7 +313,7 @@ export function draftFormFrom(payload: DraftEditorPayload): DraftForm {
   return {
     dueDate: payload.due_date ?? "",
     notes: payload.notes ?? "",
-    recipientLanguage: payload.recipient_language ?? "",
+    recipientLanguage: storedRecipientLanguage(payload),
     lines,
     freeFormLines: freeFormLinesFrom(payload),
     split: (payload.advance?.groups ?? []).map((group) => amountText(group.amount_gross)),
@@ -584,7 +594,7 @@ export function draftUpdatePayload(payload: DraftEditorPayload, form: DraftForm)
     due_date: form.dueDate || null,
     notes: form.notes.trim() || null,
   };
-  if (payload.invoice_scope === "counterparty" && form.recipientLanguage !== (payload.recipient_language ?? "")) {
+  if (payload.invoice_scope === "counterparty" && form.recipientLanguage !== storedRecipientLanguage(payload)) {
     body.recipient_language = form.recipientLanguage || null;
   }
   if (draftLinesChanged(payload, form)) {
@@ -665,7 +675,7 @@ export function draftFormDirty(payload: DraftEditorPayload, form: DraftForm): bo
   return (
     form.dueDate !== (payload.due_date ?? "") ||
     form.notes.trim() !== (payload.notes ?? "").trim() ||
-    (payload.invoice_scope === "counterparty" && form.recipientLanguage !== (payload.recipient_language ?? "")) ||
+    (payload.invoice_scope === "counterparty" && form.recipientLanguage !== storedRecipientLanguage(payload)) ||
     draftLinesChanged(payload, form) ||
     draftFreeFormChanged(payload, form.freeFormLines) ||
     advanceSplitChanged(payload, form.split) ||

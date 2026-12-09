@@ -3982,6 +3982,13 @@ fn resolve_invoice_pdf_language(_patient_languages: &[String]) -> String {
     "de".to_string()
 }
 
+/// Ukrainian is no document language any more (owner 2026-12-09, QA T9-15): a
+/// `uk` recipient language saved before counts as none for every document
+/// rendered from now on. An invoice issued in Ukrainian keeps its stored copy.
+fn is_retired_document_language(language: &str) -> bool {
+    matches!(language.trim().to_ascii_lowercase().as_str(), "uk" | "ua")
+}
+
 fn invoice_pdf_value_to_string(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(value)) => value.clone(),
@@ -8059,7 +8066,7 @@ async fn load_invoice_pdf_context_on(
         language: row
             .try_get::<Option<String>, _>("recipient_language")
             .unwrap_or_default()
-            .filter(|lang| !lang.trim().is_empty())
+            .filter(|lang| !lang.trim().is_empty() && !is_retired_document_language(lang))
             .unwrap_or_else(|| resolve_invoice_pdf_language(&languages)),
         pay_link_url: None,
         line_items: pdf_lines,

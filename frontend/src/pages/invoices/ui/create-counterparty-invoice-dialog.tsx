@@ -998,7 +998,6 @@ export function CreateCounterpartyInvoiceDialog({
                   <option value="de">Deutsch (DE)</option>
                   <option value="en">English (EN)</option>
                   <option value="ru">Русский (RU)</option>
-                  <option value="uk">Українська (UK)</option>
                 </NativeComboboxSelect>
               </Field>
               <Field htmlFor="counterparty-currency" label={de ? "Währung" : "Валюта"}>

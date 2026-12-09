@@ -425,7 +425,6 @@ export function DraftInvoiceEditorDialog({
                       <option value="de">Deutsch (DE)</option>
                       <option value="en">English (EN)</option>
                       <option value="ru">Русский (RU)</option>
-                      <option value="uk">Українська (UK)</option>
                     </NativeComboboxSelect>
                   </label>
                 ) : null}
