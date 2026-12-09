@@ -95,8 +95,10 @@ mod services;
 pub(crate) const HEALTH_CONSENT_VERSION: &str = "2026-11-02";
 const INQUIRY_CONSENT_VERSION: &str = "2026-10-03";
 /// Languages of the consent texts: the portal speaks DE and RU, the lead
-/// cabinet also UA and EN (owner request 2026-10-04).
-const CONSENT_LANGUAGES: [&str; 4] = ["de", "ru", "uk", "en"];
+/// cabinet also EN (owner request 2026-10-04). Ukrainian is neither served
+/// nor taken any more (owner 2026-12-09, QA T9-15); its wordings stay for the
+/// consents given in it before.
+const CONSENT_LANGUAGES: [&str; 3] = ["de", "ru", "en"];
 /// Active uploads per lead through the portal.
 const MAX_PORTAL_UPLOADS: i64 = 30;
 
@@ -7120,6 +7122,11 @@ async fn give_consent(
         );
     }
     let language = body.language.trim().to_lowercase();
+    // The Ukrainian wording stays for the consents given in it, none is given
+    // in it any more (owner 2026-12-09, QA T9-15).
+    if !CONSENT_LANGUAGES.contains(&language.as_str()) {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, "Unsupported language");
+    }
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
         Err(error) => return internal(error, "begin"),

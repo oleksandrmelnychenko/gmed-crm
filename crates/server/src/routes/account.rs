@@ -174,8 +174,9 @@ async fn save_appearance(
 pub const PROFILE_NAME_MAX: usize = 200;
 pub const PROFILE_PHONE_MAX: usize = 40;
 /// The staff console speaks RU and DE; the patient/lead portals and e-mails
-/// also support UK, EN and ES.
-pub const SUPPORTED_LANGUAGES: &[&str] = &["ru", "de", "uk", "en", "es"];
+/// also support EN and ES. Ukrainian is no choice any more (owner 2026-12-09,
+/// QA T9-15); a `uk` stored before stays and reads as no language.
+pub const SUPPORTED_LANGUAGES: &[&str] = &["ru", "de", "en", "es"];
 
 #[derive(Deserialize)]
 struct ChangePasswordRequest {
@@ -241,7 +242,7 @@ pub fn validate_profile(
             } else if SUPPORTED_LANGUAGES.contains(&trimmed.as_str()) {
                 Some(Some(trimmed))
             } else {
-                return Err("Language must be de, ru, uk, en or es");
+                return Err("Language must be de, ru, en or es");
             }
         }
     };
@@ -641,13 +642,17 @@ mod tests {
     }
 
     #[test]
-    fn the_four_mail_languages_are_accepted() {
-        for code in ["de", "ru", "uk", "en", "es", " UK ", " ES "] {
+    fn the_portal_languages_are_accepted_and_ukrainian_is_not() {
+        for code in ["de", "ru", "en", "es", " EN ", " ES "] {
             let input = validate_profile(None, None, Some(code)).unwrap();
             assert_eq!(
                 input.preferred_language,
                 Some(Some(code.trim().to_ascii_lowercase()))
             );
+        }
+        // Owner 2026-12-09, QA T9-15: no Ukrainian anywhere.
+        for code in ["uk", " UK ", "ua"] {
+            assert!(validate_profile(None, None, Some(code)).is_err(), "{code}");
         }
     }
 }

@@ -177,7 +177,7 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
         .unwrap()
         .to_string();
     // The wizard stores the language after creation.
-    sqlx::query("UPDATE leads SET primary_language = 'uk' WHERE id = $1")
+    sqlx::query("UPDATE leads SET primary_language = 'ru' WHERE id = $1")
         .bind(lead_id)
         .execute(pool)
         .await
@@ -188,7 +188,7 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
     assert_eq!(status, StatusCode::OK, "{info}");
     assert_eq!(info["available"], true);
     assert_eq!(info["can_send"], true);
-    assert_eq!(info["lead_language"], "uk");
+    assert_eq!(info["lead_language"], "ru");
     assert_eq!(info["sent"], json!([]));
 
     // Sales creates leads but never handles the password.
@@ -226,7 +226,7 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(fake.received.lock().unwrap().is_empty());
 
-    // The lead's language (Ukrainian) is used when the dialog sends none.
+    // The lead's language (Russian) is used when the dialog sends none.
     let (status, sent) = json_request(
         &app,
         "POST",
@@ -237,7 +237,7 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
     .await;
     assert_eq!(status, StatusCode::OK, "{sent}");
     assert_eq!(sent["sent_to"], "olena.mailtest@example.com");
-    assert_eq!(sent["language"], "uk");
+    assert_eq!(sent["language"], "ru");
     assert_eq!(sent["replayed"], false);
     {
         let received = fake.received.lock().unwrap();
@@ -252,7 +252,7 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
         );
         assert_eq!(message["from"], "zugang@gmed-health.test");
         assert_eq!(message["to"], "olena.mailtest@example.com");
-        assert_eq!(message["subject"], "Ваш доступ до порталу пацієнта GMED");
+        assert_eq!(message["subject"], "Ваш доступ в портал пациента GMED");
         for part in ["text", "html"] {
             let content = message[part].as_str().unwrap();
             // The HTML part escapes the password (it may contain & or <).
@@ -273,7 +273,7 @@ async fn managers_email_the_current_sign_in_data_once_and_the_log_goes_with_the_
         "POST",
         &path,
         &manager,
-        Some(json!({ "user_id": user_id, "password": password, "language": "uk" })),
+        Some(json!({ "user_id": user_id, "password": password, "language": "ru" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -1195,10 +1195,19 @@ async fn a_parent_s_login_e_mail_defaults_to_the_parent_s_language() {
     let path = format!("/api/v1/leads/{lead_id}/portal-login-email");
     let parent_path = format!("{path}?user_id={parent_id}");
 
-    // Nothing known about the parent: the request's language.
+    // Nothing known about the parent: the request's language. A Ukrainian
+    // one stored before reads as none, so German (owner 2026-12-09, QA T9-15).
     let (_, info) = json_request(&app, "GET", &parent_path, &manager, None).await;
-    assert_eq!(info["default_language"], "uk", "{info}");
-    assert_eq!(info["lead_language"], "uk", "{info}");
+    assert_eq!(info["default_language"], "de", "{info}");
+    assert_eq!(info["lead_language"], "de", "{info}");
+    // A Ukrainian portal language of the parent is none either.
+    sqlx::query("UPDATE users SET preferred_language = 'uk' WHERE id = $1")
+        .bind(parent_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (_, info) = json_request(&app, "GET", &parent_path, &manager, None).await;
+    assert_eq!(info["default_language"], "de", "{info}");
 
     // The parent chose Russian for the portal: that is the default now.
     sqlx::query("UPDATE users SET preferred_language = 'ru' WHERE id = $1")
@@ -1208,13 +1217,13 @@ async fn a_parent_s_login_e_mail_defaults_to_the_parent_s_language() {
         .unwrap();
     let (_, info) = json_request(&app, "GET", &parent_path, &manager, None).await;
     assert_eq!(info["default_language"], "ru", "{info}");
-    assert_eq!(info["lead_language"], "uk", "{info}");
+    assert_eq!(info["lead_language"], "de", "{info}");
     // Without the login, or for a login that is not a parent's: the request's.
     let (_, info) = json_request(&app, "GET", &path, &manager, None).await;
-    assert_eq!(info["default_language"], "uk", "{info}");
+    assert_eq!(info["default_language"], "de", "{info}");
     let other_path = format!("{path}?user_id={manager_id}");
     let (_, info) = json_request(&app, "GET", &other_path, &manager, None).await;
-    assert_eq!(info["default_language"], "uk", "{info}");
+    assert_eq!(info["default_language"], "de", "{info}");
 
     // A send without a language goes out in the parent's.
     let (status, sent) = json_request(

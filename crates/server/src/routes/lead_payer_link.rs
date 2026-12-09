@@ -111,7 +111,10 @@ const MAX_TOTAL_CENTS: i64 = 999_999_999_999;
 /// 100 %, in hundredths.
 const FULL_SHARE: i64 = 10_000;
 
-const LANGUAGES: [&str; 4] = ["de", "en", "ru", "uk"];
+/// The languages of the payer page, its e-mails and the payer's answer; a
+/// Ukrainian one stored before stays readable but is no choice any more
+/// (owner 2026-12-09, QA T9-15).
+const LANGUAGES: [&str; 3] = ["de", "en", "ru"];
 const SALUTATIONS: [&str; 3] = ["mr", "ms", "none"];
 const CONTACT_CHANNELS: [&str; 3] = ["email", "phone", "messenger"];
 const STATEMENT_TEXT_MAX: usize = 2000;
@@ -3115,7 +3118,10 @@ async fn record_consent(
         }
     };
     let language = match value.get("language") {
-        None | Some(Value::Null) => default_language.map(str::to_string),
+        // A link's Ukrainian of before is no language of the notice (QA T9-15).
+        None | Some(Value::Null) => default_language
+            .filter(|language| LANGUAGES.contains(language))
+            .map(str::to_string),
         Some(Value::String(language)) if LANGUAGES.contains(&language.trim()) => {
             Some(language.trim().to_string())
         }
@@ -6194,6 +6200,8 @@ async fn staff_send(
                 .statement
                 .as_ref()
                 .and_then(|statement| statement.answers.language.clone())
+                // A Ukrainian answer of before counts as none (QA T9-15).
+                .filter(|language| LANGUAGES.contains(&language.as_str()))
         })
         .unwrap_or_else(|| {
             MailLanguage::from_code(context.primary_language.as_deref())
@@ -7903,13 +7911,15 @@ mod tests {
             Some("ru")
         );
         assert_eq!(
-            page_language(br#"{"language":" uk "}"#).as_deref(),
-            Some("uk")
+            page_language(br#"{"language":" en "}"#).as_deref(),
+            Some("en")
         );
-        let refused: [&[u8]; 7] = [
+        // No Ukrainian any more (owner 2026-12-09, QA T9-15).
+        let refused: [&[u8]; 8] = [
             b"",
             b"{}",
             br#"{"language":null}"#,
+            br#"{"language":"uk"}"#,
             br#"{"language":"fr"}"#,
             br#"{"language":7}"#,
             b"[]",

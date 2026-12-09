@@ -394,6 +394,70 @@ async fn own_profile_is_read_and_updated_and_reflected_in_me() {
     assert!(audit_count(&pool, user_id, "update_own_profile").await >= 1);
 }
 
+/// Owner 2026-12-09, QA T9-15 («UA немає бути взагалі»): Ukrainian is no
+/// language of the profile any more; a `uk` stored before still loads and
+/// stays until the person picks another language.
+#[tokio::test]
+async fn ukrainian_is_refused_as_profile_language_and_a_stored_one_still_loads() {
+    let Some((app, pool, _admin)) = test_context().await else {
+        return;
+    };
+    let (user_id, email) =
+        seed_user_with_password(&pool, "account-no-uk", "patient", "Patient-pass-1!").await;
+    sqlx::query("UPDATE users SET preferred_language = 'uk' WHERE id = $1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let session = login(&app, &email, "Patient-pass-1!").await;
+    let bearer = format!("Bearer {}", session["access_token"].as_str().unwrap());
+
+    let (status, profile) =
+        json_request(&app, "GET", "/api/v1/me/profile", Some(&bearer), None).await;
+    assert_eq!(status, StatusCode::OK, "{profile}");
+    assert_eq!(profile["preferred_language"], "uk");
+    let (status, me) = json_request(&app, "GET", "/api/v1/me", Some(&bearer), None).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+
+    for language in ["uk", "UK", "ua"] {
+        let (status, body) = json_request(
+            &app,
+            "PUT",
+            "/api/v1/me/profile",
+            Some(&bearer),
+            Some(json!({ "preferred_language": language })),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{language}: {body}"
+        );
+        assert_eq!(body["error"], "validation_error", "{body}");
+    }
+    // Another field saves without touching the stored language.
+    let (status, body) = json_request(
+        &app,
+        "PUT",
+        "/api/v1/me/profile",
+        Some(&bearer),
+        Some(json!({ "phone": "+49 30 7654321" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["preferred_language"], "uk");
+    let (status, body) = json_request(
+        &app,
+        "PUT",
+        "/api/v1/me/profile",
+        Some(&bearer),
+        Some(json!({ "preferred_language": "en" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["preferred_language"], "en");
+}
+
 #[tokio::test]
 async fn own_sessions_mark_the_current_one() {
     let Some((app, pool, _admin)) = test_context().await else {

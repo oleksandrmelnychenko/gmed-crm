@@ -25,11 +25,11 @@ pub enum MailLanguage {
     De,
     En,
     Ru,
-    Uk,
 }
 
 impl MailLanguage {
-    /// The language of a lead (`de`, `ru-RU`, `uk`, …); German otherwise.
+    /// The language of a lead (`de`, `ru-RU`, `en_GB`, …); German otherwise,
+    /// a Ukrainian one of before included (owner 2026-12-09, QA T9-15).
     pub fn from_code(code: Option<&str>) -> Self {
         let base = code
             .unwrap_or_default()
@@ -42,7 +42,6 @@ impl MailLanguage {
         match base.as_str() {
             "en" => Self::En,
             "ru" => Self::Ru,
-            "uk" | "ua" => Self::Uk,
             _ => Self::De,
         }
     }
@@ -52,7 +51,6 @@ impl MailLanguage {
             Self::De => "de",
             Self::En => "en",
             Self::Ru => "ru",
-            Self::Uk => "uk",
         }
     }
 }
@@ -246,26 +244,6 @@ fn login_copy(language: MailLanguage) -> LoginCopy {
             keep_safe: "Храните эти данные в надёжном месте и никому их не передавайте. GMED никогда не спрашивает пароль по электронной почте или по телефону.",
             not_you: "Вы не обращались в GMED? Тогда просто не обращайте внимания на это письмо.",
             automatic: "Это письмо отправлено автоматически.",
-        },
-        MailLanguage::Uk => LoginCopy {
-            subject: "Ваш доступ до порталу пацієнта GMED",
-            preheader: "Дані для входу до порталу пацієнта GMED",
-            portal: "Портал пацієнта",
-            greeting_named: "Вітаємо, {name}!",
-            greeting: "Вітаємо!",
-            intro: "Ваш доступ до порталу пацієнта GMED готовий. Будь ласка, заповніть там свої дані та завантажте документи.",
-            intro_guardian: "Ваш доступ до порталу пацієнта GMED готовий. Будь ласка, заповніть там дані заявки для вашої дитини та завантажте документи.",
-            intro_patient: "Ваш доступ до порталу пацієнта GMED готовий. Там ви знайдете свої записи, документи й рахунки та зможете зв'язатися зі своєю командою супроводу.",
-            intro_sent: "Ваш доступ до порталу пацієнта GMED готовий. Ваша заявка вже в нас; там ви побачите, на якому вона етапі, і зможете надіслати документи.",
-            credentials_heading: "Дані для входу",
-            login_label: "Логін",
-            password_label: "Пароль",
-            button: "Увійти до порталу",
-            link_hint: "Якщо кнопка не працює, відкрийте цю адресу:",
-            complete_by: "Заявку та завантажені документи буде видалено {date}, якщо до цього дня документи згоди не буде підписано.",
-            keep_safe: "Зберігайте ці дані в надійному місці й нікому їх не передавайте. GMED ніколи не запитує пароль електронною поштою чи телефоном.",
-            not_you: "Ви не зверталися до GMED? Тоді просто не зважайте на цей лист.",
-            automatic: "Цей лист надіслано автоматично.",
         },
     }
 }
@@ -562,15 +540,6 @@ fn test_copy(language: MailLanguage) -> TestCopy {
             sender: "Отправитель: {sender}",
             automatic: "Это письмо отправлено автоматически.",
         },
-        MailLanguage::Uk => TestCopy {
-            subject: "GMED: тестовий лист",
-            label: "Надсилання e-mail",
-            heading: "Надсилання e-mail працює.",
-            body: "Цей тестовий лист надіслано через eusend з доступом, збереженим у консолі GMED. Так само виглядають листи пацієнтам.",
-            requested: "Запит від {name}, {at}.",
-            sender: "Відправник: {sender}",
-            automatic: "Цей лист надіслано автоматично.",
-        },
     }
 }
 
@@ -686,24 +655,6 @@ fn payer_invitation_copy(language: MailLanguage) -> PayerInvitationCopy {
             privacy: "Ответственный за обработку ваших данных — {controller}. Ваше имя и контактные данные мы получили от {patient}. Мы обрабатываем их, чтобы урегулировать оплату расходов, выставлять счета и проверить вашу личность и происхождение оплаты; эту проверку GMED проводит добровольно по собственным правилам комплаенса. Правовое основание — ст. 6 п. 1 лит. b и f DSGVO. По правилам GMED мы храним данные пять лет после окончания деловых отношений. Вы имеете право на информацию, исправление, удаление, ограничение обработки и возражение, а также право подать жалобу в надзорный орган. Полная информация о защите данных: {url}",
             not_you: "Если письмо адресовано не вам, просто не обращайте на него внимания — ссылка перестанет действовать сама.",
             automatic: "Это письмо отправлено автоматически.",
-        },
-        MailLanguage::Uk => PayerInvitationCopy {
-            subject: "Дані для оплати витрат – GMED",
-            preheader: "Будь ласка, вкажіть свої дані як платник",
-            preheader_organisation: "Будь ласка, вкажіть дані організації-платника",
-            label: "Оплата витрат",
-            greeting_named: "Вітаємо, {name}!",
-            greeting: "Вітаємо!",
-            intro: "{patient} вказав(ла) вас як платника за зверненням до GMED. Будь ласка, вкажіть свої дані за посиланням нижче (діє до {date}).",
-            intro_organisation: "{patient} вказав(ла) вашу організацію як платника за зверненням до GMED. Будь ласка, вкажіть дані вашої організації за посиланням нижче (діє до {date}).",
-            button: "Вказати дані",
-            link_hint: "Якщо кнопка не працює, відкрийте цю адресу:",
-            code_hint: "Під час відкриття посилання ми надішлемо код підтвердження на цю адресу.",
-            privacy_heading: "Інформація про захист даних (ст. 14 DSGVO)",
-            // lawyer review pending (2026-10-22)
-            privacy: "Відповідальний за обробку ваших даних — {controller}. Ваше ім'я та контактні дані ми отримали від {patient}. Ми обробляємо їх, щоб урегулювати оплату витрат, виставляти рахунки та перевірити вашу особу й походження оплати; цю перевірку GMED проводить добровільно за власними правилами комплаєнсу. Правова підстава — ст. 6 п. 1 літ. b і f DSGVO. За правилами GMED ми зберігаємо дані п'ять років після завершення ділових відносин. Ви маєте право на доступ, виправлення, видалення, обмеження обробки та заперечення, а також право подати скаргу до наглядового органу. Повна інформація про захист даних: {url}",
-            not_you: "Якщо лист адресовано не вам, просто не зважайте на нього — посилання перестане діяти саме.",
-            automatic: "Цей лист надіслано автоматично.",
         },
     }
 }
@@ -843,16 +794,6 @@ fn payer_code_copy(language: MailLanguage) -> PayerCodeCopy {
             not_you: "Вы не запрашивали код? Тогда просто не обращайте внимания на это письмо.",
             automatic: "Это письмо отправлено автоматически.",
         },
-        MailLanguage::Uk => PayerCodeCopy {
-            subject: "Ваш код підтвердження – GMED",
-            label: "Оплата витрат",
-            heading: "Ваш код підтвердження",
-            intro: "Цим кодом ви підтверджуєте свою адресу електронної пошти для даних про оплату витрат.",
-            code_label: "Ваш код підтвердження",
-            valid: "Код дійсний 15 хвилин. Нікому його не повідомляйте; GMED ніколи не запитує його телефоном.",
-            not_you: "Ви не запитували код? Тоді просто не зважайте на цей лист.",
-            automatic: "Цей лист надіслано автоматично.",
-        },
     }
 }
 
@@ -953,13 +894,6 @@ fn reminder_copy(language: MailLanguage) -> ReminderCopy {
             intro: "Ваша заявка в GMED будет удалена {date}, если к этому дню документы согласия не будут подписаны.",
             intro_guardian: "Заявка для вашего ребёнка в GMED будет удалена {date}, если к этому дню документы согласия не будут подписаны.",
             action: "Чтобы продолжить, войдите в портал пациента или свяжитесь с GMED.",
-        },
-        MailLanguage::Uk => ReminderCopy {
-            subject: "Нагадування: ваша заявка до GMED",
-            preheader: "Заявку незабаром буде видалено, якщо документи згоди не підписано",
-            intro: "Вашу заявку до GMED буде видалено {date}, якщо до цього дня документи згоди не буде підписано.",
-            intro_guardian: "Заявку для вашої дитини до GMED буде видалено {date}, якщо до цього дня документи згоди не буде підписано.",
-            action: "Щоб продовжити, увійдіть до порталу пацієнта або зверніться до GMED.",
         },
     }
 }
@@ -1114,12 +1048,7 @@ mod tests {
     fn the_deletion_reminder_names_the_date_and_the_portal_in_every_language() {
         let agency = agency();
         let delete_on = NaiveDate::from_ymd_opt(2026, 11, 7).unwrap();
-        for language in [
-            MailLanguage::De,
-            MailLanguage::En,
-            MailLanguage::Ru,
-            MailLanguage::Uk,
-        ] {
+        for language in [MailLanguage::De, MailLanguage::En, MailLanguage::Ru] {
             for audience in [LoginAudience::Lead, LoginAudience::Guardian] {
                 let rendered = retention_reminder(&RetentionReminderEmail {
                     language,
@@ -1161,7 +1090,9 @@ mod tests {
     #[test]
     fn language_codes_fall_back_to_german() {
         assert_eq!(MailLanguage::from_code(Some("ru-RU")), MailLanguage::Ru);
-        assert_eq!(MailLanguage::from_code(Some("UK")), MailLanguage::Uk);
+        // Ukrainian is no mail language any more (owner 2026-12-09, QA T9-15).
+        assert_eq!(MailLanguage::from_code(Some("UK")), MailLanguage::De);
+        assert_eq!(MailLanguage::from_code(Some("ua")), MailLanguage::De);
         assert_eq!(MailLanguage::from_code(Some("en_GB")), MailLanguage::En);
         assert_eq!(MailLanguage::from_code(Some("tr")), MailLanguage::De);
         assert_eq!(MailLanguage::from_code(None), MailLanguage::De);
@@ -1169,12 +1100,7 @@ mod tests {
 
     #[test]
     fn every_language_carries_the_sign_in_data_in_html_and_text() {
-        for language in [
-            MailLanguage::De,
-            MailLanguage::En,
-            MailLanguage::Ru,
-            MailLanguage::Uk,
-        ] {
+        for language in [MailLanguage::De, MailLanguage::En, MailLanguage::Ru] {
             let email = render(language, "Anna Muster");
             for part in [&email.text, &email.html] {
                 assert!(part.contains("anna@example.test"), "{language:?}");
@@ -1262,7 +1188,7 @@ mod tests {
     fn without_a_name_or_deadline_the_greeting_and_note_stay_neutral() {
         let agency = AgencyIdentity::default();
         let email = portal_login(&PortalLoginEmail {
-            language: MailLanguage::Uk,
+            language: MailLanguage::Ru,
             recipient_name: "  ",
             login: "anna@example.test",
             password: "Kq7-mP2x-Rw9t",
@@ -1272,20 +1198,15 @@ mod tests {
             agency: &agency,
             logo_url: None,
         });
-        assert!(email.text.starts_with("Вітаємо!\n"));
-        assert!(email.text.contains("для вашої дитини"));
-        assert!(!email.text.contains("заповніть дані до"));
+        assert!(email.text.starts_with("Здравствуйте!\n"));
+        assert!(email.text.contains("для вашего ребёнка"));
+        assert!(!email.text.contains("будут удалены"));
     }
 
     #[test]
     fn the_connection_test_letter_names_sender_and_requester_in_every_language() {
         let agency = agency();
-        for language in [
-            MailLanguage::De,
-            MailLanguage::En,
-            MailLanguage::Ru,
-            MailLanguage::Uk,
-        ] {
+        for language in [MailLanguage::De, MailLanguage::En, MailLanguage::Ru] {
             let email = connection_test(&ConnectionTestEmail {
                 language,
                 requested_by: "Max <Admin>",
@@ -1309,12 +1230,7 @@ mod tests {
     #[test]
     fn the_payer_invitation_names_the_patient_the_deadline_and_the_privacy_notice() {
         let agency = agency();
-        for language in [
-            MailLanguage::De,
-            MailLanguage::En,
-            MailLanguage::Ru,
-            MailLanguage::Uk,
-        ] {
+        for language in [MailLanguage::De, MailLanguage::En, MailLanguage::Ru] {
             let email = payer_invitation(&PayerInvitationEmail {
                 language,
                 payer_name: "Viktor Zahler",
@@ -1400,12 +1316,6 @@ mod tests {
                 "Mia Muster указал(а) вашу организацию как плательщика",
                 "указал(а) вас как",
             ),
-            (
-                MailLanguage::Uk,
-                "Вітаємо!\n",
-                "Mia Muster вказав(ла) вашу організацію як платника",
-                "вказав(ла) вас як",
-            ),
         ];
         for (language, greeting, intro, person_wording) in expected {
             let email = payer_invitation(&PayerInvitationEmail {
@@ -1453,7 +1363,6 @@ mod tests {
             (MailLanguage::De, "Guten Tag Erika Beispiel,\n"),
             (MailLanguage::En, "Hello Erika Beispiel,\n"),
             (MailLanguage::Ru, "Здравствуйте, Erika Beispiel!\n"),
-            (MailLanguage::Uk, "Вітаємо, Erika Beispiel!\n"),
         ] {
             let email = payer_invitation(&PayerInvitationEmail {
                 language,
@@ -1481,12 +1390,7 @@ mod tests {
     #[test]
     fn the_payer_code_e_mail_names_neither_a_person_nor_an_organisation() {
         let agency = AgencyIdentity::default();
-        for language in [
-            MailLanguage::De,
-            MailLanguage::En,
-            MailLanguage::Ru,
-            MailLanguage::Uk,
-        ] {
+        for language in [MailLanguage::De, MailLanguage::En, MailLanguage::Ru] {
             let email = payer_code(&PayerCodeEmail {
                 language,
                 code: "042917",
@@ -1509,12 +1413,7 @@ mod tests {
     #[test]
     fn the_payer_code_e_mail_carries_the_code_on_a_line_of_its_own() {
         let agency = AgencyIdentity::default();
-        for language in [
-            MailLanguage::De,
-            MailLanguage::En,
-            MailLanguage::Ru,
-            MailLanguage::Uk,
-        ] {
+        for language in [MailLanguage::De, MailLanguage::En, MailLanguage::Ru] {
             let email = payer_code(&PayerCodeEmail {
                 language,
                 code: "042917",

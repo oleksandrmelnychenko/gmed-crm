@@ -178,17 +178,22 @@ struct LoginEmailQuery {
 
 /// The language of a parent's login, when known: the language the parent
 /// chose for the portal, else the language of the parent's own most recent
-/// request. `None` falls back to the child's request language.
+/// request. `None` falls back to the child's request language. A Ukrainian
+/// language of before counts as none (owner 2026-12-09, QA T9-15).
 pub(crate) async fn guardian_language(
     db: &gmed_db::DbPool,
     user_id: Uuid,
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar::<_, Option<String>>(
         r#"SELECT COALESCE(
-               (SELECT NULLIF(btrim(preferred_language), '') FROM users WHERE id = $1),
+               (SELECT NULLIF(btrim(preferred_language), '') FROM users WHERE id = $1
+                  AND split_part(translate(lower(btrim(preferred_language)), '_', '-'), '-', 1)
+                      NOT IN ('uk', 'ua')),
                (SELECT NULLIF(btrim(l.primary_language), '') FROM leads l
                 WHERE l.portal_user_id = $1 AND l.qualification_status <> 'deleted'
                   AND NULLIF(btrim(l.primary_language), '') IS NOT NULL
+                  AND split_part(translate(lower(btrim(l.primary_language)), '_', '-'), '-', 1)
+                      NOT IN ('uk', 'ua')
                 ORDER BY l.created_at DESC LIMIT 1)
            )"#,
     )
@@ -286,7 +291,7 @@ fn patient_language(languages: &[String]) -> Option<String> {
         .iter()
         .find(|code| {
             let base = code.trim().to_ascii_lowercase();
-            ["de", "en", "ru", "uk", "ua"]
+            ["de", "en", "ru"]
                 .iter()
                 .any(|known| base == *known || base.starts_with(&format!("{known}-")))
         })
@@ -885,9 +890,10 @@ mod tests {
             patient_language(&languages(&["tr", "ru"])).as_deref(),
             Some("ru")
         );
+        // Ukrainian has no template any more (owner 2026-12-09, QA T9-15).
         assert_eq!(
-            patient_language(&languages(&["uk-UA"])).as_deref(),
-            Some("uk-UA")
+            patient_language(&languages(&["uk-UA", "en"])).as_deref(),
+            Some("en")
         );
         assert_eq!(patient_language(&languages(&["tr"])).as_deref(), Some("tr"));
         assert_eq!(patient_language(&[]), None);

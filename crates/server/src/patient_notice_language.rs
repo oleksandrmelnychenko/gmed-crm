@@ -10,21 +10,24 @@
 //!    exist in, else
 //! 3. English — what the oldest kinds (`recommendation`, …) always store.
 //!
-//! The notices exist in German, Russian, Ukrainian and English. A caller
-//! binds its wordings as one JSONB value ([`Texts::to_json`]) and lets the
-//! `INSERT … SELECT` pick per login with [`text_sql`]; `kind` and `params`
-//! still carry the facts for a portal that words the notice itself.
+//! The notices are picked in German, Russian and English. A Ukrainian
+//! language counts as none and a Ukrainian wording is never picked (owner
+//! 2026-12-09, QA T9-15: no Ukrainian anywhere). A caller binds its wordings
+//! as one JSONB value ([`Texts::to_json`]) and lets the `INSERT … SELECT`
+//! pick per login with [`text_sql`]; `kind` and `params` still carry the
+//! facts for a portal that words the notice itself.
 
 use serde_json::{Value, json};
 
 /// The languages a stored patient notification is worded in.
 #[cfg(test)]
-pub(crate) const LANGUAGES: [&str; 4] = ["de", "ru", "uk", "en"];
+pub(crate) const LANGUAGES: [&str; 3] = ["de", "ru", "en"];
 
 /// The language of a login without a language whose patient has none either.
 pub(crate) const FALLBACK_LANGUAGE: &str = "en";
 
-/// One wording (a title or a text) in every language of [`LANGUAGES`].
+/// One wording (a title or a text) in every language of [`LANGUAGES`]; `uk`
+/// is the Ukrainian wording the callers still give, never picked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Texts {
     pub(crate) de: String,
@@ -65,13 +68,12 @@ impl Texts {
         match language {
             "de" => &self.de,
             "ru" => &self.ru,
-            "uk" => &self.uk,
             _ => &self.en,
         }
     }
 }
 
-/// A language tag as the notices know it: `de-DE` → `de`, `ua` → `uk`.
+/// A language tag as the notices know it: `de-DE` → `de`; `uk` → none.
 #[cfg(test)]
 fn normalize(value: &str) -> Option<&'static str> {
     let value = value.trim().to_ascii_lowercase();
@@ -79,7 +81,6 @@ fn normalize(value: &str) -> Option<&'static str> {
     match primary {
         "de" => Some("de"),
         "ru" => Some("ru"),
-        "uk" | "ua" => Some("uk"),
         "en" => Some("en"),
         _ => None,
     }
@@ -101,26 +102,21 @@ pub(crate) fn resolve(
 
 /// SQL expression (text): the language of a notification for the login
 /// `user_alias` (an alias of `users`) of the patient `patient_id_sql` (an
-/// SQL expression of type uuid, a column or a typed parameter).
+/// SQL expression of type uuid, a column or a typed parameter). A Ukrainian
+/// language counts as none (owner 2026-12-09, QA T9-15).
 pub(crate) fn language_sql(user_alias: &str, patient_id_sql: &str) -> String {
     format!(
         r#"COALESCE(
-               (SELECT CASE split_part(translate(lower(btrim({user_alias}.preferred_language)), '_', '-'), '-', 1)
-                           WHEN 'ua' THEN 'uk'
-                           ELSE split_part(translate(lower(btrim({user_alias}.preferred_language)), '_', '-'), '-', 1)
-                       END
+               (SELECT split_part(translate(lower(btrim({user_alias}.preferred_language)), '_', '-'), '-', 1)
                 WHERE split_part(translate(lower(btrim({user_alias}.preferred_language)), '_', '-'), '-', 1)
-                      IN ('de', 'ru', 'uk', 'ua', 'en')),
-               (SELECT CASE split_part(translate(lower(btrim(spoken.code)), '_', '-'), '-', 1)
-                           WHEN 'ua' THEN 'uk'
-                           ELSE split_part(translate(lower(btrim(spoken.code)), '_', '-'), '-', 1)
-                       END
+                      IN ('de', 'ru', 'en')),
+               (SELECT split_part(translate(lower(btrim(spoken.code)), '_', '-'), '-', 1)
                 FROM patients notice_patient
                 CROSS JOIN LATERAL unnest(notice_patient.languages)
                      WITH ORDINALITY AS spoken(code, position)
                 WHERE notice_patient.id = {patient_id_sql}
                   AND split_part(translate(lower(btrim(spoken.code)), '_', '-'), '-', 1)
-                      IN ('de', 'ru', 'uk', 'ua', 'en')
+                      IN ('de', 'ru', 'en')
                 ORDER BY spoken.position
                 LIMIT 1),
                '{FALLBACK_LANGUAGE}'
@@ -154,7 +150,10 @@ mod tests {
         assert_eq!(resolve(Some(" DE-de "), &languages(&["ru"])), "de");
         // No language on the login: the patient's first known language.
         assert_eq!(resolve(None, &languages(&["de", "en"])), "de");
-        assert_eq!(resolve(Some(""), &languages(&["fr", "UA", "ru"])), "uk");
+        assert_eq!(resolve(Some(""), &languages(&["fr", "ru"])), "ru");
+        // A Ukrainian language counts as none (owner 2026-12-09, QA T9-15).
+        assert_eq!(resolve(Some("uk"), &languages(&["UA", "de"])), "de");
+        assert_eq!(resolve(Some("uk-UA"), &languages(&["uk"])), "en");
         assert_eq!(resolve(Some("fr"), &languages(&["en_GB"])), "en");
         // Nothing known: English, as the oldest kinds store it.
         assert_eq!(resolve(None, &[]), "en");

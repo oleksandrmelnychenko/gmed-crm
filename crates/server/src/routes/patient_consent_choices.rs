@@ -40,7 +40,9 @@ use crate::routes::lead_portal_intake::{coded, staff_consent_record};
 use crate::state::AppState;
 use gmed_domain::role::Role;
 
-const LANGUAGES: [&str; 4] = ["de", "ru", "uk", "en"];
+/// The languages a consent choice is read and given in; no Ukrainian any more
+/// (owner 2026-12-09, QA T9-15).
+const LANGUAGES: [&str; 3] = ["de", "ru", "en"];
 
 pub fn router() -> Router<AppState> {
     Router::new()

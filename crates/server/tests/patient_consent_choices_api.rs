@@ -809,9 +809,28 @@ async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_histo
 
     // The consent form staff made at the conversion, not released yet.
     let first = generate_consent(&app, &ceo, patient_id, None).await;
-    let (_, before) =
+    // A Ukrainian page language of before reads as none (QA T9-15).
+    let (status, before) =
         json_request(&app, "GET", "/api/v1/me/consent-choices?lang=uk", &me, None).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
     assert_eq!(before["documents"], json!([]), "{before}");
+
+    // No choice is given in Ukrainian any more (owner 2026-12-09, QA T9-15).
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        "/api/v1/me/consent-choices",
+        &me,
+        Some(json!({
+            "choices": core(json!({ "channel_whatsapp": true })),
+            "recipients": [person("Otto Muster", &["medical"])],
+            "version": TEXT_VERSION, "language": "uk",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(refused["code"], "invalid_field", "{refused}");
+    assert_eq!(refused["field"], "language", "{refused}");
 
     let (status, saved) = json_request(
         &app,
@@ -821,7 +840,7 @@ async fn a_portal_change_renews_the_consent_form_and_the_exports_carry_the_histo
         Some(json!({
             "choices": core(json!({ "channel_whatsapp": true })),
             "recipients": [person("Otto Muster", &["medical"])],
-            "version": TEXT_VERSION, "language": "uk",
+            "version": TEXT_VERSION, "language": "ru",
         })),
     )
     .await;

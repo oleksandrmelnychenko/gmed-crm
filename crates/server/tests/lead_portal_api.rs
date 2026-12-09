@@ -12528,3 +12528,88 @@ async fn parent_own_lead_and_sibling_identity_fields_prefill_child_request() {
     assert_eq!(me_b["street"], "Friedrichstr. 42", "{me_b}");
     assert_eq!(me_b["address_supplement"], "c/o Family Portal", "{me_b}");
 }
+
+/// Owner 2026-12-09, QA T9-15 («UA немає бути взагалі»): the cabinet serves
+/// no Ukrainian consent text and takes no consent, consent form choice or
+/// disclosure given in Ukrainian; the same in a cabinet language still works.
+#[tokio::test]
+async fn no_consent_is_served_or_given_in_ukrainian() {
+    let Some(app) = test_app().await else { return };
+    let router = &app.suite.app;
+    let (lead_id, _user_id, patient) =
+        lead_with_login(&app, "Olena", "olena.no-uk@example.com").await;
+    let request = format!("/api/v1/me/lead-requests/{lead_id}");
+
+    let (status, view) = json_request(router, "GET", &request, &patient, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let consents = view["consents"].as_object().expect("consents");
+    assert!(!consents.is_empty(), "{view}");
+    for (purpose, consent) in consents {
+        let texts = consent["texts"].as_object().expect("texts");
+        assert!(!texts.contains_key("uk"), "{purpose}: {consent}");
+        for language in ["de", "en", "ru"] {
+            assert!(texts[language].is_string(), "{purpose} {language}");
+        }
+    }
+
+    let before = consents_stored(&app.suite.pool, lead_id).await;
+    let unsupported = |status: StatusCode, body: &Value| {
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    };
+    for language in ["uk", "UA"] {
+        let (status, body) = json_request(
+            router,
+            "POST",
+            &format!("{request}/consent"),
+            &patient,
+            Some(json!({ "purpose": "lead_inquiry_processing", "version": "2026-10-03", "language": language })),
+        )
+        .await;
+        unsupported(status, &body);
+        assert_eq!(body["message"], "Unsupported language", "{body}");
+    }
+    let (status, body) = json_request(
+        router,
+        "POST",
+        &format!("{request}/consent-choices"),
+        &patient,
+        Some(
+            json!({ "choices": { "agency_processing": true, "doctors_to_agency": true,
+                "data_system": true }, "version": "2026-10-12", "language": "uk" }),
+        ),
+    )
+    .await;
+    unsupported(status, &body);
+    let mut disclosure =
+        confirmed_disclosure(json!([disclosure_person("Oma Lena", "medical")]), true);
+    disclosure["language"] = json!("uk");
+    let (status, body) = json_request(
+        router,
+        "POST",
+        &format!("{request}/trusted-persons"),
+        &patient,
+        Some(disclosure),
+    )
+    .await;
+    unsupported(status, &body);
+    assert_eq!(
+        consents_stored(&app.suite.pool, lead_id).await,
+        before,
+        "nothing given in Ukrainian is stored"
+    );
+
+    // In a language of the cabinet the same consent is given.
+    give_consent(router, lead_id, &patient, "lead_inquiry_processing").await;
+}
+
+/// The consents and consent form choices stored for a lead.
+async fn consents_stored(pool: &PgPool, lead_id: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM consent_records WHERE lead_id = $1)
+              + (SELECT count(*) FROM consent_form_choices WHERE lead_id = $1)",
+    )
+    .bind(lead_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
