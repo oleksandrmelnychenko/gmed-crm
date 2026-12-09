@@ -132,9 +132,11 @@ export function EmployeesPage() {
               {canManageAccess ? (
                 <Button
                   type="button"
-                  size="xs"
+                  size="sm"
                   variant="default"
-                  className="min-h-10 gap-1 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-6 lg:pointer-fine:px-2"
+                  // "sm": the theme gives it 44 px on a phone and a touch screen; "xs" stayed 26 px
+                  // there, whatever the classes said (QA 2026-12-08, T8-29).
+                  className="min-h-10 gap-1 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
                   onClick={(event) => {
                     event.stopPropagation();
                     setAccessEmployee(row);
