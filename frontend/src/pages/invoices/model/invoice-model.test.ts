@@ -55,6 +55,7 @@ import {
   quoteRequiredPrepayment,
   INVOICE_TYPES,
   NEW_INVOICE_TYPES,
+  invoiceBillsEstimate,
 } from "./invoice-model";
 import type { InvoiceItem, InvoiceLineItem, QuoteOption } from "./types";
 
@@ -941,5 +942,19 @@ describe("status form changes", () => {
     expect(statusFormEdited({ ...opened, dueDate: "2026-12-15" }, opened)).toBe(true);
     expect(statusFormEdited({ ...opened, status: "draft" }, opened)).toBe(true);
     expect(statusFormEdited(opened, null)).toBe(false);
+  });
+});
+
+describe("invoiceBillsEstimate (QA T3-18)", () => {
+  it("names the estimate only for an advance or a line of the estimate", () => {
+    const basket = [{ description: "Labor", source_order_leistung_id: "x" }] as unknown as InvoiceItem["line_items"];
+    expect(invoiceBillsEstimate({ invoice_type: "interim", line_items: basket })).toBe(false);
+    expect(invoiceBillsEstimate({ invoice_type: "advance", line_items: [] })).toBe(true);
+    expect(
+      invoiceBillsEstimate({
+        invoice_type: "final",
+        line_items: [{ description: "MRT", quote_line_index: 0 }] as unknown as InvoiceItem["line_items"],
+      }),
+    ).toBe(true);
   });
 });

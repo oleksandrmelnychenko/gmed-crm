@@ -41,6 +41,7 @@ import {
   parseMoneyInput,
 } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { invoiceBillsEstimate } from "@/pages/invoices/model/invoice-model";
 import {
   createInvoicePayment,
   deleteInvoiceDraft,
@@ -248,7 +249,7 @@ export function OrderInvoiceReleaseDialog({
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs">
               <div className="min-w-0 space-y-0.5">
                 <div className="font-medium text-foreground">
-                  {invoice.quote_number
+                  {invoice.quote_number && invoiceBillsEstimate(invoice)
                     ? `${tx("По смете", "Zu KV")} ${invoice.quote_number}`
                     : tx("Черновик счёта", "Rechnungsentwurf")}
                 </div>

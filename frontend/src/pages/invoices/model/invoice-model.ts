@@ -1299,3 +1299,23 @@ export function nextDunningLevel(events: DunningEvent[]) {
   if (!levels.has("collections")) return "collections";
   return null;
 }
+
+/**
+ * Whether an invoice bills its estimate, so «По смете …» fits: an advance
+ * does, and so does an invoice with a line of the estimate (its credit or the
+ * closing line of a final). Basket items alone bill none (QA 2026-12-08 T3-18).
+ */
+export function invoiceBillsEstimate(invoice: Pick<InvoiceItem, "invoice_type" | "line_items">): boolean {
+  if (invoice.invoice_type === "advance") return true;
+  return (invoice.line_items ?? []).some((line) => {
+    const raw = line as unknown as Record<string, unknown>;
+    const source = typeof raw.source === "string" ? raw.source : "";
+    return (
+      raw.quote_line_index != null ||
+      raw.credited_quote_line_index != null ||
+      raw.quote_id != null ||
+      source === "final_closing" ||
+      source.startsWith("advance")
+    );
+  });
+}

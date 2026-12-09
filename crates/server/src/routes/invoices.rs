@@ -4439,15 +4439,37 @@ fn fallback_vat_source(line: &serde_json::Map<String, Value>) -> &'static str {
     }
     // The closing line of a final and the credit of a never delivered
     // quantity take the VAT of the estimate line they stand for (QA3 D S3-8).
-    let from_quote = line.contains_key("quote_id")
+    if line_bills_quote(line) {
+        "quote"
+    } else {
+        "legacy"
+    }
+}
+
+/// A line that stands for the estimate: copied from the quote, the credit of
+/// a never delivered quantity, the closing line of a final or an advance.
+fn line_bills_quote(line: &serde_json::Map<String, Value>) -> bool {
+    line.contains_key("quote_id")
         || line.contains_key("quote_line_index")
         || line.contains_key("credited_quote_line_index")
         || line.get("source").and_then(Value::as_str) == Some(closing_final::CLOSING_LINE_SOURCE)
         || line
             .get("source")
             .and_then(Value::as_str)
-            .is_some_and(|source| source.starts_with("advance"));
-    if from_quote { "quote" } else { "legacy" }
+            .is_some_and(|source| source.starts_with("advance"))
+}
+
+/// Whether the printed invoice names its estimate («Angebot»): an advance
+/// does, and so does an invoice with a line of the estimate. An invoice of
+/// basket items only bills no estimate line (QA 2026-12-08 T3-18).
+fn invoice_bills_quote(invoice_type: &str, line_items: &Value) -> bool {
+    invoice_type == "advance"
+        || line_items.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_object)
+                .any(line_bills_quote)
+        })
 }
 
 async fn enrich_invoice_line_items(
@@ -7743,9 +7765,10 @@ async fn load_invoice_pdf_context_on(
         .unwrap_or_default();
     // One answer for the printed invoice, the e-invoice and the warning
     // before the release (QA 2026-11-10, D-01).
+    let invoice_type = row.try_get::<String, _>("invoice_type").unwrap_or_default();
     let (service_period, services_not_rendered) = document::load_invoice_service_timing(
         conn,
-        &row.try_get::<String, _>("invoice_type").unwrap_or_default(),
+        &invoice_type,
         row.try_get::<Option<Uuid>, _>("order_id")
             .unwrap_or_default(),
         &line_items,
@@ -7950,7 +7973,8 @@ async fn load_invoice_pdf_context_on(
             .unwrap_or_default(),
         quote_number: row
             .try_get::<Option<String>, _>("quote_number")
-            .unwrap_or_default(),
+            .unwrap_or_default()
+            .filter(|_| invoice_bills_quote(&invoice_type, &line_items)),
         language: row
             .try_get::<Option<String>, _>("recipient_language")
             .unwrap_or_default()
@@ -21174,11 +21198,30 @@ async fn update_invoice_status(
 mod tests {
     use super::{
         INVOICE_PDF_CONTENT_WIDTH_MM, InvoicePdfAgency, InvoicePdfContext, build_invoice_pdf,
-        document, invoice_pdf_filename, invoice_pdf_footer_line, invoice_pdf_text_width_mm,
-        wrap_invoice_url_lines,
+        document, invoice_bills_quote, invoice_pdf_filename, invoice_pdf_footer_line,
+        invoice_pdf_text_width_mm, wrap_invoice_url_lines,
     };
     use chrono::{NaiveDate, Utc};
     use uuid::Uuid;
+
+    #[test]
+    fn only_an_invoice_with_an_estimate_line_names_the_estimate() {
+        let basket = serde_json::json!([
+            { "description": "Labor", "source_order_leistung_id": "00000000-0000-0000-0000-000000000001" },
+            { "description": "Taxi", "source": "external_invoice" }
+        ]);
+        assert!(!invoice_bills_quote("interim", &basket));
+        assert!(!invoice_bills_quote("final", &basket));
+        assert!(invoice_bills_quote("advance", &serde_json::json!([])));
+        assert!(invoice_bills_quote(
+            "interim",
+            &serde_json::json!([{ "description": "MRT", "quote_line_index": 0 }])
+        ));
+        assert!(invoice_bills_quote(
+            "final",
+            &serde_json::json!([{ "description": "Schluss", "source": "final_closing" }])
+        ));
+    }
 
     fn sample_context() -> InvoicePdfContext {
         InvoicePdfContext {
