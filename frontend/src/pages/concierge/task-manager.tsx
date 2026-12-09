@@ -419,7 +419,9 @@ function TaskCard({
               ))}
             </div>
           </div>
-          <div className="flex min-w-0 items-center gap-1.5">
+          {/* The deactivated-account note wraps below the name on a phone
+              instead of running out of the card (QA T8-01). */}
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <UsersRound className="size-3.5 shrink-0" />
             <Badge
               variant="outline"
@@ -431,7 +433,7 @@ function TaskCard({
             {task.assigned_to_active === false ? (
               <Badge
                 variant="outline"
-                className="shrink-0 rounded-full border-red-200 bg-red-50 text-[10px] font-medium text-red-700"
+                className="h-auto min-w-0 max-w-full whitespace-normal break-words rounded-full border-red-200 bg-red-50 text-left text-[10px] font-medium text-red-700"
                 data-testid="task-assignee-deactivated"
               >
                 {/* Pass `lang`: the React Compiler caches a call without
