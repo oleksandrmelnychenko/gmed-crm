@@ -580,3 +580,39 @@ async fn concierge_booking_rejects_medical_provider_and_unknown_clinical_payload
         "{unknown}"
     );
 }
+
+/// QA T7-15: without a typed place the booking takes the partner's postal
+/// address, postal code included.
+#[tokio::test]
+async fn booking_without_a_place_takes_the_partner_address_with_postal_code() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let ceo_id = seed_user(&ctx.pool, "ceo", &format!("zip-ceo-{tag}")).await;
+    let concierge_id = seed_user(&ctx.pool, "concierge", &format!("zip-concierge-{tag}")).await;
+    let patient_id = seed_patient(&ctx.pool, ctx.admin_id, &format!("zip-{tag}")).await;
+    let provider_id = seed_provider(&ctx.pool, "non_medical", &format!("zip-{tag}")).await;
+    sqlx::query("UPDATE providers SET address_zip = '85356' WHERE id = $1")
+        .bind(provider_id)
+        .execute(&ctx.pool)
+        .await
+        .unwrap();
+    let service_id = seed_service(&ctx.pool, patient_id, concierge_id, ctx.admin_id, &tag).await;
+
+    let mut body = booking_body(Uuid::new_v4(), provider_id, "requested");
+    body["service_address"] = Value::Null;
+    let (status, booked) = json_request(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/concierge-services/{service_id}/book-provider"),
+        &auth_header_for(ceo_id, "ceo"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{booked}");
+    assert_eq!(
+        booked["service"]["service_address"],
+        "Airport Terminal 1, 85356 München, Deutschland"
+    );
+}

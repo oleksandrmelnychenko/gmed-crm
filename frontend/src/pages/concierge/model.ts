@@ -735,6 +735,7 @@ export type ConciergeProvider = {
   provider_type: string;
   address_supplement?: string | null;
   address_street: string | null;
+  address_zip?: string | null;
   address_city: string | null;
   address_country: string | null;
   phone: string | null;
@@ -1193,9 +1194,14 @@ export function conciergeTaskWorkload(
   });
 }
 
+/** The partner's postal address as one line, postal code before the city (QA T7-15). */
 export function conciergeProviderAddress(provider: ConciergeProvider | null | undefined): string {
   if (!provider) return "";
-  return [provider.address_supplement, provider.address_street, provider.address_city, provider.address_country]
+  const city = [provider.address_zip, provider.address_city]
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .join(" ");
+  return [provider.address_supplement, provider.address_street, city, provider.address_country]
     .map((part) => part?.trim())
     .filter(Boolean)
     .join(", ");

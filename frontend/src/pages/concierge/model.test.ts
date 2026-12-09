@@ -856,6 +856,15 @@ describe("concierge workspace model", () => {
     expect(googleMapsDirectionsUrl("")).toBeNull();
   });
 
+  it("puts the postal code before the city in the partner address (QA T7-15)", () => {
+    expect(conciergeProviderAddress(provider({ address_zip: " 80802 " }))).toBe(
+      "Leopoldstr. 1, 80802 München, Deutschland",
+    );
+    expect(conciergeProviderAddress(provider({ address_zip: "80802", address_city: null }))).toBe(
+      "Leopoldstr. 1, 80802, Deutschland",
+    );
+  });
+
   it("builds chronological route stops from active services, tasks and events only", () => {
     const selectedProvider = provider();
     const stops = buildConciergeRouteStops(

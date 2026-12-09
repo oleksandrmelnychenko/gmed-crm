@@ -2518,7 +2518,8 @@ async fn book_concierge_service_provider(
     }
 
     let provider = match sqlx::query(
-        r#"SELECT name, phone, email, address_supplement, address_street, address_city, address_country
+        r#"SELECT name, phone, email, address_supplement, address_street, address_zip, address_city,
+                  address_country
            FROM providers
            WHERE id = $1
              AND provider_type = 'non_medical'
@@ -2561,25 +2562,7 @@ async fn book_concierge_service_provider(
             "vendor_contact must not exceed 255 characters",
         );
     }
-    let provider_address = [
-        provider
-            .try_get::<Option<String>, _>("address_supplement")
-            .unwrap_or_default(),
-        provider
-            .try_get::<Option<String>, _>("address_street")
-            .unwrap_or_default(),
-        provider
-            .try_get::<Option<String>, _>("address_city")
-            .unwrap_or_default(),
-        provider
-            .try_get::<Option<String>, _>("address_country")
-            .unwrap_or_default(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|value| normalize_optional_text(Some(&value)))
-    .collect::<Vec<_>>()
-    .join(", ");
+    let provider_address = provider_postal_address(&provider);
     let service_address = normalize_optional_text(body.service_address.as_deref())
         .or_else(|| normalize_optional_text(Some(&provider_address)));
     let Some(service_address) = service_address else {
@@ -3861,7 +3844,8 @@ async fn book_task_provider(
     }
 
     let provider = match sqlx::query(
-        r#"SELECT name, phone, email, address_supplement, address_street, address_city, address_country
+        r#"SELECT name, phone, email, address_supplement, address_street, address_zip, address_city,
+                  address_country
            FROM providers
            WHERE id = $1 AND provider_type = 'non_medical' AND is_active = true
            FOR SHARE"#,
@@ -3902,25 +3886,7 @@ async fn book_task_provider(
             "vendor_contact must not exceed 255 characters",
         );
     }
-    let provider_address = [
-        provider
-            .try_get::<Option<String>, _>("address_supplement")
-            .unwrap_or_default(),
-        provider
-            .try_get::<Option<String>, _>("address_street")
-            .unwrap_or_default(),
-        provider
-            .try_get::<Option<String>, _>("address_city")
-            .unwrap_or_default(),
-        provider
-            .try_get::<Option<String>, _>("address_country")
-            .unwrap_or_default(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|value| normalize_optional_text(Some(&value)))
-    .collect::<Vec<_>>()
-    .join(", ");
+    let provider_address = provider_postal_address(&provider);
     let service_address = normalize_optional_text(body.service_address.as_deref())
         .or_else(|| normalize_optional_text(Some(&provider_address)));
     let Some(service_address) = service_address else {
@@ -8073,6 +8039,34 @@ fn parse_optional_datetime(
             .map_err(|_| "Invalid datetime (RFC3339)"),
         _ => Ok(None),
     }
+}
+
+/// The partner's postal address as one line: supplement, street, postal code
+/// with city, country (QA T7-15: the booking address lacked the postal code).
+fn provider_postal_address(provider: &sqlx::postgres::PgRow) -> String {
+    let text = |column: &str| {
+        normalize_optional_text(
+            provider
+                .try_get::<Option<String>, _>(column)
+                .unwrap_or_default()
+                .as_deref(),
+        )
+    };
+    let city = [text("address_zip"), text("address_city")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    [
+        text("address_supplement"),
+        text("address_street"),
+        normalize_optional_text(Some(&city)),
+        text("address_country"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(", ")
 }
 
 /// Longest texts of a concierge service (QA T7-16: a 20 000-character note
