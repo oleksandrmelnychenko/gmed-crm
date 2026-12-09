@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CheckCircle2, Clock3, ShieldCheck } from "lucide-react";
 
 import { QrCodeImage } from "@/components/qr-code-image";
@@ -62,6 +62,10 @@ export function TwoFactorSection({
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // A refused code is said under the code field, which is marked and focused: at the top
+  // of the card it stood 600 px above the field on a phone (QA 2026-12-08, T9-11).
+  const [codeError, setCodeError] = useState("");
+  const codeRef = useRef<HTMLInputElement | null>(null);
   const [notice, setNotice] = useState("");
 
   const load = useCallback(async () => {
@@ -76,9 +80,10 @@ export function TwoFactorSection({
     void load();
   }, [load]);
 
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<void>, at: "card" | "code" = "card") => {
     setBusy(true);
     setError("");
+    setCodeError("");
     setNotice("");
     try {
       await action();
@@ -86,7 +91,14 @@ export function TwoFactorSection({
       await load();
     } catch (cause) {
       // Server refusals in the UI language, never "Sign in again" & co.
-      setError(twoFactorErrorMessage(cause, t));
+      const message = twoFactorErrorMessage(cause, t);
+      if (at === "code" && codeRef.current) {
+        setCodeError(message);
+        codeRef.current.focus({ preventScroll: true });
+        codeRef.current.scrollIntoView?.({ block: "center" });
+      } else {
+        setError(message);
+      }
     } finally {
       setBusy(false);
     }
@@ -108,7 +120,7 @@ export function TwoFactorSection({
       await refreshAuthSession();
       await refreshUser().catch(() => null);
       onEnrolled?.();
-    });
+    }, "code");
 
   const disable = () =>
     run(async () => {
@@ -117,10 +129,11 @@ export function TwoFactorSection({
       // A role that must use a factor is sent to the setup at once.
       await refreshAuthSession();
       await refreshUser().catch(() => null);
-    });
+    }, "code");
 
   const codeInput = (
     <Input
+      ref={codeRef}
       inputMode="numeric"
       autoComplete="one-time-code"
       pattern="[0-9 ]*"
@@ -128,10 +141,20 @@ export function TwoFactorSection({
       className="h-11 w-full rounded-lg bg-field font-mono text-base sm:w-40 lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
       placeholder="123 456"
       aria-label={l("twofactor_code")}
+      aria-invalid={codeError ? true : undefined}
+      aria-describedby={codeError ? "twofactor-code-error" : undefined}
       value={code}
-      onChange={(event) => setCode(event.target.value)}
+      onChange={(event) => {
+        setCode(event.target.value);
+        setCodeError("");
+      }}
     />
   );
+  const codeErrorLine = codeError ? (
+    <p id="twofactor-code-error" role="alert" className="text-sm text-destructive" data-testid="twofactor-code-error">
+      {codeError}
+    </p>
+  ) : null;
 
   return (
     <div className="space-y-4" data-testid="twofactor-section">
@@ -158,6 +181,7 @@ export function TwoFactorSection({
                     {l("twofactor_disable")}
                   </Button>
                 </div>
+                {codeErrorLine}
               </>
             )}
           </div>
@@ -188,6 +212,7 @@ export function TwoFactorSection({
                 {l("twofactor_confirm")}
               </Button>
             </div>
+            {codeErrorLine}
           </div>
         ) : (
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between" data-testid="twofactor-inactive">

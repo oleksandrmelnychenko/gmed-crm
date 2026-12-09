@@ -655,8 +655,6 @@ export function ChangePasswordForm({
 
   return (
     <form className="space-y-3" onSubmit={(event) => void submit(event)} data-testid="account-password-form">
-      {error ? <Banner tone="error">{error}</Banner> : null}
-      {notice ? <SuccessBanner>{notice}</SuccessBanner> : null}
       <div className={compact ? "grid gap-3" : "grid gap-3 md:grid-cols-3"}>
         <Field label={l(currentLabelKey)} htmlFor="account-password-current" required>
           <Input
@@ -693,6 +691,9 @@ export function ChangePasswordForm({
         <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
         <p>{l("account_password_policy_hint")}</p>
       </div>
+      {/* Next to the button that was pressed, not at the top of the form (QA 2026-12-08, T9-11). */}
+      {error ? <Banner tone="error">{error}</Banner> : null}
+      {notice ? <SuccessBanner>{notice}</SuccessBanner> : null}
       <div className="flex justify-end border-t border-border/70 pt-3">
         <Button type="submit" size="sm" className="min-h-11 w-full rounded-lg gap-1.5 text-sm sm:w-auto lg:h-8 lg:min-h-0 lg:text-xs pointer-coarse:h-auto pointer-coarse:min-h-11" disabled={busy}>
           <KeyRound className="size-4 lg:size-3.5" aria-hidden="true" />
