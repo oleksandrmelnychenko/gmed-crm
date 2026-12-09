@@ -5147,7 +5147,11 @@ async fn get_order(
                   ei.status, ei.paid_by, ei.service_delivered,
                   receivable.patient_receivable_gross,
                   provider_settlement.company_paid_gross,
-                  provider_settlement.remaining_provider_liability_gross AS provider_liability_gross,
+                  -- «К выплате партнёру»: approved invoices only (QA T5-39).
+                  CASE WHEN ei.status IN ('approved', 'overdue', 'paid')
+                       THEN provider_settlement.remaining_provider_liability_gross
+                       ELSE 0
+                  END AS provider_liability_gross,
                   provider_settlement.settlement_status,
                   receivable.allocated_receivable_gross,
                   receivable.remaining_receivable_gross,
@@ -10917,7 +10921,11 @@ async fn list_external_invoices(
                   ei.due_date, ei.amount_net, ei.amount_vat, ei.amount_gross, ei.currency,
                   ei.status, ei.paid_by, ei.service_delivered,
                   receivable.patient_receivable_gross,
-                  provider_settlement.remaining_provider_liability_gross,
+                  -- «К выплате партнёру»: approved invoices only (QA T5-39).
+                  CASE WHEN ei.status IN ('approved', 'overdue', 'paid')
+                       THEN provider_settlement.remaining_provider_liability_gross
+                       ELSE 0
+                  END AS remaining_provider_liability_gross,
                   provider_settlement.company_paid_gross,
                   provider_settlement.settlement_status,
                   receivable.allocated_receivable_gross,

@@ -2176,6 +2176,27 @@ async fn economics_counts_only_approved_supplier_invoices_as_still_to_pay() {
     .await
     .unwrap();
     let economics_path = format!("/api/v1/orders/{order_id}/economics");
+    // «К выплате партнёру» of the invoice on the order page and in the
+    // order's supplier invoice list.
+    let order_path = format!("/api/v1/orders/{order_id}");
+    let list_path = format!("/api/v1/orders/{order_id}/external-invoices");
+    let to_partner = |app: axum::Router, ceo: String| {
+        let (order_path, list_path) = (order_path.clone(), list_path.clone());
+        async move {
+            let amount = |value: &Value| match value {
+                Value::String(text) => text.parse::<f64>().unwrap(),
+                other => other.as_f64().unwrap(),
+            };
+            let (status, order) = json_request(&app, "GET", &order_path, &ceo, None).await;
+            assert_eq!(status, StatusCode::OK, "{order:?}");
+            let (status, list) = json_request(&app, "GET", &list_path, &ceo, None).await;
+            assert_eq!(status, StatusCode::OK, "{list:?}");
+            (
+                amount(&order["external_invoices"][0]["provider_liability_gross"]),
+                amount(&list[0]["provider_liability_gross"]),
+            )
+        }
+    };
 
     let (status, in_review) = json_request(&app, "GET", &economics_path, &ceo, None).await;
     assert_eq!(status, StatusCode::OK, "{in_review:?}");
@@ -2185,6 +2206,7 @@ async fn economics_counts_only_approved_supplier_invoices_as_still_to_pay() {
         economics_service(&in_review, service_id)["partner_unpaid_gross"],
         "0"
     );
+    assert_eq!(to_partner(app.clone(), ceo.clone()).await, (0.0, 0.0));
 
     let (status, approved) = json_request(
         &app,
@@ -2203,4 +2225,5 @@ async fn economics_counts_only_approved_supplier_invoices_as_still_to_pay() {
         economics_service(&payable, service_id)["partner_unpaid_gross"],
         "119"
     );
+    assert_eq!(to_partner(app.clone(), ceo.clone()).await, (119.0, 119.0));
 }
