@@ -334,7 +334,7 @@ export function OrderExecutionWorkspace({
               {tx("Немедицинские и консьерж", "Nicht-med. & Concierge")}
             </dt>
             <dd className="mt-0.5 flex items-center justify-between gap-2 text-sm font-semibold text-foreground">
-              <span className="truncate font-mono">
+              <span className="min-w-0 break-words font-mono">
                 {!flow.non_medical_required && nonMedicalCompleted === 0 && nonMedicalOpen === 0
                   ? l("orders_nicht_erforderlich")
                   : `${nonMedicalCompleted} / ${nonMedicalCompleted + nonMedicalOpen}`}
@@ -362,8 +362,8 @@ export function OrderExecutionWorkspace({
             </dd>
           </div>
           <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
-            <dt className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
-              <span className="truncate">{l("orders_offene_durchfuhrungspunkte")}</span>
+            <dt className="flex items-start justify-between gap-1 text-[11px] font-medium text-muted-foreground">
+              <span className="min-w-0 break-words">{l("orders_offene_durchfuhrungspunkte")}</span>
               {onOpenExecutionChecklist ? (
                 <button
                   type="button"

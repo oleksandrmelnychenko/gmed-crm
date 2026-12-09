@@ -1619,7 +1619,8 @@ export function OrderVisitPlanner({
           className="grid min-w-[40rem]"
           style={{ gridTemplateColumns: `3rem repeat(${days.length}, minmax(7rem, 1fr))` }}
         >
-          <div className="sticky top-0 z-20 border-b border-border/70 bg-card" />
+          {/* The hour column stays in view while the days scroll sideways (QA T2-25). */}
+          <div className="sticky left-0 top-0 z-30 border-b border-border/70 bg-card" />
           {days.map((day) => (
             <div
               key={day}
@@ -1628,7 +1629,7 @@ export function OrderVisitPlanner({
               {plannedDayLabel(day, lang)}
             </div>
           ))}
-          <div className="relative" style={{ height: totalHeight }}>
+          <div className="sticky left-0 z-10 bg-card" style={{ height: totalHeight }}>
             {slots.map((minutes, index) =>
               minutes % 60 === 0 ? (
                 <div
