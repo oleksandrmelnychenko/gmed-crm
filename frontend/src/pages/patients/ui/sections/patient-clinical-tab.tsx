@@ -1702,8 +1702,9 @@ export function PatientRecommendationsSection({
 
   return (
     <section className="rounded-xl border border-border/70 bg-card">
-      <header className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
-        <div className="flex items-center gap-2">
+      {/* Wraps on a phone instead of cutting the button (QA T8-19). */}
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
           <h3 className="text-sm font-semibold text-foreground"><SectionHeading icon={ClipboardCheck}>{tx("Рекомендации", "Empfehlungen")}</SectionHeading></h3>
           <Badge variant="outline" className="rounded-full text-[11px]">{recommendations.length}</Badge>
         </div>
@@ -1711,8 +1712,7 @@ export function PatientRecommendationsSection({
           <Button
             type="button"
             size="sm"
-            variant="outline"
-            className="h-8 rounded-lg"
+            className="h-8 max-w-full rounded-lg"
             onClick={() => setEditing(blankRecommendationDraft())}
           >
             <Plus className="size-3.5" />
