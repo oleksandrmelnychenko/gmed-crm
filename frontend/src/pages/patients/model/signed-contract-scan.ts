@@ -23,6 +23,46 @@ export function isAcceptedSignedContractScan(file: { name: string; type: string 
   return SIGNED_CONTRACT_SCAN_EXTENSIONS.some((extension) => name.endsWith(extension));
 }
 
+type ScanKind = "pdf" | "png" | "jpeg" | "webp";
+
+/** The kind a file's type (else its extension) promises, as the server reads it. */
+function expectedScanKind(file: { name: string; type: string }): ScanKind | null {
+  const type = file.type.trim().toLowerCase();
+  const name = file.name.trim().toLowerCase();
+  if (type === "application/pdf" || name.endsWith(".pdf")) return "pdf";
+  if (type === "image/png" || name.endsWith(".png")) return "png";
+  if (type === "image/jpeg" || name.endsWith(".jpg") || name.endsWith(".jpeg")) return "jpeg";
+  if (type === "image/webp" || name.endsWith(".webp")) return "webp";
+  return null;
+}
+
+/** The kind the first bytes show (the server's `sniff_magic_kind`, file_sniff.rs). */
+function sniffScanKind(bytes: Uint8Array): ScanKind | null {
+  const ascii = (from: number, to: number) => String.fromCharCode(...bytes.slice(from, to));
+  if (bytes.length >= 5 && ascii(0, 5) === "%PDF-") return "pdf";
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (bytes.length >= 8 && png.every((byte, index) => bytes[index] === byte)) return "png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpeg";
+  if (bytes.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "webp";
+  return null;
+}
+
+/**
+ * Whether the file's content is what its name and type say (QA T6-05): the
+ * server refuses a renamed file ("content does not match"), and the check
+ * runs before the draft contract is created, so such a file leaves none.
+ */
+export async function signedContractScanContentMatches(file: Blob & { name: string }): Promise<boolean> {
+  const expected = expectedScanKind(file);
+  if (!expected) return false;
+  try {
+    const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    return sniffScanKind(head) === expected;
+  } catch {
+    return false;
+  }
+}
+
 /** The upload of the scan failed; `reason` is the error of the request. */
 export class SignedContractScanUploadError extends Error {
   readonly reason: unknown;

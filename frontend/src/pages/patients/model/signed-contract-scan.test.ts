@@ -9,6 +9,7 @@ import {
   isSignedAtInFuture,
   notLaterThanNow,
   SignedContractScanUploadError,
+  signedContractScanContentMatches,
   signedContractScanRefusalText,
 } from "./signed-contract-scan";
 
@@ -152,5 +153,45 @@ describe("signedContractScanRefusalText", () => {
     expect(
       signedContractScanRefusalText(new ApiRequestError("boom", { status: 500 }), "scan refused"),
     ).toBeNull();
+  });
+});
+
+describe("signedContractScanContentMatches", () => {
+  const file = (content: number[] | string, name: string, type: string) =>
+    new File([typeof content === "string" ? content : new Uint8Array(content)], name, { type });
+
+  it("takes a scan whose content is what its name and type say", async () => {
+    await expect(
+      signedContractScanContentMatches(file("%PDF-1.7\nsynthetic", "vertrag.pdf", "application/pdf")),
+    ).resolves.toBe(true);
+    await expect(
+      signedContractScanContentMatches(
+        file([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0], "seite.png", "image/png"),
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      signedContractScanContentMatches(file([0xff, 0xd8, 0xff, 0xe0, 0], "seite.JPG", "")),
+    ).resolves.toBe(true);
+    await expect(
+      signedContractScanContentMatches(file("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ", "seite.webp", "image/webp")),
+    ).resolves.toBe(true);
+  });
+
+  it("refuses a renamed file before any draft contract is created (QA T6-05)", async () => {
+    // A text renamed to .pdf: the server answers "content does not match".
+    await expect(
+      signedContractScanContentMatches(file("synthetic notes", "vertrag.pdf", "application/pdf")),
+    ).resolves.toBe(false);
+    // A JPEG named .pdf.
+    await expect(
+      signedContractScanContentMatches(file([0xff, 0xd8, 0xff, 0xe0], "vertrag.pdf", "application/pdf")),
+    ).resolves.toBe(false);
+    // A program renamed to .png.
+    await expect(
+      signedContractScanContentMatches(file("MZ\u0090\u0000\u0003", "seite.png", "image/png")),
+    ).resolves.toBe(false);
+    await expect(signedContractScanContentMatches(file("%PDF-1.7", "vertrag.docx", ""))).resolves.toBe(
+      false,
+    );
   });
 });

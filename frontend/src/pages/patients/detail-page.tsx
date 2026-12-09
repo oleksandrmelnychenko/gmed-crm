@@ -110,6 +110,7 @@ import {
   isSignedAtInFuture,
   notLaterThanNow,
   SignedContractScanUploadError,
+  signedContractScanContentMatches,
   signedContractScanRefusalText,
 } from "./model/signed-contract-scan";
 import { usePatientDetailCoreData } from "./data/use-patient-detail-core-data";
@@ -1903,6 +1904,12 @@ function usePatientDetailPageContent() {
     setTabActionError("");
     try {
       if (contractSignedScanFile) {
+        // A renamed file the server would refuse is named before anything is
+        // created, so it leaves no draft contract behind (QA T6-05).
+        if (!(await signedContractScanContentMatches(contractSignedScanFile))) {
+          setContractError(l("patient_contract_scan_type"));
+          return;
+        }
         const signedAtIso =
           berlinLocalInputToIso(contractCreateForm.signedAt) ??
           notLaterThanNow(berlinLocalInputToIso(`${contractCreateForm.validFrom}T12:00`));
