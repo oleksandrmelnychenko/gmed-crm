@@ -1249,6 +1249,9 @@ function useOrdersPageContent() {
     followupForm, orderFollowupToForm(orderDetail?.followup_flow),
   );
   const phaseAdvancePending = useRef(false);
+  // A double click on «Завершить» reaches the handler twice before the busy
+  // state renders: the ref lets one status request through (QA T2-10).
+  const statusChangePending = useRef(false);
   const plannedCostSaveInFlightRef = useRef(false);
   const createExternalInvoiceInFlightRef = useRef(false);
   const externalInvoiceStatusInFlightRef = useRef(false);
@@ -3158,6 +3161,8 @@ function useOrdersPageContent() {
       return;
     }
 
+    if (statusChangePending.current) return;
+    statusChangePending.current = true;
     setStatusSaving(status);
     setStatusError(null);
     try {
@@ -3172,6 +3177,7 @@ function useOrdersPageContent() {
             : "Не удалось обновить статус заказа.",
       );
     } finally {
+      statusChangePending.current = false;
       setStatusSaving(null);
     }
   }
