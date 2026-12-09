@@ -69,6 +69,7 @@ import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
 import { splitOrderBasketItem } from "../data/order-basket-api";
 import { type EstimateOutdatedGate, openEstimateOutdatedQuestion } from "../model/estimate-outdated";
 import { orderInvoiceCreateForm } from "../model/order-invoice-create";
+import { orderLineFormula } from "../model/order-line-formula";
 import {
   isOwnOrderInvoice,
   orderInvoiceDrafts,
@@ -689,17 +690,18 @@ export function OrderQuotesEmbeddedPanel({
                         </div>
                       ) : fullQuote.line_items && fullQuote.line_items.length > 0 ? (
                         <ul className="divide-y divide-border/50 rounded-md border border-border/50 bg-card/70">
-                          {fullQuote.line_items.map((line, idx) => (
-                            <li key={idx} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2.5 py-1.5">
-                              <span className="min-w-0 flex-1 break-words whitespace-normal text-foreground">{line.description}</span>
-                              <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-                                {line.quantity} × {formatMoneyAmount(line.unit_price, quoteCurrency)} ={" "}
-                                <strong className="text-foreground">
-                                  {formatMoneyAmount(line.line_gross, quoteCurrency)}
-                                </strong>
-                              </span>
-                            </li>
-                          ))}
+                          {fullQuote.line_items.map((line, idx) => {
+                            const amounts = orderLineFormula(line, quoteCurrency, de ? "de" : "ru");
+                            return (
+                              <li key={idx} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2.5 py-1.5">
+                                <span className="min-w-0 flex-1 break-words whitespace-normal text-foreground">{line.description}</span>
+                                <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                                  {amounts.formula}{" "}
+                                  <strong className="text-foreground">{amounts.total}</strong>
+                                </span>
+                              </li>
+                            );
+                          })}
                         </ul>
                       ) : null}
 
@@ -1430,19 +1432,20 @@ export function OrderPatientInvoicesPanel({
                         </div>
                       ) : fullInvoice.line_items && fullInvoice.line_items.length > 0 ? (
                         <ul className="divide-y divide-border/50 rounded-md border border-border/50 bg-card/70">
-                          {fullInvoice.line_items.map((line, idx) => (
-                            <li key={idx} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2.5 py-1.5">
-                              <span className="min-w-0 flex-1 break-words whitespace-normal text-foreground">
-                                {line.description}
-                              </span>
-                              <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-                                {line.quantity} × {formatMoneyAmount(line.unit_price, invCurrency)} ={" "}
-                                <strong className="text-foreground">
-                                  {formatMoneyAmount(line.line_gross, invCurrency)}
-                                </strong>
-                              </span>
-                            </li>
-                          ))}
+                          {fullInvoice.line_items.map((line, idx) => {
+                            const amounts = orderLineFormula(line, invCurrency, de ? "de" : "ru");
+                            return (
+                              <li key={idx} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2.5 py-1.5">
+                                <span className="min-w-0 flex-1 break-words whitespace-normal text-foreground">
+                                  {line.description}
+                                </span>
+                                <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                                  {amounts.formula}{" "}
+                                  <strong className="text-foreground">{amounts.total}</strong>
+                                </span>
+                              </li>
+                            );
+                          })}
                         </ul>
                       ) : null}
 
