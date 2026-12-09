@@ -2751,6 +2751,7 @@ function useStaffInvoicesPageContent() {
         setStatusError(
           localizeInvoiceError(error, lang, t.common_error, detail?.currency, {
             counterparty: isCounterpartyInvoice(detail),
+            orderBound: Boolean(detail?.order_id),
           }),
         );
       }
@@ -5232,7 +5233,8 @@ function useStaffInvoicesPageContent() {
                       {detail.recipient ? (
                         <div className="mt-4 space-y-1 text-sm [overflow-wrap:anywhere]" data-testid="invoice-recipient">
                           <p className="text-xs text-muted-foreground">
-                            {paidByOther
+                            {/* «Адрес для счёта» bears no costs: no «— плательщик» (QA T4-13). */}
+                            {paidByOther || detail.payer?.role === "invoice_address"
                               ? text.payerRole
                               : counterpartyDetail
                               ? text.recipientAddress
@@ -5281,7 +5283,7 @@ function useStaffInvoicesPageContent() {
                               key={warning.code}
                               className="rounded-md bg-amber-50 px-2.5 py-1.5 text-xs leading-5 text-amber-900 dark:bg-amber-950/40 dark:text-amber-100"
                             >
-                              {invoiceReleaseWarningText(warning, lang, detail.currency)}
+                              {invoiceReleaseWarningText(warning, lang, detail.currency, { orderBound: Boolean(detail.order_id) })}
                             </p>
                           ))}
                         </div>

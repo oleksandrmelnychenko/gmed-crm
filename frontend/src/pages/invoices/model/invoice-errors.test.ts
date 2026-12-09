@@ -261,6 +261,20 @@ describe("localizeInvoiceError", () => {
     expect(
       invoiceReleaseWarningText({ code: "payer_not_identified", invoice_address_not_party: false }, "de"),
     ).not.toContain("Rechnungsanschrift");
+    // QA T4-13: the declaration is «к заказу» only on an invoice of an order.
+    expect(invoiceReleaseWarningText({ code: "payer_not_identified" }, "ru")).not.toContain("к заказу");
+    expect(
+      invoiceReleaseWarningText({ code: "payer_not_identified" }, "ru", null, { orderBound: true }),
+    ).toContain("Kostenübernahmeerklärung к заказу");
+    expect(
+      localizeInvoiceError(
+        { code: "payer_not_identified", body: { error: "payer_not_identified", invoice_address_not_party: true } },
+        "de",
+        "x",
+        null,
+        { orderBound: true },
+      ),
+    ).toMatch(/zum Auftrag.*Vertragspartner selbst/);
     expect(
       invoiceReleaseWarningText({ code: "recipient_not_contracting" }, "de"),
     ).toContain("Elternteil");

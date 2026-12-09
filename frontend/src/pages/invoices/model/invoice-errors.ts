@@ -472,8 +472,8 @@ const CODES: Record<string, Pair> = {
     "Счёт адресован несовершеннолетнему пациенту. Укажите плательщика (например, родителя) или подтвердите выпуск.",
   ],
   payer_not_identified: [
-    "Ein Dritter zahlt: Vor der Ausstellung braucht es die unterschriebene Kostenübernahmeerklärung zum Auftrag und den Ausweis des Zahlers (bei einer Organisation den Registerauszug) in den Dokumenten des Patienten.",
-    "Платит третье лицо: для выпуска счёта нужны подписанная Kostenübernahmeerklärung к заказу и удостоверение личности плательщика (для организации — выписка из реестра) в документах пациента.",
+    "Ein Dritter zahlt: Vor der Ausstellung braucht es die unterschriebene Kostenübernahmeerklärung und den Ausweis des Zahlers (bei einer Organisation den Registerauszug) in den Dokumenten des Patienten.",
+    "Платит третье лицо: для выпуска счёта нужны подписанная Kostenübernahmeerklärung и удостоверение личности плательщика (для организации — выписка из реестра) в документах пациента.",
   ],
   recipient_not_contracting: [
     "Für das minderjährige Kind schließt ein Elternteil den Vertrag und erhält die Rechnung. Die Rechnung an diesen Elternteil adressieren oder einen anderen Zahler erfassen.",
@@ -600,6 +600,12 @@ const ADDRESS_PARTS: Record<string, Pair> = {
 
 const RELOAD_HINT = /reload( the [a-z ]+)? and try again\.?$/i;
 
+/** `payer_not_identified` of an invoice that belongs to an order. */
+const PAYER_NOT_IDENTIFIED_FOR_ORDER: Pair = [
+  "Ein Dritter zahlt: Vor der Ausstellung braucht es die unterschriebene Kostenübernahmeerklärung zum Auftrag und den Ausweis des Zahlers (bei einer Organisation den Registerauszug) in den Dokumenten des Patienten.",
+  "Платит третье лицо: для выпуска счёта нужны подписанная Kostenübernahmeerklärung к заказу и удостоверение личности плательщика (для организации — выписка из реестра) в документах пациента.",
+];
+
 function errorBody(error: unknown): Record<string, unknown> | null {
   if (error && typeof error === "object" && "body" in error) {
     const body = (error as { body?: unknown }).body;
@@ -630,6 +636,7 @@ export function invoiceReleaseWarningText(
   },
   lang: string,
   currency?: string | null,
+  options: { orderBound?: boolean } = {},
 ) {
   return localizeInvoiceError(
     {
@@ -647,6 +654,7 @@ export function invoiceReleaseWarningText(
     lang,
     warning.code,
     currency ?? warning.currency,
+    { orderBound: options.orderBound },
   );
 }
 
@@ -781,7 +789,7 @@ export function localizeInvoiceError(
   lang: string,
   fallback: string,
   currency?: string | null,
-  options: { counterparty?: boolean } = {},
+  options: { counterparty?: boolean; orderBound?: boolean } = {},
 ) {
   // A refund, payment reversal or lower corrected receipt booked on a cash
   // default account (Kasse) never takes it below zero (2026-10-12).
@@ -799,6 +807,12 @@ export function localizeInvoiceError(
   }
   if (errorCode(error) === "dunning_previous_deadline_running") {
     return dunningDeadlineText(errorBody(error), lang);
+  }
+  // The release check wants the declaration of the invoice's own order; an
+  // invoice without an order names none (QA T4-13).
+  if (errorCode(error) === "payer_not_identified" && options.orderBound) {
+    const text = lang === "de" ? PAYER_NOT_IDENTIFIED_FOR_ORDER[0] : PAYER_NOT_IDENTIFIED_FOR_ORDER[1];
+    return `${text}${invoiceAddressNotPartyText(errorBody(error), lang)}`;
   }
   const coded = (options.counterparty ? COUNTERPARTY_CODES[errorCode(error)] : undefined) ?? CODES[errorCode(error)];
   if (coded) {
