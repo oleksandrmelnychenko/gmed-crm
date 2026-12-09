@@ -25823,7 +25823,7 @@ fn contract_vat_total_rows(
     {
         return single;
     }
-    per_rate.sort_by(|left, right| right.0.cmp(&left.0));
+    per_rate.sort_by_key(|(rate, _)| std::cmp::Reverse(*rate));
     per_rate
         .into_iter()
         .map(|(rate, vat)| {
