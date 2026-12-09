@@ -47,6 +47,7 @@ import { PortalDateChip } from "@/components/ui/portal-date-chip";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { formatPortalTimeWindow } from "@/lib/portal-datetime";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { OverlayDirtyBaseline } from "@/components/ui/overlay-dirty-baseline";
 import { AdminSheetScaffold, SheetFormFooter } from "@/components/admin-page-patterns";
 import { ColumnVisibilityMenu } from "@/components/data-table/column-visibility-menu";
 import { DataTable } from "@/components/data-table/data-table";
@@ -1720,6 +1721,8 @@ function useStaffServicesPageContent() {
 
       <Sheet requireChanges open={Boolean(selectedService)} onOpenChange={(open) => (!open ? closeServiceDetail() : undefined)}>
         <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-[720px]">
+          {/* A saved or cancelled edit leaves nothing unsaved (QA T7-09). */}
+          <OverlayDirtyBaseline version={editMode} />
           {selectedService ? (
             <AdminSheetScaffold
               icon={SERVICE_KIND_ICONS[selectedService.service_kind] ?? ConciergeBell}

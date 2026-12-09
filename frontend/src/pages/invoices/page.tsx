@@ -254,6 +254,7 @@ import {
   formatDateTime,
   invoiceToStatusForm,
   statusFormChanges,
+  statusFormEdited,
   invoiceToPayerForm,
   invoiceToVisibilityForm,
   invoiceDisplayNumber,
@@ -1142,6 +1143,13 @@ function useStaffInvoicesPageContent() {
     // A pending confirmation belongs to the attempt in the open dialog.
     setStatusConfirmation(null);
     setInvoiceUiField("statusDialogOpen", value);
+  };
+  // The status form as the dialog opened with it (QA T4-13, T5-30).
+  const [statusOpenedForm, setStatusOpenedForm] = useState<StatusForm | null>(null);
+  const openStatusDialog = (form: StatusForm) => {
+    setStatusForm(form);
+    setStatusOpenedForm(form);
+    setStatusDialogOpen(true);
   };
   const setVisibilityForm = (value: SetStateAction<VisibilityForm>) =>
     setInvoiceUiField("visibilityForm", value);
@@ -3718,8 +3726,7 @@ function useStaffInvoicesPageContent() {
                             setStatusError(null);
                             setStatusConfirmation(null);
                             setStornoConfirmOpen(false);
-                            setStatusForm((current) => ({ ...current, status: "sent" }));
-                            setStatusDialogOpen(true);
+                            openStatusDialog({ ...statusForm, status: "sent" });
                           }}
                         >
                           <Send className="size-3.5" />
@@ -3773,8 +3780,7 @@ function useStaffInvoicesPageContent() {
                                 setStatusError(null);
                                 setStatusConfirmation(null);
                                 setStornoConfirmOpen(false);
-                                setStatusForm((current) => ({ ...current, status: "cancelled" }));
-                                setStatusDialogOpen(true);
+                                openStatusDialog({ ...statusForm, status: "cancelled" });
                               }}
                             >
                               <Ban className="size-3.5" />
@@ -3791,8 +3797,7 @@ function useStaffInvoicesPageContent() {
                               setStatusConfirmation(null);
                               setStornoConfirmOpen(false);
                               // A status preset by «Выставить» and then dismissed is not kept.
-                              setStatusForm((current) => ({ ...current, status: invoiceToStatusForm(detail).status }));
-                              setStatusDialogOpen(true);
+                              openStatusDialog({ ...statusForm, status: invoiceToStatusForm(detail).status });
                             }}
                             disabled={!access.canManage}
                             aria-label={t.common_edit}
@@ -5988,7 +5993,7 @@ function useStaffInvoicesPageContent() {
         </DialogContent>
       </Dialog>
 
-      <Dialog dirty={statusDirty} open={statusDialogOpen} onOpenChange={setStatusDialogOpen}>
+      <Dialog dirty={statusFormEdited(statusForm, statusOpenedForm)} open={statusDialogOpen} onOpenChange={setStatusDialogOpen}>
         <DialogContent className="sm:max-w-2xl">
           <div className="space-y-5">
             <DialogHeader>

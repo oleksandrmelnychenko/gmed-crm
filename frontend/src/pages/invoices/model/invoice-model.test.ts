@@ -37,6 +37,7 @@ import {
   invoiceToPayerForm,
   knownPayerRole,
   statusFormChanges,
+  statusFormEdited,
   payerFormToPayload,
   payerRelationOptionLabel,
   payerRoleLabel,
@@ -872,5 +873,15 @@ describe("status form changes", () => {
     expect(statusFormChanges({ ...form, notes: "neu" }, sent)).toBe(false);
     const draft = { ...sent, status: "draft", released_at: null } as unknown as InvoiceItem;
     expect(statusFormChanges({ ...form, status: "draft", notes: "neu" }, draft)).toBe(true);
+  });
+
+  // QA T4-13, T5-30: «Выставить» presets the status; a refused release left nothing typed.
+  it("counts only input since the dialog opened as unsaved", () => {
+    const opened = { status: "sent", dueDate: "2026-12-01", notes: "", reason: "" } as const;
+    expect(statusFormEdited({ ...opened }, opened)).toBe(false);
+    expect(statusFormEdited({ ...opened, reason: "Fehler" }, opened)).toBe(true);
+    expect(statusFormEdited({ ...opened, dueDate: "2026-12-15" }, opened)).toBe(true);
+    expect(statusFormEdited({ ...opened, status: "draft" }, opened)).toBe(true);
+    expect(statusFormEdited(opened, null)).toBe(false);
   });
 });

@@ -948,6 +948,19 @@ export function statusFormChanges(form: StatusForm, invoice: InvoiceItem): boole
     || (!isInvoiceReleased(invoice) && form.notes.trim() !== current.notes.trim());
 }
 
+/**
+ * Whether closing the status dialog loses input: a status preset by
+ * «Выставить» or «Сторно» is no input, also after a refused attempt
+ * (QA T4-13, T5-30).
+ */
+export function statusFormEdited(form: StatusForm, opened: StatusForm | null): boolean {
+  if (!opened) return false;
+  return form.status !== opened.status
+    || form.dueDate !== opened.dueDate
+    || form.notes !== opened.notes
+    || form.reason !== opened.reason;
+}
+
 export function invoiceToVisibilityForm(invoice: InvoiceItem): VisibilityForm {
   return {
     portalVisible: invoice.portal_visible ?? true,
