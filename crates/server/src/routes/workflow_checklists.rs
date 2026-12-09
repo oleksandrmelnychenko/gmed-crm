@@ -1305,7 +1305,9 @@ async fn create_custom_workflow_item(
     body: AddWorkflowChecklistItemRequest,
 ) -> axum::response::Response {
     let item_text = body.item_text.trim();
-    if item_text.is_empty() || item_text.len() > 255 {
+    // 255 characters, as the form allows: a byte count refused a Cyrillic
+    // text of about 130 characters (QA T2-13).
+    if item_text.is_empty() || item_text.chars().count() > 255 {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Checklist item text is required (max 255)",

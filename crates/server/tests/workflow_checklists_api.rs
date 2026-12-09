@@ -986,3 +986,40 @@ async fn checklist_items_are_owned_by_staff_and_billing_only() {
     .unwrap();
     assert_eq!(owner, (Some(billing_id), "billing".to_string()));
 }
+
+// The limit of a checklist item is 255 characters, not bytes: a Cyrillic
+// text of 200 characters (400 bytes) is taken, 256 characters are not
+// (QA T2-13).
+#[tokio::test]
+async fn checklist_item_text_is_limited_by_characters_not_bytes() {
+    let Some((app, pool, _admin_id)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("workflow-length");
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    let pm_bearer = auth_header_for(pm_id, "patient_manager");
+    let patient_id = create_patient(&app, &pm_bearer, &tag).await;
+    let order_id = create_order(&app, &pm_bearer, patient_id).await;
+    let checklist_path = format!("/api/v1/orders/{order_id}/workflow-checklist");
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &checklist_path,
+        &pm_bearer,
+        Some(json!({ "item_text": "ж".repeat(200) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &checklist_path,
+        &pm_bearer,
+        Some(json!({ "item_text": "ж".repeat(256) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+}

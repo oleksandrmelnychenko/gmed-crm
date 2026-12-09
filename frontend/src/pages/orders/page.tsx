@@ -7365,6 +7365,8 @@ function useOrdersPageContent() {
                 >
                   <Input
                     id="order-workflow-item-sheet"
+                    // The server takes up to 255 characters (QA T2-13).
+                    maxLength={255}
                     value={workflowForm.itemText}
                     onChange={(event) =>
                       setWorkflowForm((current) => ({
