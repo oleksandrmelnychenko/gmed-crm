@@ -1426,3 +1426,115 @@ async fn counterparty_invoice_without_an_amount_is_not_released() {
     assert_eq!(priced_release_status, StatusCode::OK, "{priced_released}");
     assert_eq!(priced_released["status"], "sent");
 }
+
+/// QA 2026-12-08 T5-37: `{}` on the order link or on the internal note
+/// cleared them. A body without the field is refused and both stay; an
+/// explicit `null` still clears.
+#[tokio::test]
+async fn an_empty_body_keeps_the_order_link_and_the_internal_note() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    ensure_issuer_tax_registration(&pool).await;
+    let tag = unique_tag("cp-partial");
+    let billing_auth = bearer(seed_user(&pool, &tag, "billing").await, "billing");
+    let provider_id = seed_provider(&pool, &tag).await;
+    let (patient_id, _patient_user_id) = seed_patient_with_portal_user(&pool, admin_id, &tag).await;
+    let order_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
+           VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("ORD-CP-{tag}"))
+    .bind(patient_id)
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let (create_status, created) = json_request(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        &billing_auth,
+        Some(json!({
+            "provider_id": provider_id,
+            "currency": "EUR",
+            "related_order_id": order_id,
+            "internal_note": "Rückfrage bei der Klinik",
+            "line_items": [{
+                "description": "Fallkoordination",
+                "quantity": "1",
+                "unit_price_net": "100.00",
+                "vat_rate": "19",
+                "vat_category": "standard"
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::CREATED, "{created}");
+    let invoice_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let stored = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (Option<Uuid>, Option<String>)>(
+                "SELECT related_order_id, internal_note FROM invoices WHERE id = $1",
+            )
+            .bind(invoice_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let audits = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                r#"SELECT COUNT(*) FROM audit_log
+                   WHERE entity_id = $1
+                     AND action IN ('update_invoice_internal_note', 'update_counterparty_invoice_order_link')"#,
+            )
+            .bind(invoice_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(audits().await, 0);
+
+    let link_path = format!("/api/v1/invoices/{invoice_id}/related-order");
+    let note_path = format!("/api/v1/invoices/{invoice_id}/internal-note");
+    let (link_status, _) =
+        json_request(&app, "PUT", &link_path, &billing_auth, Some(json!({}))).await;
+    assert_eq!(link_status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (note_status, _) =
+        json_request(&app, "POST", &note_path, &billing_auth, Some(json!({}))).await;
+    assert_eq!(note_status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        stored().await,
+        (Some(order_id), Some("Rückfrage bei der Klinik".to_string()))
+    );
+    assert_eq!(audits().await, 0, "nothing changed, nothing audited");
+
+    // An explicit null still removes them, each with its audit row.
+    let (unlink_status, unlinked) = json_request(
+        &app,
+        "PUT",
+        &link_path,
+        &billing_auth,
+        Some(json!({ "related_order_id": null })),
+    )
+    .await;
+    assert_eq!(unlink_status, StatusCode::OK, "{unlinked}");
+    let (clear_status, cleared) = json_request(
+        &app,
+        "POST",
+        &note_path,
+        &billing_auth,
+        Some(json!({ "internal_note": null })),
+    )
+    .await;
+    assert_eq!(clear_status, StatusCode::OK, "{cleared}");
+    assert_eq!(stored().await, (None, None));
+    assert_eq!(audits().await, 2);
+}

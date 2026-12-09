@@ -114,6 +114,9 @@ pub(super) const ZERO_TOTAL_RELEASE: &str = "counterparty_invoice_zero_total";
 
 #[derive(Debug, Deserialize)]
 pub(super) struct UpdateRelatedOrderRequest {
+    /// Required; `null` removes the link. A body without the field is
+    /// refused: `{}` removed the link (QA 2026-12-08 T5-37).
+    #[serde(deserialize_with = "Option::deserialize")]
     pub related_order_id: Option<Uuid>,
 }
 

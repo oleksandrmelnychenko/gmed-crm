@@ -379,7 +379,9 @@ struct CreatePatientBillingInvoiceRequest {
 
 #[derive(Deserialize)]
 struct UpdateInvoiceInternalNoteRequest {
-    /// Empty or absent clears the note.
+    /// Required; empty or `null` clears the note. A body without the field
+    /// is refused: `{}` cleared the note (QA 2026-12-08 T5-37).
+    #[serde(deserialize_with = "Option::deserialize")]
     internal_note: Option<String>,
 }
 
