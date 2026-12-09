@@ -1301,21 +1301,24 @@ export function nextDunningLevel(events: DunningEvent[]) {
 }
 
 /**
- * Whether an invoice bills its estimate, so «По смете …» fits: an advance
- * does, and so does an invoice with a line of the estimate (its credit or the
- * closing line of a final). Basket items alone bill none (QA 2026-12-08 T3-18).
+ * Whether «По смете …» fits an invoice linked to an estimate: it does, except
+ * when every line bills something outside the estimate (it names its own
+ * source and no estimate line), like an interim of basket items (QA
+ * 2026-12-08 T3-18). Same rule as the server's printed «Angebot».
  */
 export function invoiceBillsEstimate(invoice: Pick<InvoiceItem, "invoice_type" | "line_items">): boolean {
   if (invoice.invoice_type === "advance") return true;
-  return (invoice.line_items ?? []).some((line) => {
+  const lines = invoice.line_items ?? [];
+  if (lines.length === 0) return true;
+  return !lines.every((line) => {
     const raw = line as unknown as Record<string, unknown>;
-    const source = typeof raw.source === "string" ? raw.source : "";
-    return (
-      raw.quote_line_index != null ||
-      raw.credited_quote_line_index != null ||
-      raw.quote_id != null ||
+    const source = typeof raw.source === "string" ? raw.source.trim() : "";
+    const billsEstimate =
+      "quote_line_index" in raw ||
+      "credited_quote_line_index" in raw ||
+      "quote_id" in raw ||
       source === "final_closing" ||
-      source.startsWith("advance")
-    );
+      source.startsWith("advance");
+    return !billsEstimate && source !== "";
   });
 }

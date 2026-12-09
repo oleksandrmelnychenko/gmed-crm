@@ -4459,17 +4459,31 @@ fn line_bills_quote(line: &serde_json::Map<String, Value>) -> bool {
             .is_some_and(|source| source.starts_with("advance"))
 }
 
-/// Whether the printed invoice names its estimate («Angebot»): an advance
-/// does, and so does an invoice with a line of the estimate. An invoice of
-/// basket items only bills no estimate line (QA 2026-12-08 T3-18).
+/// A line known to bill something outside the estimate: it names its own
+/// source (a delivered order service, a concierge service, a receipt) and
+/// none of the estimate. A line without any source is an older line of the
+/// estimate and does not count here.
+fn line_outside_quote(line: &serde_json::Map<String, Value>) -> bool {
+    !line_bills_quote(line)
+        && line
+            .get("source")
+            .and_then(Value::as_str)
+            .is_some_and(|source| !source.trim().is_empty())
+}
+
+/// Whether the printed invoice names its estimate («Angebot»): every invoice
+/// linked to one does, except one whose lines all bill something outside the
+/// estimate, like an interim of basket items (QA 2026-12-08 T3-18).
 fn invoice_bills_quote(invoice_type: &str, line_items: &Value) -> bool {
-    invoice_type == "advance"
-        || line_items.as_array().is_some_and(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_object)
-                .any(line_bills_quote)
-        })
+    if invoice_type == "advance" {
+        return true;
+    }
+    let Some(items) = line_items.as_array().filter(|items| !items.is_empty()) else {
+        return true;
+    };
+    !items
+        .iter()
+        .all(|item| item.as_object().is_some_and(line_outside_quote))
 }
 
 async fn enrich_invoice_line_items(
@@ -21207,12 +21221,17 @@ mod tests {
     #[test]
     fn only_an_invoice_with_an_estimate_line_names_the_estimate() {
         let basket = serde_json::json!([
-            { "description": "Labor", "source_order_leistung_id": "00000000-0000-0000-0000-000000000001" },
+            { "description": "Labor", "source": "final_order_service", "source_order_leistung_id": "00000000-0000-0000-0000-000000000001" },
             { "description": "Taxi", "source": "external_invoice" }
         ]);
         assert!(!invoice_bills_quote("interim", &basket));
         assert!(!invoice_bills_quote("final", &basket));
-        assert!(invoice_bills_quote("advance", &serde_json::json!([])));
+        assert!(invoice_bills_quote("advance", &basket));
+        // An older line without a source still names the estimate.
+        assert!(invoice_bills_quote(
+            "interim",
+            &serde_json::json!([{ "description": "MRT" }, { "description": "Taxi", "source": "external_invoice" }])
+        ));
         assert!(invoice_bills_quote(
             "interim",
             &serde_json::json!([{ "description": "MRT", "quote_line_index": 0 }])

@@ -947,9 +947,17 @@ describe("status form changes", () => {
 
 describe("invoiceBillsEstimate (QA T3-18)", () => {
   it("names the estimate only for an advance or a line of the estimate", () => {
-    const basket = [{ description: "Labor", source_order_leistung_id: "x" }] as unknown as InvoiceItem["line_items"];
+    const basket = [
+      { description: "Labor", source: "final_order_service", source_order_leistung_id: "x" },
+    ] as unknown as InvoiceItem["line_items"];
     expect(invoiceBillsEstimate({ invoice_type: "interim", line_items: basket })).toBe(false);
-    expect(invoiceBillsEstimate({ invoice_type: "advance", line_items: [] })).toBe(true);
+    expect(invoiceBillsEstimate({ invoice_type: "advance", line_items: basket })).toBe(true);
+    expect(
+      invoiceBillsEstimate({
+        invoice_type: "interim",
+        line_items: [{ description: "MRT" }] as unknown as InvoiceItem["line_items"],
+      }),
+    ).toBe(true);
     expect(
       invoiceBillsEstimate({
         invoice_type: "final",
