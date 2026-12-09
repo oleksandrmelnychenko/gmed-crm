@@ -410,7 +410,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
                     : tx("Не удалось определить клиента по документу. Выберите его вручную.", "Patient konnte nicht anhand des Dokuments zugeordnet werden. Bitte manuell auswählen.")}</p> : null}
                 <Field label={tx("Клиент", "Patient")}><NativeComboboxSelect aria-label={tx("Клиент", "Patient")} value={patientId} disabled={saving || Boolean(documentId)} onChange={(event) => { setManualPatientId(event.target.value); setOrderId(""); setConfirmed(false); }}>
                   <option value="">{tx("Найти клиента по имени или ID", "Patient nach Name oder ID suchen")}</option>
-                  {patients.map((patient) => <option key={patient.id} value={patient.id}>{[patient.last_name, patient.first_name, patient.patient_id].filter(Boolean).join(" · ")}</option>)}
+                  {patients.map((patient) => <option key={patient.id} value={patient.id}>{[[patient.first_name, patient.last_name].filter(Boolean).join(" "), patient.patient_id].filter(Boolean).join(" · ")}</option>)}
                 </NativeComboboxSelect></Field>
                 <Field label={tx("Заказ клиента (необязательно)", "Auftrag des Patienten (optional)")}><NativeComboboxSelect aria-label={tx("Заказ клиента", "Auftrag des Patienten")} value={orderId} disabled={!patientId || saving || Boolean(documentId)} onChange={(event) => { setOrderId(event.target.value); setOrderServiceId(""); setConfirmed(false); }}>
                   <option value="">{tx("Без заказа", "Ohne Auftrag")}</option>
