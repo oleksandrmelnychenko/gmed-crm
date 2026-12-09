@@ -197,7 +197,7 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
               packageId === plan.id ? "border-primary/40 bg-primary/10 text-foreground shadow-sm" : "border-border bg-card hover:border-primary/40 hover:bg-muted/40",
               saving && "pointer-events-none",
             )}>
-              <input type="radio" name="lead-portal-plan" value={plan.id} aria-label={plan.name} checked={packageId === plan.id}
+              <input type="radio" name="lead-portal-plan" value={plan.id} aria-label={plan.name} aria-describedby={plan.description?.trim() ? `lead-portal-plan-description-${plan.id}` : undefined} checked={packageId === plan.id}
                 disabled={saving} className="peer sr-only"
                 onChange={() => { setPackageId(plan.id); setResult(null); setError(null); setPickError(null); }} />
               <span aria-hidden="true" className={cn("flex size-4 shrink-0 items-center justify-center rounded-full border", packageId === plan.id ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50 bg-background")}>
@@ -205,7 +205,7 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
               </span>
               <span className="min-w-0 break-words">
                 <span className="block font-medium">{plan.name}</span>
-                {plan.description?.trim() ? <span className="mt-0.5 block text-xs leading-4 font-normal text-muted-foreground" data-testid="lead-portal-plan-description">{plan.description.trim()}</span> : null}
+                {plan.description?.trim() ? <span id={`lead-portal-plan-description-${plan.id}`} className="mt-0.5 block text-xs leading-4 font-normal text-muted-foreground" data-testid="lead-portal-plan-description">{plan.description.trim()}</span> : null}
               </span>
             </label>)}
           </fieldset> : <p className="text-muted-foreground">{text.empty}</p>}
