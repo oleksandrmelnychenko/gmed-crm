@@ -463,6 +463,7 @@ export function BasketTable({
     return items.filter((item) =>
       [
         item.description,
+        item.provider_name ?? "",
         item.performed_by_name ?? "",
         item.invoice_note ?? "",
         item.document_name ?? "",
@@ -497,6 +498,16 @@ export function BasketTable({
           <div title={item.description} className="line-clamp-2 font-medium leading-snug text-foreground">
             {item.description}
           </div>
+          {/* The linked provider, current also after a switch (QA T3-05). */}
+          {item.provider_id && item.provider_name ? (
+            <StaffLink
+              to={`/providers/${item.provider_id}`}
+              title={item.provider_name}
+              className="block truncate text-[11px] leading-4 text-sky-700 hover:underline dark:text-sky-400"
+            >
+              {item.provider_name}
+            </StaffLink>
+          ) : null}
           {item.source === "concierge_service" || item.is_cost_passthrough ? (
             <div className="flex flex-wrap gap-1">
               {item.source === "concierge_service" ? (
@@ -963,6 +974,14 @@ export function BasketInvoiceColumns({
                     <span className={NUMBER}>{basketDateLabel(item)}</span>
                     {" · "}
                     <span className={NUMBER}>{basketOpenQuantity(item).toLocaleString("de-DE")} × {money(item.unit_price)}</span>
+                    {item.provider_id && item.provider_name ? (
+                      <>
+                        {" · "}
+                        <StaffLink to={`/providers/${item.provider_id}`} className="text-sky-700 hover:underline dark:text-sky-400">
+                          {item.provider_name}
+                        </StaffLink>
+                      </>
+                    ) : null}
                     {item.performed_by_name ? ` · ${item.performed_by_name}` : ""}
                   </div>
                   <ItemChips item={item} tx={tx} de={de} />
@@ -1648,9 +1667,13 @@ export function BasketItemDialog({
                   onChange={(event) => {
                     const next = providerOptions.find((candidate) => candidate.id === event.target.value) ?? null;
                     const previousName = selectedProvider?.name?.trim() ?? "";
+                    const current = description.trim();
                     setSelectedProvider(next);
-                    if (next && (!description.trim() || (previousName && description.trim() === previousName))) {
+                    if (next && (!current || (previousName && current === previousName))) {
                       setDescription(next.name);
+                    } else if (next && previousName && current.startsWith(previousName)) {
+                      // «Apotheke A, Rezept 123» follows a switch to «Apotheke B» (QA T3-05).
+                      setDescription(`${next.name}${current.slice(previousName.length)}`);
                     }
                   }}
                 >

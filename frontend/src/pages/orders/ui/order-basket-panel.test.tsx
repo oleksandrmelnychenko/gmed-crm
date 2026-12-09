@@ -213,6 +213,39 @@ describe("OrderBasketPanel removal actions", () => {
     expect(onRemove).toHaveBeenCalledWith(removableOpen);
   });
 
+  it("names the linked provider of an outlay on its card, not only in the old description (QA T3-05)", () => {
+    const outlay = makeItem({
+      id: "outlay-provider",
+      kind: "kostenuebernahme",
+      description: "Kostenübernahme: Apotheke am Markt, Rezept 7",
+      is_cost_passthrough: true,
+      outlay_kind: "subcontractor",
+      provider_id: "prov-2",
+      provider_name: "Stadt-Apotheke Nord",
+    });
+    const unlinked = makeItem({ id: "outlay-free", provider_id: null, provider_name: "Freitext Lieferant" });
+    const html = renderToStaticMarkup(
+      <BasketInvoiceColumns
+        basket={makeBasket([outlay, unlinked])}
+        orderId="order-1"
+        patientId="patient-1"
+        canEdit
+        canBill
+        lang="ru"
+        tx={tx}
+        de={false}
+        money={money}
+        onEdit={() => undefined}
+        onRemove={() => undefined}
+        onChanged={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('href="/providers/prov-2"');
+    expect(html).toContain("Stadt-Apotheke Nord");
+    expect(html).not.toContain("Freitext Lieferant");
+  });
+
   it("shows remove button in table view («Таблица») only for removable unbilled basket items", () => {
     const removable = makeItem({ id: "tbl-manual", description: "Manual service" });
     const nonBasket = makeItem({ id: "tbl-order", source: "order", basket_item: false });
