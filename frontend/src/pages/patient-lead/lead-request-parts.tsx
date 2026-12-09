@@ -1040,6 +1040,7 @@ export function UploadedFileList({
   testId,
   onRemove,
   refused = [],
+  own = true,
 }: {
   documents: readonly LeadRequestDocument[];
   text: LeadRequestText;
@@ -1048,6 +1049,8 @@ export function UploadedFileList({
   onRemove: (documentId: string) => void;
   /** Copies GMED could not use: greyed, marked and each with its reason, never removable here. */
   refused?: readonly RefusedIdentityCopy[];
+  /** The viewer's own documents: «from your other request»; another person's (the other parent's) or staff: «from another request». */
+  own?: boolean;
 }) {
   if (refused.length > 0 && documents.length === 0) {
     return (
@@ -1090,7 +1093,7 @@ export function UploadedFileList({
                   <PortalDateChip timestamp={document.uploaded_at} />
                   {document.added_after_submit ? <StatusChip tone="warning">{text.addedAfterSend}</StatusChip> : null}
                   {document.reviewed ? <StatusChip tone="success"><Check aria-hidden="true" />{text.documentTakenOver}</StatusChip> : null}
-                  {document.from_other_request ? <StatusChip tone="info">{text.documentFromOtherRequest}</StatusChip> : null}
+                  {document.from_other_request ? <StatusChip tone="info">{own ? text.documentFromOtherRequest : text.documentFromOtherPersonRequest}</StatusChip> : null}
                   {document.from_patient_record ? <StatusChip tone="info">{text.documentFromPatientRecord}</StatusChip> : null}
                   {document.from_earlier_request ? <StatusChip tone="neutral">{text.documentFromEarlierRequest}</StatusChip> : null}
                 </span>

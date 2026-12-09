@@ -619,6 +619,8 @@ export function RepresentativeUpload({
         emptyText={kind === "identity" ? text.noIdentityDocuments : text.noAuthorityDocuments}
         testId={`${id}-list`}
         onRemove={(documentId) => void remove(documentId)}
+        // The other parent's document comes from that parent's own request (QA 2026-12-08, T9-07).
+        own={Boolean(person?.mine) && !staffMode}
       />
       {kind === "identity" && person && lang && staffMode ? (
         <RepresentativeIdentityData request={request} slot={slot} person={person} text={text} lang={lang} enqueue={enqueue} onChange={onChange} />

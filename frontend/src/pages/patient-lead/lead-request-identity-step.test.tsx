@@ -232,6 +232,35 @@ describe("step \"Document\" in a parent's login for a minor", () => {
     expect(adultHtml).toContain("З вашої іншої заявки");
     expect(adultHtml).toContain("Завантажити інший файл");
   });
+
+  it("marks the other parent's document as from another request, not «your other request» (QA 2026-12-08, T9-07)", () => {
+    const fromOwnRequest = (id: string, name: string) => ({
+      ...document(id, name),
+      uploaded_by_me: false,
+      can_delete: false,
+      from_other_request: true,
+    });
+    const father: LeadRequestRepresentative = {
+      ...mother,
+      id: "rep-2",
+      slot: "rep2",
+      mine: false,
+      first_name: "Adam",
+      identity_documents: [fromOwnRequest("doc-father-own", "pass-adam.jpg")],
+    };
+    const html = render(request({ guardian: true, minor: true, representatives: [mother, father] }), "ru");
+    expect(html).toContain("pass-adam.jpg");
+    expect(html).toContain("Из другой заявки");
+    expect(html).not.toContain("Из вашей другой заявки");
+
+    // The parent's own reused document keeps «your»; staff never read «your».
+    const motherReused = { ...mother, identity_documents: [fromOwnRequest("doc-mother-own", "pass-anna.jpg")] };
+    const own = render(request({ guardian: true, minor: true, representatives: [motherReused] }), "ru");
+    expect(own).toContain("Из вашей другой заявки");
+    const staff = render(request({ guardian: true, minor: true, representatives: [motherReused] }), "ru", true);
+    expect(staff).toContain("Из другой заявки");
+    expect(staff).not.toContain("Из вашей другой заявки");
+  });
 });
 
 describe("a box that names another section", () => {

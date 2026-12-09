@@ -138,6 +138,8 @@ export type LeadRequestText = {
   documentFromEarlierRequest: string;
   /** Reused from another active request of this login (e.g. parent's own request ↔ child's request). */
   documentFromOtherRequest: string;
+  /** The same for a document of another person (the other parent's own request) or read by staff. */
+  documentFromOtherPersonRequest: string;
   /** Reused from an existing patient record at GMED. */
   documentFromPatientRecord: string;
   /** Step 2 status badges and reused-document guidance. */
@@ -1276,6 +1278,7 @@ const de: LeadRequestText = {
   documentTakenOver: "Von uns übernommen",
   documentFromEarlierRequest: "Aus Ihrer früheren Anfrage",
   documentFromOtherRequest: "Aus Ihrer anderen Anfrage",
+  documentFromOtherPersonRequest: "Aus einer anderen Anfrage",
   documentFromPatientRecord: "Bereits bei GMED hinterlegt",
   identityDocumentUploadedBadge: "Hochgeladen",
   identityDocumentReusedBadge: "Bereits hinterlegt",
@@ -1946,6 +1949,7 @@ const ru: LeadRequestText = {
   documentTakenOver: "Принято в работу",
   documentFromEarlierRequest: "Из вашей прежней заявки",
   documentFromOtherRequest: "Из вашей другой заявки",
+  documentFromOtherPersonRequest: "Из другой заявки",
   documentFromPatientRecord: "Уже есть в GMED",
   identityDocumentUploadedBadge: "Загружен",
   identityDocumentReusedBadge: "Уже загружен",
@@ -2611,6 +2615,7 @@ const uk: LeadRequestText = {
   documentTakenOver: "Прийнято в роботу",
   documentFromEarlierRequest: "З вашої попередньої заявки",
   documentFromOtherRequest: "З вашої іншої заявки",
+  documentFromOtherPersonRequest: "З іншої заявки",
   documentFromPatientRecord: "Уже є в GMED",
   identityDocumentUploadedBadge: "Завантажено",
   identityDocumentReusedBadge: "Уже завантажено",
@@ -3276,6 +3281,7 @@ const en: LeadRequestText = {
   documentTakenOver: "Taken over by us",
   documentFromEarlierRequest: "From your earlier request",
   documentFromOtherRequest: "From your other request",
+  documentFromOtherPersonRequest: "From another request",
   documentFromPatientRecord: "Already on file with GMED",
   identityDocumentUploadedBadge: "Uploaded",
   identityDocumentReusedBadge: "Already on file",
