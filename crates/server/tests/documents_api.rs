@@ -7997,6 +7997,8 @@ async fn single_order_and_order_cost_estimate_are_generated_as_separate_document
     assert!(pdf_text.contains(&format!("KV-{tag}")), "{pdf_text:?}");
     assert!(pdf_text.contains("separates Dokument"), "{pdf_text:?}");
     assert!(pdf_text.contains("Koordination vor stationärer Aufnahme"));
+    // A free quote line's note stays internal (QA T1-07).
+    assert!(!pdf_text.contains("Vorprüfung"), "{pdf_text:?}");
     assert!(pdf_text.contains("HONORAR*"));
     assert!(!pdf_text.contains("Leistung — Einzelpreis — Menge — Summe"));
     assert!(!pdf_text.contains(
@@ -8076,6 +8078,131 @@ async fn single_order_and_order_cost_estimate_are_generated_as_separate_document
         estimate_text.contains("Munich-signature"),
         "{estimate_text:?}"
     );
+}
+
+/// QA T1-07 (owner 2026-12-09): the «Заметки» of an order service stay
+/// internal. The Einzelauftrag prints a catalogue line's description as its
+/// scope and a free line's name, never the staff notes the quote carries.
+#[tokio::test]
+async fn single_order_prints_no_staff_notes_of_the_order_services() {
+    let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("doc-single-order-notes");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let contract_id = seed_framework_contract(&pool, patient_id, admin_id, &tag).await;
+    let order_id = seed_order_with_contract(&pool, patient_id, contract_id, admin_id, &tag).await;
+    // The order line takes the catalogue description as its snapshot.
+    let agency_service_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO agency_service_catalog (
+                service_key, service_name, description, unit_label,
+                unit_price, currency, vat_rate, is_active, valid_from, created_by
+           ) VALUES ($1, 'Organisation der Behandlung', 'Terminkoordination mit Katalogumfang',
+                     'unit', 550, 'EUR', 19, true, '2026-01-01', $2)
+           RETURNING id"#,
+    )
+    .bind(format!("notes_scope_{tag}"))
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let catalog_line: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO order_leistungen (
+                order_id, patient_id, description, quantity, unit_price, vat_rate,
+                status, agency_service_id, notes
+           ) VALUES (
+                $1, $2, 'Organisation der Behandlung', 1, 550, 19, 'planned', $3,
+                'Kassennotiz nur intern'
+           ) RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(agency_service_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let free_line: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO order_leistungen (
+                order_id, patient_id, description, quantity, unit_price, vat_rate,
+                status, notes
+           ) VALUES ($1, $2, 'Aktenkopie', 1, 40, 19, 'planned', 'Freinotiz nur intern')
+           RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // The quote lines as the quote builder stores them: catalogue description
+    // and staff notes in one `notes` text.
+    sqlx::query(
+        r#"INSERT INTO quotes (
+                order_id, quote_number, total_net, total_vat, total_gross,
+                status, valid_until, line_items, created_by
+           ) VALUES ($1, $2, 590, 112.10, 702.10, 'sent', '2026-05-20', $3::jsonb, $4)"#,
+    )
+    .bind(order_id)
+    .bind(format!("KV-{tag}"))
+    .bind(json!([
+        {
+            "description": "Organisation der Behandlung",
+            "quantity": "1",
+            "unit_price": "550",
+            "vat_rate": "19",
+            "line_net": "550",
+            "line_gross": "654.50",
+            "source_order_leistung_id": catalog_line,
+            "notes": "Terminkoordination mit Katalogumfang\nKassennotiz nur intern"
+        },
+        {
+            "description": "Aktenkopie",
+            "quantity": "1",
+            "unit_price": "40",
+            "vat_rate": "19",
+            "line_net": "40",
+            "line_gross": "47.60",
+            "source_order_leistung_id": free_line,
+            "notes": "Freinotiz nur intern"
+        }
+    ]))
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/documents/generate",
+        &admin_bearer,
+        Some(json!({
+            "template_id": "single_order",
+            "patient_id": patient_id,
+            "order_id": order_id,
+            "language": "de",
+            "bindings": {
+                "bank_holder": "Configured account holder",
+                "bank_iban": "DE00 0000 0000 0000 0000 00"
+            }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "generate single order: {body:?}");
+    let document_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
+    let (status, bytes) = bytes_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents/{document_id}/download"),
+        &admin_bearer,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let pdf_text = extract_pdf_text(&bytes);
+    assert!(pdf_text.contains("Katalogumfang"), "{pdf_text:?}");
+    assert!(pdf_text.contains("Aktenkopie"), "{pdf_text:?}");
+    for internal in ["Kassennotiz", "Freinotiz"] {
+        assert!(!pdf_text.contains(internal), "{internal}: {pdf_text:?}");
+    }
 }
 
 /// A non-cancelled invoice of the order addressed to a free-text payer with

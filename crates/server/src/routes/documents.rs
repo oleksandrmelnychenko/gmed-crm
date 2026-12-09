@@ -20689,11 +20689,16 @@ async fn generate_document(
                 .map(parse_contract_conditions)
                 .unwrap_or_default();
 
-            let mut line_items = quote_row
+            let mut line_items = match quote_row
                 .as_ref()
                 .and_then(|row| row.try_get::<Option<Value>, _>("line_items").ok().flatten())
-                .map(|value| parse_quote_line_items(&value))
-                .unwrap_or_default();
+            {
+                Some(value) => match quote_lines_without_staff_notes(&state, &value).await {
+                    Ok(cleaned) => parse_quote_line_items(&cleaned),
+                    Err(resp) => return resp,
+                },
+                None => Vec::new(),
+            };
             if let Err(resp) = exemption_reasons_or_500(&state, &mut line_items).await {
                 return resp;
             }
@@ -34296,6 +34301,65 @@ async fn load_generated_appointment_scope(
     })
 }
 
+/// Stored quote lines as the order documents print them (owner 2026-12-09,
+/// QA T1-07). The `notes` of a quote line made from an order line hold the
+/// catalogue description of that line followed by the staff's «Заметки»; the
+/// staff notes stay internal. A line keeps only the catalogue description its
+/// order line was created with, and a line without one (a free line) keeps
+/// no notes, so the Einzelauftrag prints the service itself as its scope.
+async fn quote_lines_without_staff_notes(
+    state: &AppState,
+    lines: &Value,
+) -> Result<Value, axum::response::Response> {
+    let Some(array) = lines.as_array() else {
+        return Ok(lines.clone());
+    };
+    let source_id = |line: &Value| {
+        line.get("source_order_leistung_id")
+            .and_then(Value::as_str)
+            .and_then(|id| Uuid::parse_str(id).ok())
+    };
+    let source_ids = array.iter().filter_map(source_id).collect::<Vec<_>>();
+    let catalog_descriptions: HashMap<Uuid, String> = if source_ids.is_empty() {
+        HashMap::new()
+    } else {
+        sqlx::query_as::<_, (Uuid, String)>(
+            r#"SELECT id, btrim(agency_service_description_snapshot)
+               FROM order_leistungen
+               WHERE id = ANY($1)
+                 AND NULLIF(btrim(agency_service_description_snapshot), '') IS NOT NULL"#,
+        )
+        .bind(&source_ids)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "load catalogue descriptions of quote lines");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load quote context",
+            )
+        })?
+        .into_iter()
+        .collect()
+    };
+    let mut cleaned = array.clone();
+    for line in &mut cleaned {
+        let catalog_description = source_id(line).and_then(|id| catalog_descriptions.get(&id));
+        let Some(object) = line.as_object_mut() else {
+            continue;
+        };
+        match catalog_description {
+            Some(description) => {
+                object.insert("notes".to_string(), Value::String(description.clone()));
+            }
+            None => {
+                object.remove("notes");
+            }
+        }
+    }
+    Ok(Value::Array(cleaned))
+}
+
 async fn load_order_quote_summary(
     state: &AppState,
     order_id: Uuid,
@@ -34321,11 +34385,15 @@ async fn load_order_quote_summary(
         )
     })?;
 
-    let mut line_items = row
+    let mut line_items = match row
         .as_ref()
         .and_then(|row| row.try_get::<Option<Value>, _>("line_items").ok().flatten())
-        .map(|value| parse_quote_line_items(&value))
-        .unwrap_or_default();
+    {
+        Some(value) => {
+            parse_quote_line_items(&quote_lines_without_staff_notes(state, &value).await?)
+        }
+        None => Vec::new(),
+    };
     exemption_reasons_or_500(state, &mut line_items).await?;
     Ok(row.map(|row| OrderQuoteSummary {
         quote_number: row
