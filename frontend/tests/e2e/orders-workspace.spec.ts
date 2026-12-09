@@ -586,10 +586,11 @@ test("planning lays doctors out on the grid and creates every visit at once (pla
   await expect(planner).toBeVisible();
   // The grid opens on the order's next planned day and shows taken time without other patients' names.
   await expect(planner).toContainText("Пн, 16.11.2026");
-  // The patient's own visit is a readable card marked «уже записан»; another patient's booking is taken time only.
+  // The patient's own visit is a readable card that names its status; another patient's booking is taken time only.
   await expect(planner.getByTestId("order-visit-planner-existing")).toHaveCount(1);
   await expect(planner.getByTestId("order-visit-planner-existing")).toContainText("Kardiologie");
-  await expect(planner.getByTestId("order-visit-planner-existing")).toContainText("уже записан");
+  await expect(planner.getByTestId("order-visit-planner-existing")).toContainText("Запланирован");
+  await expect(planner.getByTestId("order-visit-planner-existing-status")).toHaveText("Запланирован");
   await expect(planner.getByTestId("order-visit-planner-busy")).toHaveCount(1);
   await expect(planner.getByTestId("order-visit-planner-busy")).toContainText("Занято: врач");
   expect(busyQuery).toContain("from=2026-11-16");

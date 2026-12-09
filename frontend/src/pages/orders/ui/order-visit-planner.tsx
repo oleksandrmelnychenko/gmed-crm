@@ -10,6 +10,8 @@ import { Banner } from "@/components/ui-shell";
 import { ApiRequestError, apiFetch } from "@/lib/api";
 import { addDaysToDateKey, appDateKey } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
+import { appointmentStatusBadgeClassName } from "@/pages/appointments/appearance/status-appearance";
+import type { AppointmentStatus } from "@/pages/appointments/model/types";
 import { notifyOrderBudgetChanged, plannedVisitsDeltaGross } from "@/components/order-budget/order-budget";
 import { OrderBudgetLine, useOrderBudget } from "@/components/order-budget/order-budget-indicator";
 import {
@@ -205,6 +207,24 @@ type Popover =
   /** An existing visit of the order, in the same editor. */
   | { kind: "visit"; id: string; day?: string }
   | null;
+
+/** The status a visit card names in the planner grid. */
+function visitStatusLabel(status: string, tx: (ru: string, german: string) => string): string {
+  switch (status) {
+    case "planned":
+      return tx("Запланирован", "Geplant");
+    case "confirmed":
+      return tx("Подтверждён", "Bestätigt");
+    case "in_progress":
+      return tx("В процессе", "Läuft");
+    case "completed":
+      return tx("Состоялся", "Stattgefunden");
+    case "cancelled":
+      return tx("Отменён", "Abgesagt");
+    default:
+      return tx("Записан", "Gebucht");
+  }
+}
 
 function failuresOf(error: unknown): BatchFailure[] | null {
   if (!(error instanceof ApiRequestError)) return null;
@@ -1601,8 +1621,12 @@ export function OrderVisitPlanner({
           className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
         >
           <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className="inline-block h-3 w-4 rounded-sm border-l-4 border-slate-500 bg-slate-100 dark:bg-slate-800" />
-            {tx("уже записан (приём пациента)", "schon gebucht (Termin des Patienten)")}
+            <span aria-hidden="true" className="inline-block h-3 w-4 rounded-sm border border-slate-300 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900" />
+            {tx("приём пациента", "Termin des Patienten")}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="inline-block h-3 w-4 rounded-sm border border-teal-300 bg-teal-50 shadow-sm dark:border-teal-800 dark:bg-teal-950/40" />
+            {tx("немедицинский приём", "nicht-medizinischer Termin")}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span
@@ -1920,7 +1944,7 @@ export function OrderVisitPlanner({
                         className={cn(
                           "pointer-events-none absolute overflow-hidden whitespace-nowrap rounded border px-1 text-[10px] font-semibold leading-[14px] tabular-nums",
                           own
-                            ? "z-[2] border-l-4 border-slate-300 border-l-slate-500 bg-slate-100 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            ? "z-[2] border-slate-300 bg-white text-slate-800 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                             : "z-[1] border-border bg-card bg-[repeating-linear-gradient(135deg,var(--color-muted)_0_6px,transparent_6px_10px)] text-muted-foreground",
                         )}
                         style={edgeStyle(id, segment.edge)}
@@ -1959,12 +1983,96 @@ export function OrderVisitPlanner({
                         ? `${appointmentsHref}&appointment=${encodeURIComponent(slot.id)}`
                         : null;
                     const cardTitle = slot.title ?? tx("Приём пациента", "Termin des Patienten");
+                    const cardHeight = ((end - start) / GRID_STEP_MINUTES) * ROW_PX - 2;
+                    // A card tall enough for a row of buttons names its actions;
+                    // a short card keeps them as icons beside the time, one line
+                    // of title and one line of marks.
+                    const roomy = cardHeight >= 96;
+                    const showWho = cardHeight >= 70;
+                    const canAddToEstimate = Boolean(outsideQuote && onAddToEstimate && existing && "date" in existing);
+                    const status = existing?.status ?? null;
+                    const statusLabel = !slot.same_order
+                      ? tx("Другой заказ", "Anderer Auftrag")
+                      : status
+                        ? visitStatusLabel(status, tx)
+                        : tx("Уже записан", "Schon gebucht");
+                    const chipClass = "inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded border px-1 text-[10px] font-medium leading-[14px]";
+                    const confirmButton = visitId ? (
+                      <button
+                        type="button"
+                        data-testid="order-visit-planner-confirm"
+                        aria-label={tx("Подтвердить приём", "Termin bestätigen")}
+                        title={tx("Подтвердить приём", "Termin bestätigen")}
+                        disabled={Boolean(confirmingVisitIds)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onConfirmVisit?.(visitId);
+                        }}
+                        className={cn(
+                          "pointer-events-auto inline-flex shrink-0 items-center justify-center gap-1 rounded border border-emerald-600 bg-white text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 dark:bg-slate-900 dark:text-emerald-300",
+                          roomy ? "h-5 min-w-5 px-1 text-[10px] font-medium" : "size-5",
+                        )}
+                      >
+                        {confirmingVisitIds?.includes(visitId) ? (
+                          <LoaderCircle className="size-3 animate-spin" />
+                        ) : (
+                          <Check aria-hidden="true" className="size-3" />
+                        )}
+                        {roomy ? <span className="hidden @[10rem]:inline">{tx("Подтвердить", "Bestätigen")}</span> : null}
+                      </button>
+                    ) : null;
+                    const cancelButton = cancelId ? (
+                      <button
+                        type="button"
+                        data-testid="order-visit-planner-cancel"
+                        aria-label={tx("Отменить приём", "Termin absagen")}
+                        title={tx("Отменить приём", "Termin absagen")}
+                        disabled={Boolean(confirmingVisitIds)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onCancelVisit?.(cancelId);
+                        }}
+                        className={cn(
+                          "pointer-events-auto inline-flex shrink-0 items-center justify-center gap-1 rounded border border-destructive/50 bg-white text-destructive hover:bg-destructive/10 disabled:opacity-50 dark:bg-slate-900",
+                          roomy ? "h-5 min-w-5 px-1 text-[10px] font-medium" : "size-5",
+                        )}
+                      >
+                        <X aria-hidden="true" className="size-3" />
+                        {roomy ? <span className="hidden @[10rem]:inline">{tx("Отменить", "Absagen")}</span> : null}
+                      </button>
+                    ) : null;
+                    const addToEstimateButton = canAddToEstimate ? (
+                      <button
+                        type="button"
+                        data-testid="order-visit-planner-existing-add-to-estimate"
+                        aria-label={tx("Добавить в смету", "In den KV aufnehmen")}
+                        title={tx("Добавить в смету", "In den KV aufnehmen")}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onAddToEstimate?.(existing as OrderPipelineAppointment);
+                        }}
+                        className={cn(
+                          "pointer-events-auto inline-flex h-5 shrink-0 items-center justify-center gap-0.5 rounded border border-amber-400 bg-white text-[10px] font-medium text-amber-900 hover:bg-amber-50 dark:bg-slate-900 dark:text-amber-200",
+                          roomy ? "px-1" : "min-w-5 px-0.5 @[10rem]:px-1",
+                        )}
+                      >
+                        <Plus aria-hidden="true" className={cn("size-3", roomy && "hidden @[10rem]:inline")} />
+                        <span className={roomy ? undefined : "hidden @[10rem]:inline"}>{tx("В смету", "In KV")}</span>
+                      </button>
+                    ) : null;
                     return (
                       <div
                         key={id}
                         data-testid="order-visit-planner-existing"
                         data-appointment-type={existing?.appointment_type ?? undefined}
-                        title={`${tx("Уже записан", "Schon gebucht")}: ${range} ${slot.title ?? ""} ${who}`}
+                        title={[
+                          `${statusLabel}: ${range} ${slot.title ?? ""}`.trim(),
+                          who,
+                          outsideQuote ? tx("Вне сметы", "Außerhalb KV") : "",
+                          hiddenFromPatient ? tx("Не видно пациенту", "Für Patienten nicht sichtbar") : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                         role={editId ? "button" : undefined}
                         tabIndex={editId ? 0 : undefined}
                         aria-label={editId ? `${tx("Изменить приём", "Termin bearbeiten")}: ${range} ${slot.title ?? ""}` : undefined}
@@ -1981,125 +2089,99 @@ export function OrderVisitPlanner({
                             : undefined
                         }
                         className={cn(
-                          "absolute z-[2] overflow-hidden rounded border border-l-4 px-1 text-[11px] leading-4",
+                          "@container absolute z-[2] flex flex-col overflow-hidden rounded-md border px-1 py-0.5 text-[11px] leading-4 shadow-sm",
+                          roomy && "gap-0.5 py-1",
                           isNonMedical
-                            ? "border-teal-300/80 bg-teal-50/90 text-teal-950 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-100"
-                            : "border-slate-300 bg-slate-100 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100",
+                            ? "border-teal-300 bg-teal-50 text-teal-950 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-100"
+                            : "border-slate-300 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100",
                           editId
                             ? isNonMedical
-                              ? "cursor-pointer hover:border-teal-400 hover:bg-teal-100/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-teal-950/60"
-                              : "cursor-pointer hover:border-slate-400 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-slate-700"
+                              ? "cursor-pointer hover:border-teal-400 hover:bg-teal-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-teal-950/60"
+                              : "cursor-pointer hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-slate-800"
                             : "pointer-events-none",
                           popover?.kind === "visit" && popover.id === editId && "ring-2 ring-orange-500",
                           openingVisitId === editId && editId && "opacity-60",
-                          visitId
-                            ? "border-l-amber-500"
-                            : isNonMedical
-                              ? "border-l-teal-500"
-                              : "border-l-slate-500",
-                          visitId && cancelId ? "pr-11" : visitId || cancelId ? "pr-6" : undefined,
                         )}
                         style={{
                           top: topOf(start) + 1,
-                          height: ((end - start) / GRID_STEP_MINUTES) * ROW_PX - 2,
+                          height: cardHeight,
                           ...laneStyle(id),
                         }}
                       >
-                        <span className="font-semibold tabular-nums">{range}</span>{" "}
-                        {detailHref ? (
-                          <StaffLink
-                            to={detailHref}
-                            data-testid="order-visit-planner-existing-link"
-                            className="pointer-events-auto font-medium hover:underline"
-                          >
-                            {cardTitle}
-                          </StaffLink>
-                        ) : (
-                          cardTitle
-                        )}
-                        {who ? (
-                          <span className="block truncate text-slate-600 dark:text-slate-300">
+                        <div className="flex min-w-0 shrink-0 items-start gap-1">
+                          <div className={cn("min-w-0 flex-1", roomy ? "line-clamp-3" : "truncate")}>
+                            <span className="font-semibold tabular-nums">{range}</span>{" "}
+                            {detailHref ? (
+                              <StaffLink
+                                to={detailHref}
+                                data-testid="order-visit-planner-existing-link"
+                                className="pointer-events-auto font-medium hover:underline"
+                              >
+                                {cardTitle}
+                              </StaffLink>
+                            ) : (
+                              <span className="font-medium">{cardTitle}</span>
+                            )}
+                          </div>
+                        </div>
+                        {who && showWho ? (
+                          <span className="block shrink-0 truncate text-slate-600 dark:text-slate-300">
                             {who}
                           </span>
                         ) : null}
-                        <span className="flex flex-wrap items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                          {isNonMedical ? (
-                            <span className="rounded bg-teal-100 px-1 text-[9px] font-semibold text-teal-800 dark:bg-teal-900/60 dark:text-teal-200">
-                              {tx("немед.", "nicht-med.")}
+                        <div className="flex min-w-0 shrink-0 items-center gap-1">
+                        <span className={cn("flex min-w-0 items-center gap-1", roomy ? "flex-wrap" : "flex-1 flex-nowrap overflow-hidden")}>
+                          <span
+                            data-testid="order-visit-planner-existing-status"
+                            className={cn(
+                              chipClass,
+                              !roomy && "block min-w-0 shrink truncate",
+                              status && slot.same_order
+                                ? appointmentStatusBadgeClassName(status as AppointmentStatus)
+                                : "border-slate-200 bg-slate-100 text-slate-700",
+                            )}
+                          >
+                            {statusLabel}
+                          </span>
+                          {outsideQuote ? (
+                            <span
+                              data-testid="order-visit-planner-existing-outside-quote"
+                              className={cn(chipClass, !roomy && "hidden @[10rem]:inline-flex", "border-amber-200 bg-amber-100 text-amber-900 dark:border-amber-900 dark:bg-amber-950/70 dark:text-amber-200")}
+                            >
+                              {tx("Вне сметы", "Außerhalb KV")}
                             </span>
-                          ) : (
-                            <span>{tx("уже записан", "schon gebucht")}</span>
-                          )}
+                          ) : null}
                           {hiddenFromPatient ? (
                             <span
                               data-testid="order-visit-planner-existing-hidden"
                               title={tx("Не видно пациенту", "Für Patienten nicht sichtbar")}
                               aria-label={tx("Не видно пациенту", "Für Patienten nicht sichtbar")}
-                              className="inline-flex items-center text-muted-foreground"
+                              className={cn(chipClass, !roomy && "hidden @[10rem]:inline-flex", "border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300")}
                             >
-                              <EyeOff aria-hidden="true" className="size-3" />
+                              <EyeOff aria-hidden="true" className="size-3 shrink-0" />
+                              <span className={roomy ? "hidden @[10rem]:inline" : "hidden"}>{tx("Не видно пациенту", "Für Patienten nicht sichtbar")}</span>
                             </span>
                           ) : null}
-                          {outsideQuote ? (
-                            <span
-                              data-testid="order-visit-planner-existing-outside-quote"
-                              className="inline-flex items-center gap-1 rounded bg-amber-100 px-1 text-[9px] font-semibold normal-case tracking-normal text-amber-900 dark:bg-amber-950/70 dark:text-amber-200"
-                            >
-                              {tx("вне сметы", "außerhalb KV")}
-                              {onAddToEstimate && existing && "date" in existing ? (
-                                <button
-                                  type="button"
-                                  data-testid="order-visit-planner-existing-add-to-estimate"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    onAddToEstimate(existing as OrderPipelineAppointment);
-                                  }}
-                                  className="pointer-events-auto underline hover:text-amber-950 dark:hover:text-amber-100"
-                                >
-                                  {tx("+ В смету", "+ In KV")}
-                                </button>
-                              ) : null}
+                          {isNonMedical ? (
+                            <span className={cn(chipClass, !roomy && "hidden @[10rem]:inline-flex", "border-teal-200 bg-teal-100 text-teal-800 dark:border-teal-800 dark:bg-teal-900/60 dark:text-teal-200")}>
+                              {tx("Немед.", "Nicht-med.")}
                             </span>
                           ) : null}
                         </span>
-                        {visitId ? (
-                          <button
-                            type="button"
-                            data-testid="order-visit-planner-confirm"
-                            aria-label={tx("Подтвердить приём", "Termin bestätigen")}
-                            title={tx("Подтвердить приём", "Termin bestätigen")}
-                            disabled={Boolean(confirmingVisitIds)}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              onConfirmVisit?.(visitId);
-                            }}
-                            className="pointer-events-auto absolute right-0.5 top-0.5 inline-flex size-5 items-center justify-center rounded border border-emerald-600 bg-white text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 dark:bg-slate-900 dark:text-emerald-300"
-                          >
-                            {confirmingVisitIds?.includes(visitId) ? (
-                              <LoaderCircle className="size-3 animate-spin" />
-                            ) : (
-                              <Check aria-hidden="true" className="size-3" />
-                            )}
-                          </button>
-                        ) : null}
-                        {cancelId ? (
-                          <button
-                            type="button"
-                            data-testid="order-visit-planner-cancel"
-                            aria-label={tx("Отменить приём", "Termin absagen")}
-                            title={tx("Отменить приём", "Termin absagen")}
-                            disabled={Boolean(confirmingVisitIds)}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              onCancelVisit?.(cancelId);
-                            }}
-                            className={cn(
-                              "pointer-events-auto absolute top-0.5 inline-flex size-5 items-center justify-center rounded border border-destructive/50 bg-white text-destructive hover:bg-destructive/10 disabled:opacity-50 dark:bg-slate-900",
-                              visitId ? "right-6" : "right-0.5",
-                            )}
-                          >
-                            <X aria-hidden="true" className="size-3" />
-                          </button>
+                          {!roomy && (addToEstimateButton || confirmButton || cancelButton) ? (
+                            <span className="flex shrink-0 gap-0.5">
+                              {addToEstimateButton}
+                              {cancelButton}
+                              {confirmButton}
+                            </span>
+                          ) : null}
+                        </div>
+                        {roomy && (confirmButton || cancelButton || addToEstimateButton) ? (
+                          <span className="mt-auto flex shrink-0 flex-wrap items-center gap-0.5 pt-0.5">
+                            {addToEstimateButton}
+                            {confirmButton}
+                            {cancelButton}
+                          </span>
                         ) : null}
                       </div>
                     );
