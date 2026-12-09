@@ -9843,6 +9843,16 @@ async fn list_invoices(
                         i.payer_vat_id, i.payer_buyer_reference,
                         rcpt.value ->> 'name', rcpt.value ->> 'email'
                       )) LIKE de_normalize($1)
+                   -- The numbers of its credit notes (CN-, CNR-) and its
+                   -- cancellation document (STORNO-) find the invoice (QA T5-28).
+                   OR EXISTS (
+                       SELECT 1 FROM invoice_credit_note_transactions credit
+                       WHERE credit.invoice_id = i.id
+                         AND de_normalize(credit.document_number) LIKE de_normalize($1))
+                   OR EXISTS (
+                       SELECT 1 FROM invoice_storno_documents storno
+                       WHERE storno.invoice_id = i.id
+                         AND de_normalize(storno.document_number) LIKE de_normalize($1))
                    OR (length(regexp_replace($1, '\D', '', 'g')) >= 3
                        AND phone_digits(concat_ws(' ', p.phone_primary, p.phone_secondary)) LIKE '%' || regexp_replace($1, '\D', '', 'g') || '%'))
              AND ($2::uuid IS NULL OR i.patient_id = $2)

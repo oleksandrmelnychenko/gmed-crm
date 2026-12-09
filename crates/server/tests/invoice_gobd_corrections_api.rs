@@ -318,6 +318,91 @@ async fn cancelling_a_draft_issues_no_cancellation_document() {
     assert!(cancelled["storno_document"].is_null());
 }
 
+/// QA T5-28: the list search finds an invoice by the number of its credit
+/// note or of its cancellation document, not only by its own number.
+#[tokio::test]
+async fn the_invoice_list_search_finds_credit_note_and_storno_numbers() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = format!("search-cn-{}", Uuid::new_v4().simple());
+    let (_, _, credited_id) = seed_released_invoice(&ctx.pool, ctx.admin_id, &tag, 10).await;
+    let (_, _, cancelled_id) =
+        seed_released_invoice(&ctx.pool, ctx.admin_id, &format!("{tag}-2"), 10).await;
+    let ceo = auth_header(ctx.admin_id, "ceo");
+    let today = gmed_server::app_time::today().to_string();
+
+    let (status, credit) = request_json(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{credited_id}/credit-notes"),
+        &ceo,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "lines": [{ "line_index": 0 }],
+            "reason": "Teilweise nicht erbracht",
+            "issued_on": today,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{credit:?}");
+    let credit_id =
+        Uuid::parse_str(credit["credit_note_transaction_id"].as_str().unwrap()).unwrap();
+    let credit_number: String = sqlx::query_scalar(
+        "SELECT document_number FROM invoice_credit_note_transactions WHERE id = $1",
+    )
+    .bind(credit_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+
+    let (status, cancelled) = request_json(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/invoices/{cancelled_id}/status"),
+        &ceo,
+        Some(json!({ "status": "cancelled", "reason": "Doppelt ausgestellt" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled:?}");
+    let storno_number: String = sqlx::query_scalar(
+        "SELECT document_number FROM invoice_storno_documents WHERE invoice_id = $1",
+    )
+    .bind(cancelled_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+
+    for (search, expected, other) in [
+        (credit_number.as_str(), credited_id, cancelled_id),
+        (storno_number.as_str(), cancelled_id, credited_id),
+    ] {
+        let (status, list) = request_json(
+            &ctx.app,
+            "GET",
+            &format!("/api/v1/invoices?search={search}"),
+            &ceo,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{list:?}");
+        let ids: Vec<&str> = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["id"].as_str())
+            .collect();
+        assert!(
+            ids.contains(&expected.to_string().as_str()),
+            "{search}: {ids:?}"
+        );
+        assert!(
+            !ids.contains(&other.to_string().as_str()),
+            "{search}: {ids:?}"
+        );
+    }
+}
+
 /// QA 2026-10-31: cash that went back leaves nothing to reverse. The trigger
 /// counted the payment only and answered the cancellation with a 500.
 #[tokio::test]
