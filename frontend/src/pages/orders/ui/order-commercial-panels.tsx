@@ -991,10 +991,14 @@ export function OrderPatientInvoicesPanel({
       setCreateForm(blankCreateForm(""));
       setCreateError(null);
       notifyChanged();
+      // Only who may issue it is pointed to «Выставить счёт» (QA 2026-12-08, T1-21).
       toast.success(
-        de
-          ? "Rechnungsentwurf erstellt — Sie können ihn direkt hier ausstellen."
-          : "Черновик счёта создан — нажмите «Выставить счёт» прямо здесь.",
+        canManage
+          ? tx(
+              "Черновик счёта создан — нажмите «Выставить счёт» прямо здесь.",
+              "Rechnungsentwurf erstellt — Sie können ihn direkt hier ausstellen.",
+            )
+          : tx("Черновик счёта создан.", "Rechnungsentwurf erstellt."),
         5000,
       );
       if (canManage && created.status === "draft") {
