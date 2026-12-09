@@ -101,10 +101,18 @@ async fn seed_lead(pool: &PgPool) -> Uuid {
     .unwrap()
 }
 
-/// A lead's framework contract (sent) and its order, both still unsigned.
+/// A lead's framework contract (sent) and its order, both still unsigned. The
+/// patient manager prepared the order, so it is that manager's own (a patient
+/// manager opens only its own lead-stage orders, QA T2-39).
 async fn seed_lead_order(app: &TestApp, lead_id: Uuid) -> (Uuid, Uuid) {
     let pool = app.pool();
     let tag = Uuid::new_v4().simple().to_string();
+    let (_, manager_id) = app
+        .users
+        .iter()
+        .find(|(role, _)| *role == "patient_manager")
+        .copied()
+        .expect("patient manager test user");
     let contract_id: Uuid = sqlx::query_scalar(
         r#"INSERT INTO framework_contracts (lead_id, contract_number, status, created_by)
            VALUES ($1, $2, 'sent', $3) RETURNING id"#,
@@ -122,7 +130,7 @@ async fn seed_lead_order(app: &TestApp, lead_id: Uuid) -> (Uuid, Uuid) {
     .bind(format!("A-PAYER-{tag}"))
     .bind(contract_id)
     .bind(lead_id)
-    .bind(app.suite.admin_id)
+    .bind(manager_id)
     .fetch_one(pool)
     .await
     .unwrap();

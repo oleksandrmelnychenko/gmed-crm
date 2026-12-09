@@ -793,6 +793,7 @@ async fn list_orders(
     // manager's older orders behind other people's newer ones (QA 2026-10-31).
     // The per-row check below stays the authority. A lead's own orders are few
     // and follow the preparation rule there.
+    let own_lead_order = own_lead_order_sql("$12");
     match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT o.id, o.order_number, o.patient_id, o.source_lead_id, o.phase, o.status,
                   COALESCE(order_service_total_gross(o.id), o.total_estimated) AS total_estimated,
@@ -894,7 +895,9 @@ async fn list_orders(
                               AND assignment.revoked_at IS NULL
                         )
                         OR (COALESCE(o.patient_id, l.converted_patient_id) IS NULL
-                            AND o.source_lead_id IS NOT NULL)
+                            AND o.source_lead_id IS NOT NULL
+                            -- A patient manager: only its own lead-stage orders.
+                            AND (NOT $15::boolean OR {own_lead_order}))
                         OR ($13::boolean AND {INTERPRETER_TEAM_ORDER_SQL})
                     )
                 )
@@ -927,6 +930,7 @@ async fn list_orders(
     .bind(auth.user_id)
     .bind(read_scope == OrderReadScope::InterpreterTeam)
     .bind(query.assigned_to_me.unwrap_or(false))
+    .bind(reads_only_own_lead_orders(auth.role))
     .fetch_all(&state.db)
     .await
     {
@@ -17363,6 +17367,74 @@ fn reads_every_order(role: Role) -> bool {
     matches!(role, Role::Ceo | Role::Billing | Role::CeoAssistant)
 }
 
+/// A patient manager sees and opens only its own orders, also while an order
+/// is still at the lead stage (owner decision 2026-12-09, QA T2-39). Leads
+/// stay open to every patient manager; their orders do not.
+fn reads_only_own_lead_orders(role: Role) -> bool {
+    role == Role::PatientManager
+}
+
+/// SQL condition over a lead-stage order `o` (no patient yet): the order is
+/// the own order of the staff user bound at `user_param`. A lead has no
+/// responsible-manager column, so the order belongs to whoever manages it:
+/// - the user who created the order (`orders.created_by`: the manager who
+///   prepares it in the lead wizard; the order's realtime events and the
+///   default owner of its checklist items are that user too);
+/// - the manager of the lead's case while the case has no patient record yet
+///   (`cases.manager_id`, the rule that opens a lead-only case in
+///   `cases.rs`); conversion assigns that manager to the new patient;
+/// - a user actively assigned to the lead's prospect patient record
+///   (`leads.prospect_patient_id`), the `patient_assignments` rule of own
+///   patients. The prospect step assigns the prospect case's manager there,
+///   so a revoked assignment takes that case's order away too.
+///
+/// Once the lead is converted the order has a patient, and the patient
+/// assignment alone decides.
+fn own_lead_order_sql(user_param: &str) -> String {
+    format!(
+        r#"(
+    o.created_by = {user_param}
+    OR EXISTS (
+        SELECT 1 FROM cases own_case
+        WHERE own_case.manager_id = {user_param}
+          AND own_case.patient_id IS NULL
+          AND own_case.lead_id = o.source_lead_id
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM leads own_lead
+        JOIN patient_assignments own_assignment
+          ON own_assignment.patient_id = own_lead.prospect_patient_id
+        WHERE own_lead.id = o.source_lead_id
+          AND own_assignment.user_id = {user_param}
+          AND own_assignment.revoked_at IS NULL
+    )
+)"#
+    )
+}
+
+async fn owns_lead_order(
+    state: &AppState,
+    user_id: Uuid,
+    order_id: Uuid,
+) -> Result<bool, axum::response::Response> {
+    sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS(SELECT 1 FROM orders o WHERE o.id = $1 AND {})",
+        own_lead_order_sql("$2")
+    )))
+    .bind(order_id)
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, %order_id, "check own lead order");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate order access",
+        )
+    })
+}
+
 async fn can_access_order(
     state: &AppState,
     auth: &AuthUser,
@@ -17437,6 +17509,9 @@ async fn can_access_order(
     }
 
     let Some(pid) = resolved_patient_id else {
+        if has_source_lead && reads_only_own_lead_orders(auth.role) {
+            return owns_lead_order(state, auth.user_id, order_id).await;
+        }
         return Ok(has_source_lead);
     };
 

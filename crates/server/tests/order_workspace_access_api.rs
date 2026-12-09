@@ -521,3 +521,215 @@ async fn an_order_wizard_draft_opened_by_url_names_its_wizard_to_order_readers()
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_ne!(body["error"], "order_draft", "{body}");
 }
+
+async fn seed_lead(pool: &PgPool, created_by: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO leads (first_name, last_name, created_by)
+           VALUES ('Lena', 'Beispiel', $1)
+           RETURNING id"#,
+    )
+    .bind(created_by)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn seed_lead_order(pool: &PgPool, lead_id: Uuid, created_by: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, source_lead_id, needs_description, created_by)
+           VALUES ($1, $2, 'Synthetic lead needs', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("A-LEAD-ACCESS-{}", Uuid::new_v4().simple()))
+    .bind(lead_id)
+    .bind(created_by)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn listed_ids(app: &axum::Router, path: &str, bearer: &str) -> Vec<String> {
+    let (status, orders) = json_request(app, "GET", path, bearer, None).await;
+    assert_eq!(status, StatusCode::OK, "{orders}");
+    let mut ids = orders
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|order| order["id"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    ids.sort();
+    ids
+}
+
+fn sorted_ids(ids: &[Uuid]) -> Vec<String> {
+    let mut ids = ids.iter().map(Uuid::to_string).collect::<Vec<_>>();
+    ids.sort();
+    ids
+}
+
+/// A patient manager sees and opens only its own orders, also at the lead
+/// stage (owner decision 2026-12-09, QA T2-39): the lead-stage order it
+/// created, the one of a lead whose case it manages and the one of a lead
+/// whose prospect patient record it is assigned to. Leads stay open to every
+/// manager; another manager's lead-stage order does not.
+#[tokio::test]
+async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let ceo_id = ctx.admin_id;
+    let ceo = bearer(ceo_id, "ceo");
+    let manager_a = seed_user(&ctx.pool, "patient_manager").await;
+    let manager_b = seed_user(&ctx.pool, "patient_manager").await;
+    let pm_a = bearer(manager_a, "patient_manager");
+    let pm_b = bearer(manager_b, "patient_manager");
+
+    let patient_a = seed_patient(&ctx.pool, ceo_id).await;
+    assign(&ctx.pool, patient_a, manager_a, ceo_id).await;
+    let active_a = seed_order(&ctx.pool, patient_a, ceo_id).await;
+    let patient_b = seed_patient(&ctx.pool, ceo_id).await;
+    assign(&ctx.pool, patient_b, manager_b, ceo_id).await;
+    let active_b = seed_order(&ctx.pool, patient_b, ceo_id).await;
+
+    let lead_a = seed_lead(&ctx.pool, ceo_id).await;
+    let lead_order_a = seed_lead_order(&ctx.pool, lead_a, manager_a).await;
+    let lead_b = seed_lead(&ctx.pool, ceo_id).await;
+    let lead_order_b = seed_lead_order(&ctx.pool, lead_b, manager_b).await;
+    // Prepared by the CEO on a lead whose case manager A is.
+    let case_lead = seed_lead(&ctx.pool, ceo_id).await;
+    sqlx::query(
+        r#"INSERT INTO cases (case_id, lead_id, source_lead_id, manager_id)
+           VALUES ($1, $2, $2, $3)"#,
+    )
+    .bind(format!("C-ACCESS-{}", Uuid::new_v4().simple()))
+    .bind(case_lead)
+    .bind(manager_a)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    let case_order = seed_lead_order(&ctx.pool, case_lead, ceo_id).await;
+    // Prepared by the CEO on a lead whose prospect patient record A is assigned to.
+    let prospect_lead = seed_lead(&ctx.pool, ceo_id).await;
+    let prospect = seed_patient(&ctx.pool, ceo_id).await;
+    sqlx::query("UPDATE leads SET prospect_patient_id = $2 WHERE id = $1")
+        .bind(prospect_lead)
+        .bind(prospect)
+        .execute(&ctx.pool)
+        .await
+        .unwrap();
+    assign(&ctx.pool, prospect, manager_a, ceo_id).await;
+    let prospect_order = seed_lead_order(&ctx.pool, prospect_lead, ceo_id).await;
+
+    assert_eq!(
+        listed_ids(&ctx.app, "/api/v1/orders", &pm_a).await,
+        sorted_ids(&[active_a, lead_order_a, case_order, prospect_order])
+    );
+    assert_eq!(
+        listed_ids(&ctx.app, "/api/v1/orders", &pm_b).await,
+        sorted_ids(&[active_b, lead_order_b])
+    );
+    let ceo_listed = listed_ids(&ctx.app, "/api/v1/orders", &ceo).await;
+    for order_id in sorted_ids(&[
+        active_a,
+        active_b,
+        lead_order_a,
+        lead_order_b,
+        case_order,
+        prospect_order,
+    ]) {
+        assert!(ceo_listed.contains(&order_id), "{order_id}: {ceo_listed:?}");
+    }
+    // The lead wizard's lookup follows the same rule.
+    let lead_a_orders = format!("/api/v1/orders?lead_id={lead_a}");
+    assert_eq!(
+        listed_ids(&ctx.app, &lead_a_orders, &pm_a).await,
+        sorted_ids(&[lead_order_a])
+    );
+    let lead_b_orders = format!("/api/v1/orders?lead_id={lead_b}");
+    assert!(listed_ids(&ctx.app, &lead_b_orders, &pm_a).await.is_empty());
+
+    for order_id in [lead_order_b, active_b] {
+        for path in [
+            format!("/api/v1/orders/{order_id}"),
+            format!("/api/v1/orders/{order_id}/leistungen"),
+            format!("/api/v1/orders/{order_id}/budget"),
+            format!("/api/v1/orders/{order_id}/economics"),
+        ] {
+            let (status, body) = json_request(&ctx.app, "GET", &path, &pm_a, None).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+            assert_ne!(body["error"], "order_draft", "{path}: {body}");
+        }
+    }
+    let (status, body) = json_request(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/orders/{lead_order_b}/leistungen"),
+        &pm_a,
+        Some(json!({ "description": "Synthetic service", "quantity": 1, "unit_price": 10 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    // Nor does a second order open on the other manager's lead.
+    let (status, body) = json_request(
+        &ctx.app,
+        "POST",
+        "/api/v1/orders",
+        &pm_a,
+        Some(json!({ "source_lead_id": lead_b })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let lead_b_order_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM orders WHERE source_lead_id = $1")
+            .bind(lead_b)
+            .fetch_one(&ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(lead_b_order_count, 1);
+
+    for order_id in [lead_order_a, case_order, prospect_order, active_a] {
+        for path in [
+            format!("/api/v1/orders/{order_id}"),
+            format!("/api/v1/orders/{order_id}/leistungen"),
+            format!("/api/v1/orders/{order_id}/budget"),
+        ] {
+            let (status, body) = json_request(&ctx.app, "GET", &path, &pm_a, None).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        }
+    }
+    let path = format!("/api/v1/orders/{lead_order_b}");
+    let billing = bearer(seed_user(&ctx.pool, "billing").await, "billing");
+    for reader in [&pm_b, &ceo, &billing] {
+        let (status, body) = json_request(&ctx.app, "GET", &path, reader, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    // Conversion gives the order its patient: manager A, assigned at the
+    // conversion, keeps the order; manager B still does not reach it.
+    let converted = seed_patient(&ctx.pool, ceo_id).await;
+    assign(&ctx.pool, converted, manager_a, ceo_id).await;
+    sqlx::query("UPDATE orders SET patient_id = $2 WHERE id = $1")
+        .bind(lead_order_a)
+        .bind(converted)
+        .execute(&ctx.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE leads SET converted_patient_id = $2, qualification_status = 'converted' WHERE id = $1",
+    )
+    .bind(lead_a)
+    .bind(converted)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    let path = format!("/api/v1/orders/{lead_order_a}");
+    let (status, body) = json_request(&ctx.app, "GET", &path, &pm_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(&ctx.app, "GET", &path, &pm_b, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(
+        listed_ids(&ctx.app, "/api/v1/orders", &pm_a)
+            .await
+            .contains(&lead_order_a.to_string())
+    );
+}
