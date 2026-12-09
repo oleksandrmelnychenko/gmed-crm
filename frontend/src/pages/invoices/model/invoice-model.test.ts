@@ -6,6 +6,7 @@ import {
   blankCreateForm,
   createInvoiceLineSelection,
   invoiceLineQuantityAvailable,
+  toggleInvoiceLineSelection,
   invoiceLineSelectionPayload,
   isInvoiceSelectionValid,
   interimServiceRest,
@@ -419,6 +420,28 @@ function line(overrides: Partial<InvoiceLineItem> = {}): InvoiceLineItem {
     ...overrides,
   };
 }
+
+describe("ticking a position in «Новый счёт» (QA T1-24, T4-08)", () => {
+  const open = line({ quantity: "3", remaining_quantity: "2" });
+
+  it("fills an empty quantity with what is left to bill", () => {
+    const form = { selectedLineIndexes: [0], lineQuantities: {}, invoiceType: "interim" as const };
+    expect(toggleInvoiceLineSelection(form, open, 2, true)).toEqual({
+      selectedLineIndexes: [0, 2],
+      lineQuantities: { "2": "2" },
+    });
+    expect(toggleInvoiceLineSelection({ ...form, lineQuantities: { "2": "0" } }, open, 2, true).lineQuantities).toEqual({ "2": "2" });
+    // An advance bills the quoted quantity no invoice bills yet.
+    expect(toggleInvoiceLineSelection({ ...form, invoiceType: "advance" }, open, 2, true).lineQuantities).toEqual({ "2": "3" });
+  });
+
+  it("keeps a typed quantity and only drops the line when unticked", () => {
+    const form = { selectedLineIndexes: [1], lineQuantities: { "1": "1,5" }, invoiceType: "interim" as const };
+    expect(toggleInvoiceLineSelection({ ...form, selectedLineIndexes: [] }, open, 1, true).lineQuantities).toEqual({ "1": "1,5" });
+    expect(toggleInvoiceLineSelection({ ...form, lineQuantities: { "1": "1.5" } }, open, 1, true).lineQuantities).toEqual({ "1": "1.5" });
+    expect(toggleInvoiceLineSelection(form, open, 1, false)).toEqual({ selectedLineIndexes: [], lineQuantities: { "1": "1,5" } });
+  });
+});
 
 describe("quotes available for invoicing", () => {
   const quote: QuoteOption = { id: "quote", order_id: "order", order_number: "A-1", patient_id: "patient", patient_name: "Test", patient_pid: "P-1", quote_number: "KV-1", total_gross: "238", status: "accepted", line_items: [line()] };

@@ -485,6 +485,36 @@ export function createInvoiceLineSelection(
 }
 
 /**
+ * Ticks or unticks one quote line in «Новый счёт». A ticked line without a
+ * quantity gets what can still be billed, like «Выбрать все»: an empty field
+ * read as an error the moment it was ticked (QA T1-24, T4-08). A quantity
+ * already typed stays.
+ */
+export function toggleInvoiceLineSelection(
+  form: Pick<CreateForm, "selectedLineIndexes" | "lineQuantities" | "invoiceType">,
+  line: InvoiceLineItem,
+  index: number,
+  checked: boolean,
+): Pick<CreateForm, "selectedLineIndexes" | "lineQuantities"> {
+  if (!checked) {
+    return {
+      selectedLineIndexes: form.selectedLineIndexes.filter((item) => item !== index),
+      lineQuantities: form.lineQuantities,
+    };
+  }
+  const key = String(index);
+  const typed = String(form.lineQuantities[key] ?? "").trim();
+  const parsed = Number(typed.replace(",", "."));
+  const keepsTyped = typed !== "" && !(Number.isFinite(parsed) && parsed <= 0);
+  return {
+    selectedLineIndexes: [...new Set([...form.selectedLineIndexes, index])].sort((a, b) => a - b),
+    lineQuantities: keepsTyped
+      ? form.lineQuantities
+      : { ...form.lineQuantities, [key]: String(invoiceLineQuantityAvailable(line, form.invoiceType)) },
+  };
+}
+
+/**
  * Approved package overage the invoice adds on top of the selected lines: the
  * server puts it on the invoice that bills the quote's last open quantities
  * (QA 2026-11-01, T3-7: the dialog showed 571,20 for a draft of 684,25).

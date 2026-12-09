@@ -28,6 +28,7 @@ import {
   isInterimServiceQuantityValid,
   isInvoiceSelectionValid,
   lineBlockedText,
+  toggleInvoiceLineSelection,
   effectiveAdvanceBasis,
   interimLimitBesideOpenAdvance,
   isOverageOnlyInvoice,
@@ -654,9 +655,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                                 className={cn(checkboxClass, "mt-0.5")}
                                 onChange={(event) => {
                                   const checked = event.target.checked;
-                                  onFormChange((current) => ({ ...current, selectedLineIndexes: checked
-                                    ? [...new Set([...current.selectedLineIndexes, index])].sort((a, b) => a - b)
-                                    : current.selectedLineIndexes.filter((item) => item !== index) }));
+                                  onFormChange((current) => ({ ...current, ...toggleInvoiceLineSelection(current, line, index, checked) }));
                                 }} />
                             )}
                             pills={{
