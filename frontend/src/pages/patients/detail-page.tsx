@@ -104,6 +104,7 @@ import {
   type StaffOption,
 } from "./model/list-model";
 import { patientWorkspaceNavigation } from "./model/patient-navigation";
+import type { ProfileEditorFocus } from "./model/profile-validation";
 import {
   canImportSignedContractScan,
   createSignedContractScanSaver,
@@ -1800,8 +1801,11 @@ function usePatientDetailPageContent() {
     }
   }
 
+  // The field a pencil of the profile card opened the dialog at (QA T6-12).
+  const [profileEditorFocus, setProfileEditorFocus] = useState<ProfileEditorFocus | null>(null);
   const handleProfileEditorOpenChange = useCallback((open: boolean) => {
     if (open) preloadPatientDetailOverlayLayers();
+    else setProfileEditorFocus(null);
     setProfileEditorOpen(open);
   }, []);
 
@@ -1821,9 +1825,10 @@ function usePatientDetailPageContent() {
     setDocumentUploadOpen(open);
   }, []);
 
-  const openProfileEditor = useCallback(() => {
+  const openProfileEditor = useCallback((focus?: ProfileEditorFocus) => {
     if (!detail) return;
     preloadPatientDetailOverlayLayers();
+    setProfileEditorFocus(focus ?? null);
     setProfileEditorOpen(true);
   }, [detail]);
 
@@ -2608,6 +2613,7 @@ function usePatientDetailPageContent() {
             patientId={id}
             patientDetailStatusLabel={patientDetailStatusLabel}
             profileEditorOpen={profileEditorOpen}
+            profileEditorFocus={profileEditorFocus}
             relationEditorOpen={relationEditorOpen}
             textareaClassName={spaciousTextareaClassName}
           />

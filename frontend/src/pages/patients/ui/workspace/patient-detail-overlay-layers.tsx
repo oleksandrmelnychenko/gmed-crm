@@ -3,6 +3,7 @@ import { lazy, Suspense, type FormEvent } from "react";
 import type { AppointmentItem, OrderItem, RelationItem } from "../../model/detail-tab-types";
 import type { PatientsDictionary, PatientDetail } from "../../model/list-model";
 import type { DunningEvent } from "../../model/detail-tab-types";
+import type { ProfileEditorFocus } from "../../model/profile-validation";
 import type { DocumentUploadFormState } from "../../model/sheet-forms";
 
 const loadPatientProfileEditorSheet = () => import("../sheets/patient-profile-editor-sheet");
@@ -116,6 +117,7 @@ type PatientDetailOverlayLayersProps = {
   patientId?: string;
   patientDetailStatusLabel: StatusLabelFn;
   profileEditorOpen: boolean;
+  profileEditorFocus?: ProfileEditorFocus | null;
   relationEditorOpen: boolean;
   textareaClassName: string;
 };
@@ -187,6 +189,7 @@ export function PatientDetailOverlayLayers({
   patientId,
   patientDetailStatusLabel,
   profileEditorOpen,
+  profileEditorFocus = null,
   relationEditorOpen,
   textareaClassName,
 }: PatientDetailOverlayLayersProps) {
@@ -207,6 +210,7 @@ export function PatientDetailOverlayLayers({
             onOpenChange={onProfileEditorOpenChange}
             onSaved={onSaved}
             onError={onError}
+            initialFocus={profileEditorFocus}
           />
         </Suspense>
       ) : null}

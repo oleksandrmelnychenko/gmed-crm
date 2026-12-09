@@ -68,6 +68,7 @@ import {
 import { PatientOverviewCard } from "../sections/patient-overview-card";
 import { CustomFieldsSection } from "@/components/custom-fields/custom-fields-section";
 import { PatientClinicalDocumentActions } from "../sections/patient-clinical-document-actions";
+import type { ProfileEditorFocus } from "../../model/profile-validation";
 import type { DocumentUploadFormState } from "../../model/sheet-forms";
 
 const loadPatientProfileTab = () => import("../sections/patient-profile-section");
@@ -357,7 +358,7 @@ type PatientDetailWorkspaceContentProps = {
   /** Relations tab: a relation without an own record becomes a lead prefilled from it. */
   onNewRequestForPerson?: (relation: RelationItem) => void;
   onOpenPatient: (patientId: string) => void;
-  onOpenProfileEditor: () => void;
+  onOpenProfileEditor: (focus?: ProfileEditorFocus) => void;
   onOpenUpload: (initialForm?: DocumentUploadFormState) => void;
   onPrintPatientLabel: (format: PatientLabelFormatId) => void;
   onResetDocumentFilters: () => void;
@@ -884,7 +885,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
         ) : null}
         {/* The server refuses the save on a restricted card (423): no form to fill in vain (X2 C7). */}
         {canEditPatientProfile && !processingRestricted ? (
-          <Button size="sm" className="h-9 rounded-lg gap-1.5 px-3.5" onClick={onOpenProfileEditor}>
+          <Button size="sm" className="h-9 rounded-lg gap-1.5 px-3.5" onClick={() => onOpenProfileEditor()}>
             <SquarePen className="size-3.5" />
             {l("patients_edit_profile")}
           </Button>

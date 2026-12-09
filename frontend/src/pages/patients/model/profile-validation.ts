@@ -37,6 +37,26 @@ function noMailError(email: string, messages: PatientProfileValidationMessages):
   return messages.noMailEmail && isKnownNoMailEmail(email) ? messages.noMailEmail(email) : undefined;
 }
 
+/**
+ * Where a pencil of the profile card opens the profile dialog: the field or
+ * section marked `data-profile-focus` (QA T6-12: every pencil opened the
+ * dialog at the top).
+ */
+export type ProfileEditorFocus =
+  | "citizenships"
+  | "residenceCountry"
+  | "languages"
+  | "functionalLabels"
+  | "contacts"
+  | "insuranceType"
+  | "insuranceProvider"
+  | "insuranceNumber"
+  | "addressSupplement"
+  | "addressStreet"
+  | "addressCity"
+  | "addressZip"
+  | "addressCountry";
+
 /** Field keys of the profile editor that can carry an error. */
 export const patientProfileFieldKey = {
   firstName: "firstName",

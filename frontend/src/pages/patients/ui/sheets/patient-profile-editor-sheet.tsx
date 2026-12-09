@@ -90,6 +90,7 @@ import { createPatientLeadOrigin } from "../../model/patient-lead-origin";
 import {
   patientProfileFieldKey,
   validatePatientProfileForm,
+  type ProfileEditorFocus,
 } from "../../model/profile-validation";
 import {
   buildPatientIdentityDocumentUploadFormData,
@@ -118,7 +119,27 @@ type PatientProfileEditorSheetProps = {
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
   onError: (message: string) => void;
+  /** The field or section the dialog opens at (a pencil of the profile card, QA T6-12). */
+  initialFocus?: ProfileEditorFocus | null;
 };
+
+const PROFILE_FOCUSABLE =
+  "input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [role=combobox]";
+
+/**
+ * Scrolls the dialog to the field a pencil named and focuses its control;
+ * false while it is not rendered yet.
+ */
+function revealProfileEditorFocus(focus: ProfileEditorFocus): boolean {
+  const target = document.querySelector<HTMLElement>(`[data-profile-focus="${focus}"]`);
+  if (!target) return false;
+  target.scrollIntoView({ block: "center" });
+  const control = target.matches(PROFILE_FOCUSABLE)
+    ? target
+    : target.querySelector<HTMLElement>(PROFILE_FOCUSABLE);
+  control?.focus({ preventScroll: true });
+  return true;
+}
 
 const contactAddButtonClassName =
   "h-8 rounded-lg border-[var(--brand)] bg-[var(--brand)] px-3 text-primary-foreground shadow-sm hover:bg-[var(--brand)]/90 hover:text-primary-foreground focus-visible:ring-[var(--brand)]/30";
@@ -573,42 +594,50 @@ function PatientProfileEditorFormSections({
                 ) : null}
                 <div className="grid gap-2.5 md:grid-cols-2">
                   <FormField label={citizenshipFieldLabel(lang)}>
-                    <CitizenshipMultiSelect
-                      value={form.citizenships}
-                      onChange={(value) => updateField("citizenships", value)}
-                      className={cn("w-full", formInputClassName)}
-                    />
+                    <div data-profile-focus="citizenships">
+                      <CitizenshipMultiSelect
+                        value={form.citizenships}
+                        onChange={(value) => updateField("citizenships", value)}
+                        className={cn("w-full", formInputClassName)}
+                      />
+                    </div>
                   </FormField>
                   <FormField label={dictionary.patient_profile_editor_residence_country}>
-                    <CountrySelect
-                      value={form.residenceCountry}
-                      onChange={(value) => updateField("residenceCountry", value)}
-                      placeholder={dictionary.common_not_set}
-                    />
+                    <div data-profile-focus="residenceCountry">
+                      <CountrySelect
+                        value={form.residenceCountry}
+                        onChange={(value) => updateField("residenceCountry", value)}
+                        placeholder={dictionary.common_not_set}
+                      />
+                    </div>
                   </FormField>
                 </div>
                 <FormField label={dictionary.patient_profile_editor_languages}>
-                  <LanguageChips
-                    value={form.languages}
-                    onChange={(next) => updateField("languages", next)}
-                    // The picker's own prompt, as in "New patient" — not the
-                    // free-text hint "e.g. de, uk" (QA 2026-10-12 B2-13).
-                    placeholder={
-                      dictionary.uiText?.patients_languages_select_placeholder ??
-                      "patients_languages_select_placeholder"
-                    }
-                  />
+                  <div data-profile-focus="languages">
+                    <LanguageChips
+                      value={form.languages}
+                      onChange={(next) => updateField("languages", next)}
+                      // The picker's own prompt, as in "New patient" — not the
+                      // free-text hint "e.g. de, uk" (QA 2026-10-12 B2-13).
+                      placeholder={
+                        dictionary.uiText?.patients_languages_select_placeholder ??
+                        "patients_languages_select_placeholder"
+                      }
+                    />
+                  </div>
                 </FormField>
                 <FormField
                   label={dictionary.patient_profile_editor_functional_labels}
                 >
-                  <FunctionalLabelChips
-                    value={form.functionalLabels}
-                    onChange={(next) => updateField("functionalLabels", next)}
-                  />
+                  <div data-profile-focus="functionalLabels">
+                    <FunctionalLabelChips
+                      value={form.functionalLabels}
+                      onChange={(next) => updateField("functionalLabels", next)}
+                    />
+                  </div>
                 </FormField>
               </FormSection>
-              <FormSection icon={Phone} title={dictionary.patient_profile_editor_contact}>
+              <FormSection icon={Phone} title={dictionary.patient_profile_editor_contact} focusKey="contacts">
                 <div className="space-y-2.5">
                   {contacts.map((contact) => (
                     <div
@@ -752,6 +781,7 @@ function PatientProfileEditorFormSections({
               <FormSection icon={MapPin} title={dictionary.patient_profile_editor_address}>
                 <FormField label={dictionary.patient_profile_editor_address_supplement}>
                   <Input
+                    data-profile-focus="addressSupplement"
                     value={form.addressSupplement}
                     onChange={(event) => updateField("addressSupplement", event.target.value)}
                     placeholder={lang === "de" ? "z. B. Internat, Klinik & Abteilung, c/o" : "напр. название школы, клиника и отделение, c/o"}
@@ -760,6 +790,7 @@ function PatientProfileEditorFormSections({
                 </FormField>
                 <FormField label={dictionary.patient_profile_editor_street}>
                   <Input
+                    data-profile-focus="addressStreet"
                     value={form.addressStreet}
                     onChange={(event) => updateField("addressStreet", event.target.value)}
                     className={formInputClassName}
@@ -768,6 +799,7 @@ function PatientProfileEditorFormSections({
                 <div className="grid gap-2.5 md:grid-cols-3">
                   <FormField label={dictionary.patient_profile_editor_city}>
                     <Input
+                      data-profile-focus="addressCity"
                       value={form.addressCity}
                       onChange={(event) => updateField("addressCity", event.target.value)}
                       className={formInputClassName}
@@ -775,17 +807,20 @@ function PatientProfileEditorFormSections({
                   </FormField>
                   <FormField label={dictionary.patient_profile_editor_zip}>
                     <Input
+                      data-profile-focus="addressZip"
                       value={form.addressZip}
                       onChange={(event) => updateField("addressZip", event.target.value)}
                       className={formInputClassName}
                     />
                   </FormField>
                   <FormField label={dictionary.patient_profile_editor_address_country}>
-                    <CountrySelect
-                      value={form.addressCountry}
-                      onChange={(value) => updateField("addressCountry", value)}
-                      placeholder={dictionary.common_not_set}
-                    />
+                    <div data-profile-focus="addressCountry">
+                      <CountrySelect
+                        value={form.addressCountry}
+                        onChange={(value) => updateField("addressCountry", value)}
+                        placeholder={dictionary.common_not_set}
+                      />
+                    </div>
                   </FormField>
                 </div>
               </FormSection>
@@ -949,6 +984,7 @@ function PatientProfileEditorFormSections({
                 <div className="grid gap-2.5 md:grid-cols-3">
                   <FormField label={dictionary.patient_profile_editor_insurance_provider}>
                     <Input
+                      data-profile-focus="insuranceProvider"
                       value={form.insuranceProvider}
                       onChange={(event) =>
                         updateField("insuranceProvider", event.target.value)
@@ -960,6 +996,7 @@ function PatientProfileEditorFormSections({
                     label={dictionary.patient_profile_editor_insurance_number}
                   >
                     <Input
+                      data-profile-focus="insuranceNumber"
                       value={form.insuranceNumber}
                       onChange={(event) =>
                         updateField("insuranceNumber", event.target.value)
@@ -968,6 +1005,7 @@ function PatientProfileEditorFormSections({
                     />
                   </FormField>
                   <FormField label={dictionary.patient_profile_editor_insurance_type}>
+                    <div data-profile-focus="insuranceType">
                     <NativeComboboxSelect
                       value={form.insuranceType || "__unset__"}
 
@@ -982,6 +1020,7 @@ function PatientProfileEditorFormSections({
                         <option value="self_pay">{dictionary.patient_profile_editor_self_pay}</option>
                         <option value="foreign">{dictionary.patient_profile_editor_foreign}</option>
                       </NativeComboboxSelect>
+                    </div>
                   </FormField>
                 </div>
               </FormSection>
@@ -1322,7 +1361,22 @@ function PatientProfileEditorSheetContent({
   onOpenChange,
   onSaved,
   onError,
+  initialFocus = null,
 }: PatientProfileEditorSheetProps) {
+  // A pencil of the profile card opens the dialog at its field, not at the top (QA T6-12).
+  useEffect(() => {
+    if (!open || !initialFocus) return;
+    let attempts = 0;
+    let frame = 0;
+    const reveal = () => {
+      // The dialog first focuses its own first field; the named one follows.
+      if (!revealProfileEditorFocus(initialFocus) && ++attempts < 30) {
+        frame = window.requestAnimationFrame(reveal);
+      }
+    };
+    frame = window.requestAnimationFrame(reveal);
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialFocus, open]);
   const [form, setForm] = useState<PatientEditFormState | null>(() =>
     open && detail
       ? normalizeMinorGuardianRelation(

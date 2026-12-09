@@ -54,6 +54,7 @@ import {
 } from "@/pages/providers/model/specialization-labels";
 import { LinkedTasksSection, OPEN_PATIENT_TASK_CREATOR_EVENT } from "@/pages/concierge/linked-tasks-section";
 import { identityDocumentLabels } from "../../model/identity-document-labels";
+import type { ProfileEditorFocus } from "../../model/profile-validation";
 import { nationalityNameForDisplay } from "../../model/nationalities";
 import { PATIENT_RELATIONS_UPDATED_EVENT } from "../../data/patient-detail-mutations";
 
@@ -571,7 +572,7 @@ type PatientProfileTabProps = {
   onLegalStatusSheetOpenChange: ToggleHandler;
   onOpenTab: (tab: "orders" | "documents" | "contracts" | "invoices") => void;
   onNotesSheetOpenChange: ToggleHandler;
-  openProfileEditor: () => void;
+  openProfileEditor: (focus?: ProfileEditorFocus) => void;
   patientDetailStatusLabel: StatusLabelFn;
   reload: () => void;
   staffGo: (to: string) => void;
@@ -635,6 +636,8 @@ function usePatientProfileTabContent({
     canManageDocuments = false,
   } = profileControls;
   const editAction = canEditPatientProfile && !profileLocked ? openProfileEditor : undefined;
+  // A pencil opens the dialog at its own field (QA T6-12), not at the top.
+  const editAt = (focus: ProfileEditorFocus) => (editAction ? () => editAction(focus) : undefined);
   // DSGVO consent and the confidentiality release follow signed documents
   // only (owner decision 2026-10-12): read-only, with the paper signature or
   // the generator for staff who may edit the card and manage its documents.
@@ -830,7 +833,7 @@ function usePatientProfileTabContent({
                 : nationalityNameForDisplay(detail.nationality, lang),
               t.common_not_set,
             ))}
-            onEdit={editAction}
+            onEdit={editAt("citizenships")}
             editLabel={editPatientFieldLabel(t.patients_nationality, t.patient_profile_edit_field_aria)}
           />
           <ProfileSummaryLine
@@ -839,7 +842,7 @@ function usePatientProfileTabContent({
               countryNameForDisplay(detail.residence_country, lang),
               t.common_not_set,
             ))}
-            onEdit={editAction}
+            onEdit={editAt("residenceCountry")}
             editLabel={editPatientFieldLabel(t.patients_residence_country, t.patient_profile_edit_field_aria)}
           />
           <ProfileSummaryLine
@@ -851,7 +854,7 @@ function usePatientProfileTabContent({
                 : null,
               t.common_not_set,
             ))}
-            onEdit={editAction}
+            onEdit={editAt("languages")}
             editLabel={editPatientFieldLabel(t.patients_languages, t.patient_profile_edit_field_aria)}
           />
           <ProfileSummaryLine
@@ -864,7 +867,7 @@ function usePatientProfileTabContent({
                     .join(", ")
                 : t.common_not_set,
             )}
-            onEdit={editAction}
+            onEdit={editAt("functionalLabels")}
             editLabel={editPatientFieldLabel(t.patient_profile_functional_labels, t.patient_profile_edit_field_aria)}
           />
         </ProfileSummaryCard>
@@ -896,7 +899,7 @@ function usePatientProfileTabContent({
                   ) : null}
                 </span>
               )}
-              onEdit={editAction}
+              onEdit={editAt("contacts")}
               editLabel={editPatientFieldLabel(String(contact.label), t.patient_profile_edit_field_aria)}
             />
           ))}
@@ -909,13 +912,13 @@ function usePatientProfileTabContent({
           <ProfileSummaryLine
             label={t.patients_insurance_type}
             value={hiddenOr("insurance", insuranceLabel(detail.insurance_type, tr))}
-            onEdit={editAction}
+            onEdit={editAt("insuranceType")}
             editLabel={editPatientFieldLabel(t.patients_insurance_type, t.patient_profile_edit_field_aria)}
           />
           <ProfileSummaryLine
             label={t.patients_insurance_provider}
             value={hiddenOr("insurance", fieldValue(detail.insurance_provider, t.common_not_set))}
-            onEdit={editAction}
+            onEdit={editAt("insuranceProvider")}
             editLabel={editPatientFieldLabel(t.patients_insurance_provider, t.patient_profile_edit_field_aria)}
           />
           <ProfileSummaryLine
@@ -923,7 +926,7 @@ function usePatientProfileTabContent({
             value={isHidden("insurance_number")
               ? t.access_hidden
               : hiddenOr("insurance", fieldValue(detail.insurance_number, t.common_not_set))}
-            onEdit={editAction}
+            onEdit={editAt("insuranceNumber")}
             editLabel={editPatientFieldLabel(t.patients_insurance_number, t.patient_profile_edit_field_aria)}
           />
         </ProfileSummaryCard>
@@ -941,25 +944,25 @@ function usePatientProfileTabContent({
           <ProfileSummaryLine
             label={t.patients_address_supplement}
             value={hiddenOr("address", fieldValue(detail.address_supplement, t.common_not_set))}
-            onEdit={editAction}
+            onEdit={editAt("addressSupplement")}
             editLabel={editPatientFieldLabel(t.patients_address_supplement, t.patient_profile_edit_field_aria)}
           />
           <ProfileSummaryLine
             label={t.patients_address_street}
             value={hiddenOr("address", fieldValue(detail.address_street, t.common_not_set))}
-            onEdit={editAction}
+            onEdit={editAt("addressStreet")}
             editLabel={editPatientFieldLabel(t.patients_address_street, t.patient_profile_edit_field_aria)}
           />
           <ProfileSummaryLine
             label={t.patients_address_city}
             value={hiddenOr("address", fieldValue(detail.address_city, t.common_not_set))}
-            onEdit={editAction}
+            onEdit={editAt("addressCity")}
             editLabel={editPatientFieldLabel(t.patients_address_city, t.patient_profile_edit_field_aria)}
           />
           <ProfileSummaryLine
             label={t.patients_address_zip}
             value={hiddenOr("address", fieldValue(detail.address_zip, t.common_not_set))}
-            onEdit={editAction}
+            onEdit={editAt("addressZip")}
             editLabel={editPatientFieldLabel(t.patients_address_zip, t.patient_profile_edit_field_aria)}
           />
           <ProfileSummaryLine
@@ -968,7 +971,7 @@ function usePatientProfileTabContent({
               countryNameForDisplay(detail.address_country, lang),
               t.common_not_set,
             ))}
-            onEdit={editAction}
+            onEdit={editAt("addressCountry")}
             editLabel={editPatientFieldLabel(t.patients_address_country, t.patient_profile_edit_field_aria)}
           />
         </ProfileSummaryCard>

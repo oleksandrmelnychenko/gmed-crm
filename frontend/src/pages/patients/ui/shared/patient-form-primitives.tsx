@@ -27,9 +27,19 @@ export function FormSection(props: ComponentProps<typeof ShellSection>) {
   return <ShellSection {...props} />;
 }
 
-export function PatientFormSection({ icon, title, accessory, children, className }: ComponentProps<typeof ShellSection>) {
+export function PatientFormSection({
+  icon,
+  title,
+  accessory,
+  children,
+  className,
+  focusKey,
+}: ComponentProps<typeof ShellSection> & {
+  /** Where a pencil of the profile card opens the dialog (`data-profile-focus`, QA T6-12). */
+  focusKey?: string;
+}) {
   return (
-    <section data-slot="patient-form-section" className={cn("min-w-0 rounded-xl border border-border bg-card", className)}>
+    <section data-slot="patient-form-section" data-profile-focus={focusKey} className={cn("min-w-0 rounded-xl border border-border bg-card", className)}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-4 py-3">
         <h3 className="flex min-w-0 items-center gap-2 text-[13px] font-semibold tracking-tight text-foreground">
           <SectionHeading icon={icon}>{title}</SectionHeading>
