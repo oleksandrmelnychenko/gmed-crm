@@ -1251,8 +1251,8 @@ export function OrderPatientInvoicesPanel({
           <div className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-3 text-xs text-muted-foreground">
             {patientId
               ? tx(
-                  "По этому заказу ещё нет счетов пациенту. Создайте и выставьте авансовый, промежуточный или итоговый счёт кнопками выше.",
-                  "Für diesen Auftrag gibt es noch keine Patientenrechnungen. Erstellen und stellen Sie eine Anzahlung, Zwischen- oder Schlussrechnung direkt oben aus.",
+                  "По этому заказу ещё нет счетов пациенту.",
+                  "Für diesen Auftrag gibt es noch keine Patientenrechnungen.",
                 )
               : tx(
                   "Счета пациенту станут доступны после конвертации лида в пациента.",
