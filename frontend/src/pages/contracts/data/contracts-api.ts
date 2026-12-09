@@ -116,6 +116,13 @@ export function terminateContract(contractId: string, reason: string) {
   return postJson<TerminatedContract>(`/framework-contracts/${contractId}/terminate`, { reason });
 }
 
+/** Deletes an unsigned draft framework contract (CEO / Patient Manager). */
+export function deleteContract(contractId: string) {
+  return apiFetch<void>(`/framework-contracts/${contractId}`, {
+    method: "DELETE",
+  });
+}
+
 export function updateQuoteStatus(quoteId: string, payload: JsonPayload) {
   return postJson<QuoteItem>(`/quotes/${quoteId}/status`, payload);
 }

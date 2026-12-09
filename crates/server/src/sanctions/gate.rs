@@ -744,6 +744,7 @@ fn classify_segments(
         ["framework-contracts", contract, rest @ ..] => {
             let rule = match rest {
                 ["terminate"] => return Ok(None),
+                [] if *method == Method::DELETE => return Ok(None),
                 ["status"] => Rule::ContractStatus,
                 _ => Rule::Always(OrderContractWork),
             };
@@ -1819,6 +1820,10 @@ mod tests {
             assert_eq!(post(path), None, "{path}");
         }
         assert_eq!(classify(&Method::DELETE, &format!("/quotes/{ID}")), None);
+        assert_eq!(
+            classify(&Method::DELETE, &format!("/framework-contracts/{ID}")),
+            None
+        );
         assert_eq!(post("/patients/{id}/update"), None);
     }
 

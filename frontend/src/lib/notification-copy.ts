@@ -14,6 +14,7 @@ import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { formatUiText, t as translationsFor, type Lang, type Translations } from "@/lib/i18n";
 import { humanizeAuditCode } from "@/lib/i18n/catalogs/audit-activity";
 import { pluralWord } from "@/lib/i18n/plural";
+import { formatRoleLabel } from "@/lib/role-labels";
 import { leadSourceLabel } from "@/pages/leads/model/leads-model";
 
 export interface NotificationFacts {
@@ -345,9 +346,7 @@ function securityIncident(item: NotificationFacts, lang: Lang): NotificationCopy
 function securityAccountChange(item: NotificationFacts, lang: Lang): NotificationCopy {
   const tr = translationsFor(lang);
   const role = text(item, "role");
-  const roleLabel = role
-    ? (tr[`role_${role}` as keyof Translations] as string | undefined) ?? humanizeAuditCode(role)
-    : "";
+  const roleLabel = role ? formatRoleLabel(role, tr) : "";
   const actor = text(item, "actor_name") ?? pick({ ru: "Администратор", de: "Ein Administrator" }, lang);
   const target = text(item, "target_name") ?? pick({ ru: "учётная запись", de: "ein Konto" }, lang);
   const changes: Record<string, Texts> = {
@@ -898,7 +897,7 @@ function sop(item: NotificationFacts, lang: Lang): NotificationCopy | null {
     const resubmitted = flag(item, "resubmitted") ?? (legacyTitle?.[1] === "updated");
     const role = text(item, "submitter_role")
       ?? (/patient manager/.test(item.body ?? "") ? "patient_manager" : /teamlead interpreter/.test(item.body ?? "") ? "teamlead_interpreter" : null);
-    const roleLabel = role ? (tr[`role_${role}` as keyof Translations] as string | undefined) ?? humanizeAuditCode(role) : null;
+    const roleLabel = role ? formatRoleLabel(role, tr) : null;
     const status = resubmitted
       ? pick({ ru: "SOP снова ждёт вашей проверки.", de: "Die SOP wartet erneut auf Ihre Prüfung." }, lang)
       : pick({ ru: "SOP ждёт вашей проверки.", de: "Die SOP wartet auf Ihre Prüfung." }, lang);

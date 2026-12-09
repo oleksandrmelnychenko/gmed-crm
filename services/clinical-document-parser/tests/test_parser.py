@@ -1552,3 +1552,75 @@ def test_document_subject_fails_closed_on_dob_conflict_or_invalid_date() -> None
     assert invalid.status == "conflict"
     assert invalid.birth_date is None
     assert invalid.review_reasons == ["invalid_subject_birth_date"]
+
+
+def test_dated_normwert_table_survives_tall_clinic_letterhead_with_birth_date() -> None:
+    text = """
+Labor Musterstadt MVZ GmbH
+Musterstraße 12
+80331 München
+Telefon: 089 / 123456-0
+Fax: 089 / 123456-9
+Einsender: Praxis Dr. Beispiel
+Patient: Muster, Max
+Geburtsdatum: 03.02.1985
+Geschlecht: männlich
+Auftragsnummer: 260512-1234
+Eingangsdatum: 12.05.2026
+Befunddatum: 13.05.2026
+Testbezeichnung
+13.05.26
+Normwert
+Blutbild
+Erythrozyten\t4.54 - 5.77 (Mio./ul)\t5.02
+Leukozyten\t3.9 - 9.8 (Tsd./ul)\t5.3
+Ausdruck vom 14.05.2026
+"""
+
+    draft = parse_clinical_text(text)
+    rows = [item for item in draft.candidates if item.target == "lab_result"]
+
+    assert draft.document_type == "laboratory_report"
+    assert len(rows) == 2
+    assert {row.normalized["measured_on"] for row in rows} == {"2026-05-13"}
+    assert [row.normalized["analyte_name"] for row in rows] == ["Erythrozyten", "Leukozyten"]
+    assert rows[0].normalized["panel"] == "Blutbild"
+
+
+def test_native_space_aligned_toleranz_and_messgroesse_tables_parse_without_labor_heading() -> None:
+    toleranz_text = """
+Testbezeichnung      Toleranz       Einheit   12.02.22   13.02.22
+Hämoglobin           12,0 - 16,0    g/dl      13,4       13,8
+Hämatokrit           36 - 46        %                    41,1
+"""
+    toleranz_draft = parse_clinical_text(toleranz_text)
+    toleranz_rows = [item for item in toleranz_draft.candidates if item.target == "lab_result"]
+
+    assert toleranz_draft.document_type == "laboratory_report"
+    assert [
+        (
+            row.normalized["analyte_name"],
+            row.normalized["measured_on"],
+            row.normalized["result_text"],
+            row.normalized["unit"],
+            row.normalized["reference_text"],
+        )
+        for row in toleranz_rows
+    ] == [
+        ("Hämoglobin", "2022-02-12", "13,4", "g/dl", "12,0 - 16,0"),
+        ("Hämoglobin", "2022-02-13", "13,8", "g/dl", "12,0 - 16,0"),
+        ("Hämatokrit", "2022-02-13", "41,1", "%", "36 - 46"),
+    ]
+
+    messgroesse_text = """
+Messgröße            Referenzbereich          01.08.2021         03.08.2021
+CRP                  0,0 - 0,5 mg/dl          0,3                0,2
+"""
+    messgroesse_draft = parse_clinical_text(messgroesse_text)
+    messgroesse_rows = [item for item in messgroesse_draft.candidates if item.target == "lab_result"]
+    assert messgroesse_draft.document_type == "laboratory_report"
+    assert len(messgroesse_rows) == 2
+    assert {row.normalized["measured_on"] for row in messgroesse_rows} == {
+        "2021-08-01",
+        "2021-08-03",
+    }

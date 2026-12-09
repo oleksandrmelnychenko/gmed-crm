@@ -74,9 +74,10 @@ import { ApiRequestError, apiFetch, downloadApiFile } from "@/lib/api";
 import { isValidEmailAddress } from "@/lib/contact-validation";
 import { useAuth } from "@/lib/auth";
 import { formatAppDate } from "@/lib/app-time-zone";
-import { useLang } from "@/lib/i18n";
+import { useLang, type Translations } from "@/lib/i18n";
 import { formatCount, type PluralWords } from "@/lib/i18n/plural";
 import { hasCapability } from "@/lib/permissions";
+import { formatRoleLabel } from "@/lib/role-labels";
 import { cn } from "@/lib/utils";
 
 const inputClass = cn(
@@ -728,18 +729,14 @@ function staffRoleBadgeClass(role: string) {
   }
 }
 
-function staffRoleLabel(role: string, copy: StaffPageCopy) {
+function staffRoleLabel(role: string, copy: StaffPageCopy, translations: Translations) {
   switch (role) {
-    case "teamlead_interpreter":
-      return copy.roles.teamlead_interpreter;
-    case "interpreter":
-      return copy.roles.interpreter;
     case "external_staff":
       return copy.roles.external_staff;
     case "standalone_staff":
       return copy.roles.standalone_staff;
     default:
-      return role;
+      return formatRoleLabel(role, translations);
   }
 }
 
@@ -1504,7 +1501,7 @@ export function InterpretersPage() {
       {
         id: "role",
         label: copy.role,
-        accessor: (employee) => employee.role,
+        accessor: (employee) => staffRoleLabel(employee.role, copy, t),
         sortable: true,
         width: 190,
         render: (employee) => (
@@ -1515,7 +1512,7 @@ export function InterpretersPage() {
               staffRoleBadgeClass(employee.role),
             )}
           >
-            {staffRoleLabel(employee.role, copy)}
+            {staffRoleLabel(employee.role, copy, t)}
           </Badge>
         ),
       },
@@ -1612,7 +1609,7 @@ export function InterpretersPage() {
         ),
       },
     ],
-    [copy],
+    [copy, t],
   );
 
   return (
@@ -1936,7 +1933,7 @@ export function InterpretersPage() {
                 <AdminSheetScaffold
                   icon={Languages}
                   title={selected.name}
-                  description={`${selected.email || copy.notSet} · ${staffRoleLabel(selected.role, copy)}`}
+                  description={`${selected.email || copy.notSet} · ${staffRoleLabel(selected.role, copy, t)}`}
                   footer={
                     canEditProfiles ? (
                       <SheetFormFooter

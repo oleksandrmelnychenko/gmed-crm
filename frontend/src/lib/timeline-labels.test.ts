@@ -232,4 +232,24 @@ describe("timeline labels", () => {
       }
     });
   }
+
+  it("localizes every staff role slug in timeline sources including it_admin (QA T2-26)", () => {
+    const ru = translateCatalog("ru").uiText;
+    const de = translateCatalog("de").uiText;
+    const lr = (key: string) => ru[key] ?? key;
+    const ld = (key: string) => de[key] ?? key;
+
+    expect(localizeTimelineSource("Max · it_admin", lr)).toBe("Max · IT-администратор");
+    expect(localizeTimelineSource("Max · it_admin", ld)).toBe("Max · IT-Admin");
+    expect(localizeTimelineSource("Anna · ceo_assistant", lr)).toBe("Anna · Ассистент директора");
+    expect(localizeTimelineSource("Anna · ceo_assistant", ld)).toBe("Anna · CEO-Assistent");
+    expect(localizeTimelineSource("Elena · teamlead_interpreter", lr)).toBe("Elena · Тимлид сотрудников");
+    expect(localizeTimelineSource("Elena · teamlead_interpreter", ld)).toBe("Elena · Teamlead Mitarbeitende");
+    expect(localizeTimelineSource("Olga · interpreter", lr)).toBe("Olga · Сотрудник");
+    expect(localizeTimelineSource("Olga · interpreter", ld)).toBe("Olga · Mitarbeitender");
+    expect(localizeTimelineSource("Paul · sales", lr)).toBe("Paul · Отдел продаж");
+    expect(localizeTimelineSource("Paul · sales", ld)).toBe("Paul · Vertrieb");
+    expect(localizeTimelineSource("Hans · ceo", lr)).toBe("Hans · Генеральный директор");
+    expect(localizeTimelineSource("Hans · ceo", ld)).toBe("Hans · CEO");
+  });
 });

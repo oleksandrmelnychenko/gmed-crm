@@ -106,4 +106,24 @@ describe("buildConflictQuery with an end date", () => {
     expect(query("2026-12-01").has("end_date")).toBe(false);
     expect(query("2026-11-30").has("end_date")).toBe(false);
   });
+
+  it("adds comma-separated doctor_ids when additional doctors are present", () => {
+    const singleUrl = new URL(
+      buildConflictQuery("patient-1", "", "2026-12-10", "09:00", "11:00", "", "doc-1", "", []),
+      "http://localhost",
+    );
+    expect(singleUrl.searchParams.get("doctor_id")).toBe("doc-1");
+    expect(singleUrl.searchParams.has("doctor_ids")).toBe(false);
+
+    const multiUrl = new URL(
+      buildConflictQuery("patient-1", "", "2026-12-10", "09:00", "11:00", "", "doc-1", "", [
+        "doc-2",
+        "doc-1",
+        "doc-3",
+      ]),
+      "http://localhost",
+    );
+    expect(multiUrl.searchParams.get("doctor_id")).toBe("doc-1");
+    expect(multiUrl.searchParams.get("doctor_ids")).toBe("doc-1,doc-2,doc-3");
+  });
 });

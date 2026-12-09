@@ -423,12 +423,36 @@ async fn get_order_pipeline(
                               OR line.item ->> 'doctor_id' = appointment.doctor_id::text)
                    )) AS outside_signed_quote,
                   appointment.interpreter_id, appointment.interpreter_needed,
-                  provider.name AS provider_name, doctor.name AS doctor_name,
+                  provider.name AS provider_name,
+                  doctor.name AS primary_doctor_name,
+                  NULLIF(concat_ws(', ', NULLIF(btrim(doctor.name), ''), extra_doctors.additional_doctor_names), '') AS doctor_name,
+                  COALESCE(extra_doctors.additional_doctors, '[]'::jsonb) AS additional_doctors,
                   interpreter.name AS interpreter_name,
                   report.hours::float8 AS report_hours, report.approval_status AS report_status
            FROM appointments appointment
            LEFT JOIN providers provider ON provider.id = appointment.provider_id
            LEFT JOIN provider_doctors doctor ON doctor.id = appointment.doctor_id
+           LEFT JOIN LATERAL (
+               SELECT jsonb_agg(
+                          jsonb_build_object(
+                              'provider_id', adp.provider_id,
+                              'provider_name', adp_provider.name,
+                              'doctor_id', adp.doctor_id,
+                              'doctor_name', adp_doctor.name
+                          )
+                          ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                      ) AS additional_doctors,
+                      string_agg(
+                          adp_doctor.name,
+                          ', '
+                          ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                      ) AS additional_doctor_names
+               FROM appointment_doctor_participants adp
+               JOIN providers adp_provider ON adp_provider.id = adp.provider_id
+               JOIN provider_doctors adp_doctor ON adp_doctor.id = adp.doctor_id
+               WHERE adp.appointment_id = appointment.id
+                 AND adp.doctor_id IS DISTINCT FROM appointment.doctor_id
+           ) extra_doctors ON TRUE
            LEFT JOIN users interpreter ON interpreter.id = appointment.interpreter_id
            -- The interpreter's hours for «После приёмов» (plan stage 7): the
            -- latest report, a rejected one only when nothing else is there.
@@ -631,7 +655,9 @@ async fn get_order_pipeline(
                     "status": appointment_status(row),
                     "location": None::<String>,
                     "provider_name": None::<String>,
+                    "primary_doctor_name": None::<String>,
                     "doctor_name": None::<String>,
+                    "additional_doctors": json!([]),
                     "provider_id": None::<Uuid>,
                     "doctor_id": None::<Uuid>,
                     "interpreter_id": None::<Uuid>,
@@ -653,7 +679,11 @@ async fn get_order_pipeline(
             "status": appointment_status(row),
             "location": row.try_get::<Option<String>, _>("location").unwrap_or(None),
             "provider_name": row.try_get::<Option<String>, _>("provider_name").unwrap_or(None),
+            "primary_doctor_name": row.try_get::<Option<String>, _>("primary_doctor_name").unwrap_or(None),
             "doctor_name": row.try_get::<Option<String>, _>("doctor_name").unwrap_or(None),
+            "additional_doctors": row
+                .try_get::<Value, _>("additional_doctors")
+                .unwrap_or_else(|_| json!([])),
             // The planning section adds the next visit under the same doctor.
             "provider_id": row.try_get::<Option<Uuid>, _>("provider_id").unwrap_or(None),
             "doctor_id": row.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or(None),

@@ -33,6 +33,12 @@ type PlanningDoctorPickerProps = {
    * the picker starts on the first of them and lists them first.
    */
   preferredSpecialtyCodes?: readonly string[];
+  /** Require choosing a specific doctor (not only a clinic). */
+  requireDoctor?: boolean;
+  /** Optional doctor IDs to exclude from selection. */
+  excludeDoctorIds?: readonly string[];
+  /** Custom label for the collapsed trigger button. */
+  triggerLabel?: string;
 };
 
 type PickerProvider = Pick<ProviderSummary, "id" | "name" | "address_city">;
@@ -75,6 +81,9 @@ export function PlanningDoctorPicker({
   preferredSpecialtyCodes = [],
   inline = false,
   onChange,
+  requireDoctor = false,
+  excludeDoctorIds = [],
+  triggerLabel,
 }: PlanningDoctorPickerProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -187,7 +196,7 @@ export function PlanningDoctorPicker({
         onClick={() => setOpen(true)}
       >
         <Plus className="size-3.5" />
-        {tx("Добавить врача", "Arzt hinzufügen")}
+        {triggerLabel ?? tx("Добавить врача", "Arzt hinzufügen")}
       </Button>
     );
   }
@@ -200,7 +209,10 @@ export function PlanningDoctorPicker({
     : providers;
   const provider = shownProviders?.find((item) => item.id === providerId) ?? null;
   const specializationLabel = tx("Специализация", "Fachrichtung");
-  const doctor = doctors.find((item) => item.id === doctorId) ?? null;
+  const availableDoctors = excludeDoctorIds.length
+    ? doctors.filter((item) => !excludeDoctorIds.includes(item.id))
+    : doctors;
+  const doctor = availableDoctors.find((item) => item.id === doctorId) ?? null;
   const providerLabel = tx("Клиника / провайдер", "Klinik / Anbieter");
   const doctorFieldLabel = tx("Врач", "Arzt");
   const report = (nextProviderId: string, nextDoctorId: string) => {
@@ -275,7 +287,7 @@ export function PlanningDoctorPicker({
         <NativeComboboxSelect
           aria-label={doctorFieldLabel}
           value={doctorId}
-          disabled={!providerId || doctors.length === 0}
+          disabled={!providerId || availableDoctors.length === 0}
           onChange={(event) => {
             setDoctorId(event.target.value);
             report(providerId, event.target.value);
@@ -283,11 +295,11 @@ export function PlanningDoctorPicker({
           className={appointmentSelectControlClassName}
         >
           <option value="">
-            {providerId && doctors.length === 0
+            {providerId && availableDoctors.length === 0
               ? tx("Без врача", "Ohne Arzt")
               : doctorFieldLabel}
           </option>
-          {doctors.map((item) => (
+          {availableDoctors.map((item) => (
             <option key={item.id} value={item.id}>
               {doctorLabel(item, de ? "de" : "ru")}
             </option>
@@ -299,9 +311,9 @@ export function PlanningDoctorPicker({
           type="button"
           size="sm"
           className="h-8 rounded-lg"
-          disabled={!provider}
+          disabled={!provider || (requireDoctor && !doctor)}
           onClick={() => {
-            if (!provider) return;
+            if (!provider || (requireDoctor && !doctor)) return;
             onAdd?.({
               providerId: provider.id,
               providerName: provider.name,
@@ -310,6 +322,7 @@ export function PlanningDoctorPicker({
             });
             setOpen(false);
             setProviderId("");
+            setDoctorId("");
           }}
         >
           {tx("Добавить", "Hinzufügen")}

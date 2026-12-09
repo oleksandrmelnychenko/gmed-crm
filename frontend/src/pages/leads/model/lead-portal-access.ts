@@ -1,4 +1,5 @@
 import type { LeadPortalAccountSummary, LoginEmailDeliveryStatus } from "@/lib/api/types";
+import { formatRoleLabel } from "@/lib/role-labels";
 
 import { isMinor } from "./lead-wizard.model";
 
@@ -80,19 +81,7 @@ export function portalEmailOwnerFromError(error: unknown): PortalEmailOwner | nu
   return owner && typeof owner === "object" ? (owner as PortalEmailOwner) : null;
 }
 
-const ROLE_LABELS: Record<string, { ru: string; de: string }> = {
-  ceo: { ru: "CEO", de: "CEO" },
-  ceo_assistant: { ru: "ассистент CEO", de: "CEO-Assistenz" },
-  patient_manager: { ru: "менеджер пациентов", de: "Patientenmanager" },
-  teamlead_interpreter: { ru: "тимлид переводчиков", de: "Teamleitung Dolmetscher" },
-  interpreter: { ru: "переводчик", de: "Dolmetscher" },
-  concierge: { ru: "консьерж", de: "Concierge" },
-  billing: { ru: "бухгалтерия", de: "Buchhaltung" },
-  sales: { ru: "продажи", de: "Vertrieb" },
-  it_admin: { ru: "IT-администратор", de: "IT-Administration" },
-};
-
-/** "Anna Müller · пациент P-00123", "Max Muster · сотрудник (продажи)", … */
+/** "Anna Müller · пациент P-00123", "Max Muster · сотрудник (Отдел продаж)", … */
 export function portalEmailOwnerLabel(owner: PortalEmailOwner, lang: Lang): string {
   const de = lang === "de";
   if (owner.patient_id) {
@@ -104,8 +93,7 @@ export function portalEmailOwnerLabel(owner: PortalEmailOwner, lang: Lang): stri
     return `${owner.lead_name ?? owner.name ?? ""} · ${de ? "Lead" : "лид"}`;
   }
   if (owner.role && owner.role !== "patient") {
-    const role = ROLE_LABELS[owner.role];
-    const roleLabel = role ? (de ? role.de : role.ru) : owner.role;
+    const roleLabel = formatRoleLabel(owner.role, de ? "de" : "ru");
     return `${owner.name ?? ""} · ${de ? "Mitarbeiter" : "сотрудник"} (${roleLabel})`;
   }
   return `${owner.name ?? ""} · ${de ? "Patientenkonto" : "аккаунт пациента"}`;

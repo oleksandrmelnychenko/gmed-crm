@@ -83,6 +83,11 @@ import {
   formatScheduleConflictError,
   useScheduleWarnings,
 } from "@/pages/appointments/model/schedule-warnings";
+import {
+  buildVisitDateWarnings,
+  visitDateWarningText,
+  type VisitOrderPeriod,
+} from "@/pages/appointments/model/visit-date-warnings";
 import { filterAppointmentOwnerOptions } from "@/pages/appointments/model/staff-roles";
 import type {
   AppointmentCarePathKind,
@@ -116,6 +121,7 @@ import {
   ConflictPanel,
   ScheduleWarningsPanel,
 } from "@/pages/appointments/ui/shared/schedule-panels";
+import { AdditionalDoctorsField } from "@/pages/appointments/ui/shared/additional-doctors-field";
 
 type EditAppointmentSectionProps = {
   detail: AppointmentDetail;
@@ -131,6 +137,7 @@ type EditAppointmentSectionProps = {
   >;
   currentUserId?: string;
   currentUserRole?: string;
+  orderPeriod?: VisitOrderPeriod | null;
   showSummary?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -278,6 +285,7 @@ function useEditAppointmentSectionContentContent({
   permissions,
   currentUserId,
   currentUserRole,
+  orderPeriod = null,
   showSummary = true,
   open,
   onOpenChange,
@@ -326,7 +334,10 @@ function useEditAppointmentSectionContentContent({
     [form, openSnapshot, recurrenceScope, sheetOpen],
   );
   const createOpenSnapshot = useCallback(() => ({
-    form: { ...form },
+    form: {
+      ...form,
+      additionalDoctors: (form.additionalDoctors ?? []).map((item) => ({ ...item })),
+    },
     recurrenceScope,
   }), [form, recurrenceScope]);
   useEffect(() => {
@@ -492,6 +503,7 @@ function useEditAppointmentSectionContentContent({
           ownerUserId: form.ownerUserId || detail.owner_user_id || null,
           providerId: form.providerId || null,
           doctorId: form.doctorId || null,
+          additionalDoctorIds: (form.additionalDoctors ?? []).map((item) => item.doctor_id),
         },
         scheduleWarningLabels,
       ),
@@ -506,8 +518,33 @@ function useEditAppointmentSectionContentContent({
       form.ownerUserId,
       form.providerId,
       form.doctorId,
+      form.additionalDoctors,
       scheduleWarningLabels,
     ],
+  );
+  const effectiveOrderPeriod = useMemo<VisitOrderPeriod | null>(() => {
+    if (!form.orderId) return null;
+    const selectedOrder = patientOrders.find((order) => order.id === form.orderId);
+    if (selectedOrder && (selectedOrder.date_from || selectedOrder.date_to)) {
+      return {
+        dateFrom: selectedOrder.date_from ?? null,
+        dateTo: selectedOrder.date_to ?? null,
+      };
+    }
+    if (orderPeriod && form.orderId === (detail.order_id ?? "")) {
+      return orderPeriod;
+    }
+    return null;
+  }, [detail.order_id, form.orderId, orderPeriod, patientOrders]);
+  const dateWarnings = useMemo(
+    () =>
+      buildVisitDateWarnings({
+        status: detail.status,
+        date: form.date,
+        endDate: form.endDate || null,
+        orderPeriod: effectiveOrderPeriod,
+      }),
+    [detail.status, effectiveOrderPeriod, form.date, form.endDate],
   );
   const ownerOptions = useMemo(() => {
     const filtered = filterAppointmentOwnerOptions(
@@ -536,6 +573,7 @@ function useEditAppointmentSectionContentContent({
       form.interpreterId,
       form.doctorId,
       form.endDate,
+      (form.additionalDoctors ?? []).map((item) => item.doctor_id),
     );
   }, [
     detail.id,
@@ -546,6 +584,7 @@ function useEditAppointmentSectionContentContent({
     form.timeEnd,
     form.interpreterId,
     form.doctorId,
+    form.additionalDoctors,
   ]);
   const debouncedConflictQuery = useDebouncedValue(conflictQuery);
 
@@ -810,14 +849,24 @@ function useEditAppointmentSectionContentContent({
     };
   }, [closeSheet, hasUnsavedChanges, sheetOpen, t.common_overlay_dismiss_blocked]);
 
+  const selectedProvider = providers.find((provider) => provider.id === form.providerId);
   const providerSummary =
-    providers.find((provider) => provider.id === form.providerId)?.name ??
+    selectedProvider?.name ??
     detail.provider_name ??
     t.common_not_set;
   const selectedDoctor = doctors.find((doctor) => doctor.id === form.doctorId);
-  const doctorSummary = selectedDoctor
+  const primaryDoctorSummary = selectedDoctor
     ? doctorLabel(selectedDoctor, lang)
-    : detail.doctor_name ?? t.common_not_set;
+    : form.doctorId
+      ? (detail.primary_doctor_name ?? (form.additionalDoctors?.length ? "" : detail.doctor_name) ?? "")
+      : "";
+  const additionalDoctorSummary = (form.additionalDoctors ?? [])
+    .map((item) => item.doctor_name)
+    .filter(Boolean);
+  const doctorSummary =
+    [primaryDoctorSummary, ...additionalDoctorSummary].filter(Boolean).join(", ") ||
+    (form.doctorId || additionalDoctorSummary.length ? detail.doctor_name : null) ||
+    t.common_not_set;
   const ownerSummary =
     staff.find((member) => member.id === form.ownerUserId)?.name ??
     detail.owner_name ??
@@ -984,6 +1033,8 @@ function useEditAppointmentSectionContentContent({
                 providerTaxonomyNodeId: "",
                 providerId: appointmentType === "internal" ? "" : current.providerId,
                 doctorId: appointmentType === "internal" ? "" : current.doctorId,
+                additionalDoctors:
+                  appointmentType === "medical" ? current.additionalDoctors : [],
                 skipMedicalProviderBinding:
                   appointmentType === "medical"
                     ? current.skipMedicalProviderBinding
@@ -1100,6 +1151,24 @@ function useEditAppointmentSectionContentContent({
             {t.appointments_time_end_capped}
           </p>
         ) : null}
+        {dateWarnings.length > 0 ? (
+          <div
+            role="status"
+            data-testid="edit-appointment-date-warnings"
+            className="space-y-1.5"
+          >
+            {dateWarnings.map((warning) => (
+              <div
+                key={warning.kind}
+                data-testid={`edit-appointment-date-warning-${warning.kind}`}
+                className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+              >
+                <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                <span>{visitDateWarningText(warning, lang)}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
         </section>
         <section className="space-y-3 rounded-xl border border-border/50 bg-card/40 p-3.5">
         <h3><SectionHeading icon={ClipboardList}>{appointmentText("appointments_status_and_responsibilities")}</SectionHeading></h3>
@@ -1179,12 +1248,16 @@ function useEditAppointmentSectionContentContent({
           <Field compact label={t.common_doctor}>
             <NativeComboboxSelect
               value={form.doctorId}
-              onChange={(event) =>
+              onChange={(event) => {
+                const nextDoctorId = event.target.value;
                 setFormFromUser((current) => ({
                   ...current,
-                  doctorId: event.target.value,
-                }))
-              }
+                  doctorId: nextDoctorId,
+                  additionalDoctors: (current.additionalDoctors ?? []).filter(
+                    (item) => item.doctor_id !== nextDoctorId,
+                  ),
+                }));
+              }}
               className={selectClassName}
               disabled={!form.providerId}
             >
@@ -1202,6 +1275,23 @@ function useEditAppointmentSectionContentContent({
             ) : null}
           </Field>
         </div>
+        {form.appointmentType === "medical" ? (
+          <AdditionalDoctorsField
+            primaryProviderId={form.providerId}
+            primaryProviderName={selectedProvider?.name ?? detail.provider_name ?? ""}
+            primaryDoctorId={form.doctorId}
+            sameClinicDoctors={doctors}
+            providers={providers}
+            value={form.additionalDoctors ?? []}
+            onChange={(additionalDoctors) =>
+              setFormFromUser((current) => ({
+                ...current,
+                additionalDoctors,
+              }))
+            }
+            selectClassName={selectClassName}
+          />
+        ) : null}
         {form.appointmentType === "medical" ? (
           <div className="space-y-2">
             <label className="flex items-start gap-3 rounded-lg border border-border/60 bg-card px-3 py-2 text-sm text-foreground">

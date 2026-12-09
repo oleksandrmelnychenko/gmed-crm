@@ -330,6 +330,7 @@ const SOURCE_MAP: Record<string, string> = {
   // Staff roles of checklist owners and assignments.
   "ceo assistant": "timeline_source_role_ceo_assistant",
   "teamlead interpreter": "timeline_source_role_teamlead_interpreter",
+  "it admin": "timeline_source_role_it_admin",
   sales: "timeline_source_role_sales",
   cave: "timeline_source_cave",
   // Document visibility codes (`documents.visibility`) the document rows send.

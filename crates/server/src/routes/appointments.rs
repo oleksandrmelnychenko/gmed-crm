@@ -8,7 +8,7 @@ use axum::{
 use chrono::Datelike;
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::access;
@@ -185,12 +185,22 @@ pub fn router() -> Router<AppState> {
         .route("/appointments/{id}/report/reject", post(reject_report))
 }
 
+pub(super) const MAX_ADDITIONAL_DOCTORS: usize = 20;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) struct AdditionalAppointmentDoctorInput {
+    pub(crate) provider_id: Uuid,
+    pub(crate) doctor_id: Uuid,
+}
+
 #[derive(Deserialize)]
 struct CreateAppointment {
     patient_id: Uuid,
     followup_milestone: Option<String>,
     provider_id: Option<Uuid>,
     doctor_id: Option<Uuid>,
+    #[serde(default)]
+    additional_doctors: Option<Vec<AdditionalAppointmentDoctorInput>>,
     owner_user_id: Option<Uuid>,
     interpreter_id: Option<Uuid>,
     /// The visit's own mark «an interpreter is needed». Absent leaves the
@@ -228,6 +238,9 @@ struct UpdateAppointment {
     #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
     followup_milestone: Option<Option<String>>,
     doctor_id: Option<Uuid>,
+    /// Absent keeps existing additional doctors; an explicit array replaces them.
+    #[serde(default)]
+    additional_doctors: Option<Vec<AdditionalAppointmentDoctorInput>>,
     owner_user_id: Option<Uuid>,
     interpreter_id: Option<Uuid>,
     /// The visit's own mark «an interpreter is needed». Absent keeps what is
@@ -518,6 +531,8 @@ struct AppointmentConflictsQuery {
     patient_id: Uuid,
     interpreter_id: Option<Uuid>,
     doctor_id: Option<Uuid>,
+    /// Optional comma-separated list of doctor UUIDs (primary + additional doctors).
+    doctor_ids: Option<String>,
     appointment_id: Option<Uuid>,
     date: String,
     /// The day the visit ends when that is later than `date`.
@@ -641,14 +656,37 @@ fn build_patient_appointment_json(row: &sqlx::postgres::PgRow) -> serde_json::Va
     let provider_name = row
         .try_get::<Option<String>, _>("provider_name")
         .unwrap_or_default();
+    let title = {
+        let mut cleaned = row.try_get::<String, _>("title").unwrap_or_default();
+        if !took_place {
+            let names: Vec<String> = row
+                .try_get::<Option<String>, _>("primary_doctor_name")
+                .unwrap_or_default()
+                .into_iter()
+                .chain(
+                    row.try_get::<serde_json::Value, _>("additional_doctors")
+                        .ok()
+                        .and_then(|v| v.as_array().cloned())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|item| {
+                            item.get("doctor_name")
+                                .and_then(|value| value.as_str())
+                                .map(ToOwned::to_owned)
+                        }),
+                )
+                .chain(doctor_name.clone())
+                .collect();
+            for name in names {
+                cleaned =
+                    patient_visit_title(&cleaned, Some(&name), provider_name.as_deref(), false);
+            }
+        }
+        cleaned
+    };
     serde_json::json!({
         "id": row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
-        "title": patient_visit_title(
-            &row.try_get::<String, _>("title").unwrap_or_default(),
-            doctor_name.as_deref(),
-            provider_name.as_deref(),
-            took_place,
-        ),
+        "title": title,
         "date": row.try_get::<chrono::NaiveDate, _>("date").map(|value| value.to_string()).unwrap_or_default(),
         "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
@@ -661,9 +699,15 @@ fn build_patient_appointment_json(row: &sqlx::postgres::PgRow) -> serde_json::Va
         "category": row.try_get::<Option<String>, _>("category").unwrap_or_default(),
         "provider_name": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
         "doctor_name": if took_place {
-            row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default()
+            doctor_name
         } else {
             None
+        },
+        "additional_doctors": if took_place {
+            row.try_get::<serde_json::Value, _>("additional_doctors")
+                .unwrap_or_else(|_| serde_json::json!([]))
+        } else {
+            serde_json::json!([])
         },
         // The satisfaction survey asks about the interpreter only for a visit that had one.
         "has_interpreter": row.try_get::<bool, _>("has_interpreter").unwrap_or(false),
@@ -800,10 +844,37 @@ async fn list_my_appointments(
                   a.status, a.location, a.category, a.created_at,
                   (a.interpreter_id IS NOT NULL AND a.interpreter_response IS DISTINCT FROM 'declined') AS has_interpreter,
                   provider.name AS provider_name,
-                  doctor.name AS doctor_name
+                  doctor.name AS primary_doctor_name,
+                  NULLIF(concat_ws(', ', NULLIF(btrim(doctor.name), ''), extra_doctors.additional_doctor_names), '') AS doctor_name,
+                  COALESCE(extra_doctors.additional_doctors, '[]'::jsonb) AS additional_doctors
            FROM appointments a
            LEFT JOIN providers provider ON provider.id = a.provider_id
            LEFT JOIN provider_doctors doctor ON doctor.id = a.doctor_id
+           LEFT JOIN LATERAL (
+               SELECT
+                   COALESCE(
+                       jsonb_agg(
+                           jsonb_build_object(
+                               'provider_id', adp.provider_id,
+                               'provider_name', adp_provider.name,
+                               'doctor_id', adp.doctor_id,
+                               'doctor_name', adp_doctor.name
+                           )
+                           ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                       ),
+                       '[]'::jsonb
+                   ) AS additional_doctors,
+                   string_agg(
+                       adp_doctor.name,
+                       ', '
+                       ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                   ) AS additional_doctor_names
+               FROM appointment_doctor_participants adp
+               JOIN providers adp_provider ON adp_provider.id = adp.provider_id
+               JOIN provider_doctors adp_doctor ON adp_doctor.id = adp.doctor_id
+               WHERE adp.appointment_id = a.id
+                 AND adp.doctor_id IS DISTINCT FROM a.doctor_id
+           ) extra_doctors ON TRUE
            WHERE a.patient_id = $1
              AND a.appointment_type <> 'internal'
              -- Only the plan released to the patient (owner decision 2026-11-02).
@@ -1903,7 +1974,7 @@ async fn convert_appointment_request(
         &mut tx,
         patient_id,
         body.interpreter_id,
-        body.doctor_id,
+        body.doctor_id.as_slice(),
         date,
         end_date,
     )
@@ -1916,7 +1987,7 @@ async fn convert_appointment_request(
         &auth,
         patient_id,
         body.interpreter_id,
-        body.doctor_id,
+        body.doctor_id.as_slice(),
         date,
         end_date,
         time_start,
@@ -2239,7 +2310,9 @@ async fn list_appointments(
                   END AS recurrence_series_size,
                   p.first_name, p.last_name, p.patient_id AS patient_code,
                   pr.name AS provider_name,
-                  d.name AS doctor_name,
+                  d.name AS primary_doctor_name,
+                  NULLIF(concat_ws(', ', NULLIF(btrim(d.name), ''), extra_doctors.additional_doctor_names), '') AS doctor_name,
+                  COALESCE(extra_doctors.additional_doctors, '[]'::jsonb) AS additional_doctors,
                   u.name AS interpreter_name,
                   owner.name AS owner_name,
                   owner.role AS owner_role,
@@ -2254,6 +2327,31 @@ async fn list_appointments(
            JOIN patients p ON p.id = a.patient_id
            LEFT JOIN providers pr ON pr.id = a.provider_id
            LEFT JOIN provider_doctors d ON d.id = a.doctor_id
+           LEFT JOIN LATERAL (
+               SELECT
+                   COALESCE(
+                       jsonb_agg(
+                           jsonb_build_object(
+                               'provider_id', adp.provider_id,
+                               'provider_name', adp_provider.name,
+                               'doctor_id', adp.doctor_id,
+                               'doctor_name', adp_doctor.name
+                           )
+                           ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                       ),
+                       '[]'::jsonb
+                   ) AS additional_doctors,
+                   string_agg(
+                       adp_doctor.name,
+                       ', '
+                       ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                   ) AS additional_doctor_names
+               FROM appointment_doctor_participants adp
+               JOIN providers adp_provider ON adp_provider.id = adp.provider_id
+               JOIN provider_doctors adp_doctor ON adp_doctor.id = adp.doctor_id
+               WHERE adp.appointment_id = a.id
+                 AND adp.doctor_id IS DISTINCT FROM a.doctor_id
+           ) extra_doctors ON TRUE
            LEFT JOIN users u ON u.id = a.interpreter_id
            LEFT JOIN users owner ON owner.id = a.owner_user_id
            WHERE ($1::text = '%%'
@@ -2266,6 +2364,7 @@ async fn list_appointments(
                        p.insurance_number, p.insurance_provider,
                        CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN pr.name END,
                        CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN d.name END,
+                       CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN extra_doctors.additional_doctor_names END,
                        CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN u.name END,
                        CASE WHEN NOT ($24::boolean AND a.appointment_type = 'medical') THEN owner.name END
                      )) LIKE de_normalize($1)
@@ -2278,7 +2377,15 @@ async fn list_appointments(
              AND ($5::uuid IS NULL OR a.patient_id = $5)
              AND ($25::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.order_id = $25))
              AND ($6::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.provider_id = $6))
-             AND ($7::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.doctor_id = $7))
+             AND ($7::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND (
+                 a.doctor_id = $7
+                 OR EXISTS (
+                     SELECT 1
+                     FROM appointment_doctor_participants adp_filter
+                     WHERE adp_filter.appointment_id = a.id
+                       AND adp_filter.doctor_id = $7
+                 )
+             )))
              AND ($8::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.owner_user_id = $8))
              AND ($9::uuid IS NULL OR (NOT ($24::boolean AND a.appointment_type = 'medical') AND a.interpreter_id = $9))
              AND ($10::date IS NULL OR COALESCE(a.end_date, a.date) >= $10)
@@ -2474,7 +2581,9 @@ async fn list_attention_items(
                   END AS recurrence_series_size,
                   p.first_name, p.last_name, p.patient_id AS patient_code,
                   pr.name AS provider_name,
-                  d.name AS doctor_name,
+                  d.name AS primary_doctor_name,
+                  NULLIF(concat_ws(', ', NULLIF(btrim(d.name), ''), extra_doctors.additional_doctor_names), '') AS doctor_name,
+                  COALESCE(extra_doctors.additional_doctors, '[]'::jsonb) AS additional_doctors,
                   u.name AS interpreter_name,
                   owner.name AS owner_name,
                   owner.role AS owner_role,
@@ -2498,6 +2607,31 @@ async fn list_attention_items(
            JOIN patients p ON p.id = a.patient_id
            LEFT JOIN providers pr ON pr.id = a.provider_id
            LEFT JOIN provider_doctors d ON d.id = a.doctor_id
+           LEFT JOIN LATERAL (
+               SELECT
+                   COALESCE(
+                       jsonb_agg(
+                           jsonb_build_object(
+                               'provider_id', adp.provider_id,
+                               'provider_name', adp_provider.name,
+                               'doctor_id', adp.doctor_id,
+                               'doctor_name', adp_doctor.name
+                           )
+                           ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                       ),
+                       '[]'::jsonb
+                   ) AS additional_doctors,
+                   string_agg(
+                       adp_doctor.name,
+                       ', '
+                       ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                   ) AS additional_doctor_names
+               FROM appointment_doctor_participants adp
+               JOIN providers adp_provider ON adp_provider.id = adp.provider_id
+               JOIN provider_doctors adp_doctor ON adp_doctor.id = adp.doctor_id
+               WHERE adp.appointment_id = a.id
+                 AND adp.doctor_id IS DISTINCT FROM a.doctor_id
+           ) extra_doctors ON TRUE
            LEFT JOIN users u ON u.id = a.interpreter_id
            LEFT JOIN users owner ON owner.id = a.owner_user_id
            LEFT JOIN LATERAL (
@@ -2596,6 +2730,7 @@ async fn list_attention_items(
                        p.insurance_number, p.insurance_provider,
                        CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN pr.name END,
                        CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN d.name END,
+                       CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN extra_doctors.additional_doctor_names END,
                        CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN u.name END,
                        CASE WHEN NOT ($26::boolean AND a.appointment_type = 'medical') THEN owner.name END
                      )) LIKE de_normalize($1)
@@ -2607,7 +2742,15 @@ async fn list_attention_items(
              AND ($5::uuid IS NULL OR a.patient_id = $5)
              AND ($27::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.order_id = $27))
              AND ($6::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.provider_id = $6))
-             AND ($7::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.doctor_id = $7))
+             AND ($7::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND (
+                 a.doctor_id = $7
+                 OR EXISTS (
+                     SELECT 1
+                     FROM appointment_doctor_participants adp_filter
+                     WHERE adp_filter.appointment_id = a.id
+                       AND adp_filter.doctor_id = $7
+                 )
+             )))
              AND ($8::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.owner_user_id = $8))
              AND ($9::uuid IS NULL OR (NOT ($26::boolean AND a.appointment_type = 'medical') AND a.interpreter_id = $9))
              AND ($10::date IS NULL OR COALESCE(a.end_date, a.date) >= $10)
@@ -3098,12 +3241,27 @@ async fn get_conflicts(
         return appointment_time_range_refusal(message);
     }
 
+    let mut conflict_doctor_ids = Vec::new();
+    if let Some(doctor_id) = query.doctor_id {
+        conflict_doctor_ids.push(doctor_id);
+    }
+    if let Some(raw_ids) = query.doctor_ids.as_deref() {
+        for part in raw_ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let Ok(parsed) = Uuid::parse_str(part) else {
+                return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid doctor_ids");
+            };
+            if !conflict_doctor_ids.contains(&parsed) {
+                conflict_doctor_ids.push(parsed);
+            }
+        }
+    }
+
     match build_conflicts_payload(
         &state,
         &auth,
         query.patient_id,
         query.interpreter_id,
-        query.doctor_id,
+        &conflict_doctor_ids,
         date,
         end_date,
         time_start,
@@ -3447,6 +3605,19 @@ async fn create_appointment(
     if let Err(resp) = ensure_provider_accepts_new_work(&state, body.provider_id).await {
         return resp;
     }
+    let additional_doctors = match normalize_additional_doctors(
+        &body.appointment_type,
+        body.doctor_id,
+        body.additional_doctors.as_deref(),
+    ) {
+        Ok(value) => value.unwrap_or_default(),
+        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    if let Err(resp) =
+        validate_additional_doctors(&state, &additional_doctors, &HashSet::new()).await
+    {
+        return resp;
+    }
 
     let date = match chrono::NaiveDate::parse_from_str(&body.date, "%Y-%m-%d") {
         Ok(d) => d,
@@ -3491,6 +3662,7 @@ async fn create_appointment(
         followup_milestone,
         provider_id,
         doctor_id,
+        additional_doctors: _,
         owner_user_id: _,
         interpreter_id,
         interpreter_needed,
@@ -3542,12 +3714,13 @@ async fn create_appointment(
     let mut created_at = String::new();
     let mut created_appointments = Vec::with_capacity(appointment_dates.len());
 
+    let all_doctor_ids = collect_appointment_doctor_ids(doctor_id, &additional_doctors);
     for (index, occurrence_date) in appointment_dates.iter().copied().enumerate() {
         if let Err(resp) = acquire_appointment_schedule_locks(
             &mut tx,
             patient_id,
             interpreter_id,
-            doctor_id,
+            &all_doctor_ids,
             occurrence_date,
             end_date,
         )
@@ -3560,7 +3733,7 @@ async fn create_appointment(
             &auth,
             patient_id,
             interpreter_id,
-            doctor_id,
+            &all_doctor_ids,
             occurrence_date,
             end_date,
             time_start,
@@ -3633,6 +3806,18 @@ async fn create_appointment(
                 .try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")
                 .map(|value| value.to_rfc3339())
                 .unwrap_or_default();
+        }
+
+        if !additional_doctors.is_empty()
+            && let Err(resp) = replace_appointment_additional_doctors_in_tx(
+                &mut tx,
+                appointment_id,
+                &additional_doctors,
+                auth.user_id,
+            )
+            .await
+        {
+            return resp;
         }
 
         created_appointments.push((appointment_id, occurrence_date));
@@ -3787,7 +3972,7 @@ async fn create_appointment(
             &auth,
             patient_id,
             interpreter_id,
-            doctor_id,
+            &all_doctor_ids,
             *occurrence_date,
             end_date,
             time_start,
@@ -3826,6 +4011,7 @@ async fn create_appointment(
         serde_json::json!({
             "provider_id": provider_id,
             "doctor_id": doctor_id,
+            "additional_doctors": additional_doctors,
             "owner_user_id": owner_user_id,
             "interpreter_id": interpreter_id,
             "interpreter_needed": interpreter_needed,
@@ -6144,7 +6330,9 @@ async fn get_appointment(
                   END AS recurrence_series_size,
                   p.first_name, p.last_name, p.patient_id AS patient_code,
                   pr.name AS provider_name,
-                  d.name AS doctor_name,
+                  d.name AS primary_doctor_name,
+                  NULLIF(concat_ws(', ', NULLIF(btrim(d.name), ''), extra_doctors.additional_doctor_names), '') AS doctor_name,
+                  COALESCE(extra_doctors.additional_doctors, '[]'::jsonb) AS additional_doctors,
                   u.name AS interpreter_name,
                   owner.name AS owner_name,
                   owner.role AS owner_role,
@@ -6161,6 +6349,31 @@ async fn get_appointment(
            JOIN patients p ON p.id = a.patient_id
            LEFT JOIN providers pr ON pr.id = a.provider_id
            LEFT JOIN provider_doctors d ON d.id = a.doctor_id
+           LEFT JOIN LATERAL (
+               SELECT
+                   COALESCE(
+                       jsonb_agg(
+                           jsonb_build_object(
+                               'provider_id', adp.provider_id,
+                               'provider_name', adp_provider.name,
+                               'doctor_id', adp.doctor_id,
+                               'doctor_name', adp_doctor.name
+                           )
+                           ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                       ),
+                       '[]'::jsonb
+                   ) AS additional_doctors,
+                   string_agg(
+                       adp_doctor.name,
+                       ', '
+                       ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                   ) AS additional_doctor_names
+               FROM appointment_doctor_participants adp
+               JOIN providers adp_provider ON adp_provider.id = adp.provider_id
+               JOIN provider_doctors adp_doctor ON adp_doctor.id = adp.doctor_id
+               WHERE adp.appointment_id = a.id
+                 AND adp.doctor_id IS DISTINCT FROM a.doctor_id
+           ) extra_doctors ON TRUE
            LEFT JOIN orders o ON o.id = a.order_id
            LEFT JOIN users u ON u.id = a.interpreter_id
            LEFT JOIN users owner ON owner.id = a.owner_user_id
@@ -7189,6 +7402,53 @@ async fn update_appointment(
     {
         return resp;
     }
+    let requested_additional_doctors = if appointment_type != "medical" {
+        if body
+            .additional_doctors
+            .as_deref()
+            .is_some_and(|list| !list.is_empty())
+        {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Additional doctors are only allowed for medical appointments",
+            );
+        }
+        Some(Vec::new())
+    } else {
+        match normalize_additional_doctors(
+            &appointment_type,
+            body.doctor_id,
+            body.additional_doctors.as_deref(),
+        ) {
+            Ok(value) => value,
+            Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        }
+    };
+    if let Some(ref next_additional) = requested_additional_doctors
+        && !next_additional.is_empty()
+    {
+        let mut existing_provider_ids: HashSet<Uuid> = match sqlx::query_scalar(
+            "SELECT DISTINCT provider_id FROM appointment_doctor_participants WHERE appointment_id = $1",
+        )
+        .bind(apt_id)
+        .fetch_all(&state.db)
+        .await
+        {
+            Ok(ids) => ids.into_iter().collect(),
+            Err(e) => {
+                tracing::error!(error = %e, appointment_id = %apt_id, "load existing appointment participant providers");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        };
+        if let Some(provider_id) = current_provider_id {
+            existing_provider_ids.insert(provider_id);
+        }
+        if let Err(resp) =
+            validate_additional_doctors(&state, next_additional, &existing_provider_ids).await
+        {
+            return resp;
+        }
+    }
 
     if auth.role == Role::Concierge {
         if body.interpreter_id.is_some() && body.interpreter_id != current_interpreter_id {
@@ -7608,6 +7868,14 @@ async fn update_appointment(
     let mut unbooked_notices: Vec<BookingNoticeTarget> = Vec::new();
     let mut rescheduled_notices: Vec<BookingNoticeTarget> = Vec::new();
     let target_ids: Vec<Uuid> = targets.iter().map(|target| target.id).collect();
+    let existing_additional_by_target =
+        match load_appointments_additional_doctors_in_tx(&mut tx, &target_ids).await {
+            Ok(value) => value,
+            Err(resp) => return resp,
+        };
+    let mut current_additional_doctors_changed = false;
+    let mut effective_additional_by_target: HashMap<Uuid, Vec<AdditionalAppointmentDoctorInput>> =
+        HashMap::with_capacity(targets.len());
     // Visits the patient saw in the portal before this save. A move of one of
     // them is announced to the patient; a visit that the portal shows only
     // after this save (taken out of its order, or new in the series) is
@@ -7689,8 +7957,28 @@ async fn update_appointment(
                 }),
             );
         }
+        let target_existing_additional = existing_additional_by_target
+            .get(&target.id)
+            .cloned()
+            .unwrap_or_default();
+        let target_next_additional: Vec<AdditionalAppointmentDoctorInput> =
+            match &requested_additional_doctors {
+                Some(list) => list.clone(),
+                None => target_existing_additional
+                    .iter()
+                    .filter(|item| Some(item.doctor_id) != body.doctor_id)
+                    .cloned()
+                    .collect(),
+            };
+        let additional_doctors_changed = target_existing_additional != target_next_additional;
+        if target.id == apt_id {
+            current_additional_doctors_changed = additional_doctors_changed;
+        }
+        let target_doctor_ids =
+            collect_appointment_doctor_ids(body.doctor_id, &target_next_additional);
         let schedule_changed = target.provider_id != body.provider_id
             || target.doctor_id != body.doctor_id
+            || additional_doctors_changed
             || target.date != target_date
             || target.end_date != end_date
             || target.time_start != time_start
@@ -7754,7 +8042,7 @@ async fn update_appointment(
             &mut tx,
             target.patient_id,
             body.interpreter_id,
-            body.doctor_id,
+            &target_doctor_ids,
             target_date,
             end_date,
         )
@@ -7767,7 +8055,7 @@ async fn update_appointment(
             &auth,
             target.patient_id,
             overlap_interpreter_id,
-            body.doctor_id,
+            &target_doctor_ids,
             target_date,
             end_date,
             time_start,
@@ -7855,7 +8143,8 @@ async fn update_appointment(
                 || target.time_start != time_start
                 || target.time_end != time_end
                 || target.provider_id != body.provider_id
-                || target.doctor_id != body.doctor_id,
+                || target.doctor_id != body.doctor_id
+                || additional_doctors_changed,
         )
         .execute(&mut *tx)
         .await
@@ -7870,6 +8159,18 @@ async fn update_appointment(
                 return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
             }
         }
+        if (requested_additional_doctors.is_some() || additional_doctors_changed)
+            && let Err(resp) = replace_appointment_additional_doctors_in_tx(
+                &mut tx,
+                target.id,
+                &target_next_additional,
+                auth.user_id,
+            )
+            .await
+        {
+            return resp;
+        }
+        effective_additional_by_target.insert(target.id, target_next_additional);
 
         // The previous interpreter's report waiting for approval cannot be
         // approved any more, exactly as when the interpreter is reassigned.
@@ -7908,7 +8209,8 @@ async fn update_appointment(
                     || target.time_end != time_end
                     || target.location != location
                     || target.provider_id != body.provider_id
-                    || target.doctor_id != body.doctor_id)
+                    || target.doctor_id != body.doctor_id
+                    || additional_doctors_changed)
             {
                 rescheduled_notices.push(BookingNoticeTarget {
                     appointment_id: target.id,
@@ -7978,12 +8280,25 @@ async fn update_appointment(
                 return crate::routes::orders::order_paused_for_new_work();
             }
         }
+        let extension_additional: Vec<AdditionalAppointmentDoctorInput> =
+            match &requested_additional_doctors {
+                Some(list) => list.clone(),
+                None => existing_additional_by_target
+                    .get(&apt_id)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|item| Some(item.doctor_id) != body.doctor_id)
+                    .collect(),
+            };
+        let extension_doctor_ids =
+            collect_appointment_doctor_ids(body.doctor_id, &extension_additional);
         for target_date in recurrence_dates.iter().skip(targets.len()).copied() {
             if let Err(resp) = acquire_appointment_schedule_locks(
                 &mut tx,
                 patient_id,
                 body.interpreter_id,
-                body.doctor_id,
+                &extension_doctor_ids,
                 target_date,
                 None,
             )
@@ -7996,7 +8311,7 @@ async fn update_appointment(
                 &auth,
                 patient_id,
                 body.interpreter_id,
-                body.doctor_id,
+                &extension_doctor_ids,
                 target_date,
                 None,
                 time_start,
@@ -8041,6 +8356,18 @@ async fn update_appointment(
             {
                 return resp;
             }
+            if !extension_additional.is_empty()
+                && let Err(resp) = replace_appointment_additional_doctors_in_tx(
+                    &mut tx,
+                    appointment_id,
+                    &extension_additional,
+                    auth.user_id,
+                )
+                .await
+            {
+                return resp;
+            }
+            effective_additional_by_target.insert(appointment_id, extension_additional.clone());
             if let Some(interpreter_id) = body.interpreter_id {
                 booked_pairs.push((patient_id, interpreter_id));
                 booked_notices.push(BookingNoticeTarget::new(appointment_id, interpreter_id));
@@ -8473,12 +8800,17 @@ async fn update_appointment(
     }
     let mut conflict_payloads = Vec::with_capacity(updated_targets.len());
     for (target_id, target_patient_id, target_date) in &updated_targets {
+        let target_additional = effective_additional_by_target
+            .get(target_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let target_doctor_ids = collect_appointment_doctor_ids(body.doctor_id, target_additional);
         let conflicts = match build_conflicts_payload(
             &state,
             &auth,
             *target_patient_id,
             body.interpreter_id,
-            body.doctor_id,
+            &target_doctor_ids,
             *target_date,
             end_date,
             time_start,
@@ -8552,9 +8884,11 @@ async fn update_appointment(
                     || current_time_start != time_start
                     || current_time_end != time_end
                     || current_provider_id != body.provider_id
-                    || current_doctor_id != body.doctor_id),
+                    || current_doctor_id != body.doctor_id
+                    || current_additional_doctors_changed),
             "provider_id": body.provider_id,
             "doctor_id": body.doctor_id,
+            "additional_doctors": effective_additional_by_target.get(&apt_id).cloned().unwrap_or_default(),
             "owner_user_id": owner_user_id,
             "interpreter_id": body.interpreter_id,
             "interpreter_needed": requested_interpreter_needed.or(current_interpreter_needed),
@@ -9356,11 +9690,17 @@ async fn assign_interpreter(
     }
 
     if body.interpreter_id.is_some() {
+        let existing_additional =
+            match load_appointments_additional_doctors_in_tx(&mut tx, &[apt_id]).await {
+                Ok(mut map) => map.remove(&apt_id).unwrap_or_default(),
+                Err(resp) => return resp,
+            };
+        let all_doctor_ids = collect_appointment_doctor_ids(doctor_id, &existing_additional);
         if let Err(resp) = acquire_appointment_schedule_locks(
             &mut tx,
             patient_id,
             body.interpreter_id,
-            doctor_id,
+            &all_doctor_ids,
             date,
             end_date,
         )
@@ -9373,7 +9713,7 @@ async fn assign_interpreter(
             &auth,
             patient_id,
             body.interpreter_id,
-            doctor_id,
+            &all_doctor_ids,
             date,
             end_date,
             time_start,
@@ -14872,7 +15212,9 @@ fn build_conflict_item_json(
         "provider_id": null,
         "provider_name": null,
         "doctor_id": null,
+        "primary_doctor_name": null,
         "doctor_name": null,
+        "additional_doctors": [],
         "owner_user_id": null,
         "owner_name": null,
         "owner_role": null,
@@ -14977,7 +15319,9 @@ fn build_appointment_list_json(
         "provider_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("provider_id").unwrap_or_default() },
         "provider_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("provider_name").unwrap_or_default() },
         "doctor_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or_default() },
+        "primary_doctor_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("primary_doctor_name").unwrap_or_default() },
         "doctor_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default() },
+        "additional_doctors": if blocked { serde_json::json!([]) } else { row.try_get::<serde_json::Value, _>("additional_doctors").unwrap_or_else(|_| serde_json::json!([])) },
         "owner_user_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("owner_user_id").unwrap_or_default() },
         "owner_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("owner_name").unwrap_or_default() },
         "owner_role": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("owner_role").unwrap_or_default() },
@@ -15054,7 +15398,9 @@ fn build_appointment_detail_json(
         "provider_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("provider_id").unwrap_or_default() },
         "provider_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("provider_name").unwrap_or_default() },
         "doctor_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or_default() },
+        "primary_doctor_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("primary_doctor_name").unwrap_or_default() },
         "doctor_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default() },
+        "additional_doctors": if blocked { serde_json::json!([]) } else { row.try_get::<serde_json::Value, _>("additional_doctors").unwrap_or_else(|_| serde_json::json!([])) },
         "owner_user_id": if blocked { None::<Uuid> } else { row.try_get::<Option<Uuid>, _>("owner_user_id").unwrap_or_default() },
         "owner_name": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("owner_name").unwrap_or_default() },
         "owner_role": if blocked { None::<String> } else { row.try_get::<Option<String>, _>("owner_role").unwrap_or_default() },
@@ -15554,11 +15900,149 @@ async fn acquire_appointment_series_lock(
     Ok(())
 }
 
+pub(crate) fn normalize_additional_doctors(
+    appointment_type: &str,
+    primary_doctor_id: Option<Uuid>,
+    raw: Option<&[AdditionalAppointmentDoctorInput]>,
+) -> Result<Option<Vec<AdditionalAppointmentDoctorInput>>, &'static str> {
+    let Some(items) = raw else {
+        return Ok(None);
+    };
+    if items.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    if appointment_type != "medical" {
+        return Err("Additional doctors are only allowed for medical appointments");
+    }
+    if items.len() > MAX_ADDITIONAL_DOCTORS {
+        return Err("Too many additional doctors");
+    }
+    let mut seen = HashSet::with_capacity(items.len() + 1);
+    if let Some(primary) = primary_doctor_id {
+        seen.insert(primary);
+    }
+    let mut normalized = Vec::with_capacity(items.len());
+    for item in items {
+        if seen.insert(item.doctor_id) {
+            normalized.push(item.clone());
+        }
+    }
+    Ok(Some(normalized))
+}
+
+pub(super) fn collect_appointment_doctor_ids(
+    primary_doctor_id: Option<Uuid>,
+    additional: &[AdditionalAppointmentDoctorInput],
+) -> Vec<Uuid> {
+    let mut ids = Vec::with_capacity(additional.len() + usize::from(primary_doctor_id.is_some()));
+    if let Some(primary) = primary_doctor_id {
+        ids.push(primary);
+    }
+    for item in additional {
+        if !ids.contains(&item.doctor_id) {
+            ids.push(item.doctor_id);
+        }
+    }
+    ids
+}
+
+pub(super) async fn validate_additional_doctors(
+    state: &AppState,
+    additional: &[AdditionalAppointmentDoctorInput],
+    existing_provider_ids: &HashSet<Uuid>,
+) -> Result<(), axum::response::Response> {
+    for item in additional {
+        validate_provider_doctor_context(
+            state,
+            Some(item.provider_id),
+            Some(item.doctor_id),
+            "medical",
+        )
+        .await?;
+        if !existing_provider_ids.contains(&item.provider_id) {
+            ensure_provider_accepts_new_work(state, Some(item.provider_id)).await?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn load_appointments_additional_doctors_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    appointment_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<AdditionalAppointmentDoctorInput>>, axum::response::Response> {
+    if appointment_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query(
+        r#"SELECT adp.appointment_id, adp.provider_id, adp.doctor_id
+           FROM appointment_doctor_participants adp
+           JOIN appointments a ON a.id = adp.appointment_id
+           WHERE adp.appointment_id = ANY($1)
+             AND adp.doctor_id IS DISTINCT FROM a.doctor_id
+           ORDER BY adp.sort_order ASC, adp.created_at ASC, adp.id ASC"#,
+    )
+    .bind(appointment_ids)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "load appointment additional doctors in tx");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?;
+    let mut map: HashMap<Uuid, Vec<AdditionalAppointmentDoctorInput>> = HashMap::new();
+    for row in rows {
+        let appointment_id: Uuid = row.try_get("appointment_id").unwrap_or_default();
+        let provider_id: Uuid = row.try_get("provider_id").unwrap_or_default();
+        let doctor_id: Uuid = row.try_get("doctor_id").unwrap_or_default();
+        map.entry(appointment_id)
+            .or_default()
+            .push(AdditionalAppointmentDoctorInput {
+                provider_id,
+                doctor_id,
+            });
+    }
+    Ok(map)
+}
+
+pub(super) async fn replace_appointment_additional_doctors_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    appointment_id: Uuid,
+    additional: &[AdditionalAppointmentDoctorInput],
+    created_by: Uuid,
+) -> Result<(), axum::response::Response> {
+    sqlx::query("DELETE FROM appointment_doctor_participants WHERE appointment_id = $1")
+        .bind(appointment_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, %appointment_id, "clear appointment additional doctors");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+        })?;
+    for (sort_order, item) in additional.iter().enumerate() {
+        sqlx::query(
+            r#"INSERT INTO appointment_doctor_participants (
+                    appointment_id, provider_id, doctor_id, sort_order, created_by
+               ) VALUES ($1, $2, $3, $4, $5)"#,
+        )
+        .bind(appointment_id)
+        .bind(item.provider_id)
+        .bind(item.doctor_id)
+        .bind(sort_order as i32)
+        .bind(created_by)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, %appointment_id, doctor_id = %item.doctor_id, "insert appointment additional doctor");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+        })?;
+    }
+    Ok(())
+}
+
 async fn acquire_appointment_schedule_locks(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     patient_id: Uuid,
     interpreter_id: Option<Uuid>,
-    doctor_id: Option<Uuid>,
+    doctor_ids: &[Uuid],
     date: chrono::NaiveDate,
     end_date: Option<chrono::NaiveDate>,
 ) -> Result<(), axum::response::Response> {
@@ -15570,7 +16054,7 @@ async fn acquire_appointment_schedule_locks(
         if let Some(interpreter_id) = interpreter_id {
             keys.push(appointment_lock_key(2, interpreter_id, day));
         }
-        if let Some(doctor_id) = doctor_id {
+        for &doctor_id in doctor_ids {
             keys.push(appointment_lock_key(3, doctor_id, day));
         }
     }
@@ -15681,7 +16165,7 @@ async fn ensure_no_overlapping_appointments_in_tx(
     auth: &AuthUser,
     patient_id: Uuid,
     interpreter_id: Option<Uuid>,
-    doctor_id: Option<Uuid>,
+    doctor_ids: &[Uuid],
     date: chrono::NaiveDate,
     end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
@@ -15698,7 +16182,8 @@ async fn ensure_no_overlapping_appointments_in_tx(
                   a.recurrence_until, a.recurrence_end_mode, a.recurrence_index,
                   p.first_name, p.last_name, p.patient_id AS patient_code,
                   pr.name AS provider_name,
-                  d.name AS doctor_name,
+                  NULLIF(concat_ws(', ', NULLIF(btrim(d.name), ''), extra_doctors.additional_doctor_names), '') AS doctor_name,
+                  COALESCE(extra_doctors.participant_doctor_ids, ARRAY[]::uuid[]) AS participant_doctor_ids,
                   u.name AS interpreter_name,
                   owner.name AS owner_name,
                   owner.role AS owner_role,
@@ -15713,6 +16198,18 @@ async fn ensure_no_overlapping_appointments_in_tx(
            JOIN patients p ON p.id = a.patient_id
            LEFT JOIN providers pr ON pr.id = a.provider_id
            LEFT JOIN provider_doctors d ON d.id = a.doctor_id
+           LEFT JOIN LATERAL (
+               SELECT
+                   array_agg(adp.doctor_id) AS participant_doctor_ids,
+                   string_agg(
+                       adp_doctor.name,
+                       ', '
+                       ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                   ) FILTER (WHERE adp.doctor_id IS DISTINCT FROM a.doctor_id) AS additional_doctor_names
+               FROM appointment_doctor_participants adp
+               JOIN provider_doctors adp_doctor ON adp_doctor.id = adp.doctor_id
+               WHERE adp.appointment_id = a.id
+           ) extra_doctors ON TRUE
            LEFT JOIN users u ON u.id = a.interpreter_id
            LEFT JOIN users owner ON owner.id = a.owner_user_id
            WHERE a.date <= $7
@@ -15724,7 +16221,15 @@ async fn ensure_no_overlapping_appointments_in_tx(
                  OR ($3::uuid IS NOT NULL
                      AND a.interpreter_id = $3
                      AND a.interpreter_response IS DISTINCT FROM 'declined')
-                 OR ($4::uuid IS NOT NULL AND a.doctor_id = $4)
+                 OR (cardinality($4::uuid[]) > 0 AND (
+                     a.doctor_id = ANY($4)
+                     OR EXISTS (
+                         SELECT 1
+                         FROM appointment_doctor_participants adp_overlap
+                         WHERE adp_overlap.appointment_id = a.id
+                           AND adp_overlap.doctor_id = ANY($4)
+                     )
+                 ))
              )
              AND NOT (a.id = ANY($5))
            ORDER BY a.time_start NULLS FIRST, a.created_at"#,
@@ -15732,7 +16237,7 @@ async fn ensure_no_overlapping_appointments_in_tx(
     .bind(date)
     .bind(patient_id)
     .bind(interpreter_id)
-    .bind(doctor_id)
+    .bind(doctor_ids)
     .bind(exclude_appointment_ids)
     .bind(auth.user_id)
     .bind(span.last_day())
@@ -15743,7 +16248,7 @@ async fn ensure_no_overlapping_appointments_in_tx(
             error = %e,
             patient_id = %patient_id,
             interpreter_id = ?interpreter_id,
-            doctor_id = ?doctor_id,
+            doctor_ids = ?doctor_ids,
             date = %date,
             "load blocking appointment conflicts"
         );
@@ -15779,11 +16284,17 @@ async fn ensure_no_overlapping_appointments_in_tx(
         {
             scopes.push("interpreter");
         }
-        if doctor_id.is_some()
-            && row
-                .try_get::<Option<Uuid>, _>("doctor_id")
-                .unwrap_or_default()
-                == doctor_id
+        let row_doctor_id = row
+            .try_get::<Option<Uuid>, _>("doctor_id")
+            .unwrap_or_default();
+        let row_participant_doctor_ids = row
+            .try_get::<Vec<Uuid>, _>("participant_doctor_ids")
+            .unwrap_or_default();
+        if !doctor_ids.is_empty()
+            && (row_doctor_id.is_some_and(|id| doctor_ids.contains(&id))
+                || row_participant_doctor_ids
+                    .iter()
+                    .any(|id| doctor_ids.contains(id)))
         {
             scopes.push("doctor");
         }
@@ -15856,14 +16367,14 @@ async fn load_conflicts_for_scope(
     auth: &AuthUser,
     patient_id: Option<Uuid>,
     interpreter_id: Option<Uuid>,
-    doctor_id: Option<Uuid>,
+    doctor_ids: &[Uuid],
     date: chrono::NaiveDate,
     end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
     exclude_appointment_id: Option<Uuid>,
 ) -> Result<Vec<serde_json::Value>, axum::response::Response> {
-    if patient_id.is_none() && interpreter_id.is_none() && doctor_id.is_none() {
+    if patient_id.is_none() && interpreter_id.is_none() && doctor_ids.is_empty() {
         return Ok(Vec::new());
     }
 
@@ -15874,7 +16385,9 @@ async fn load_conflicts_for_scope(
                   a.provider_id, a.doctor_id, a.owner_user_id,
                   p.first_name, p.last_name, p.patient_id AS patient_code,
                   pr.name AS provider_name,
-                  d.name AS doctor_name,
+                  d.name AS primary_doctor_name,
+                  NULLIF(concat_ws(', ', NULLIF(btrim(d.name), ''), extra_doctors.additional_doctor_names), '') AS doctor_name,
+                  COALESCE(extra_doctors.additional_doctors, '[]'::jsonb) AS additional_doctors,
                   u.name AS interpreter_name,
                   owner.name AS owner_name,
                   owner.role AS owner_role,
@@ -15889,6 +16402,27 @@ async fn load_conflicts_for_scope(
            JOIN patients p ON p.id = a.patient_id
            LEFT JOIN providers pr ON pr.id = a.provider_id
            LEFT JOIN provider_doctors d ON d.id = a.doctor_id
+           LEFT JOIN LATERAL (
+               SELECT jsonb_agg(
+                          jsonb_build_object(
+                              'provider_id', adp.provider_id,
+                              'provider_name', adp_provider.name,
+                              'doctor_id', adp.doctor_id,
+                              'doctor_name', adp_doctor.name
+                          )
+                          ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                      ) AS additional_doctors,
+                      string_agg(
+                          adp_doctor.name,
+                          ', '
+                          ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                      ) AS additional_doctor_names
+               FROM appointment_doctor_participants adp
+               JOIN providers adp_provider ON adp_provider.id = adp.provider_id
+               JOIN provider_doctors adp_doctor ON adp_doctor.id = adp.doctor_id
+               WHERE adp.appointment_id = a.id
+                 AND adp.doctor_id IS DISTINCT FROM a.doctor_id
+           ) extra_doctors ON TRUE
            LEFT JOIN users u ON u.id = a.interpreter_id
            LEFT JOIN users owner ON owner.id = a.owner_user_id
            WHERE a.date <= $7
@@ -15898,14 +16432,21 @@ async fn load_conflicts_for_scope(
              AND ($3::uuid IS NULL
                   OR (a.interpreter_id = $3
                       AND a.interpreter_response IS DISTINCT FROM 'declined'))
-             AND ($4::uuid IS NULL OR a.doctor_id = $4)
+             AND (cardinality($4::uuid[]) = 0
+                  OR a.doctor_id = ANY($4)
+                  OR EXISTS (
+                      SELECT 1
+                      FROM appointment_doctor_participants adp_conflict
+                      WHERE adp_conflict.appointment_id = a.id
+                        AND adp_conflict.doctor_id = ANY($4)
+                  ))
              AND ($5::uuid IS NULL OR a.id <> $5)
            ORDER BY a.time_start NULLS FIRST, a.created_at"#,
     )
     .bind(date)
     .bind(patient_id)
     .bind(interpreter_id)
-    .bind(doctor_id)
+    .bind(doctor_ids)
     .bind(exclude_appointment_id)
     .bind(auth.user_id)
     .bind(span.last_day())
@@ -15916,7 +16457,7 @@ async fn load_conflicts_for_scope(
             error = %e,
             patient_id = ?patient_id,
             interpreter_id = ?interpreter_id,
-            doctor_id = ?doctor_id,
+            doctor_ids = ?doctor_ids,
             date = %date,
             "Failed to load appointment conflicts"
         );
@@ -15966,7 +16507,7 @@ async fn build_conflicts_payload(
     auth: &AuthUser,
     patient_id: Uuid,
     interpreter_id: Option<Uuid>,
-    doctor_id: Option<Uuid>,
+    doctor_ids: &[Uuid],
     date: chrono::NaiveDate,
     end_date: Option<chrono::NaiveDate>,
     time_start: Option<chrono::NaiveTime>,
@@ -15978,7 +16519,7 @@ async fn build_conflicts_payload(
         auth,
         Some(patient_id),
         None,
-        None,
+        &[],
         date,
         end_date,
         time_start,
@@ -15994,7 +16535,7 @@ async fn build_conflicts_payload(
                 auth,
                 None,
                 Some(interpreter_id),
-                None,
+                &[],
                 date,
                 end_date,
                 time_start,
@@ -16006,23 +16547,22 @@ async fn build_conflicts_payload(
         None => Vec::new(),
     };
 
-    let doctor_conflicts = match doctor_id {
-        Some(doctor_id) => {
-            load_conflicts_for_scope(
-                state,
-                auth,
-                None,
-                None,
-                Some(doctor_id),
-                date,
-                end_date,
-                time_start,
-                time_end,
-                exclude_appointment_id,
-            )
-            .await?
-        }
-        None => Vec::new(),
+    let doctor_conflicts = if !doctor_ids.is_empty() {
+        load_conflicts_for_scope(
+            state,
+            auth,
+            None,
+            None,
+            doctor_ids,
+            date,
+            end_date,
+            time_start,
+            time_end,
+            exclude_appointment_id,
+        )
+        .await?
+    } else {
+        Vec::new()
     };
 
     let patient_conflict_count = patient_conflicts.len();
@@ -17107,6 +17647,78 @@ mod tests {
         assert_eq!(
             PatientAppointmentNotice::Confirmed.kind(),
             "patient_appointment_confirmed"
+        );
+    }
+
+    #[test]
+    fn normalize_additional_doctors_dedupes_strips_primary_and_guards_type() {
+        let primary = Uuid::new_v4();
+        let co_a = Uuid::new_v4();
+        let co_b = Uuid::new_v4();
+        let clinic_a = Uuid::new_v4();
+        let clinic_b = Uuid::new_v4();
+
+        assert_eq!(
+            normalize_additional_doctors("medical", Some(primary), None),
+            Ok(None)
+        );
+        assert_eq!(
+            normalize_additional_doctors("non_medical", None, Some(&[])),
+            Ok(Some(Vec::new()))
+        );
+        assert_eq!(
+            normalize_additional_doctors(
+                "non_medical",
+                None,
+                Some(&[AdditionalAppointmentDoctorInput {
+                    provider_id: clinic_a,
+                    doctor_id: co_a,
+                }]),
+            ),
+            Err("Additional doctors are only allowed for medical appointments")
+        );
+
+        let normalized = normalize_additional_doctors(
+            "medical",
+            Some(primary),
+            Some(&[
+                AdditionalAppointmentDoctorInput {
+                    provider_id: clinic_a,
+                    doctor_id: primary,
+                },
+                AdditionalAppointmentDoctorInput {
+                    provider_id: clinic_a,
+                    doctor_id: co_a,
+                },
+                AdditionalAppointmentDoctorInput {
+                    provider_id: clinic_b,
+                    doctor_id: co_a,
+                },
+                AdditionalAppointmentDoctorInput {
+                    provider_id: clinic_b,
+                    doctor_id: co_b,
+                },
+            ]),
+        )
+        .expect("valid additional doctors")
+        .expect("Some list");
+
+        assert_eq!(
+            normalized,
+            vec![
+                AdditionalAppointmentDoctorInput {
+                    provider_id: clinic_a,
+                    doctor_id: co_a,
+                },
+                AdditionalAppointmentDoctorInput {
+                    provider_id: clinic_b,
+                    doctor_id: co_b,
+                },
+            ]
+        );
+        assert_eq!(
+            collect_appointment_doctor_ids(Some(primary), &normalized),
+            vec![primary, co_a, co_b]
         );
     }
 }

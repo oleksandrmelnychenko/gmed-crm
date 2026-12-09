@@ -7,6 +7,7 @@ import {
   DEFAULT_VISIT_MINUTES,
   draftDurationForEnd,
   draftSpan,
+  serializeDraftAdditionalDoctors,
   timeToMinutes,
   type DraftVisit,
 } from "./order-visit-planner";
@@ -36,14 +37,26 @@ export function draftFromVisit(detail: AppointmentDetail): DraftVisit {
     duration = end - start;
   }
   const interpreterId = detail.interpreter_id ?? "";
+  const additionalDoctors = (detail.additional_doctors ?? [])
+    .filter((extra) => extra.provider_id && extra.doctor_id && extra.doctor_id !== detail.doctor_id)
+    .map((extra) => ({
+      providerId: extra.provider_id,
+      providerName: extra.provider_name,
+      doctorId: extra.doctor_id,
+      doctorName: extra.doctor_name,
+    }));
   return {
     key: visitDraftKey(detail.id),
     doctor: {
       providerId: detail.provider_id ?? "",
       providerName: detail.provider_name ?? "",
       doctorId: detail.doctor_id ?? null,
-      doctorName: detail.doctor_name ?? null,
+      doctorName:
+        detail.primary_doctor_name ??
+        (additionalDoctors.length > 0 ? null : detail.doctor_name) ??
+        null,
     },
+    ...(additionalDoctors.length > 0 ? { additionalDoctors } : {}),
     date: detail.date,
     start,
     duration,
@@ -68,6 +81,7 @@ export function visitUpdatePayload(detail: AppointmentDetail, draft: DraftVisit)
   const payload: Record<string, unknown> = {
     provider_id: draft.doctor.providerId || null,
     doctor_id: draft.doctor.doctorId,
+    additional_doctors: serializeDraftAdditionalDoctors(draft),
     owner_user_id: detail.owner_user_id ?? null,
     interpreter_id: draft.interpreterNeeded && draft.interpreterId ? draft.interpreterId : null,
     title: draft.title.trim(),
@@ -91,9 +105,19 @@ export function visitUpdatePayload(detail: AppointmentDetail, draft: DraftVisit)
   return payload;
 }
 
+function normalizeVisitDraftForCompare(draft: DraftVisit): DraftVisit {
+  const additionalDoctors = draft.additionalDoctors?.length ? draft.additionalDoctors : undefined;
+  return additionalDoctors
+    ? { ...draft, additionalDoctors }
+    : { ...draft, additionalDoctors: undefined };
+}
+
 /** Nothing in the editor changed: saving would only rewrite the visit. */
 export function visitDraftUnchanged(detail: AppointmentDetail, draft: DraftVisit) {
-  return JSON.stringify(draftFromVisit(detail)) === JSON.stringify(draft);
+  return (
+    JSON.stringify(normalizeVisitDraftForCompare(draftFromVisit(detail))) ===
+    JSON.stringify(normalizeVisitDraftForCompare(draft))
+  );
 }
 
 /** The notice when the server took a moved visit back to «Запланирован». */

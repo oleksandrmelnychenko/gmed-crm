@@ -2739,6 +2739,8 @@ export function PatientClinicalTab({
   canImportDocuments = false,
   documentImportOpen,
   onDocumentImportOpenChange,
+  initialDocumentImport = null,
+  onInitialDocumentImportConsumed,
   embedded = false,
 }: {
   patientId: string;
@@ -2756,6 +2758,8 @@ export function PatientClinicalTab({
   canImportDocuments?: boolean;
   documentImportOpen: boolean;
   onDocumentImportOpenChange: (open: boolean) => void;
+  initialDocumentImport?: ClinicalDocumentImport | null;
+  onInitialDocumentImportConsumed?: () => void;
   embedded?: boolean;
 }) {
   const { lang } = useLang();
@@ -3571,6 +3575,8 @@ export function PatientClinicalTab({
         key={patientId}
         open={documentImportOpen}
         onOpenChange={onDocumentImportOpenChange}
+        initialImport={initialDocumentImport}
+        onInitialImportConsumed={onInitialDocumentImportConsumed}
         patientId={patientId}
         patientIdentity={patientIdentity}
         lang={lang}

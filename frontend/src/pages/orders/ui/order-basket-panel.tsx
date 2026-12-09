@@ -45,7 +45,7 @@ import { downloadDocumentFile } from "@/pages/documents/data/document-api";
 import { openDetachedDocument } from "@/pages/documents/ui/floating-viewer/detached-document-store";
 import { updateInvoiceStatus } from "@/pages/invoices/data/invoice-api";
 import { conciergeServiceHref } from "@/pages/invoices/concierge-billing/model";
-import { invoiceConfirmationField, localizeInvoiceError } from "@/pages/invoices/model/invoice-errors";
+import { invoiceConfirmationField } from "@/pages/invoices/model/invoice-errors";
 import type { InvoiceItem } from "@/pages/invoices/model/types";
 import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
 import { OrderInvoiceReleaseDialog } from "./order-patient-invoice-modals";
@@ -69,9 +69,13 @@ import {
   basketItemPartlyBilled,
   basketItemRemovable,
   basketOpenQuantity,
+  basketQuantityProblem,
+  basketQuantityProblemMessage,
+  basketUnitRequiresWholeNumber,
   conciergeReceiptStateLabel,
   dayFarBeforeOrder,
   DAY_BEFORE_ORDER_WARNING_DAYS,
+  formatBasketQuantityInput,
   invoiceableQuoteId,
   invoiceDraftLine,
   invoiceDraftLineProblem,
@@ -80,6 +84,7 @@ import {
   openBasketItems,
   outlayKindLabel,
   parseBasketAmount,
+  parseBasketQuantity,
   receiptKindLabel,
   type BasketConciergeReceipt,
   type BasketItem,
@@ -87,14 +92,12 @@ import {
   type OrderBasket,
   type OutlayKind,
 } from "../model/order-basket";
+import { localizeBasketError } from "../model/order-basket-errors";
+import { serviceBillingUnitLabel } from "../model/order-service-presentation";
 
 type Tx = (ru: string, de: string) => string;
 
 const NUMBER = "font-mono tabular-nums";
-
-function errorText(reason: unknown, fallback: string) {
-  return reason instanceof Error && reason.message ? reason.message : fallback;
-}
 
 /** Accepted original invoice / receipt formats for Kostenübernahme uploads. */
 export const OUTLAY_RECEIPT_ACCEPT = "application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png";
@@ -189,7 +192,16 @@ export function OrderBasketPanel({
         setError(null);
       })
       .catch((reason) => {
-        if (active) setError(errorText(reason, tx("Корзина не загружена", "Leistungskorb nicht geladen")));
+        if (active) {
+          setError(
+            localizeBasketError(
+              reason,
+              lang,
+              lang === "de" ? "Leistungskorb nicht geladen" : "Корзина не загружена",
+              currency,
+            ),
+          );
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -197,7 +209,7 @@ export function OrderBasketPanel({
     return () => {
       active = false;
     };
-  }, [orderId, revision, reloadNonce, lang]);
+  }, [orderId, revision, reloadNonce, lang, currency]);
 
   useEffect(() => {
     if (!outlayDraft || !basket || !canEdit) return;
@@ -357,6 +369,7 @@ export function OrderBasketPanel({
         <RemoveBasketItemDialog
           item={removing}
           orderId={orderId}
+          lang={lang}
           tx={tx}
           money={money}
           onClose={() => setRemoving(null)}
@@ -855,7 +868,7 @@ export function BasketInvoiceColumns({
       await updateOrderBasketItem(orderId, item.id, { patient_billable: false });
       onChanged();
     } catch (reason) {
-      setError(errorText(reason, tx("Не сохранено", "Nicht gespeichert")));
+      setError(localizeBasketError(reason, lang, tx("Не сохранено", "Nicht gespeichert"), basket.currency));
     }
   }
 
@@ -865,7 +878,7 @@ export function BasketInvoiceColumns({
       await updateOrderBasketItem(orderId, item.id, { patient_billable: true });
       onChanged();
     } catch (reason) {
-      setError(errorText(reason, tx("Не сохранено", "Nicht gespeichert")));
+      setError(localizeBasketError(reason, lang, tx("Не сохранено", "Nicht gespeichert"), basket.currency));
     }
   }
 
@@ -905,7 +918,7 @@ export function BasketInvoiceColumns({
         // Less than delivered: the item keeps the billed part, the rest
         // becomes an item of its own (open or not billed).
         if (invoiceDraftRest(line, item) > 0) {
-          await splitOrderBasketItem(orderId, item.id, String(parseBasketAmount(line.quantity)), line.remainder);
+          await splitOrderBasketItem(orderId, item.id, String(parseBasketQuantity(line.quantity)), line.remainder);
           changed = true;
         }
       }
@@ -947,7 +960,7 @@ export function BasketInvoiceColumns({
             }
           }
           setError(
-            localizeInvoiceError(
+            localizeBasketError(
               releaseReason,
               lang,
               tx("Черновик создан, но выставить счёт сразу не удалось — проверьте в «Счета пациенту».", "Entwurf erstellt, sofortiges Ausstellen fehlgeschlagen — bitte unter «Patientenrechnungen» prüfen."),
@@ -962,7 +975,7 @@ export function BasketInvoiceColumns({
       toast.success(de ? `Rechnungsentwurf${number} erstellt` : `Черновик счёта${number} создан`, 6000);
       onChanged();
     } catch (reason) {
-      setError(errorText(reason, tx("Счёт не создан", "Rechnung nicht erstellt")));
+      setError(localizeBasketError(reason, lang, tx("Счёт не создан", "Rechnung nicht erstellt"), basket.currency));
       // Discounts and splits already stored show at once.
       if (changed) onChanged();
     } finally {
@@ -1091,6 +1104,10 @@ export function BasketInvoiceColumns({
             if (!item) return null;
             const problem = invoiceDraftLineProblem(line, item);
             const rest = invoiceDraftRest(line, item);
+            const wholeOnly =
+              !item.is_cost_passthrough
+              && item.source !== "concierge_service"
+              && basketUnitRequiresWholeNumber(item.unit_label);
             return (
               <li key={line.id} className="space-y-1.5 rounded-lg border border-border/60 p-2">
                 <div className="flex items-start gap-2">
@@ -1104,20 +1121,36 @@ export function BasketInvoiceColumns({
                   </Button>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[5rem_5rem_1fr]">
-                  <Input aria-label={tx("Кол-во", "Menge")} className={NUMBER} inputMode="decimal" value={line.quantity}
-                    disabled={item.is_cost_passthrough || item.source === "concierge_service"} onChange={(event) => updateLine(line.id, { quantity: event.target.value })} />
+                  <Input
+                    aria-label={tx("Кол-во", "Menge")}
+                    data-testid={`basket-line-quantity-${line.id}`}
+                    className={cn(NUMBER, problem && "border-destructive")}
+                    inputMode={wholeOnly ? "numeric" : "decimal"}
+                    step={wholeOnly ? "1" : "any"}
+                    min={wholeOnly ? "1" : undefined}
+                    aria-invalid={problem !== null || undefined}
+                    value={line.quantity}
+                    disabled={item.is_cost_passthrough || item.source === "concierge_service"}
+                    onChange={(event) => updateLine(line.id, { quantity: event.target.value })}
+                  />
                   <Input aria-label={tx("Скидка, %", "Rabatt, %")} className={NUMBER} inputMode="decimal" value={line.discount}
                     disabled={item.is_cost_passthrough || item.quoted || item.on_invoice || item.source === "concierge_service"} onChange={(event) => updateLine(line.id, { discount: event.target.value })} />
                   <Input aria-label={tx("Примечание", "Hinweis")} className="col-span-2 sm:col-span-1" maxLength={300} value={line.note}
                     disabled={item.source === "concierge_service"}
                     placeholder={tx("Примечание", "Hinweis")} onChange={(event) => updateLine(line.id, { note: event.target.value })} />
                 </div>
-                {problem === "above_delivered" ? (
+                {problem === "whole_number_required" ? (
+                  <p role="alert" data-testid={`basket-line-quantity-error-${line.id}`} className="text-xs text-destructive">
+                    {basketQuantityProblemMessage("whole_number_required", de, item.unit_label)}
+                  </p>
+                ) : problem === "above_delivered" ? (
                   <p role="alert" className="text-xs text-destructive">
                     {tx(`Больше выполненного (${basketOpenQuantity(item).toLocaleString("ru-RU")})`, `Mehr als erbracht (${basketOpenQuantity(item).toLocaleString("de-DE")})`)}
                   </p>
                 ) : problem === "invalid" ? (
-                  <p role="alert" className="text-xs text-destructive">{tx("Неверное количество", "Ungültige Menge")}</p>
+                  <p role="alert" className="text-xs text-destructive">
+                    {basketQuantityProblemMessage("invalid", de, item.unit_label)}
+                  </p>
                 ) : null}
                 {rest > 0 && problem === null ? (
                   <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1271,14 +1304,16 @@ export function IssueBasketInvoiceDialog({ gross, tx, money, onClose, onConfirm 
   );
 }
 
-export function RemoveBasketItemDialog({ item, orderId, tx, money, onClose, onRemoved }: {
+export function RemoveBasketItemDialog({ item, orderId, lang, tx, money, onClose, onRemoved }: {
   item: BasketItem;
   orderId: string;
+  lang?: Lang;
   tx: Tx;
   money?: (value: unknown) => string;
   onClose: () => void;
   onRemoved: () => void;
 }) {
+  const resolvedLang: Lang = lang ?? (tx("ru", "de") === "de" ? "de" : "ru");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1295,7 +1330,7 @@ export function RemoveBasketItemDialog({ item, orderId, tx, money, onClose, onRe
       onRemoved();
       onClose();
     } catch (reason_) {
-      setError(errorText(reason_, tx("Не удалено", "Nicht entfernt")));
+      setError(localizeBasketError(reason_, resolvedLang, tx("Не удалено", "Nicht entfernt")));
     } finally {
       setBusy(false);
     }
@@ -1392,6 +1427,7 @@ export function BasketItemDialog({
     performer: useId(), provider: useId(), description: useId(), amount: useId(), file: useId(),
     discount: useId(), reason: useId(), account: useId(), method: useId(),
   };
+  const lang: Lang = de ? "de" : "ru";
   const today = appDateKey(new Date());
   const editing = item !== null;
   const outlay = mode === "outlay";
@@ -1399,7 +1435,9 @@ export function BasketItemDialog({
   const factsEditable = !editing || item.basket_item;
   const [catalog, setCatalog] = useState<AgencyServiceItem[]>([]);
   const [serviceId, setServiceId] = useState(item?.agency_service_id ?? "");
-  const [quantity, setQuantity] = useState(item ? item.quantity.replace(".", ",") : "1");
+  const [quantity, setQuantity] = useState(
+    item ? formatBasketQuantityInput(item.quantity, item.unit_label) : "1",
+  );
   const [unitPrice, setUnitPrice] = useState(item && !outlay ? amountInputText(item.unit_price) : "");
   const [discount, setDiscount] = useState(item && Number(item.discount_percent) > 0 ? item.discount_percent.replace(".", ",") : "");
   const [from, setFrom] = useState(item?.service_date ?? (outlay ? "" : today));
@@ -1514,7 +1552,10 @@ export function BasketItemDialog({
   }, [outlay, editing]);
 
   const chosenService = catalog.find((service) => service.id === serviceId);
-  const quantityValue = parseBasketAmount(quantity);
+  const unitLabel = outlay ? null : editing ? item.unit_label : chosenService?.unit_label ?? null;
+  const wholeNumberOnly = !outlay && basketUnitRequiresWholeNumber(unitLabel);
+  const quantityValue = parseBasketQuantity(quantity);
+  const quantityProblem = !outlay && factsEditable ? basketQuantityProblem(quantity, unitLabel) : null;
   const amountValue = parseMoneyInput(amount);
   const periodValid = !to || (Boolean(from) && to >= from);
   // The price field names a negative or unreadable amount under itself: the
@@ -1530,7 +1571,7 @@ export function BasketItemDialog({
   // (QA T3-12: «Добавить» stayed grey without a word).
   const problems = {
     service: !outlay && !editing && !serviceId,
-    quantity: !outlay && (quantityValue === null || quantityValue <= 0),
+    quantity: !outlay && factsEditable && quantityProblem !== null,
     description: outlay && !description.trim(),
     amount: outlay && (amountValue === null || amountValue <= 0),
     kind: outlay && !outlayKind,
@@ -1620,10 +1661,9 @@ export function BasketItemDialog({
                 note: description.trim().slice(0, 1000),
               });
             } catch (paymentError) {
-              toast.error(
-                `${tx("Расход добавлен, оплата GMED не записана", "Kostenübernahme erfasst, Zahlung von GMED nicht gebucht")}: ${errorText(paymentError, "")}`,
-                8000,
-              );
+              const detail = localizeBasketError(paymentError, lang, "", currency);
+              const prefix = tx("Расход добавлен, оплата GMED не записана", "Kostenübernahme erfasst, Zahlung von GMED nicht gebucht");
+              toast.error(detail ? `${prefix}: ${detail}` : `${prefix}.`, 8000);
             }
           }
         } else {
@@ -1671,7 +1711,10 @@ export function BasketItemDialog({
       onSaved();
       onClose();
     } catch (reason_) {
-      setFailure({ message: errorText(reason_, tx("Не сохранено", "Nicht gespeichert")), snapshot: formSnapshot });
+      setFailure({
+        message: localizeBasketError(reason_, lang, tx("Не сохранено", "Nicht gespeichert"), currency),
+        snapshot: formSnapshot,
+      });
     } finally {
       setBusy(false);
     }
@@ -1851,13 +1894,32 @@ export function BasketItemDialog({
               ) : (
                 <p className="text-sm font-medium sm:col-span-2">{item.description}</p>
               )}
-              <Field htmlFor={ids.quantity} label={tx("Кол-во", "Menge")} required>
-                <Input id={ids.quantity} className={NUMBER} inputMode="decimal" value={quantity} disabled={!factsEditable}
-                  aria-invalid={shown(problems.quantity) || undefined}
-                  onChange={(event) => setQuantity(event.target.value)} />
-                <FieldProblem show={shown(problems.quantity)} testId="basket-item-problem-quantity">
-                  {tx("Введите количество больше нуля, например 1 или 0,5.", "Bitte eine Menge größer als null eingeben, z. B. 1 oder 0,5.")}
-                </FieldProblem>
+              <Field
+                htmlFor={ids.quantity}
+                label={unitLabel ? `${tx("Кол-во", "Menge")} (${serviceBillingUnitLabel(unitLabel, tx)})` : tx("Кол-во", "Menge")}
+                required
+              >
+                <Input
+                  id={ids.quantity}
+                  data-testid="basket-item-quantity"
+                  className={cn(NUMBER, (quantityProblem === "whole_number_required" || shown(problems.quantity)) && "border-destructive")}
+                  inputMode={wholeNumberOnly ? "numeric" : "decimal"}
+                  step={wholeNumberOnly ? "1" : "any"}
+                  min={wholeNumberOnly ? "1" : undefined}
+                  aria-invalid={quantityProblem === "whole_number_required" || shown(problems.quantity) || undefined}
+                  value={quantity}
+                  disabled={!factsEditable}
+                  onChange={(event) => setQuantity(event.target.value)}
+                />
+                {quantityProblem === "whole_number_required" ? (
+                  <p role="alert" data-testid="basket-quantity-error" className="mt-1 text-xs text-destructive">
+                    {basketQuantityProblemMessage("whole_number_required", de, unitLabel)}
+                  </p>
+                ) : (
+                  <FieldProblem show={shown(problems.quantity)} testId="basket-item-problem-quantity">
+                    {basketQuantityProblemMessage(quantityProblem ?? "invalid", de, unitLabel)}
+                  </FieldProblem>
+                )}
               </Field>
               <Field htmlFor={ids.price} label={tx("Цена за ед.", "Einzelpreis")}>
                 <MoneyInput id={ids.price} className={NUMBER} value={unitPrice} disabled={!factsEditable} allowZero

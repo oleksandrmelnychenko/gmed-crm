@@ -884,6 +884,7 @@ const PATIENT_DETAIL_REALTIME_EVENTS = [
   "order.leistung_added",
   "order.leistung_approved",
   "framework_contract.created",
+  "framework_contract.deleted",
   "framework_contract.status_changed",
   "quote.created",
   "quote.status_changed",

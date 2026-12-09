@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { useLang } from "@/lib/i18n";
+import { knownRoleLabel } from "@/lib/role-labels";
 
 import { personnelApi, type PersonnelEmployee, type PersonnelLinkableUser } from "./api";
 import {
@@ -35,7 +36,6 @@ export function EmployeeDialog({
 }) {
   const { errorMessage } = usePersonnelLabels();
   const { t } = useLang();
-  const tr = t as unknown as Record<string, string | undefined>;
   const original = useMemo(() => (employee ? employeeFormOf(employee) : undefined), [employee]);
   const [form, setForm] = useState<EmployeeForm>(EMPTY_EMPLOYEE_FORM);
   const [users, setUsers] = useState<PersonnelLinkableUser[]>([]);
@@ -68,7 +68,7 @@ export function EmployeeDialog({
       { value: "", label: t.personnel_no_user_link },
       ...users.map((user) => ({
         value: user.id,
-        label: linkableUserLabel(user, tr[`role_${user.role}`]),
+        label: linkableUserLabel(user, knownRoleLabel(user.role, t)),
       })),
     ];
     // The currently linked user is not "linkable" any more; keep it selectable.
@@ -76,7 +76,7 @@ export function EmployeeDialog({
       options.splice(1, 0, { value: employee.user_id, label: employee.user_name ?? employee.user_id });
     }
     return options;
-  }, [employee, t.personnel_no_user_link, tr, users]);
+  }, [employee, t, users]);
 
   const body = employeeRequestBody(form, original);
   const changed = Object.keys(body).length > 0;

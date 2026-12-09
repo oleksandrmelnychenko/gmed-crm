@@ -19,6 +19,7 @@ type ScheduleWarningPayload = {
   ownerUserId?: string | null;
   providerId?: string | null;
   doctorId?: string | null;
+  additionalDoctorIds?: readonly string[];
 };
 
 function slotWindow(
@@ -83,8 +84,16 @@ export function buildLocalScheduleWarnings(
     {
       scope: "doctor",
       label: tr?.common_doctor ?? appointmentText("appointments_schedule_scope_doctor"),
-      match: (item) =>
-        Boolean(payload.doctorId) && item.doctor_id === payload.doctorId,
+      match: (item) => {
+        const targetIds = new Set(
+          [payload.doctorId ?? "", ...(payload.additionalDoctorIds ?? [])].filter(Boolean),
+        );
+        if (targetIds.size === 0) return false;
+        if (item.doctor_id && targetIds.has(item.doctor_id)) return true;
+        return (item.additional_doctors ?? []).some((extra) =>
+          targetIds.has(extra.doctor_id),
+        );
+      },
     },
     {
       scope: "clinic",

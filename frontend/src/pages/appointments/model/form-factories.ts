@@ -7,6 +7,7 @@ import {
   addAppointmentDuration,
 } from "./time-autofill";
 import type {
+  AppointmentAdditionalDoctor,
   AppointmentDetail,
   AppointmentFormState,
   AppointmentKind,
@@ -37,6 +38,7 @@ export function blankAppointmentForm(): AppointmentFormState {
     providerId: "",
     providerTaxonomyNodeId: "",
     doctorId: "",
+    additionalDoctors: [],
     ownerUserId: "",
     interpreterId: "",
     orderId: "",
@@ -155,6 +157,7 @@ export function nextAppointmentForm(
   const blank = blankAppointmentForm();
   return {
     ...form,
+    additionalDoctors: [],
     interpreterId: blank.interpreterId,
     title: blank.title,
     endDate: blank.endDate,
@@ -205,6 +208,7 @@ export function applyAppointmentCreateContext(
       providerTaxonomyNodeId: "",
       providerId: "",
       doctorId: "",
+      additionalDoctors: [],
       skipMedicalProviderBinding: false,
       interpreterNeeded: appointmentType === "medical" ? next.interpreterNeeded : false,
     };
@@ -249,12 +253,28 @@ const APPOINTMENT_FORM_DIRTY_FIELDS: Array<keyof AppointmentFormState> = [
   "repeatUntil",
 ];
 
+function sameAdditionalDoctors(
+  left: readonly AppointmentAdditionalDoctor[] | undefined,
+  right: readonly AppointmentAdditionalDoctor[] | undefined,
+): boolean {
+  const a = left ?? [];
+  const b = right ?? [];
+  if (a.length !== b.length) return false;
+  return a.every(
+    (item, index) =>
+      item.provider_id === b[index]?.provider_id &&
+      item.doctor_id === b[index]?.doctor_id,
+  );
+}
+
 export function hasAppointmentFormChanges(
   current: AppointmentFormState,
   initial: AppointmentFormState,
 ): boolean {
-  return APPOINTMENT_FORM_DIRTY_FIELDS.some(
-    (field) => !Object.is(current[field], initial[field]),
+  return (
+    APPOINTMENT_FORM_DIRTY_FIELDS.some(
+      (field) => !Object.is(current[field], initial[field]),
+    ) || !sameAdditionalDoctors(current.additionalDoctors, initial.additionalDoctors)
   );
 }
 
@@ -267,6 +287,7 @@ export function buildEditAppointmentForm(
     providerId: detail.provider_id ?? "",
     providerTaxonomyNodeId: "",
     doctorId: detail.doctor_id ?? "",
+    additionalDoctors: (detail.additional_doctors ?? []).map((item) => ({ ...item })),
     ownerUserId: detail.owner_user_id ?? "",
     interpreterId: detail.interpreter_id ?? "",
     orderId: detail.order_id ?? "",

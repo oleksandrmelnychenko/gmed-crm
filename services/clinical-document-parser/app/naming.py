@@ -39,7 +39,26 @@ _SPECIALTY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("KARDIO", ("kardiolog", "cardiolog", "herzzentrum", "echokardi", "koronar")),
     ("DERMA", ("dermatolog", "hautarzt", "hautklinik")),
     ("RAD", ("radiolog", "radiology", "magnetresonan", "kernspintom", "pet-ct", "rontgen")),
-    ("LAB", ("laborbefund", "laborergebnis", "lab results", "laboratorium")),
+    (
+        "LAB",
+        (
+            "laborbefund",
+            "laborergebnis",
+            "laborbericht",
+            "labormedizin",
+            "lab results",
+            "lab report",
+            "laboratory report",
+            "laboratory results",
+            "laboratorium",
+            "лабораторный анализ",
+            "лабораторний аналіз",
+            "лабораторное исследование",
+            "лабораторне дослідження",
+            "анализ крови",
+            "аналіз крові",
+        ),
+    ),
     ("NEURO", ("neurolog", "neurology", "epilep", "multiple sklerose")),
     ("CHIR", ("chirurg", "surgery", "operationsbericht", "op-bericht")),
     ("GYN", ("gynakolog", "gynaekolog", "frauenarzt", "geburtshilfe")),
@@ -111,7 +130,24 @@ _DOCUMENT_TYPE_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Arztbrief", ("arztbrief", "arztlicher brief", "medical letter", "doctor's letter")),
     ("Histologischer Befund", ("histologischer befund", "histology report")),
     ("Pathologischer Befund", ("pathologischer befund", "pathology report")),
-    ("Laborbefund", ("laborbefund", "laborergebnis", "laborbericht", "lab report", "lab results")),
+    (
+        "Laborbefund",
+        (
+            "laborbefund",
+            "laborergebnis",
+            "laborbericht",
+            "laborwerte",
+            "lab report",
+            "lab results",
+            "laboratory report",
+            "laboratory results",
+            "blutbild",
+            "лабораторный анализ",
+            "лабораторний аналіз",
+            "анализ крови",
+            "аналіз крові",
+        ),
+    ),
     ("Radiologischer Befund", ("radiologischer befund", "mrt-befund", "mrt befund", "ct-befund", "ct befund", "radiology report")),
     ("OP-Bericht", ("operationsbericht", "op-bericht", "operative report")),
     ("Befundbericht", ("befundbericht", "diagnostic report")),
@@ -220,7 +256,16 @@ def _find_specialty_code(evidence: str) -> str:
             return code
     if re.search(r"\b(mrt|mri|ct|pet|rontgen)\b", evidence):
         return "RAD"
-    if re.search(r"\b(labor|lab)\b", evidence):
+    if (
+        re.search(
+            r"\b(labor|lab|laborwerte|blutbild|blutwerte|blutanalyse|synlab|amedes|ladr|bioscientia)\b",
+            evidence,
+        )
+        or "klinische chemie" in evidence
+        or ("referenzbereich" in evidence and "einheit" in evidence)
+        or ("normwert" in evidence and "testbezeichnung" in evidence)
+        or "лаборатор" in evidence
+    ):
         return "LAB"
     return ""
 
@@ -316,7 +361,27 @@ def _looks_like_patient_line(line: str) -> bool:
 def _looks_medical(evidence: str) -> bool:
     return any(
         marker in evidence
-        for marker in ("arztbrief", "befund", "diagnose", "anamnes", "therapie", "medikation", "klinikum")
+        for marker in (
+            "arztbrief",
+            "befund",
+            "diagnose",
+            "anamnes",
+            "therapie",
+            "medikation",
+            "klinikum",
+            "laborbericht",
+            "laborwerte",
+            "labormedizin",
+            "blutbild",
+            "blutwerte",
+            "referenzbereich",
+            "normwert",
+            "лаборатор",
+            "анализ крови",
+            "аналіз крові",
+            "диагноз",
+            "діагноз",
+        )
     )
 
 

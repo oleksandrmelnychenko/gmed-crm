@@ -121,11 +121,13 @@ import {
   buildContractsPath,
   buildQuotesPath,
   buildSearchParams,
+  canDeleteContractStatus,
   canTerminateContractStatus,
   contractActionErrorMessage,
   contractConditionsText,
   contractToStatusForm,
   contractsPermissions,
+  deleteContractErrorMessage,
   enumLabel,
   formatCurrency,
   formatDate,
@@ -145,6 +147,7 @@ import {
 import {
   createContract,
   createQuote,
+  deleteContract,
   deleteQuote,
   fetchAgencyServices,
   fetchContract,
@@ -185,6 +188,7 @@ const selectClassName = shellSelectClassName;
 const textareaClassName = shellTextareaClass;
 const CONTRACT_REALTIME_EVENTS = [
   "framework_contract.created",
+  "framework_contract.deleted",
   "framework_contract.status_changed",
   "quote.created",
   "quote.deleted",
@@ -487,6 +491,13 @@ function useContractsPageContent() {
       lineItemsCount: t.revenue_quotes_line_items_count,
       updatedAt: t.revenue_common_updated_at,
       linkedData: lang === "de" ? "Verknüpfte Daten" : "Связанные данные",
+      deleteContract: lang === "de" ? "Entwurf löschen" : "Удалить черновик",
+      deleteContractTitle:
+        lang === "de" ? "Rahmenvertrags-Entwurf löschen?" : "Удалить черновик договора?",
+      deleteContractMessage:
+        lang === "de"
+          ? "Der nicht unterschriebene Entwurf des Rahmenvertrags wird dauerhaft gelöscht."
+          : "Неподписанный черновик рамочного договора будет удалён без возможности восстановления.",
       deleteQuote: lang === "de" ? "Angebot löschen" : "Удалить предложение",
       deleteQuoteTitle: lang === "de" ? "Angebot löschen?" : "Удалить предложение?",
       deleteQuoteMessage:
@@ -696,6 +707,8 @@ function useContractsPageContent() {
     selectedQuoteId,
   } = contractsWorkspaceState;
   const [terminateContractTarget, setTerminateContractTarget] = useState<ContractItem | null>(null);
+  const [contractDeleteConfirmOpen, setContractDeleteConfirmOpen] = useState(false);
+  const [contractDeleteBusy, setContractDeleteBusy] = useState(false);
   const [quoteDeleteConfirmOpen, setQuoteDeleteConfirmOpen] = useState(false);
   // «Новое предложение» returned the accepted, signed quote that still matches
   // the order instead of a new one: its sheet says why (QA 2026-11-11, N3).
@@ -2073,6 +2086,34 @@ function useContractsPageContent() {
     }
   }
 
+  async function handleDeleteContract() {
+    if (!selectedContractId || !contractDetail || contractDeleteBusy) return;
+    setContractDeleteBusy(true);
+    setContractStatusError(null);
+    try {
+      await deleteContract(selectedContractId);
+      clearApiCache("/framework-contracts");
+      clearApiCache(`/framework-contracts/${selectedContractId}`);
+      if (contractDetail.patient_id) {
+        clearApiCache(`/patients/${contractDetail.patient_id}/framework-contracts`);
+        clearApiCache(`/patients/${contractDetail.patient_id}`);
+      }
+      setContracts((current) => current.filter((contract) => contract.id !== selectedContractId));
+      setContractDeleteConfirmOpen(false);
+      setSelectedContractId("");
+      setContractDetail(null);
+      syncQuery({ contract: null }, { replace: false });
+      setContractsReloadToken((current) => current + 1);
+    } catch (error) {
+      setContractStatusError(
+        deleteContractErrorMessage(error, lang === "de" ? "de" : "ru", t.common_error),
+      );
+      setContractDeleteConfirmOpen(false);
+    } finally {
+      setContractDeleteBusy(false);
+    }
+  }
+
   async function handleSaveQuoteStatus() {
     if (!selectedQuoteId || !quoteStatusDirty || quoteStatusBusy) return;
     setQuoteStatusBusy(true);
@@ -3150,27 +3191,48 @@ function useContractsPageContent() {
                           />
                         </Field>
                       </div>
-                      <div className="flex flex-wrap justify-end gap-2 pt-1">
-                        {permissions.canTerminateContract && canTerminateContractStatus(contractDetail.status) ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        {permissions.canDeleteContract && canDeleteContractStatus(contractDetail) ? (
                           <Button
                             type="button"
-                            variant="outline"
-                            className="h-9 rounded-lg px-3.5 text-destructive hover:text-destructive"
-                            disabled={contractStatusBusy}
-                            onClick={() => setTerminateContractTarget(contractDetail)}
+                            variant="destructive"
+                            data-testid="delete-framework-contract-btn"
+                            className="h-9 rounded-lg px-3.5"
+                            disabled={contractDeleteBusy || contractStatusBusy}
+                            onClick={() => setContractDeleteConfirmOpen(true)}
                           >
-                            {lang === "de" ? "Vertrag kündigen" : "Расторгнуть договор"}
+                            {contractDeleteBusy ? (
+                              <LoaderCircle className="size-4 animate-spin" />
+                            ) : (
+                              <Trash2 className="size-4" />
+                            )}
+                            {text.deleteContract}
                           </Button>
-                        ) : null}
-                        <Button
-                          type="button"
-                          className="h-9 rounded-lg px-3.5"
-                          onClick={() => void handleSaveContractStatus()}
-                          disabled={contractStatusBusy || contractClosed || !permissions.canManageContract || !contractStatusDirty}
-                        >
-                          {contractStatusBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
-                          {text.saveContract}
-                        </Button>
+                        ) : (
+                          <span />
+                        )}
+                        <div className="flex flex-wrap justify-end gap-2">
+                          {permissions.canTerminateContract && canTerminateContractStatus(contractDetail.status) ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="h-9 rounded-lg px-3.5 text-destructive hover:text-destructive"
+                              disabled={contractStatusBusy || contractDeleteBusy}
+                              onClick={() => setTerminateContractTarget(contractDetail)}
+                            >
+                              {lang === "de" ? "Vertrag kündigen" : "Расторгнуть договор"}
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            className="h-9 rounded-lg px-3.5"
+                            onClick={() => void handleSaveContractStatus()}
+                            disabled={contractStatusBusy || contractDeleteBusy || contractClosed || !permissions.canManageContract || !contractStatusDirty}
+                          >
+                            {contractStatusBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                            {text.saveContract}
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   </section>
@@ -3440,6 +3502,17 @@ function useContractsPageContent() {
           </AdminSheetScaffold>
         </SheetContent>
       </Sheet>
+      <DirtyDismissConfirmDialog
+        open={contractDeleteConfirmOpen}
+        title={text.deleteContractTitle}
+        message={text.deleteContractMessage}
+        cancelLabel={t.common_cancel}
+        confirmLabel={t.common_delete}
+        confirmDisabled={contractDeleteBusy}
+        destructive
+        onCancel={() => setContractDeleteConfirmOpen(false)}
+        onConfirm={() => void handleDeleteContract()}
+      />
       <DirtyDismissConfirmDialog
         open={quoteDeleteConfirmOpen}
         title={text.deleteQuoteTitle}

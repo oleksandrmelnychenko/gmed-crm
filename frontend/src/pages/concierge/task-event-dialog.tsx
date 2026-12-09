@@ -20,6 +20,7 @@ import {
   parseBerlinLocalInput,
 } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
+import { formatRoleLabel } from "@/lib/role-labels";
 import { localizeTaskNote, localizeTaskTitle } from "@/lib/task-labels";
 
 import {
@@ -200,19 +201,8 @@ const copy = {
   },
 } as const;
 
-function assigneeRoleLabel(role: string, lang: Lang) {
-  const labels: Record<string, [string, string]> = {
-    concierge: ["Concierge", "Консьерж"],
-    ceo: ["CEO", "CEO"],
-    ceo_assistant: ["CEO-Assistenz", "Ассистент CEO"],
-    billing: ["Buchhaltung", "Бухгалтерия"],
-    patient_manager: ["Patientenmanagement", "Менеджер пациентов"],
-    sales: ["Vertrieb", "Отдел продаж"],
-    teamlead_interpreter: ["Teamlead Dolmetscher", "Тимлид переводчиков"],
-    interpreter: ["Dolmetscher", "Переводчик"],
-  };
-  const label = labels[role];
-  return label ? (lang === "de" ? label[0] : label[1]) : role;
+export function assigneeRoleLabel(role: string, lang: Lang) {
+  return formatRoleLabel(role, lang);
 }
 
 export function isConciergeServiceSelectableForTask(

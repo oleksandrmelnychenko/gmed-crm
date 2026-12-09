@@ -1003,6 +1003,7 @@ def run() -> None:
                                     data,
                                     naming_job.get("mime_type"),
                                     naming_job.get("extracted_text"),
+                                    prefer_source_file=True,
                                 )
                                 log_extraction_metrics(
                                     extracted.metadata, time.monotonic() - extraction_started

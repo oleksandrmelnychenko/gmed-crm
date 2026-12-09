@@ -765,4 +765,139 @@ describe("high-priority estimate queue for the calendar planner", () => {
       fromEstimate: true,
     });
   });
+
+  it("supports co-operating additional doctors in drafts, conflicts, saved drafts and visit updates", async () => {
+    const {
+      draftConflicts,
+      draftDoctorsLabel,
+      draftFromVisit,
+      visitDraftUnchanged,
+      visitUpdatePayload,
+    } = {
+      ...(await import("./order-visit-planner")),
+      ...(await import("./order-visit-update")),
+    };
+
+    const jointOp = {
+      ...newDraft("op-1", mueller, "2026-12-10", 9 * 60),
+      duration: 180,
+      title: "OP gemeinsam",
+      additionalDoctors: [schmidt],
+    };
+    expect(draftDoctorsLabel(jointOp)).toBe("Dr. Müller, Dr. Schmidt");
+
+    // Busy slot matching the 2nd professor flags a doctor conflict.
+    const busyConflicts = draftConflicts([jointOp], [
+      {
+        id: null,
+        date: "2026-12-10",
+        time_start: "10:00",
+        time_end: "11:00",
+        scopes: ["doctor"],
+        doctor_id: "d2",
+        doctor_ids: ["d2"],
+        interpreter_id: null,
+        title: null,
+        same_order: false,
+      },
+    ]);
+    expect([...(busyConflicts.get("op-1") ?? [])]).toEqual(["doctor"]);
+
+    // Batch payload and draft save/restore round-trip additional doctors.
+    const batch = batchPayload([jointOp], false);
+    expect(batch.items[0].additional_doctors).toEqual([{ provider_id: "p2", doctor_id: "d2" }]);
+    const savedPayload = draftSavePayload([jointOp]);
+    expect(savedPayload.items[0].additional_doctors).toEqual([{ provider_id: "p2", doctor_id: "d2" }]);
+
+    const restored = draftsFromSaved([
+      {
+        id: "s1",
+        provider_id: "p1",
+        provider_name: "Charité",
+        doctor_id: "d1",
+        doctor_name: "Dr. Müller",
+        additional_doctors: [
+          {
+            provider_id: "p2",
+            provider_name: "Helios",
+            doctor_id: "d2",
+            doctor_name: "Dr. Schmidt",
+          },
+        ],
+        title: "OP gemeinsam",
+        date: "2026-12-10",
+        time_start: "09:00",
+        time_end: "12:00",
+        interpreter_needed: false,
+        interpreter_id: null,
+      },
+    ]);
+    expect(restored[0].additionalDoctors).toEqual([schmidt]);
+
+    // Existing visit editor hydrates primary + additional doctors separately and serializes updates.
+    const detail = {
+      id: "apt-1",
+      title: "OP gemeinsam",
+      date: "2026-12-10",
+      time_start: "09:00",
+      time_end: "12:00",
+      type: "medical",
+      care_path_kind: "regular",
+      status: "planned",
+      location: "Charité",
+      interpreter_response: null,
+      checklist_phase: "preparation",
+      patient_id: "pat-1",
+      patient_name: "Max Mustermann",
+      patient_pid: "P-1",
+      provider_id: "p1",
+      provider_name: "Charité",
+      doctor_id: "d1",
+      primary_doctor_name: "Dr. Müller",
+      doctor_name: "Dr. Müller, Dr. Schmidt",
+      additional_doctors: [
+        {
+          provider_id: "p2",
+          provider_name: "Helios",
+          doctor_id: "d2",
+          doctor_name: "Dr. Schmidt",
+        },
+      ],
+      owner_user_id: null,
+      owner_name: null,
+      owner_role: null,
+      interpreter_id: null,
+      interpreter_name: null,
+      recurrence_series_id: null,
+      recurrence_frequency: null,
+      recurrence_interval: null,
+      recurrence_count: null,
+      recurrence_until: null,
+      recurrence_index: 1,
+      recurrence_series_size: 1,
+      is_blocked: false,
+      category: null,
+      preparation_notes: null,
+      followup_notes: null,
+      notes: null,
+      order_id: "ord-1",
+      order_number: "O-1",
+      recurrence_parent_series_id: null,
+      recurrence_split_from_appointment_id: null,
+      recurrence_split_from_index: null,
+      recurring_scope_preview: [],
+      recurring_lineage_history: [],
+      created_at: "2026-12-09T00:00:00Z",
+    } as const;
+    const visitDraft = draftFromVisit(detail);
+    expect(visitDraft.doctor.doctorName).toBe("Dr. Müller");
+    expect(visitDraft.additionalDoctors).toEqual([schmidt]);
+    expect(visitDraftUnchanged(detail, visitDraft)).toBe(true);
+    expect(visitUpdatePayload(detail, visitDraft).additional_doctors).toEqual([
+      { provider_id: "p2", doctor_id: "d2" },
+    ]);
+    expect(
+      visitUpdatePayload(detail, { ...visitDraft, additionalDoctors: [] }).additional_doctors,
+    ).toEqual([]);
+  });
 });

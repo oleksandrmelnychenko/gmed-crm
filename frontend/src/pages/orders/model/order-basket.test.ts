@@ -8,8 +8,12 @@ import {
   basketItemPartlyBilled,
   basketItemRemovable,
   basketOpenQuantity,
+  basketQuantityProblem,
+  basketQuantityProblemMessage,
+  basketUnitRequiresWholeNumber,
   conciergeReceiptStateLabel,
   dayFarBeforeOrder,
+  formatBasketQuantityInput,
   invoiceableQuoteId,
   invoiceDraftLine,
   invoiceDraftLineProblem,
@@ -18,6 +22,7 @@ import {
   openBasketItems,
   outlayKindLabel,
   parseBasketAmount,
+  parseBasketQuantity,
   receiptKindLabel,
   type BasketConciergeReceipt,
   type BasketItem,
@@ -213,5 +218,88 @@ describe("order basket", () => {
     expect(basketItemRemovable(item({ basket_item: false, source: "order" }), true)).toBe(false);
     expect(basketItemRemovable(item({ on_invoice: true }), true)).toBe(false);
     expect(basketItemRemovable(item({ billed_quantity: "0.50" }), true)).toBe(false);
+  });
+
+  it("classifies whole-number/piece units vs decimal-allowed units", () => {
+    for (const whole of [
+      "item",
+      "piece",
+      "pcs",
+      "Stk.",
+      "Stück",
+      "шт.",
+      "штука",
+      "pro Stück",
+      "unit",
+      "Einheit",
+      "ед.",
+      "package",
+      "Paket",
+      "Pauschale",
+      "ride",
+      "Fahrt",
+      "поездка",
+      "appointment",
+      "Termin",
+      "приём",
+      "night",
+      "Nacht",
+      "ночь",
+    ]) {
+      expect(basketUnitRequiresWholeNumber(whole), `expected whole-number for ${whole}`).toBe(true);
+    }
+
+    for (const decimal of ["hour", "hours", "Std.", "Stunden", "час", "ч.", "day", "Tag", "день", "month", "Monat", "min", "km", "", null, undefined]) {
+      expect(basketUnitRequiresWholeNumber(decimal), `expected decimals allowed for ${String(decimal)}`).toBe(false);
+    }
+  });
+
+  it("blocks fractional quantities for piece/whole-number units while allowing them for hours", () => {
+    expect(parseBasketQuantity("1,5")).toBe(1.5);
+    expect(parseBasketQuantity("1.255")).toBe(1.255);
+    expect(parseBasketQuantity("1.")).toBeNull();
+    expect(parseBasketQuantity("1,")).toBeNull();
+
+    // Piece / whole-number units reject fractional quantities and trailing decimal separators.
+    expect(basketQuantityProblem("1", "item")).toBeNull();
+    expect(basketQuantityProblem("2.00", "Stück")).toBeNull();
+    expect(basketQuantityProblem("2,00", "unit")).toBeNull();
+    expect(basketQuantityProblem("1,5", "item")).toBe("whole_number_required");
+    expect(basketQuantityProblem("0.5", "package")).toBe("whole_number_required");
+    expect(basketQuantityProblem("2.25", "ride")).toBe("whole_number_required");
+    expect(basketQuantityProblem("1,", "шт.")).toBe("whole_number_required");
+    expect(basketQuantityProblem("0", "item")).toBe("invalid");
+    expect(basketQuantityProblem("-2", "item")).toBe("invalid");
+
+    // Hourly / continuous units allow fractional quantities.
+    expect(basketQuantityProblem("1,5", "hour")).toBeNull();
+    expect(basketQuantityProblem("0.25", "Std.")).toBeNull();
+    expect(basketQuantityProblem("1.5", "day")).toBeNull();
+    expect(basketQuantityProblem("0", "hour")).toBe("invalid");
+
+    // Localized RU/DE messages.
+    expect(basketQuantityProblemMessage("whole_number_required", false, "item")).toContain("целое число");
+    expect(basketQuantityProblemMessage("whole_number_required", true, "item")).toContain("ganze Zahl");
+    expect(basketQuantityProblemMessage("invalid", false, "item")).toContain("целое число больше нуля");
+    expect(basketQuantityProblemMessage("invalid", true, "hour")).toContain("Menge größer als null");
+  });
+
+  it("formats whole-number unit quantities cleanly and blocks fractional splits in the invoice column", () => {
+    expect(formatBasketQuantityInput("2.00", "item")).toBe("2");
+    expect(formatBasketQuantityInput("1.50", "item")).toBe("1,50");
+    expect(formatBasketQuantityInput("2.50", "hour")).toBe("2,50");
+
+    const pieceItem = item({ id: "pkg", unit_label: "package", quantity: "3.00" });
+    expect(invoiceDraftLine(pieceItem).quantity).toBe("3");
+    expect(invoiceDraftLineProblem({ quantity: "2" }, pieceItem)).toBeNull();
+    expect(invoiceDraftLineProblem({ quantity: "3.00" }, pieceItem)).toBeNull();
+    expect(invoiceDraftLineProblem({ quantity: "1,5" }, pieceItem)).toBe("whole_number_required");
+    expect(invoiceDraftLineProblem({ quantity: "0.5" }, pieceItem)).toBe("whole_number_required");
+    expect(invoiceDraftLineProblem({ quantity: "4" }, pieceItem)).toBe("above_delivered");
+
+    // Hourly items still support fractional splits.
+    const hourItem = item({ id: "hrs", unit_label: "hour", quantity: "5.00" });
+    expect(invoiceDraftLineProblem({ quantity: "2,5" }, hourItem)).toBeNull();
+    expect(invoiceDraftRest({ quantity: "2,5" }, hourItem)).toBe(2.5);
   });
 });

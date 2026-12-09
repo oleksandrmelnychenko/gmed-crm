@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   blankContractForm,
+  canDeleteContractStatus,
   contractActionErrorMessage,
   contractConditionsText,
   contractToStatusForm,
+  contractsPermissions,
+  deleteContractErrorMessage,
   parseContractConditionsText,
   formatCurrency,
   formatDate,
@@ -245,6 +248,51 @@ describe("framework contract termination", () => {
     expect(isValidTerminationReason(" abc ")).toBe(true);
     expect(isValidTerminationReason("x".repeat(1000))).toBe(true);
     expect(isValidTerminationReason("x".repeat(1001))).toBe(false);
+  });
+});
+
+describe("unsigned draft framework contract deletion (T6-05)", () => {
+  it("allows deleting only unsigned draft contracts", () => {
+    expect(canDeleteContractStatus({ status: "draft", signed_at: null })).toBe(true);
+    expect(canDeleteContractStatus({ status: "draft", signed_at: "2026-12-01T10:00:00Z" })).toBe(false);
+    for (const status of ["sent", "signed", "terminated", "expired"]) {
+      expect(canDeleteContractStatus({ status, signed_at: null })).toBe(false);
+    }
+    expect(canDeleteContractStatus(null)).toBe(false);
+  });
+
+  it("restricts framework contract deletion permission to CEO and Patient Manager", () => {
+    expect(contractsPermissions("ceo").canDeleteContract).toBe(true);
+    expect(contractsPermissions("patient_manager").canDeleteContract).toBe(true);
+    expect(contractsPermissions("billing").canDeleteContract).toBe(false);
+    expect(contractsPermissions("ceo_assistant").canDeleteContract).toBe(false);
+    expect(contractsPermissions("sales").canDeleteContract).toBe(false);
+  });
+
+  it("maps backend refusal codes and messages into RU and DE copy", () => {
+    const statusErr = { code: "framework_contract_delete_status_blocked", body: {} };
+    expect(deleteContractErrorMessage(statusErr, "ru", "Ошибка")).toContain("неподписанный черновик");
+    expect(deleteContractErrorMessage(statusErr, "de", "Fehler")).toContain("nicht unterschriebene Entwürfe");
+
+    const ordersErr = { code: "framework_contract_has_linked_orders", body: {} };
+    expect(deleteContractErrorMessage(ordersErr, "ru", "Ошибка")).toContain("связаны заказы");
+    expect(deleteContractErrorMessage(ordersErr, "de", "Fehler")).toContain("Aufträge");
+
+    const docErr = { code: "framework_contract_has_signed_document", body: {} };
+    expect(deleteContractErrorMessage(docErr, "ru", "Ошибка")).toContain("подписанный документ");
+    expect(deleteContractErrorMessage(docErr, "de", "Fehler")).toContain("Signaturanfrage");
+
+    const forbiddenErr = Object.assign(new Error("Insufficient permissions"), { status: 403 });
+    expect(deleteContractErrorMessage(forbiddenErr, "ru", "Ошибка")).toContain("Недостаточно прав");
+    expect(deleteContractErrorMessage(forbiddenErr, "de", "Fehler")).toContain("Keine Berechtigung");
+
+    const notFoundErr = Object.assign(new Error("Framework contract not found"), { status: 404 });
+    expect(deleteContractErrorMessage(notFoundErr, "ru", "Ошибка")).toBe("Рамочный договор не найден.");
+    expect(deleteContractErrorMessage(notFoundErr, "de", "Fehler")).toBe("Der Rahmenvertrag wurde nicht gefunden.");
+
+    const rawServerErr = Object.assign(new Error("Failed to delete framework contract"), { status: 500 });
+    expect(deleteContractErrorMessage(rawServerErr, "ru", "Ошибка удаления")).toBe("Ошибка удаления");
+    expect(deleteContractErrorMessage(rawServerErr, "de", "Fehler beim Löschen")).toBe("Fehler beim Löschen");
   });
 });
 

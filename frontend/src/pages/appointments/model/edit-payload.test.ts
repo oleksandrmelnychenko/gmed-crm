@@ -474,4 +474,37 @@ describe("editing a visit that ends on a later day", () => {
       ).toBe("A visit of a series cannot run over several days");
     }
   });
+
+  it("serializes additional doctors on update and sends an empty list when cleared", () => {
+    const withAdditional = buildEditAppointmentUpdatePayload({
+      detail,
+      form: {
+        ...form,
+        doctorId: "doctor-1",
+        additionalDoctors: [
+          { provider_id: "provider-1", provider_name: "Clinic QA", doctor_id: "doctor-2", doctor_name: "Prof. B" },
+        ],
+      },
+      recurrenceScope: "single",
+      canEditAppointmentType: false,
+      canManageChecklist: false,
+    });
+    expect(withAdditional.payload.additional_doctors).toEqual([
+      { provider_id: "provider-1", doctor_id: "doctor-2" },
+    ]);
+
+    const cleared = buildEditAppointmentUpdatePayload({
+      detail: {
+        ...detail,
+        additional_doctors: [
+          { provider_id: "provider-1", provider_name: "Clinic QA", doctor_id: "doctor-2", doctor_name: "Prof. B" },
+        ],
+      },
+      form: { ...form, additionalDoctors: [] },
+      recurrenceScope: "single",
+      canEditAppointmentType: false,
+      canManageChecklist: false,
+    });
+    expect(cleared.payload.additional_doctors).toEqual([]);
+  });
 });

@@ -233,4 +233,5 @@ export type ContractsPermissions = {
   canManageQuote: boolean;
   canManageCatalog: boolean;
   canTerminateContract: boolean;
+  canDeleteContract: boolean;
 };

@@ -104,12 +104,27 @@ export function validateCreateAppointmentForm(
   return { error: "", repeatCount, repeatInterval };
 }
 
+export function serializeAdditionalDoctors(
+  form: Pick<AppointmentFormState, "appointmentType" | "doctorId" | "additionalDoctors">,
+): Array<{ provider_id: string; doctor_id: string }> {
+  if (form.appointmentType !== "medical") return [];
+  const seen = new Set<string>(form.doctorId ? [form.doctorId] : []);
+  const out: Array<{ provider_id: string; doctor_id: string }> = [];
+  for (const item of form.additionalDoctors ?? []) {
+    if (!item.provider_id || !item.doctor_id || seen.has(item.doctor_id)) continue;
+    seen.add(item.doctor_id);
+    out.push({ provider_id: item.provider_id, doctor_id: item.doctor_id });
+  }
+  return out;
+}
+
 export function buildCreateAppointmentPayload(
   form: AppointmentFormState,
   repeatInterval = parsePositiveIntegerInput(form.repeatInterval),
   repeatCount = parsePositiveIntegerInput(form.repeatCount),
 ) {
   const times = serializeAppointmentTimes(form.timeStart, form.timeEnd);
+  const additionalDoctors = serializeAdditionalDoctors(form);
   const recurrenceUntil =
     form.repeatEnabled &&
     form.repeatEndMode === "until" &&
@@ -125,6 +140,7 @@ export function buildCreateAppointmentPayload(
     patient_id: form.patientId,
     provider_id: form.providerId || null,
     doctor_id: form.doctorId || null,
+    ...(additionalDoctors.length > 0 ? { additional_doctors: additionalDoctors } : {}),
     owner_user_id: form.ownerUserId || null,
     interpreter_id: form.interpreterId || null,
     // The visit's own mark only when somebody set it: without the key the

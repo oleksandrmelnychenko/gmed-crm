@@ -28,7 +28,6 @@ import type {
   OrderPipelineAppointment,
   OrderPipelineEstimateService,
 } from "../model/order-pipeline";
-import { appointmentDateWarning } from "../model/order-date-warnings";
 import type { PlanningDoctor } from "../model/order-planned-appointments";
 import { plannedDayLabel } from "../model/order-planned-appointments";
 import {
@@ -45,7 +44,10 @@ import {
   buildPlannerEstimateItems,
   clampDraftDuration,
   doctorKeyOf,
+  draftAllDoctors,
   draftConflicts,
+  draftDoctorIds,
+  draftDoctorsLabel,
   draftSavePayload,
   draftsFromSaved,
   savedDraftInterpreterNames,
@@ -88,6 +90,11 @@ import {
   writeStoredPlannerDrafts,
 } from "../model/order-visit-planner";
 import { useScheduleWarnings } from "@/pages/appointments/model/schedule-warnings";
+import {
+  buildVisitDateWarnings,
+  visitDateWarningText,
+  type VisitOrderPeriod,
+} from "@/pages/appointments/model/visit-date-warnings";
 import type { AppointmentDetail } from "@/pages/appointments/model/types";
 
 import {
@@ -127,8 +134,6 @@ const DOCTOR_SWATCHES = ["bg-sky-500", "bg-violet-500", "bg-teal-500", "bg-amber
 type OrderVisitPlannerProps = {
   orderId: string;
   lang: string;
-  /** The order's programme period: a visit outside it is warned (QA T2-12). */
-  orderPeriod?: { date_from?: string | null; date_to?: string | null };
   doctors: PlanningDoctor[];
   onAddDoctor: (doctor: PlanningDoctor) => void;
   /** The day the grid opens on: the order's next planned day, else today. */
@@ -178,6 +183,8 @@ type OrderVisitPlannerProps = {
   onDraftDirtyChange?: (dirty: boolean) => void;
   /** Opens inline creation of a non-medical appointment or concierge service for the clicked slot. */
   onAddNonMedical?: (seed: { mode: "non_medical" | "concierge"; date: string; timeStart: string }) => void;
+  /** Linked order's `date_from..date_to` period for soft date warnings while editing an existing visit. */
+  orderPeriod?: VisitOrderPeriod | null;
   /** External reload trigger so inline-created visits appear on the grid immediately. */
   reloadNonce?: number;
 };
@@ -214,7 +221,6 @@ function failuresOf(error: unknown): BatchFailure[] | null {
 export function OrderVisitPlanner({
   orderId,
   lang,
-  orderPeriod,
   doctors,
   onAddDoctor,
   firstDay,
@@ -236,6 +242,7 @@ export function OrderVisitPlanner({
   onVisitUpdated,
   onDraftDirtyChange,
   onAddNonMedical,
+  orderPeriod = null,
   reloadNonce = 0,
 }: OrderVisitPlannerProps) {
   const existingById = useMemo(
@@ -334,10 +341,12 @@ export function OrderVisitPlanner({
   const addMissingDoctors = useCallback((restored: readonly DraftVisit[]) => {
     const added = new Set<string>();
     for (const draft of restored) {
-      const key = doctorKeyOf(draft.doctor);
-      if (!knownDoctorKeys.current.has(key) && !added.has(key)) {
-        added.add(key);
-        onAddDoctorRef.current(draft.doctor);
+      for (const doctor of draftAllDoctors(draft)) {
+        const key = doctorKeyOf(doctor);
+        if (!knownDoctorKeys.current.has(key) && !added.has(key)) {
+          added.add(key);
+          onAddDoctorRef.current(doctor);
+        }
       }
     }
   }, []);
@@ -386,10 +395,19 @@ export function OrderVisitPlanner({
     () => new Map(doctors.map((doctor, index) => [doctorKeyOf(doctor), index])),
     [doctors],
   );
-  const doctorIds = useMemo(
-    () => [...new Set(doctors.map((doctor) => doctor.doctorId).filter(Boolean))].sort().join(","),
-    [doctors],
-  );
+  const doctorIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const doctor of doctors) {
+      if (doctor.doctorId) ids.add(doctor.doctorId);
+    }
+    for (const draft of drafts) {
+      for (const id of draftDoctorIds(draft)) ids.add(id);
+    }
+    if (editingVisit) {
+      for (const id of draftDoctorIds(editingVisit.draft)) ids.add(id);
+    }
+    return [...ids].sort().join(",");
+  }, [doctors, drafts, editingVisit]);
   const interpreterIds = useMemo(
     () => [...new Set(drafts.map((draft) => draft.interpreterId).filter(Boolean))].sort().join(","),
     [drafts],
@@ -621,6 +639,20 @@ export function OrderVisitPlanner({
     if (saving || savingRef.current) return;
     userEditedRef.current = true;
     setDrafts((current) => current.map((draft) => (draft.key === key ? { ...draft, ...patch } : draft)));
+  };
+  const addAdditionalDoctor = (draft: DraftVisit, extra: PlanningDoctor) => {
+    if (!extra.providerId || !extra.doctorId) return;
+    if (draftDoctorIds(draft).includes(extra.doctorId)) return;
+    const doctorKey = doctorKeyOf(extra);
+    if (!knownDoctorKeys.current.has(doctorKey)) {
+      onAddDoctorRef.current(extra);
+    }
+    const next = [...(draft.additionalDoctors ?? []), extra];
+    updateDraft(draft.key, { additionalDoctors: next });
+  };
+  const removeAdditionalDoctor = (draft: DraftVisit, doctorId: string) => {
+    const next = (draft.additionalDoctors ?? []).filter((item) => item.doctorId !== doctorId);
+    updateDraft(draft.key, { additionalDoctors: next.length > 0 ? next : undefined });
   };
   const removeDraft = (key: string) => {
     if (saving || savingRef.current) return;
@@ -866,12 +898,6 @@ export function OrderVisitPlanner({
         ? editingVisit.draft
         : null;
   const activeSpan = activeDraft ? draftSpan(activeDraft) : null;
-  // A visit moved into the past or out of the order's period is warned, still
-  // saved (QA T2-12); a stored visit kept on its day is not warned again.
-  const startDateWarning =
-    !activeDraft || (popover?.kind === "visit" && editingVisit?.detail.date === activeDraft.date)
-      ? null
-      : appointmentDateWarning(activeDraft.date, orderPeriod ?? {}, appDateKey(), lang);
   // The doctors the opened visit can move to: the grid's, with its own first.
   const visitDoctorOptions =
     popover?.kind === "visit" && activeDraft
@@ -1092,6 +1118,21 @@ export function OrderVisitPlanner({
     }
     if (!activeDraft || !activeSpan) return null;
     const activeEndDate = activeSpan.end_date;
+    // A visit dated in the past or outside the order's period is warned, still
+    // saved (QA T2-12); a stored visit kept on its day and end date is not warned again.
+    const unchangedExistingVisit =
+      popover.kind === "visit"
+      && editingVisit
+      && editingVisit.detail.date === activeDraft.date
+      && (editingVisit.detail.end_date ?? null) === (activeEndDate ?? null);
+    const editDateWarnings = unchangedExistingVisit
+      ? []
+      : buildVisitDateWarnings({
+          status: popover.kind === "visit" && editingVisit ? editingVisit.detail.status : "planned",
+          date: activeDraft.date,
+          endDate: activeEndDate,
+          orderPeriod,
+        });
     return (
       <>
         {mobileBackdrop}
@@ -1113,7 +1154,14 @@ export function OrderVisitPlanner({
               value={doctorKeyOf(activeDraft.doctor)}
               onChange={(event) => {
                 const next = visitDoctorOptions.find((doctor) => doctorKeyOf(doctor) === event.target.value);
-                if (next) updateDraft(activeDraft.key, { doctor: next });
+                if (!next) return;
+                const filteredAdditional = (activeDraft.additionalDoctors ?? []).filter(
+                  (item) => item.doctorId !== next.doctorId,
+                );
+                updateDraft(activeDraft.key, {
+                  doctor: next,
+                  additionalDoctors: filteredAdditional.length > 0 ? filteredAdditional : undefined,
+                });
               }}
               className={cn(appointmentSelectControlClassName, "mb-1 font-semibold")}
             >
@@ -1137,6 +1185,82 @@ export function OrderVisitPlanner({
             )}
           </div>
         </div>
+        {(() => {
+          const activeDoctorIds = draftDoctorIds(activeDraft);
+          const extraCandidates = doctors.filter(
+            (doctor) => Boolean(doctor.doctorId) && !activeDoctorIds.includes(doctor.doctorId!),
+          );
+          const additionalDoctors = activeDraft.additionalDoctors ?? [];
+          return (
+            <div
+              data-testid="order-visit-planner-additional-doctors"
+              className="space-y-1.5 rounded-lg border border-border/60 bg-muted/20 p-2"
+            >
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {tx("Дополнительные врачи", "Weitere Ärzte")}
+              </div>
+              {additionalDoctors.length > 0 ? (
+                <div className="flex flex-wrap gap-1">
+                  {additionalDoctors.map((extra) => (
+                    <span
+                      key={extra.doctorId ?? doctorKeyOf(extra)}
+                      data-testid="order-visit-planner-additional-doctor-chip"
+                      title={extra.providerName}
+                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-xs text-foreground"
+                    >
+                      <span className="truncate font-medium">{doctorName(extra)}</span>
+                      <button
+                        type="button"
+                        aria-label={tx(
+                          `Убрать врача ${doctorName(extra)}`,
+                          `Arzt ${doctorName(extra)} entfernen`,
+                        )}
+                        onClick={() => extra.doctorId && removeAdditionalDoctor(activeDraft, extra.doctorId)}
+                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <X aria-hidden="true" className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              {extraCandidates.length > 0 ? (
+                <NativeComboboxSelect
+                  aria-label={tx("Добавить дополнительного врача", "Weiteren Arzt hinzufügen")}
+                  data-testid="order-visit-planner-add-additional-doctor"
+                  value=""
+                  onChange={(event) => {
+                    const picked = extraCandidates.find((item) => doctorKeyOf(item) === event.target.value);
+                    if (picked) addAdditionalDoctor(activeDraft, picked);
+                  }}
+                  className={appointmentSelectControlClassName}
+                >
+                  <option value="">
+                    {tx("+ Ещё врач (совместный приём / операция)…", "+ Weiterer Arzt (gemeinsamer Termin / OP)…")}
+                  </option>
+                  {extraCandidates.map((doctor) => (
+                    <option key={doctorKeyOf(doctor)} value={doctorKeyOf(doctor)}>
+                      {doctor.doctorName ? `${doctor.doctorName} · ${doctor.providerName}` : doctor.providerName}
+                    </option>
+                  ))}
+                </NativeComboboxSelect>
+              ) : null}
+              <PlanningDoctorPicker
+                lang={lang}
+                stacked
+                requireDoctor
+                excludeDoctorIds={activeDoctorIds}
+                preferredSpecialtyCodes={preferredSpecialtyCodes}
+                triggerLabel={tx("Найти ещё врача…", "Anderen Arzt suchen…")}
+                onAdd={(picked) => {
+                  if (!picked.doctorId) return;
+                  onAddDoctor(picked);
+                  addAdditionalDoctor(activeDraft, picked);
+                }}
+              />
+            </div>
+          );
+        })()}
         <Input
           value={activeDraft.title}
           aria-label={tx("Название приёма", "Bezeichnung des Termins")}
@@ -1211,11 +1335,6 @@ export function OrderVisitPlanner({
               }}
               className="h-9 text-base text-foreground pointer-coarse:text-base lg:h-8 lg:text-[13px]"
             />
-            {startDateWarning ? (
-              <span data-testid="order-visit-planner-date-warning" className="block text-amber-700 dark:text-amber-400">
-                {startDateWarning}
-              </span>
-            ) : null}
           </label>
           <label className="space-y-1 text-xs text-muted-foreground">
             <span className="block">{tx("Время начала", "Startzeit")}</span>
@@ -1267,6 +1386,24 @@ export function OrderVisitPlanner({
           <p role="alert" data-testid="order-visit-planner-end-error" className="text-xs text-rose-700 dark:text-rose-400">
             {endDateRefusal.message ?? endTimeError}
           </p>
+        ) : null}
+        {editDateWarnings.length > 0 ? (
+          <div
+            role="status"
+            data-testid="order-visit-planner-date-warnings"
+            className="space-y-1"
+          >
+            {editDateWarnings.map((warning) => (
+              <p
+                key={warning.kind}
+                data-testid={`order-visit-planner-date-warning-${warning.kind}`}
+                className="flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+              >
+                <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                <span>{visitDateWarningText(warning, lang)}</span>
+              </p>
+            ))}
+          </div>
         ) : null}
         <label className="flex min-h-9 items-center gap-2 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0">
           <input
@@ -1968,7 +2105,7 @@ export function OrderVisitPlanner({
                       type="button"
                       data-testid="order-visit-planner-draft-part"
                       data-edge={segment.edge}
-                      title={`${draftSpanLabel(draft)} ${doctorName(draft.doctor)}`}
+                      title={`${draftSpanLabel(draft)} ${draftDoctorsLabel(draft)}`}
                       onClick={open}
                       className={cn(
                         "absolute z-[5] overflow-hidden whitespace-nowrap rounded border px-1 text-left text-[10px] font-semibold leading-[14px] tabular-nums text-foreground",
@@ -1987,7 +2124,7 @@ export function OrderVisitPlanner({
                     // The visit is moved by its first day; its later days follow.
                     draggable={!saving && segment.startsHere}
                     data-testid={segment.startsHere ? "order-visit-planner-draft" : "order-visit-planner-draft-part"}
-                    title={multiDay ? `${draftSpanLabel(draft)} ${doctorName(draft.doctor)}` : undefined}
+                    title={multiDay ? `${draftSpanLabel(draft)} ${draftDoctorsLabel(draft)}` : undefined}
                     onDragStart={() => {
                       if (!saving && segment.startsHere) dragRef.current = { kind: "draft", key: draft.key };
                     }}
@@ -2007,7 +2144,7 @@ export function OrderVisitPlanner({
                     <span className="font-semibold tabular-nums">
                       {multiDay ? draftSpanLabel(draft) : minutesToTime(draft.start)}
                     </span>{" "}
-                    {doctorName(draft.doctor)}
+                    {draftDoctorsLabel(draft)}
                     {draft.title && draft.title !== doctorName(draft.doctor) ? ` · ${draft.title}` : ""}
                     {draft.interpreterNeeded ? ` · ${tx("переводчик", "Dolmetscher")}` : ""}
                   </button>
@@ -2052,7 +2189,7 @@ export function OrderVisitPlanner({
                         <span className="font-mono text-xs tabular-nums text-muted-foreground">{draftSpanLabel(draft)}</span>
                       </div>
                       <div className="min-w-0 break-words font-medium text-foreground">
-                        {doctorName(draft.doctor)}
+                        {draftDoctorsLabel(draft)}
                         {draft.title ? <span className="font-normal text-muted-foreground"> · {draft.title}</span> : null}
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -2110,7 +2247,7 @@ export function OrderVisitPlanner({
                       >
                         <td className="px-3 py-1.5">{plannedDayLabel(draft.date, lang)}</td>
                         <td className="px-3 py-1.5 tabular-nums">{draftSpanLabel(draft)}</td>
-                        <td className="px-3 py-1.5">{doctorName(draft.doctor)}</td>
+                        <td className="px-3 py-1.5">{draftDoctorsLabel(draft)}</td>
                         <td className="px-3 py-1.5">{draft.title || "—"}</td>
                         <td className="px-3 py-1.5">
                           {draft.interpreterNeeded

@@ -12,6 +12,7 @@ import {
   appointmentRecordPermissions,
 } from "@/pages/appointments/model/selectors";
 import type { AppointmentDetail } from "@/pages/appointments/model/types";
+import type { VisitOrderPeriod } from "@/pages/appointments/model/visit-date-warnings";
 import { MemoizedEditAppointmentSection } from "@/pages/appointments/ui/sections/edit-appointment-section";
 
 import { confirmationResetNotice } from "../model/order-visit-update";
@@ -20,6 +21,7 @@ type OrderVisitEditSheetProps = {
   orderId: string;
   appointmentId: string;
   lang: string;
+  orderPeriod?: VisitOrderPeriod | null;
   onClose: () => void;
   /** Saved: the notice to show (conflicts, a confirmation the move took back). */
   onSaved: (notice: string) => void;
@@ -35,6 +37,7 @@ export default function OrderVisitEditSheet({
   orderId,
   appointmentId,
   lang,
+  orderPeriod,
   onClose,
   onSaved,
   onError,
@@ -127,6 +130,7 @@ export default function OrderVisitEditSheet({
       permissions={permissions}
       currentUserId={user?.id}
       currentUserRole={user?.role}
+      orderPeriod={orderPeriod}
       showSummary={false}
       open
       onOpenChange={(open) => {

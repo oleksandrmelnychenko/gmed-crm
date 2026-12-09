@@ -661,6 +661,42 @@ pub async fn publish_contract_event(
     .await;
 }
 
+pub async fn publish_deleted_contract_event(
+    state: &AppState,
+    actor_user_id: Option<Uuid>,
+    contract_id: Uuid,
+    patient_id: Option<Uuid>,
+    created_by: Option<Uuid>,
+    payload: Value,
+) {
+    let mut target_user_ids = if let Some(patient_id) = patient_id {
+        load_active_patient_assignment_user_ids_for_roles(
+            state,
+            patient_id,
+            &["patient_manager", "patient"],
+        )
+        .await
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    target_user_ids.extend([actor_user_id, created_by].into_iter().flatten());
+
+    let mut event = RealtimeEvent::new(
+        "framework_contract.deleted",
+        "framework_contract",
+        contract_id,
+    )
+    .actor(actor_user_id)
+    .target_users(target_user_ids)
+    .roles(&["ceo", "ceo_assistant", "billing"])
+    .payload(payload);
+    if let Some(patient_id) = patient_id {
+        event = event.patient_id(patient_id);
+    }
+    publish_event(state, event).await;
+}
+
 pub async fn publish_quote_event(
     state: &AppState,
     actor_user_id: Option<Uuid>,

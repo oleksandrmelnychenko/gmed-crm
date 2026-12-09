@@ -250,6 +250,7 @@ describe("contracts model", () => {
         canManageQuote: manage,
         canManageCatalog: manage,
         canTerminateContract: has("contracts.terminate"),
+        canDeleteContract: has("contracts.terminate"),
       });
     });
   });

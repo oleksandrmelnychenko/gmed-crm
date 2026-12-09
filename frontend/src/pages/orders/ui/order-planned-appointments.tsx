@@ -492,6 +492,10 @@ export function OrderPlannedAppointments({
   const programFirstDay =
     programStart ||
     (requestedSpecialties && requestedSpecialties.leadId === leadId ? requestedSpecialties.programDateFrom : null);
+  const orderPeriod = useMemo(
+    () => (programStart || programEnd ? { dateFrom: programStart, dateTo: programEnd } : null),
+    [programStart, programEnd],
+  );
   const gridFirstDay = useMemo(() => {
     const today = appDateKey();
     const next = (appointments ?? [])
@@ -653,7 +657,6 @@ export function OrderPlannedAppointments({
             key={orderId}
             orderId={orderId}
             lang={lang}
-            orderPeriod={{ date_from: programStart, date_to: programEnd }}
             doctors={gridDoctors}
             onAddDoctor={addDoctor}
             firstDay={gridFirstDay}
@@ -675,6 +678,7 @@ export function OrderPlannedAppointments({
             onVisitUpdated={(notice) => handleCreated(notice ?? "")}
             onDraftDirtyChange={setDraftDirty}
             onAddNonMedical={onAddNonMedical}
+            orderPeriod={orderPeriod}
             reloadNonce={reloadNonce}
           />
         ) : null}
@@ -867,6 +871,7 @@ export function OrderPlannedAppointments({
               orderId={orderId}
               appointmentId={editId}
               lang={lang}
+              orderPeriod={orderPeriod}
               onClose={() => setEditId(null)}
               onSaved={handleEditSaved}
               onError={(message) => {

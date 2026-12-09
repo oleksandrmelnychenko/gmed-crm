@@ -1,4 +1,5 @@
 import { localizeBlockedAppointmentTitle } from "@/lib/blocked-appointment";
+import type { AppointmentAdditionalDoctor } from "@/pages/appointments/model/types";
 
 import type { OrderSectionKey } from "../sections";
 
@@ -86,7 +87,9 @@ export type OrderPipelineAppointment = {
   status: string;
   location: string | null;
   provider_name: string | null;
+  primary_doctor_name?: string | null;
   doctor_name: string | null;
+  additional_doctors?: AppointmentAdditionalDoctor[];
   /** Ids to plan the next visit with the same doctor; older servers leave them out. */
   provider_id?: string | null;
   doctor_id?: string | null;

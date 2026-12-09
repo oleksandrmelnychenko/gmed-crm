@@ -5495,6 +5495,7 @@ async fn delete_doctor(
                 OR EXISTS(SELECT 1 FROM order_service_group_participants WHERE doctor_id = $1)
                 OR EXISTS(SELECT 1 FROM appointment_doctor_participants WHERE doctor_id = $1)
                 OR EXISTS(SELECT 1 FROM order_visit_drafts WHERE doctor_id = $1)
+                OR EXISTS(SELECT 1 FROM order_visit_draft_doctors WHERE doctor_id = $1)
                 OR EXISTS(SELECT 1 FROM patient_diagnoses WHERE doctor_id = $1 OR treating_doctor_id = $1)
                 OR EXISTS(SELECT 1 FROM patient_medications WHERE doctor_id = $1)
                 OR EXISTS(SELECT 1 FROM patient_examinations WHERE doctor_id = $1)

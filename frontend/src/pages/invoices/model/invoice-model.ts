@@ -480,10 +480,19 @@ export function invoiceLineSelectionPayload(
   });
 }
 
+/** Whether the linked order service was cancelled and cannot be billed (T1-26). */
+export function isQuoteLineCancelled(
+  line: Pick<InvoiceLineItem, "service_cancelled" | "interim_blocked">,
+) {
+  return Boolean(line.service_cancelled || line.interim_blocked === "service_cancelled");
+}
+
 export function invoiceLineQuantityAvailable(
   line: InvoiceLineItem,
   invoiceType: InvoiceType,
 ) {
+  // A cancelled service cannot be billed on any invoice type (T1-26).
+  if (isQuoteLineCancelled(line)) return 0;
   // An interim never bills the estimated outlays or a pass-through cost not
   // incurred yet (QA3 C S1-1); no invoice bills a line whose terms changed
   // after the estimate before a new KV/EA version (QA3 D S2-2).
@@ -530,7 +539,7 @@ export function toggleInvoiceLineSelection(
   index: number,
   checked: boolean,
 ): Pick<CreateForm, "selectedLineIndexes" | "lineQuantities"> {
-  if (!checked) {
+  if (!checked || isQuoteLineCancelled(line) || invoiceLineQuantityAvailable(line, form.invoiceType) <= 0) {
     return {
       selectedLineIndexes: form.selectedLineIndexes.filter((item) => item !== index),
       lineQuantities: form.lineQuantities,
@@ -586,6 +595,9 @@ export function isOverageOnlyInvoice(
 
 /** Why a line of the create dialog cannot be billed by this invoice type, if a rule says so. */
 export function lineBlockedText(line: InvoiceLineItem, invoiceType: InvoiceType, de: boolean): string | null {
+  if (isQuoteLineCancelled(line)) {
+    return de ? "Leistung storniert – nicht abrechenbar" : "Услуга отменена — не выставляется в счёт";
+  }
   if (invoiceType !== "advance" && line.terms_outdated) {
     return de
       ? "Kostenvoranschlag veraltet: Konditionen der Position geändert — neue Version von KV/EA erstellen"
@@ -748,7 +760,13 @@ export function isQuoteAvailableForInvoice(quote: QuoteOption, invoiceType: Invo
   // the quantity of a line credited in full (QA 2026-11-01, R3 BUG-2).
   if (quote.active_invoice_types?.includes("final")) {
     return invoiceType === "interim"
-      && quote.line_items.some((line) => Number(line.remaining_quantity ?? 0) > 0);
+      && quote.line_items.some(
+        (line) =>
+          !isQuoteLineCancelled(line) &&
+          !line.interim_blocked &&
+          !line.terms_outdated &&
+          Number(line.remaining_quantity ?? 0) > 0,
+      );
   }
   // Beside issued prepayment advances a raised prepayment is billed as the
   // difference (money QA 2026-11-15, S2-2).
@@ -761,7 +779,7 @@ export function isQuoteAvailableForInvoice(quote: QuoteOption, invoiceType: Invo
     || (invoiceType === "interim" && Boolean(quote.delivered_services_outside_quote?.length))
     // A final invoice bills what was delivered, also beyond the estimate.
     || (invoiceType === "final" && (
-      quote.line_items.some((line) => Number(line.final_quantity ?? 0) > 0)
+      quote.line_items.some((line) => !isQuoteLineCancelled(line) && Number(line.final_quantity ?? 0) > 0)
       || Boolean(quote.delivered_services_outside_quote?.length)
     ));
 }
@@ -905,6 +923,7 @@ export function interimLimitBesideOpenAdvance(
   const openAdvance = Number(quote?.open_advance_rest ?? 0);
   if (form.invoiceType !== "interim" || !Number.isFinite(openAdvance) || openAdvance <= 0) return null;
   const unbilled = roundCents(lines.reduce((sum, line) => {
+    if (isQuoteLineCancelled(line)) return sum;
     const quoted = Number(line.quantity ?? 0);
     const billed = Number(line.invoiced_quantity ?? 0);
     const share = billed > 0 && quoted > 0 ? Math.max(0, quoted - billed) / quoted : 1;
@@ -942,6 +961,7 @@ export type PrepaymentAdvanceLine = {
 export function prepaymentAdvanceSplit(lines: InvoiceLineItem[], amount: number) {
   const groups = new Map<string, { vatRate: number; isCostPassthrough: boolean; gross: number }>();
   for (const line of lines) {
+    if (isQuoteLineCancelled(line)) continue;
     const quoted = Number(line.quantity ?? 0);
     const billed = Number(line.invoiced_quantity ?? 0);
     const share = billed > 0 && quoted > 0 ? Math.max(0, quoted - billed) / quoted : 1;

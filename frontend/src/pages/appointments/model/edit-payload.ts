@@ -3,7 +3,10 @@ import {
   hasValidAppointmentSpanTimes,
   normalizeAppointmentEndDate,
 } from "./appointment-span";
-import { appointmentEndDateError } from "./create-payload";
+import {
+  appointmentEndDateError,
+  serializeAdditionalDoctors,
+} from "./create-payload";
 import {
   hasPairedAppointmentTimes,
   serializeAppointmentTimes,
@@ -138,6 +141,7 @@ export function buildEditAppointmentUpdatePayload({
   const payload: Record<string, unknown> = {
     provider_id: form.providerId || null,
     doctor_id: form.doctorId || null,
+    additional_doctors: serializeAdditionalDoctors(form),
     owner_user_id: form.ownerUserId || null,
     interpreter_id: form.interpreterId || null,
     care_path_kind: normalizeCarePathKindForAppointmentType(

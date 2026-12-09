@@ -8,7 +8,9 @@ import {
   loginEmailErrorMessage,
   patientMessageLanguage,
   portalCredentialsMessage,
+  portalEmailOwnerLabel,
 } from "./lead-portal-access";
+import { leadErrorMessage } from "./leads-model";
 
 const account = {
   user_id: "u1",
@@ -116,8 +118,7 @@ describe("portalCredentialsMessage", () => {
 });
 
 describe("portal e-mail conflicts", () => {
-  it("names the owner of a taken address instead of a generic conflict", async () => {
-    const { leadErrorMessage } = await import("./leads-model");
+  it("names the owner of a taken address instead of a generic conflict", () => {
     const error = Object.assign(new Error("Email already belongs to an account"), {
       status: 409,
       body: {
@@ -139,14 +140,25 @@ describe("portal e-mail conflicts", () => {
     expect(leadErrorMessage(error, (_ru, de) => de)).toContain("Anna Müller · Patient P-00123");
   });
 
-  it("describes staff owners with their role", async () => {
-    const { portalEmailOwnerLabel } = await import("./lead-portal-access");
+  it("describes staff owners with their canonical role label and never leaks unknown slugs", () => {
     expect(
       portalEmailOwnerLabel(
         { name: "Max Muster", role: "sales", lead_id: null, lead_name: null, patient_id: null, patient_code: null, patient_name: null },
         "ru",
       ),
-    ).toBe("Max Muster · сотрудник (продажи)");
+    ).toBe("Max Muster · сотрудник (Отдел продаж)");
+    expect(
+      portalEmailOwnerLabel(
+        { name: "Admin", role: "it_admin", lead_id: null, lead_name: null, patient_id: null, patient_code: null, patient_name: null },
+        "de",
+      ),
+    ).toBe("Admin · Mitarbeiter (IT-Admin)");
+    expect(
+      portalEmailOwnerLabel(
+        { name: "Mystery", role: "legacy_slug", lead_id: null, lead_name: null, patient_id: null, patient_code: null, patient_name: null },
+        "ru",
+      ),
+    ).toBe("Mystery · сотрудник (Неизвестное значение)");
   });
 });
 

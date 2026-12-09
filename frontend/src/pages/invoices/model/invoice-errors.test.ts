@@ -320,6 +320,16 @@ describe("localizeInvoiceError", () => {
     ).toContain("neu laden");
   });
 
+  it("localizes cancelled-service invoicing refusal in RU and DE (T1-26)", () => {
+    const error = new Error("A cancelled service cannot be invoiced");
+    expect(localizeInvoiceError(error, "ru", "Ошибка")).toBe(
+      "Услуга отменена, по ней нельзя выставить счёт. Уберите её из выбора.",
+    );
+    expect(localizeInvoiceError(error, "de", "Fehler")).toBe(
+      "Eine Leistung wurde storniert und kann nicht abgerechnet werden. Entfernen Sie sie aus der Auswahl.",
+    );
+  });
+
   it("keeps an unknown reason rather than hiding it, and falls back without one", () => {
     expect(localizeInvoiceError(new Error("Something specific"), "ru", "Ошибка")).toBe(
       "Something specific",

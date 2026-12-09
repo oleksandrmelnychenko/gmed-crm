@@ -59,6 +59,7 @@ import type { PatientAssignment, PatientDetail, PatientsDictionary, StaffOption 
 import {
   createClinicalDocumentImport,
   fetchClinicalDocumentImports,
+  type ClinicalDocumentImport,
   type ClinicalDocumentImportSummary,
 } from "../../data/clinical-document-import";
 import {
@@ -607,6 +608,8 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
   const canStartClinicalImport = canImportClinicalDocuments && !processingRestricted;
 
   const [clinicalDocumentImportOpen, setClinicalDocumentImportOpen] = useState(false);
+  const [initialClinicalDocumentImport, setInitialClinicalDocumentImport] =
+    useState<ClinicalDocumentImport | null>(null);
   const [clinicalImports, setClinicalImports] = useState<ClinicalDocumentImportSummary[]>([]);
   const [accountStatement, setAccountStatement] = useState<PatientAccountStatement | null>(null);
   const [accountStatementLoading, setAccountStatementLoading] = useState(false);
@@ -726,7 +729,17 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
     handleTabChange(nextTab);
   }
 
+  const clearInitialClinicalDocumentImport = useCallback(() => {
+    setInitialClinicalDocumentImport(null);
+  }, []);
+
+  function handleClinicalDocumentImportOpenChange(nextOpen: boolean) {
+    setClinicalDocumentImportOpen(nextOpen);
+    if (!nextOpen) setInitialClinicalDocumentImport(null);
+  }
+
   function openClinicalDocumentImport() {
+    setInitialClinicalDocumentImport(null);
     preloadPatientWorkspaceTab("clinical");
     if (activeTab !== "clinical") handleTabChange("clinical");
     setClinicalDocumentImportOpen(true);
@@ -734,8 +747,11 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
 
   async function recognizeExistingPatientDocument(documentId: string) {
     if (!id) return;
-    await createClinicalDocumentImport(id, documentId);
-    openClinicalDocumentImport();
+    const created = await createClinicalDocumentImport(id, documentId);
+    setInitialClinicalDocumentImport(created);
+    preloadPatientWorkspaceTab("clinical");
+    if (activeTab !== "clinical") handleTabChange("clinical");
+    setClinicalDocumentImportOpen(true);
   }
 
   return (
@@ -1129,7 +1145,9 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
               canManage={canManageDocuments && !processingRestricted}
               canImportDocuments={canStartClinicalImport}
               documentImportOpen={clinicalDocumentImportOpen}
-              onDocumentImportOpenChange={setClinicalDocumentImportOpen}
+              onDocumentImportOpenChange={handleClinicalDocumentImportOpenChange}
+              initialDocumentImport={initialClinicalDocumentImport}
+              onInitialDocumentImportConsumed={clearInitialClinicalDocumentImport}
             />
           ) : null}
 

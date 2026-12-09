@@ -2068,6 +2068,7 @@ def _assess_text_quality(text: str) -> _TextQuality:
     visible_count = max(1, len(visible))
     alnum_count = sum(character.isalnum() for character in visible)
     letter_count = sum(character.isalpha() for character in visible)
+    digit_count = sum(character.isdigit() for character in visible)
     bad_controls = sum(
         unicodedata.category(character) == "Cc" and character not in "\n\r\t\f"
         for character in normalized
@@ -2091,6 +2092,21 @@ def _assess_text_quality(text: str) -> _TextQuality:
     letter_ratio = letter_count / visible_count
     corruption_ratio = (bad_controls + replacement_count) / visible_count
     long_word_ratio = very_long_words / max(1, word_count)
+    # Clean numeric-heavy tabular pages (for example multi-date native lab
+    # tables) naturally have a lower letter share because of dates, values,
+    # and reference ranges. Accept them only when alphanumeric density is high,
+    # real words are present, and no corrupt/control glyphs appear.
+    numeric_table_readable = (
+        digit_count > 0
+        and word_count >= 6
+        and letter_count >= 24
+        and alnum_ratio >= 0.62
+        and letter_ratio >= 0.18
+        and corruption_ratio == 0.0
+    )
+    readable_character_ratio = (
+        (alnum_ratio >= 0.48 and letter_ratio >= 0.38) or numeric_table_readable
+    )
 
     length_score = min(1.0, char_count / 140.0)
     word_score = min(1.0, word_count / 16.0)
@@ -2113,8 +2129,7 @@ def _assess_text_quality(text: str) -> _TextQuality:
         char_count >= 18
         and letter_count >= 12
         and word_count >= 2
-        and alnum_ratio >= 0.48
-        and letter_ratio >= 0.38
+        and readable_character_ratio
         and corruption_ratio <= 0.01
         and long_word_ratio <= 0.20
         and not vertical_character_soup
@@ -2124,7 +2139,7 @@ def _assess_text_quality(text: str) -> _TextQuality:
         reason = "native_text_has_fragmented_vertical_lines"
     elif corruption_ratio > 0.01:
         reason = "native_text_contains_corrupt_glyphs"
-    elif alnum_ratio < 0.48 or letter_ratio < 0.38:
+    elif not readable_character_ratio:
         reason = "native_text_has_low_readable_character_ratio"
     elif word_count < 2 or char_count < 18:
         reason = "native_text_too_sparse"

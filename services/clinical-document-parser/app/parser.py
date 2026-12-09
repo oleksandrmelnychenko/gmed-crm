@@ -540,41 +540,90 @@ LAB_NARRATIVE_VALUE_RE = re.compile(
 )
 
 
-def _dated_normwert_table_date(page: str) -> str | None:
-    """Return the result-column date from a compact German lab-table header.
+_DATED_NORMWERT_ANALYTE_HEADER_RE = re.compile(
+    r"^(?:Testbezeichnung|Bezeichnung|Parameter|Messwert|Messgr(?:ö|oe|o)(?:ß|ss)e|Analyt|Untersuchung)\b",
+    re.IGNORECASE,
+)
+_DATED_NORMWERT_REFERENCE_HEADER_RE = re.compile(
+    r"\b(?:Normwert|Normbereich|Referenzbereich|Toleranz)\b",
+    re.IGNORECASE,
+)
+_VERTICAL_LAB_VALUE_HEADER_RE = re.compile(r"\b(?:Wert|Ergebnis)\b", re.IGNORECASE)
 
-    Scanned forms often OCR the visual header columns in a different reading
-    order, for example ``Testbezeichnung``, then the date, then ``Normwert`` on
-    separate lines. Limit the search to the page header so a print date in the
-    footer cannot be mistaken for the specimen/result date.
+
+def _dated_normwert_table_header(page: str) -> tuple[str | None, int]:
+    """Return ``(date, end_line_index)`` for a compact single-date German lab header.
+
+    Native and scanned lab forms often carry a clinic letterhead and patient
+    block above the table header, and scans frequently OCR the header columns
+    across separate lines (for example ``Testbezeichnung``, then the date, then
+    ``Normwert``). Scan up to the first 24 non-empty lines to locate the table
+    header, then inspect only the compact header block starting at the analyte
+    column label so birth/letterhead dates above or print dates in the footer
+    cannot be mistaken for the specimen/result date.
     """
 
-    header_lines: list[str] = []
-    for raw_line in page.splitlines():
+    nonempty_lines: list[tuple[int, str]] = []
+    for raw_index, raw_line in enumerate(page.splitlines()):
         line = raw_line.strip()
         if not line:
             continue
         if _heading_key(line).startswith(("ausdru", "seite")):
             break
-        header_lines.append(line)
-        if len(header_lines) == 8:
+        nonempty_lines.append((raw_index, line))
+        if len(nonempty_lines) == 24:
             break
-    header = "\n".join(header_lines)
-    analyte_header = re.search(
-        r"\b(?:Testbezeichnung|Bezeichnung|Parameter|Messwert|Analyt)\b",
-        header,
-        re.IGNORECASE,
-    )
-    if not analyte_header or not re.search(
-        r"\b(?:Normwert|Normbereich|Referenzbereich)\b",
-        header,
-        re.IGNORECASE,
-    ):
-        return None
-    match = LAB_COLUMN_DATE_RE.search(header)
-    if match and match.start() < analyte_header.start():
-        return None
-    return _normalize_german_date(match.group("date")) if match else None
+
+    for position, (_, line) in enumerate(nonempty_lines):
+        analyte_match = _DATED_NORMWERT_ANALYTE_HEADER_RE.search(line)
+        if analyte_match is None:
+            continue
+        window_entries: list[tuple[int, str]] = [nonempty_lines[position]]
+        for offset in range(1, 4):
+            current_window = "\n".join(text for _, text in window_entries)
+            current_dates = list(
+                LAB_COLUMN_DATE_RE.finditer(current_window, analyte_match.start())
+            )
+            if len(current_dates) > 1:
+                break
+            if (
+                len(current_dates) == 1
+                and _DATED_NORMWERT_REFERENCE_HEADER_RE.search(current_window)
+            ):
+                break
+            next_pos = position + offset
+            if next_pos >= len(nonempty_lines):
+                break
+            _, candidate_line = nonempty_lines[next_pos]
+            if (
+                LAB_REFERENCE_RANGE_RE.search(candidate_line)
+                or LAB_REFERENCE_LIMIT_RE.search(candidate_line)
+                or _looks_like_lab_panel_heading(candidate_line)
+            ):
+                break
+            window_entries.append(nonempty_lines[next_pos])
+
+        window_text = "\n".join(text for _, text in window_entries)
+        if _VERTICAL_LAB_VALUE_HEADER_RE.search(window_text):
+            continue
+        if not _DATED_NORMWERT_REFERENCE_HEADER_RE.search(window_text):
+            continue
+        date_matches = list(
+            LAB_COLUMN_DATE_RE.finditer(window_text, analyte_match.start())
+        )
+        if len(date_matches) != 1:
+            continue
+        normalized = _normalize_german_date(date_matches[0].group("date"))
+        if normalized is not None:
+            return normalized, window_entries[-1][0]
+    return None, -1
+
+
+def _dated_normwert_table_date(page: str) -> str | None:
+    """Return the result-column date from a compact German lab-table header."""
+
+    date_value, _ = _dated_normwert_table_header(page)
+    return date_value
 
 
 def _parse_localized_number(value: str) -> float | None:
@@ -1683,7 +1732,15 @@ def _lab_row_metadata(
         header = _heading_key(metadata_headers[index]) if index < len(metadata_headers) else ""
         if header in {"einheit", "unit"}:
             unit = cell
-        elif header in {"norm", "referenz", "referenzbereich", "reference"}:
+        elif header in {
+            "norm",
+            "normwert",
+            "normbereich",
+            "referenz",
+            "referenzbereich",
+            "reference",
+            "toleranz",
+        }:
             reference_text = cell
     if unit is None:
         unit = next(
@@ -2543,12 +2600,17 @@ def _single_result_laboratory_candidates(text: str) -> list[ClinicalCandidate]:
                 laboratory_table = False
                 continue
             if (
-                ("referenzbereich" in lowered or "normbereich" in lowered)
+                (
+                    "referenzbereich" in lowered
+                    or "normbereich" in lowered
+                    or "normwert" in lowered
+                    or "toleranz" in lowered
+                )
                 and ("ergebnis" in lowered or re.search(r"\bwert\b", lowered))
             ) or (
                 cells
                 and _heading_key(cells[0])
-                in {"parameter", "messwert", "analyt", "untersuchung", "bezeichnung"}
+                in {"parameter", "messwert", "messgrösse", "messgroesse", "analyt", "untersuchung", "bezeichnung"}
             ):
                 laboratory_mode = True
                 laboratory_table = True
@@ -2669,7 +2731,7 @@ def _laboratory_candidates(
         pending_interpretation_notes: list[str] = []
         capturing_interpretation = False
         contextual_unit: str | None = None
-        split_header_date = _dated_normwert_table_date(page)
+        split_header_date, split_header_end_line = _dated_normwert_table_header(page)
         inherited_header_date = (
             document_table_date
             if split_header_date is None and _looks_like_dated_normwert_body(page)
@@ -2697,6 +2759,8 @@ def _laboratory_candidates(
             line = raw_line.strip()
             if not line:
                 continue
+            if split_header_date and line_index <= split_header_end_line:
+                continue
             heading_key = _heading_key(line.rstrip(":"))
             if heading_key.startswith(medication_heading_prefixes):
                 laboratory_mode = False
@@ -2718,33 +2782,33 @@ def _laboratory_candidates(
             date_matches = list(LAB_COLUMN_DATE_RE.finditer(raw_line))
             header_cells = _lab_cells(raw_line)
             header_keys = [_heading_key(cell) for cell in header_cells]
-            if split_header_date and line_index < 10 and (
-                date_matches
-                or any(
-                    key
-                    in {
-                        "testbezeichnung",
-                        "bezeichnung",
-                        "parameter",
-                        "messwert",
-                        "analyt",
-                        "normwert",
-                        "normbereich",
-                        "referenzbereich",
-                    }
-                    for key in header_keys
-                )
-            ):
-                continue
             if heading_key.startswith(("ausdru", "seite")):
                 continue
             is_dated_normwert_header = bool(
                 date_matches
                 and header_keys
                 and header_keys[0]
-                in {"testbezeichnung", "bezeichnung", "parameter", "messwert", "analyt"}
+                in {
+                    "testbezeichnung",
+                    "bezeichnung",
+                    "parameter",
+                    "messwert",
+                    "messgrösse",
+                    "messgroesse",
+                    "analyt",
+                    "untersuchung",
+                }
                 and any(
-                    key in {"norm", "normwert", "referenz", "referenzbereich", "reference"}
+                    key
+                    in {
+                        "norm",
+                        "normwert",
+                        "normbereich",
+                        "referenz",
+                        "referenzbereich",
+                        "reference",
+                        "toleranz",
+                    }
                     for key in header_keys[1:]
                 )
             )
@@ -2753,7 +2817,11 @@ def _laboratory_candidates(
             if laboratory_mode and _looks_like_lab_panel_heading(line):
                 current_panel = line.rstrip(":")
                 continue
-            if laboratory_mode and date_matches:
+            if (
+                laboratory_mode
+                and date_matches
+                and not heading_key.startswith(("geburtsdatum", "geboren", "gebam"))
+            ):
                 normalized_dates = [
                     _normalize_german_date(match.group("date")) for match in date_matches
                 ]
@@ -3033,8 +3101,8 @@ def _detect_document_type(text: str) -> str:
     ):
         return "laboratory_report"
     if re.search(
-        r"(?:Testbezeichnung|Bezeichnung|Parameter|Messwert)[^\n\f]*"
-        r"(?:Normwert|Normbereich|Referenzbereich)[^\n\f]*"
+        r"(?:Testbezeichnung|Bezeichnung|Parameter|Messwert|Messgr(?:ö|oe|o)(?:ß|ss)e|Analyt|Untersuchung)[^\n\f]*"
+        r"(?:Normwert|Normbereich|Referenzbereich|Toleranz)[^\n\f]*"
         r"\d{1,2}\.\d{1,2}\.(?:\d{2}|\d{4})",
         text,
         re.IGNORECASE,

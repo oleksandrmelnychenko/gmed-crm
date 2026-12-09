@@ -95,6 +95,13 @@ export type AppointmentRecurringActionScope =
   | "following"
   | "series";
 
+export type AppointmentAdditionalDoctor = {
+  provider_id: string;
+  provider_name: string;
+  doctor_id: string;
+  doctor_name: string;
+};
+
 export type AppointmentListItem = {
   id: string;
   title: string;
@@ -118,7 +125,9 @@ export type AppointmentListItem = {
   provider_id: string | null;
   provider_name: string | null;
   doctor_id: string | null;
+  primary_doctor_name?: string | null;
   doctor_name: string | null;
+  additional_doctors?: AppointmentAdditionalDoctor[];
   owner_user_id: string | null;
   owner_name: string | null;
   owner_role: string | null;
@@ -652,6 +661,7 @@ export type AppointmentFormState = {
   providerId: string;
   providerTaxonomyNodeId: string;
   doctorId: string;
+  additionalDoctors?: AppointmentAdditionalDoctor[];
   ownerUserId: string;
   interpreterId: string;
   /**

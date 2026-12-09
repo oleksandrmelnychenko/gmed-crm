@@ -369,4 +369,21 @@ describe("the end date in appointment forms", () => {
       timeEnd: "10:30",
     });
   });
+
+  it("hydrates additional doctors from detail and detects dirty changes", () => {
+    const coSurgeon = {
+      provider_id: "provider-1",
+      provider_name: "Clinic QA",
+      doctor_id: "doctor-2",
+      doctor_name: "Prof. Dr. Weber",
+    };
+    const loaded = buildEditAppointmentForm({
+      ...overnight,
+      additional_doctors: [coSurgeon],
+    });
+    expect(loaded.additionalDoctors).toEqual([coSurgeon]);
+    expect(hasAppointmentFormChanges({ ...loaded, additionalDoctors: [{ ...coSurgeon }] }, loaded)).toBe(false);
+    expect(hasAppointmentFormChanges({ ...loaded, additionalDoctors: [] }, loaded)).toBe(true);
+    expect(nextAppointmentForm(loaded).additionalDoctors).toEqual([]);
+  });
 });

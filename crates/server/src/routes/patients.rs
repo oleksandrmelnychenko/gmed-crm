@@ -9049,11 +9049,35 @@ async fn list_patient_appointments(
         r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.status,
                   a.interpreter_id, a.interpreter_response,
                   a.order_id, o.order_number,
-                  p.name AS provider_name, d.name AS doctor_name
+                  p.name AS provider_name,
+                  d.name AS primary_doctor_name,
+                  NULLIF(concat_ws(', ', NULLIF(btrim(d.name), ''), extra_doctors.additional_doctor_names), '') AS doctor_name,
+                  COALESCE(extra_doctors.additional_doctors, '[]'::jsonb) AS additional_doctors
            FROM appointments a
            LEFT JOIN orders o ON o.id = a.order_id
            LEFT JOIN providers p ON p.id = a.provider_id
            LEFT JOIN provider_doctors d ON d.id = a.doctor_id
+           LEFT JOIN LATERAL (
+               SELECT jsonb_agg(
+                          jsonb_build_object(
+                              'provider_id', adp.provider_id,
+                              'provider_name', adp_provider.name,
+                              'doctor_id', adp.doctor_id,
+                              'doctor_name', adp_doctor.name
+                          )
+                          ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                      ) AS additional_doctors,
+                      string_agg(
+                          adp_doctor.name,
+                          ', '
+                          ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                      ) AS additional_doctor_names
+               FROM appointment_doctor_participants adp
+               JOIN providers adp_provider ON adp_provider.id = adp.provider_id
+               JOIN provider_doctors adp_doctor ON adp_doctor.id = adp.doctor_id
+               WHERE adp.appointment_id = a.id
+                 AND adp.doctor_id IS DISTINCT FROM a.doctor_id
+           ) extra_doctors ON TRUE
            WHERE a.patient_id = $1
              AND (
                  $2::boolean
@@ -9096,7 +9120,9 @@ async fn list_patient_appointments(
                 "care_path_kind": if blocked { None } else { Some(row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string())) },
                 "status": row.try_get::<String, _>("status").unwrap_or_default(),
                 "provider_name": if blocked { None } else { row.try_get::<Option<String>, _>("provider_name").unwrap_or_default() },
+                "primary_doctor_name": if blocked { None } else { row.try_get::<Option<String>, _>("primary_doctor_name").unwrap_or_default() },
                 "doctor_name": if blocked { None } else { row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default() },
+                "additional_doctors": if blocked { serde_json::json!([]) } else { row.try_get::<serde_json::Value, _>("additional_doctors").unwrap_or_else(|_| serde_json::json!([])) },
                 "order_id": if blocked { None } else { row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default() },
                 "order_number": if blocked { None } else { row.try_get::<Option<String>, _>("order_number").unwrap_or_default() },
                 // The booked interpreter and their answer (the interpreter

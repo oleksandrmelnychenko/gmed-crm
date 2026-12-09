@@ -91,6 +91,10 @@ const EXACT: Record<string, Pair> = {
     "Ein durchlaufender Posten kommt erst auf eine Zwischenrechnung, wenn er angefallen ist.",
     "Транзитный расход выставляется промежуточным счётом только после его возникновения.",
   ],
+  "a cancelled service cannot be invoiced": [
+    "Eine Leistung wurde storniert und kann nicht abgerechnet werden. Entfernen Sie sie aus der Auswahl.",
+    "Услуга отменена, по ней нельзя выставить счёт. Уберите её из выбора.",
+  ],
   "selected quantity exceeds the remaining quote line quantity": [
     "Die Menge ist größer als der offene Rest der Angebotsposition.",
     "Количество больше открытого остатка позиции сметы.",

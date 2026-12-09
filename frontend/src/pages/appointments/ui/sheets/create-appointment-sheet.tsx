@@ -94,6 +94,7 @@ import {
   ConflictPanel,
   ScheduleWarningsPanel,
 } from "@/pages/appointments/ui/shared/schedule-panels";
+import { AdditionalDoctorsField } from "@/pages/appointments/ui/shared/additional-doctors-field";
 import {
   localizePipelineAppointments,
   type OrderPipeline,
@@ -277,6 +278,7 @@ function useCreateAppointmentSheetContent({
           appointmentType: nextType,
           carePathKind: "regular",
           providerTaxonomyNodeId: "",
+          additionalDoctors: nextType === "medical" ? current.form.additionalDoctors : [],
           skipMedicalProviderBinding: false,
         },
       };
@@ -359,6 +361,7 @@ function useCreateAppointmentSheetContent({
           ownerUserId: form.ownerUserId || userId || null,
           providerId: form.providerId || null,
           doctorId: form.doctorId || null,
+          additionalDoctorIds: (form.additionalDoctors ?? []).map((item) => item.doctor_id),
         },
         scheduleWarningLabels,
       ),
@@ -371,6 +374,7 @@ function useCreateAppointmentSheetContent({
       form.ownerUserId,
       form.providerId,
       form.doctorId,
+      form.additionalDoctors,
       scheduleWarningLabels,
       userId,
     ],
@@ -448,6 +452,7 @@ function useCreateAppointmentSheetContent({
       form.interpreterId,
       form.doctorId,
       form.endDate,
+      (form.additionalDoctors ?? []).map((item) => item.doctor_id),
     );
   }, [
     open,
@@ -458,6 +463,7 @@ function useCreateAppointmentSheetContent({
     form.timeEnd,
     form.interpreterId,
     form.doctorId,
+    form.additionalDoctors,
   ]);
   const debouncedConflictQuery = useDebouncedValue(conflictQuery);
 
@@ -739,6 +745,8 @@ function useCreateAppointmentSheetContent({
                           providerTaxonomyNodeId: "",
                           providerId: event.target.value === "internal" ? "" : current.providerId,
                           doctorId: event.target.value === "internal" ? "" : current.doctorId,
+                          additionalDoctors:
+                            event.target.value === "medical" ? current.additionalDoctors : [],
                           skipMedicalProviderBinding:
                             event.target.value === "medical"
                               ? current.skipMedicalProviderBinding
@@ -827,6 +835,9 @@ function useCreateAppointmentSheetContent({
                                   providerTaxonomyNodeId: "",
                                   providerId: matchedProvider.id,
                                   doctorId: picked.doctor?.doctorId ?? "",
+                                  additionalDoctors: (current.additionalDoctors ?? []).filter(
+                                    (item) => item.doctor_id !== (picked.doctor?.doctorId ?? ""),
+                                  ),
                                   skipMedicalProviderBinding: false,
                                   location: autoFilledLocation
                                     ? providerLabel(matchedProvider)
@@ -1155,12 +1166,16 @@ function useCreateAppointmentSheetContent({
                   <Field compact label={t.common_doctor}>
                     <NativeComboboxSelect
                       value={form.doctorId}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const nextDoctorId = event.target.value;
                         setForm((current) => ({
                           ...current,
-                          doctorId: event.target.value,
-                        }))
-                      }
+                          doctorId: nextDoctorId,
+                          additionalDoctors: (current.additionalDoctors ?? []).filter(
+                            (item) => item.doctor_id !== nextDoctorId,
+                          ),
+                        }));
+                      }}
                       disabled={!form.providerId}
                       className={createSheetSelectClassName}
                     >
@@ -1178,6 +1193,23 @@ function useCreateAppointmentSheetContent({
                     ) : null}
                   </Field>
                 </div>
+                {form.appointmentType === "medical" ? (
+                  <AdditionalDoctorsField
+                    primaryProviderId={form.providerId}
+                    primaryProviderName={selectedProvider?.name ?? ""}
+                    primaryDoctorId={form.doctorId}
+                    sameClinicDoctors={doctors}
+                    providers={providers}
+                    value={form.additionalDoctors ?? []}
+                    onChange={(additionalDoctors) =>
+                      setForm((current) => ({
+                        ...current,
+                        additionalDoctors,
+                      }))
+                    }
+                    selectClassName={createSheetSelectClassName}
+                  />
+                ) : null}
                 {form.appointmentType === "medical" ? (
                   <div className="space-y-2">
                     <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-card px-3 py-2 text-sm text-foreground">

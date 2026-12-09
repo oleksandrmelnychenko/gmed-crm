@@ -10,6 +10,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Row, Transaction};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 use crate::access;
@@ -50,7 +51,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/framework-contracts/{contract_id}",
-            get(get_framework_contract),
+            get(get_framework_contract).delete(delete_framework_contract),
         )
         .route(
             "/framework-contracts/{contract_id}/status",
@@ -791,6 +792,12 @@ fn quote_lines_match_persisted(value: &Value, persisted: &[QuoteLineItem]) -> bo
         && stored == normalized_quote_line_signatures(persisted, compare_tax_profiles)
 }
 
+fn line_source_order_leistung_id(item: &Value) -> Option<Uuid> {
+    item.get("source_order_leistung_id")
+        .and_then(Value::as_str)
+        .and_then(|value| Uuid::parse_str(value).ok())
+}
+
 /// The quote lines with what invoices bill of them and what a final invoice
 /// proposes, and the delivered services outside the quote (owner
 /// 2026-11-17, `invoices::final_delivery`), from a quote row.
@@ -805,9 +812,37 @@ fn invoiceable_quote_lines(row: &sqlx::postgres::PgRow) -> (Value, Value) {
     let closed = row
         .try_get::<Vec<i32>, _>("final_closed_lines")
         .unwrap_or_default();
+    let cancelled_source_line_ids = row
+        .try_get::<Vec<Uuid>, _>("cancelled_source_line_ids")
+        .unwrap_or_default()
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    build_invoiceable_quote_lines(
+        line_items,
+        &row.try_get::<Value, _>("invoiced_quantities")
+            .unwrap_or_else(|_| json!({})),
+        &row.try_get::<Value, _>("service_quantities")
+            .unwrap_or_else(|_| json!({})),
+        &row.try_get::<Value, _>("invoiced_amounts")
+            .unwrap_or_else(|_| json!({})),
+        &facts,
+        &closed,
+        &cancelled_source_line_ids,
+    )
+}
+
+fn build_invoiceable_quote_lines(
+    line_items: Value,
+    invoiced_quantities: &Value,
+    service_quantities: &Value,
+    invoiced_amounts: &Value,
+    facts: &[crate::routes::invoices::final_delivery::OrderServiceFact],
+    closed: &[i32],
+    cancelled_source_line_ids: &BTreeSet<Uuid>,
+) -> (Value, Value) {
     let plan = crate::routes::invoices::final_delivery::delivery_plan(
         line_items.as_array().map(Vec::as_slice).unwrap_or_default(),
-        &facts,
+        facts,
         None,
     );
     let extras = plan
@@ -817,36 +852,42 @@ fn invoiceable_quote_lines(row: &sqlx::postgres::PgRow) -> (Value, Value) {
         .collect::<Vec<_>>();
     let mut lines = add_remaining_quote_quantities(
         line_items,
-        &row.try_get::<Value, _>("invoiced_quantities")
-            .unwrap_or_else(|_| json!({})),
-        &row.try_get::<Value, _>("service_quantities")
-            .unwrap_or_else(|_| json!({})),
-        &row.try_get::<Value, _>("invoiced_amounts")
-            .unwrap_or_else(|_| json!({})),
+        invoiced_quantities,
+        service_quantities,
+        invoiced_amounts,
+        cancelled_source_line_ids,
     );
     for (index, item) in lines.as_array_mut().into_iter().flatten().enumerate() {
         let quoted = quote_decimal_value(item.get("quantity")).round_commercial(2);
         let invoiced = quote_decimal_value(item.get("invoiced_quantity"));
+        let source_service_cancelled = line_source_order_leistung_id(item)
+            .is_some_and(|service_id| cancelled_source_line_ids.contains(&service_id));
         let delivery = plan.lines.get(index).cloned().unwrap_or_default();
         let closed_by_final = i32::try_from(index).is_ok_and(|index| closed.contains(&index));
         let Some(map) = item.as_object_mut() else {
             continue;
         };
         complete_legacy_quote_line_amounts(map);
-        // What an interim invoice refuses (QA3 C S1-1): the estimated
-        // outlays, and a pass-through cost not incurred yet.
+        map.insert(
+            "service_cancelled".to_string(),
+            json!(source_service_cancelled),
+        );
+        // What an interim invoice refuses (QA3 C S1-1, T1-26): a cancelled
+        // linked service, the estimated outlays, and a pass-through cost not
+        // incurred yet.
         let line_value = Value::Object(map.clone());
-        let interim_blocked =
-            if crate::routes::invoices::final_delivery::is_estimated_outlays_line(&line_value) {
-                Some("estimated_outlays")
-            } else if money::json_line_pass_through(&line_value)
-                && delivery.linked_quantity.is_some()
-                && delivery.linked_actual.is_none()
-            {
-                Some("pass_through_not_incurred")
-            } else {
-                None
-            };
+        let interim_blocked = if source_service_cancelled {
+            Some("service_cancelled")
+        } else if crate::routes::invoices::final_delivery::is_estimated_outlays_line(&line_value) {
+            Some("estimated_outlays")
+        } else if money::json_line_pass_through(&line_value)
+            && delivery.linked_quantity.is_some()
+            && delivery.linked_actual.is_none()
+        {
+            Some("pass_through_not_incurred")
+        } else {
+            None
+        };
         map.insert("interim_blocked".to_string(), json!(interim_blocked));
         // The service's terms changed after the estimate: no invoice bills
         // the line before a new estimate version (QA3 D S2-2).
@@ -859,7 +900,7 @@ fn invoiceable_quote_lines(row: &sqlx::postgres::PgRow) -> (Value, Value) {
         }
         map.insert(
             "delivery_basis".to_string(),
-            json!(if delivery.tracked() {
+            json!(if source_service_cancelled || delivery.tracked() {
                 "actual"
             } else {
                 "estimate"
@@ -867,14 +908,17 @@ fn invoiceable_quote_lines(row: &sqlx::postgres::PgRow) -> (Value, Value) {
         );
         map.insert(
             "final_quantity".to_string(),
-            Value::String(decimal_to_string(
-                (delivery.final_total(quoted) - invoiced).max(Decimal::ZERO),
-            )),
+            Value::String(decimal_to_string(if source_service_cancelled {
+                Decimal::ZERO
+            } else {
+                (delivery.final_total(quoted) - invoiced).max(Decimal::ZERO)
+            })),
         );
         // What the final credits back when the line bills nothing more: a
         // quantity an interim billed and the order never delivered (QA3 C
         // S1-1, `final_delivery::not_delivered_credit_line`).
-        let tracked = delivery.linked_quantity.is_some() || delivery.tracked_by_siblings;
+        let tracked = !source_service_cancelled
+            && (delivery.linked_quantity.is_some() || delivery.tracked_by_siblings);
         let credit_quantity = if tracked {
             (invoiced - delivery.final_total(quoted)).max(Decimal::ZERO)
         } else {
@@ -953,21 +997,34 @@ fn add_remaining_quote_quantities(
     allocated_quantities: &Value,
     service_quantities: &Value,
     invoiced_amounts: &Value,
+    cancelled_source_line_ids: &BTreeSet<Uuid>,
 ) -> Value {
     let Some(items) = line_items.as_array_mut() else {
         return line_items;
     };
     for (index, item) in items.iter_mut().enumerate() {
+        let source_service_cancelled = line_source_order_leistung_id(item)
+            .is_some_and(|service_id| cancelled_source_line_ids.contains(&service_id));
         let quoted = quote_decimal_value(item.get("quantity"));
         let allocated = quote_decimal_value(allocated_quantities.get(index.to_string().as_str()));
         // What a settlement invoice bills: the delivered quantity, never more
-        // than quoted (`build_selected_invoice_snapshot`, QA 2026-10-31).
-        let actual = item
-            .get("source_order_leistung_id")
-            .and_then(Value::as_str)
-            .and_then(|service_id| service_quantities.get(service_id))
-            .map(|quantity| quote_decimal_value(Some(quantity)));
-        let billable = actual.map_or(quoted, |quantity| quantity.min(quoted));
+        // than quoted (`build_selected_invoice_snapshot`, QA 2026-10-31). A
+        // cancelled order service is never billable (T1-26): do not fall back
+        // to the original quoted quantity because `service_quantities` filters
+        // out cancelled rows.
+        let actual = if source_service_cancelled {
+            Some(Decimal::ZERO)
+        } else {
+            item.get("source_order_leistung_id")
+                .and_then(Value::as_str)
+                .and_then(|service_id| service_quantities.get(service_id))
+                .map(|quantity| quote_decimal_value(Some(quantity)))
+        };
+        let billable = if source_service_cancelled {
+            Decimal::ZERO
+        } else {
+            actual.map_or(quoted, |quantity| quantity.min(quoted))
+        };
         let remaining = (billable - allocated)
             .max(Decimal::ZERO)
             .round_commercial(2);
@@ -978,6 +1035,10 @@ fn add_remaining_quote_quantities(
                     Value::String(decimal_to_string(actual)),
                 );
             }
+            map.insert(
+                "service_cancelled".to_string(),
+                json!(source_service_cancelled),
+            );
             map.insert(
                 "invoiced_quantity".to_string(),
                 Value::String(decimal_to_string(allocated)),
@@ -1756,6 +1817,90 @@ async fn framework_contract_has_signed_document(
     .bind(contract_id)
     .fetch_one(&mut **tx)
     .await
+}
+
+/// Whether a signed document or an active/completed electronic signature
+/// request exists for this framework contract (created at or after the
+/// contract), preventing deletion of a draft contract (T6-05).
+async fn framework_contract_has_blocking_document(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    contract_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    if framework_contract_has_signed_document(tx, contract_id).await? {
+        return Ok(true);
+    }
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM framework_contracts fc
+               JOIN documents d
+                 ON (fc.patient_id IS NOT NULL AND d.patient_id = fc.patient_id)
+                 OR (fc.lead_id IS NOT NULL AND d.lead_id = fc.lead_id)
+                 OR d.order_id IN (SELECT o.id FROM orders o WHERE o.contract_id = fc.id)
+               JOIN document_signature_requests r
+                 ON r.source_document_id = d.id
+                 OR EXISTS (
+                     SELECT 1
+                     FROM document_signature_members m
+                     WHERE m.request_id = r.id
+                       AND m.document_id = d.id
+                 )
+               WHERE fc.id = $1
+                 AND d.status <> 'archived'
+                 AND d.file_deleted_at IS NULL
+                 AND d.created_at >= fc.created_at
+                 AND document_terms_current(d.id) IS NOT FALSE
+                 AND (d.generated_template_id = 'framework_contract'
+                      OR d.art = 'framework_contract'
+                      OR d.compliance_kind = 'framework_contract')
+                 AND r.status IN ('submitting', 'submission_unknown', 'pending', 'needs_review', 'completed')
+           )"#,
+    )
+    .bind(contract_id)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+/// Only CEO and Patient Manager may delete an unsigned draft framework contract
+/// (`Capability::ContractsTerminate`, matching contract lifecycle ownership).
+fn can_delete_framework_contract(role: Role) -> bool {
+    role.can(Capability::ContractsTerminate)
+}
+
+/// Pure eligibility check for `DELETE /framework-contracts/{contract_id}`
+/// (T6-05): returns `Some((code, message))` when deletion must be refused.
+fn framework_contract_delete_blocker(
+    status: &str,
+    has_signed_at: bool,
+    has_orders: bool,
+    has_settlements: bool,
+    has_blocking_document: bool,
+) -> Option<(&'static str, &'static str)> {
+    if status != "draft" || has_signed_at {
+        return Some((
+            "framework_contract_delete_status_blocked",
+            "Only unsigned draft framework contracts can be deleted",
+        ));
+    }
+    if has_orders {
+        return Some((
+            "framework_contract_has_linked_orders",
+            "A framework contract linked to orders cannot be deleted",
+        ));
+    }
+    if has_settlements {
+        return Some((
+            "framework_contract_has_linked_orders",
+            "A framework contract linked to termination settlements cannot be deleted",
+        ));
+    }
+    if has_blocking_document {
+        return Some((
+            "framework_contract_has_signed_document",
+            "A framework contract with a signed or pending signature document cannot be deleted",
+        ));
+    }
+    None
 }
 
 /// A signature is never dated ahead; five minutes cover a client clock that
@@ -3733,6 +3878,172 @@ async fn get_framework_contract(
     }
 }
 
+/// `DELETE /framework-contracts/{id}` (T6-05): deletes an unsigned `draft`
+/// framework contract when no order, settlement, signed contract document or
+/// active electronic signature request depends on it. Only CEO and Patient
+/// Manager with write access to the patient/lead may delete one; writes a
+/// transaction-coupled audit row.
+async fn delete_framework_contract(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(contract_id): Path<Uuid>,
+) -> axum::response::Response {
+    if !can_delete_framework_contract(auth.role) {
+        return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+    }
+
+    let subject = match load_contract_subject(&state, contract_id).await {
+        Ok(Some(value)) => value,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Framework contract not found"),
+        Err(response) => return response,
+    };
+    if let Err(response) = ensure_subject_write_access(&state, &auth, subject).await {
+        return response;
+    }
+
+    let failed = |error: sqlx::Error, step: &'static str| {
+        tracing::error!(%error, %contract_id, step, "delete framework contract");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to delete framework contract",
+        )
+    };
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => return failed(error, "begin transaction"),
+    };
+
+    let contract = match sqlx::query(
+        r#"SELECT patient_id, lead_id, contract_number, status, signed_at, created_by
+           FROM framework_contracts
+           WHERE id = $1
+           FOR UPDATE"#,
+    )
+    .bind(contract_id)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Framework contract not found"),
+        Err(error) => return failed(error, "lock contract"),
+    };
+
+    let patient_id = contract
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default();
+    let lead_id = contract
+        .try_get::<Option<Uuid>, _>("lead_id")
+        .unwrap_or_default();
+    let contract_number = contract
+        .try_get::<String, _>("contract_number")
+        .unwrap_or_default();
+    let status = contract.try_get::<String, _>("status").unwrap_or_default();
+    let signed_at = contract
+        .try_get::<Option<DateTime<Utc>>, _>("signed_at")
+        .unwrap_or_default();
+    let created_by = contract
+        .try_get::<Option<Uuid>, _>("created_by")
+        .unwrap_or_default();
+
+    let has_orders = match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM orders WHERE contract_id = $1)",
+    )
+    .bind(contract_id)
+    .fetch_one(&mut *tx)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => return failed(error, "check linked orders"),
+    };
+    let has_settlements = match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM order_termination_settlements WHERE contract_id = $1)",
+    )
+    .bind(contract_id)
+    .fetch_one(&mut *tx)
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => return failed(error, "check linked settlements"),
+    };
+    let has_blocking_document =
+        match framework_contract_has_blocking_document(&mut tx, contract_id).await {
+            Ok(value) => value,
+            Err(error) => return failed(error, "check contract documents"),
+        };
+
+    if let Some((code, message)) = framework_contract_delete_blocker(
+        &status,
+        signed_at.is_some(),
+        has_orders,
+        has_settlements,
+        has_blocking_document,
+    ) {
+        return coded_err(StatusCode::CONFLICT, code, message);
+    }
+
+    if let Err(error) = sqlx::query("DELETE FROM framework_contracts WHERE id = $1")
+        .bind(contract_id)
+        .execute(&mut *tx)
+        .await
+    {
+        if error
+            .as_database_error()
+            .and_then(|database| database.code())
+            .is_some_and(|code| code == "23503")
+        {
+            return coded_err(
+                StatusCode::CONFLICT,
+                "framework_contract_has_linked_orders",
+                "A framework contract linked to orders cannot be deleted",
+            );
+        }
+        return failed(error, "delete row");
+    }
+
+    if let Some(pid) = patient_id
+        && let Err(error) = sync_patient_contract_status_tx(&mut tx, pid).await
+    {
+        return failed(error, "sync patient contract status");
+    }
+
+    if let Err(error) = audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "delete_framework_contract",
+            Some(auth.user_id),
+            "framework_contract",
+            Some(contract_id),
+            json!({
+                "contract_number": contract_number,
+                "patient_id": patient_id,
+                "lead_id": lead_id,
+                "status": status,
+            }),
+        ),
+    )
+    .await
+    {
+        return failed(error, "write audit");
+    }
+
+    if let Err(error) = tx.commit().await {
+        return failed(error, "commit transaction");
+    }
+
+    crate::realtime::publish_deleted_contract_event(
+        &state,
+        Some(auth.user_id),
+        contract_id,
+        patient_id,
+        created_by,
+        json!({ "contract_number": contract_number }),
+    )
+    .await;
+
+    StatusCode::NO_CONTENT.into_response()
+}
+
 #[derive(Deserialize)]
 struct SetFrameworkContractPartyRequest {
     contracting_party: Option<String>,
@@ -4865,6 +5176,9 @@ async fn load_quote_detail(
                       FROM order_leistungen service
                       WHERE service.order_id = q.order_id AND service.status <> 'cancelled'
                   ), '{}'::jsonb) AS service_quantities,
+                  ARRAY(SELECT service.id FROM order_leistungen service
+                        WHERE service.order_id = q.order_id AND service.status = 'cancelled')
+                      AS cancelled_source_line_ids,
                   ARRAY(SELECT DISTINCT invoice.invoice_type FROM invoices invoice
                         WHERE invoice.quote_id = q.id AND invoice.status <> 'cancelled'
                           AND (invoice.invoice_type <> 'final' OR invoice.total_gross <= 0
@@ -5100,6 +5414,9 @@ async fn list_quotes(
                       FROM order_leistungen service
                       WHERE service.order_id = q.order_id AND service.status <> 'cancelled'
                   ), '{}'::jsonb) AS service_quantities,
+                  ARRAY(SELECT service.id FROM order_leistungen service
+                        WHERE service.order_id = q.order_id AND service.status = 'cancelled')
+                      AS cancelled_source_line_ids,
                   ARRAY(SELECT DISTINCT invoice.invoice_type FROM invoices invoice
                         WHERE invoice.quote_id = q.id AND invoice.status <> 'cancelled'
                           AND (invoice.invoice_type <> 'final' OR invoice.total_gross <= 0
@@ -7353,5 +7670,121 @@ mod tests {
         let stored_plain = serde_json::to_value(&items_plain).expect("json");
         assert!(quote_lines_match_persisted(&stored_plain, &items_a));
         assert!(quote_lines_match_persisted(&stored_plain, &items_b));
+    }
+
+    #[test]
+    fn cancelled_linked_service_is_blocked_and_zeroed_for_interim_and_final_billing() {
+        use super::build_invoiceable_quote_lines;
+        use std::collections::BTreeSet;
+        use uuid::Uuid;
+
+        let cancelled_id = Uuid::new_v4();
+        let active_id = Uuid::new_v4();
+        let line_items = json!([
+            {
+                "description": "Cancelled consultation",
+                "quantity": "2",
+                "unit_price": "100",
+                "vat_rate": "19",
+                "is_cost_passthrough": false,
+                "line_net": "200",
+                "line_vat": "38",
+                "line_gross": "238",
+                "source_order_leistung_id": cancelled_id.to_string()
+            },
+            {
+                "description": "Active interpreter hours",
+                "quantity": "3",
+                "unit_price": "95",
+                "vat_rate": "19",
+                "is_cost_passthrough": false,
+                "line_net": "285",
+                "line_vat": "54.15",
+                "line_gross": "339.15",
+                "source_order_leistung_id": active_id.to_string()
+            }
+        ]);
+        // `service_quantities` excludes cancelled services (just like SQL),
+        // while `cancelled_source_line_ids` tracks them explicitly.
+        let service_quantities = json!({ active_id.to_string(): 3 });
+        let cancelled_ids = BTreeSet::from([cancelled_id]);
+
+        let (enriched, _) = build_invoiceable_quote_lines(
+            line_items,
+            &json!({}),
+            &service_quantities,
+            &json!({}),
+            &[],
+            &[],
+            &cancelled_ids,
+        );
+        let lines = enriched.as_array().expect("enriched array");
+        assert_eq!(lines[0]["service_cancelled"], json!(true));
+        assert_eq!(lines[0]["interim_blocked"], json!("service_cancelled"));
+        assert_eq!(lines[0]["remaining_quantity"], json!("0"));
+        assert_eq!(lines[0]["final_quantity"], json!("0"));
+        assert_eq!(lines[0]["fully_invoiced"], json!(true));
+        assert_eq!(lines[0]["delivery_basis"], json!("actual"));
+
+        // The active sibling line stays billable for its full quantity.
+        assert_eq!(lines[1]["service_cancelled"], json!(false));
+        assert_eq!(lines[1]["interim_blocked"], json!(null));
+        assert_eq!(lines[1]["remaining_quantity"], json!("3"));
+        assert_eq!(lines[1]["fully_invoiced"], json!(false));
+    }
+
+    #[test]
+    fn framework_contract_deletion_rbac_and_guards() {
+        use super::{can_delete_framework_contract, framework_contract_delete_blocker};
+        use gmed_domain::role::Role;
+
+        assert!(can_delete_framework_contract(Role::Ceo));
+        assert!(can_delete_framework_contract(Role::PatientManager));
+        for forbidden in [
+            Role::Billing,
+            Role::CeoAssistant,
+            Role::Sales,
+            Role::Concierge,
+            Role::Interpreter,
+            Role::TeamleadInterpreter,
+            Role::ItAdmin,
+            Role::Patient,
+        ] {
+            assert!(
+                !can_delete_framework_contract(forbidden),
+                "{forbidden:?} must not delete framework contracts"
+            );
+        }
+
+        // Unsigned draft with no orders, settlements or signed/pending docs is deletable.
+        assert_eq!(
+            framework_contract_delete_blocker("draft", false, false, false, false),
+            None
+        );
+
+        // Non-draft or signed contracts are refused.
+        for status in ["sent", "signed", "terminated"] {
+            let (code, _) = framework_contract_delete_blocker(status, false, false, false, false)
+                .expect("non-draft blocked");
+            assert_eq!(code, "framework_contract_delete_status_blocked");
+        }
+        assert_eq!(
+            framework_contract_delete_blocker("draft", true, false, false, false).map(|(c, _)| c),
+            Some("framework_contract_delete_status_blocked")
+        );
+
+        // Linked orders, settlements, or signed/pending signature documents block deletion.
+        assert_eq!(
+            framework_contract_delete_blocker("draft", false, true, false, false).map(|(c, _)| c),
+            Some("framework_contract_has_linked_orders")
+        );
+        assert_eq!(
+            framework_contract_delete_blocker("draft", false, false, true, false).map(|(c, _)| c),
+            Some("framework_contract_has_linked_orders")
+        );
+        assert_eq!(
+            framework_contract_delete_blocker("draft", false, false, false, true).map(|(c, _)| c),
+            Some("framework_contract_has_signed_document")
+        );
     }
 }

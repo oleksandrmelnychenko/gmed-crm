@@ -9,6 +9,7 @@ import type { ColumnDef } from "@/components/data-table/types";
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import { formatEnumLabelFromKeys, useLang } from "@/lib/i18n";
 import { CASE_HISTORY_SECTION_LABEL_KEYS } from "@/lib/i18n/catalogs/cases-clinical";
+import { formatRoleLabel } from "@/lib/role-labels";
 import { cn } from "@/lib/utils";
 
 import { type CaseHistoryEntry, useCaseWorkspace } from "./context";
@@ -105,7 +106,7 @@ export function HistorySection() {
             </span>
             {entry.changed_by_role ? (
               <span className="inline-flex shrink-0 rounded-full border border-border/60 bg-muted/25 px-2 py-0.5 font-mono text-[10px] font-medium text-foreground">
-                {entry.changed_by_role}
+                {formatRoleLabel(entry.changed_by_role, t)}
               </span>
             ) : null}
           </span>

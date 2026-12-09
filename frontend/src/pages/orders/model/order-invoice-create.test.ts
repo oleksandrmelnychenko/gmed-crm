@@ -56,6 +56,38 @@ describe("orderInvoiceCreateForm (QA 2026-12-08, T4-02)", () => {
     expect(form.orderServiceQuantities).toEqual({ "svc-1": "1" });
   });
 
+  it("never proposes or preselects cancelled services in interim or final invoices (T1-26)", () => {
+    const quoteWithCancelled = {
+      id: "quote-2",
+      line_items: [
+        line({
+          description: "Stornierte Konsultation",
+          quantity: "2",
+          remaining_quantity: "0",
+          final_quantity: "0",
+          service_cancelled: true,
+          interim_blocked: "service_cancelled",
+        }),
+        line({
+          description: "Dolmetscherbetreuung",
+          quantity: "3",
+          remaining_quantity: "3",
+          final_quantity: "3",
+          service_cancelled: false,
+          interim_blocked: null,
+        }),
+      ],
+      delivered_services_outside_quote: [],
+    };
+    const interimForm = orderInvoiceCreateForm(quoteWithCancelled, "interim");
+    expect(interimForm.selectedLineIndexes).toEqual([1]);
+    expect(interimForm.lineQuantities).toEqual({ "0": "0", "1": "3" });
+
+    const finalForm = orderInvoiceCreateForm(quoteWithCancelled, "final");
+    expect(finalForm.selectedLineIndexes).toEqual([1]);
+    expect(finalForm.lineQuantities).toEqual({ "0": "", "1": "3" });
+  });
+
   it("keeps the blank form when the order has no quote", () => {
     expect(orderInvoiceCreateForm(null, "final")).toEqual({
       ...blankCreateForm(""),

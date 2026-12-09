@@ -132,8 +132,10 @@ export type InvoiceLineItem = {
   delivery_basis?: "actual" | "estimate";
   /** Quote API: what a final invoice proposes for the line itself. */
   final_quantity?: string;
-  /** Quote API: an interim cannot bill the line (estimated outlays, a pass-through cost not incurred yet; QA3 C S1-1). */
-  interim_blocked?: "estimated_outlays" | "pass_through_not_incurred" | null;
+  /** Quote API: the linked order service was cancelled and cannot be invoiced (T1-26). */
+  service_cancelled?: boolean;
+  /** Quote API: an interim cannot bill the line (cancelled service, estimated outlays, a pass-through cost not incurred yet; QA3 C S1-1, T1-26). */
+  interim_blocked?: "estimated_outlays" | "pass_through_not_incurred" | "service_cancelled" | null;
   /** Quote API: the service changed its terms after the estimate; a new KV/EA version comes first (QA3 D S2-2). */
   terms_outdated?: boolean;
   /** Quote API: what a final credits back of a quantity billed before and never delivered (QA3 C S1-1). */

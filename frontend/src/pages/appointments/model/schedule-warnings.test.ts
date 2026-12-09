@@ -201,4 +201,42 @@ describe("buildLocalScheduleWarnings across days", () => {
       }),
     ).toEqual([]);
   });
+
+  it("checks doctor overlaps across primary and additional doctors", () => {
+    const existing = [
+      {
+        id: "joint-op",
+        date: "2026-12-10",
+        time_start: "09:00",
+        time_end: "12:00",
+        status: "planned",
+        doctor_id: "doc-1",
+        additional_doctors: [
+          {
+            provider_id: "prov-1",
+            provider_name: "Klinik A",
+            doctor_id: "doc-2",
+            doctor_name: "Prof. B",
+          },
+        ],
+      },
+    ] as AppointmentListItem[];
+
+    const primaryOverlapWithExistingAdditional = buildLocalScheduleWarnings(existing, {
+      date: "2026-12-10",
+      timeStart: "10:00",
+      timeEnd: "11:00",
+      doctorId: "doc-2",
+    });
+    expect(primaryOverlapWithExistingAdditional.map((w) => w.scope)).toEqual(["doctor"]);
+
+    const additionalOverlapWithExistingPrimary = buildLocalScheduleWarnings(existing, {
+      date: "2026-12-10",
+      timeStart: "10:00",
+      timeEnd: "11:00",
+      doctorId: "doc-3",
+      additionalDoctorIds: ["doc-1"],
+    });
+    expect(additionalOverlapWithExistingPrimary.map((w) => w.scope)).toEqual(["doctor"]);
+  });
 });

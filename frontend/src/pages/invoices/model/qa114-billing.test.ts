@@ -2,9 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import { orderBudgetState, orderBudgetText, type OrderBudget } from "@/components/order-budget/order-budget";
 
-import { finalInvoiceTotals, finalLineComparison } from "./final-invoice";
-import { createInvoiceLineSelection, invoiceDisplayStatus, invoiceLineQuantityAvailable, isInvoiceSelectionValid, lineBlockedText } from "./invoice-model";
-import type { CreateForm, DeliveredOrderService, InvoiceLineItem } from "./types";
+import { createFinalInvoiceSelection, finalInvoiceTotals, finalLineComparison, isFinalSelectionValid } from "./final-invoice";
+import {
+  createInvoiceLineSelection,
+  invoiceDisplayStatus,
+  invoiceLineQuantityAvailable,
+  isInvoiceSelectionValid,
+  isQuoteAvailableForInvoice,
+  isQuoteLineCancelled,
+  lineBlockedText,
+} from "./invoice-model";
+import type { CreateForm, DeliveredOrderService, InvoiceLineItem, QuoteOption } from "./types";
 
 function line(overrides: Partial<InvoiceLineItem> = {}): InvoiceLineItem {
   return {
@@ -121,6 +129,60 @@ describe("QA3 billing rules in the create dialog (qa-fix-114)", () => {
     });
     const totals = finalInvoiceTotals([line(), outlays], { selectedLineIndexes: [0, 1], lineQuantities: { "0": "2", "1": "0" }, orderServiceQuantities: {} });
     expect(totals.gross).toBe(226.1 - 1500);
+  });
+
+  it("never proposes or accepts a cancelled service line in interim, advance, or final billing (T1-26)", () => {
+    const cancelled = line({
+      description: "Stornierte Leistung",
+      quantity: "2",
+      // Even if a stale payload had remaining_quantity > 0, service_cancelled / interim_blocked blocks it.
+      remaining_quantity: "2",
+      final_quantity: "2",
+      service_cancelled: true,
+      interim_blocked: "service_cancelled",
+    });
+    const active = line({ description: "Dolmetscherstunden", remaining_quantity: "2", final_quantity: "2" });
+
+    expect(isQuoteLineCancelled(cancelled)).toBe(true);
+    expect(isQuoteLineCancelled(active)).toBe(false);
+    expect(invoiceLineQuantityAvailable(cancelled, "interim")).toBe(0);
+    expect(invoiceLineQuantityAvailable(cancelled, "advance")).toBe(0);
+    expect(invoiceLineQuantityAvailable(cancelled, "final")).toBe(0);
+
+    expect(lineBlockedText(cancelled, "interim", false)).toBe("Услуга отменена — не выставляется в счёт");
+    expect(lineBlockedText(cancelled, "interim", true)).toBe("Leistung storniert – nicht abrechenbar");
+
+    const interimSelection = createInvoiceLineSelection([cancelled, active], "interim");
+    expect(interimSelection.selectedLineIndexes).toEqual([1]);
+    expect(interimSelection.lineQuantities).toEqual({ "0": "0", "1": "2" });
+    expect(
+      isInvoiceSelectionValid([cancelled, active], form({ selectedLineIndexes: [0], lineQuantities: { "0": "1" } })),
+    ).toBe(false);
+    expect(
+      isInvoiceSelectionValid([cancelled, active], form({ selectedLineIndexes: [1], lineQuantities: { "1": "2" } })),
+    ).toBe(true);
+
+    const finalSelection = createFinalInvoiceSelection([cancelled, active]);
+    expect(finalSelection.selectedLineIndexes).toEqual([1]);
+    expect(finalSelection.lineQuantities).toEqual({ "0": "", "1": "2" });
+    expect(isFinalSelectionValid([cancelled, active], { ...finalSelection, lineQuantities: { "0": "1", "1": "2" } })).toBe(false);
+    expect(isFinalSelectionValid([cancelled, active], finalSelection)).toBe(true);
+
+    const allCancelledQuote = {
+      id: "q-cancelled",
+      order_id: "o-1",
+      patient_id: "p-1",
+      quote_number: "KV-20261209-0001",
+      order_number: "A-20261209-0001",
+      patient_name: "Test Patient",
+      status: "accepted",
+      active_invoice_types: [],
+      line_items: [cancelled],
+      delivered_services_outside_quote: [],
+    } as unknown as QuoteOption;
+    expect(isQuoteAvailableForInvoice(allCancelledQuote, "interim")).toBe(false);
+    expect(isQuoteAvailableForInvoice(allCancelledQuote, "final")).toBe(false);
+    expect(isQuoteAvailableForInvoice(allCancelledQuote, "advance")).toBe(false);
   });
 
   it("reads hours paid ahead and partly worked as the hours worked", () => {

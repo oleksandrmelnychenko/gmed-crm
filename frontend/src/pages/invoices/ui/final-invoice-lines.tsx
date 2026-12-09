@@ -1,6 +1,6 @@
 import { ServiceDay } from "./service-day";
 import { useEffect, useState, type ReactNode, type SetStateAction } from "react";
-import { LoaderCircle, Plus } from "lucide-react";
+import { CircleAlert, LoaderCircle, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -257,8 +257,9 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
   return (
     <div className="divide-y divide-border" data-testid="final-invoice-lines">
       {lines.map((line, index) => {
-        const quantity = finalLineQuantity(form, index);
-        const invalid = !Number.isFinite(quantity) || quantity < 0;
+        const cancelled = Boolean(line.service_cancelled || line.interim_blocked === "service_cancelled");
+        const quantity = cancelled ? 0 : finalLineQuantity(form, index);
+        const invalid = !cancelled && (!Number.isFinite(quantity) || quantity < 0);
         const comparison = finalLineComparison(line, index, form, extras);
         const name = agencyServiceNameLabel(undefined, line.description, t);
         const siblings = extras.filter((extra) => extra.quote_line_index === index);
@@ -268,10 +269,10 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
             ? `${comparison.differenceGross > 0 ? "+" : "−"}${money(Math.abs(comparison.differenceGross))}`
             : formatFinalDifference(comparison.difference, comparison.differenceGross, (value) => unitCount(value, line.unit), (value) => money(value))
           : null;
-        const deviationKind = comparison.notDelivered ? "not_delivered" : comparison.aboveEstimate ? "above" : comparison.recorded && comparison.difference < 0 ? "below" : null;
+        const deviationKind = cancelled ? null : comparison.notDelivered ? "not_delivered" : comparison.aboveEstimate ? "above" : comparison.recorded && comparison.difference < 0 ? "below" : null;
         return (
           <div key={index} data-testid="final-invoice-line" className="divide-y divide-border/60">
-            <InvoiceLineRow name={name} serviceDate={line.service_date} muted={comparison.notDelivered}
+            <InvoiceLineRow name={name} serviceDate={line.service_date} muted={cancelled || comparison.notDelivered}
               pills={{
                 unitPrice: line.unit_price, vatRate: line.vat_rate, discountPercent: line.discount_percent,
                 origin: { kind: "estimate", quantity: unitCount(formatQuantity(comparison.estimate), line.unit) },
@@ -280,20 +281,26 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
               }}
               quantity={(
                 <>
-                  <Input type="number" min="0" step="0.01" disabled={busy}
+                  <Input type="number" min="0" step="0.01" disabled={busy || cancelled}
                     aria-label={`${quantityLabel}: ${name}`} aria-invalid={invalid || undefined}
-                    value={form.lineQuantities[String(index)] ?? ""}
+                    value={cancelled ? "" : (form.lineQuantities[String(index)] ?? "")}
                     className={invoiceLineQuantityInputClass}
                     onChange={(event) => onFormChange((current) => ({ ...current, lineQuantities: { ...current.lineQuantities, [String(index)]: event.target.value } }))} />
-                  {comparison.recorded ? <p data-testid="final-line-comparison">{actualLabel} {unitCount(formatQuantity(comparison.actual), line.unit)}</p> : null}
+                  {!cancelled && comparison.recorded ? <p data-testid="final-line-comparison">{actualLabel} {unitCount(formatQuantity(comparison.actual), line.unit)}</p> : null}
                 </>
               )}
               amount={<InvoiceLineAmount gross={amounts.gross} net={amounts.net} discount={invoiceLineDiscountAmount(quantity, line.unit_price, amounts.net)} money={money} />}
-              remark={{
+              remark={cancelled ? null : {
                 value: form.lineComments[String(index)] ?? "",
                 busy,
                 onChange: (value) => onFormChange((current) => ({ ...current, lineComments: { ...current.lineComments, [String(index)]: value } })),
               }}>
+              {cancelled ? (
+                <StatusChip role="status" tone="warning" className="flex items-start" data-testid="final-line-service-cancelled">
+                  <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" />
+                  <span>{de ? "Leistung storniert – nicht abrechenbar" : "Услуга отменена — не выставляется в счёт"}</span>
+                </StatusChip>
+              ) : null}
               {invalid ? <p role="alert" className="text-xs text-destructive">{de ? "Menge muss 0 oder größer sein." : "Количество должно быть 0 или больше."}</p> : null}
               {Number(line.invoiced_quantity ?? 0) > 0 ? (
                 <p className="text-xs text-muted-foreground" data-testid="final-line-billed-before">

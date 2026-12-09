@@ -208,4 +208,12 @@ describe("activity log: access matrix changes (QA 2026-11-12 S3-3, E-3)", () => 
       "Восстановлено правил: 126 · Изменено правил: 3",
     );
   });
+
+  it("never leaks raw unknown role slugs in role fields (QA T2-26)", () => {
+    expect(activityContextSummary({ role: "it_admin" }, ru)).toBe("Роль: IT-администратор");
+    expect(activityContextSummary({ role: "ceo_assistant" }, de)).toBe("Rolle: CEO-Assistent");
+    expect(activityContextSummary({ role: "unknown_internal_role" }, ru)).toBe(
+      "Роль: Неизвестное значение",
+    );
+  });
 });

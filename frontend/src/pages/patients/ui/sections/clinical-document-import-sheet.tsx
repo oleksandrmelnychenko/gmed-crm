@@ -954,9 +954,41 @@ function mergeReviewCandidates(
   });
 }
 
+export function buildOpenedImportState(detail: ClinicalDocumentImport) {
+  const snapshotCandidates = detail.reviewed_draft?.candidates ?? detail.draft.candidates;
+  const candidates = detail.reviewed_draft
+    ? snapshotCandidates
+    : mergeReviewCandidates(snapshotCandidates, []);
+  const activeCandidateId = snapshotCandidates[0]?.id ?? null;
+  if (detail.status === "applying" || detail.status === "applied") {
+    return {
+      candidates,
+      activeCandidateId,
+      sourceCountry: detail.prepared_source_country ?? "",
+      patientIdentityConfirmed: detail.prepared_patient_identity_confirmed ?? false,
+    };
+  }
+  if (detail.status === "review_required") {
+    return {
+      candidates,
+      activeCandidateId,
+      sourceCountry: deriveClinicalImportSourceCountry(candidates),
+      patientIdentityConfirmed: false,
+    };
+  }
+  return {
+    candidates,
+    activeCandidateId,
+    sourceCountry: "",
+    patientIdentityConfirmed: false,
+  };
+}
+
 export function ClinicalDocumentImportSheet({
   open,
   onOpenChange,
+  initialImport = null,
+  onInitialImportConsumed,
   patientId,
   patientIdentity,
   lang,
@@ -965,6 +997,8 @@ export function ClinicalDocumentImportSheet({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialImport?: ClinicalDocumentImport | null;
+  onInitialImportConsumed?: () => void;
   patientId: string;
   patientIdentity: PatientIdentityReference;
   lang: string;
@@ -984,6 +1018,7 @@ export function ClinicalDocumentImportSheet({
   const fileRef = useRef<HTMLInputElement>(null);
   const previewUrlRef = useRef<string | null>(null);
   const appliedNoticeRef = useRef<HTMLDivElement>(null);
+  const consumedInitialImportRef = useRef<ClinicalDocumentImport | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [documentImport, setDocumentImport] = useState<ClinicalDocumentImport | null>(null);
   const [candidates, setCandidates] = useState<ClinicalDocumentImportCandidate[]>([]);
@@ -1140,29 +1175,45 @@ export function ClinicalDocumentImportSheet({
     }
   }
 
+  function applyOpenedImport(detail: ClinicalDocumentImport) {
+    const nextState = buildOpenedImportState(detail);
+    setDocumentImport(detail);
+    setCandidates(nextState.candidates);
+    setActiveCandidateId(nextState.activeCandidateId);
+    setSourcePageNumber(1);
+    setActiveTab("all");
+    setSourceCountry(nextState.sourceCountry);
+    setPatientIdentityConfirmed(nextState.patientIdentityConfirmed);
+  }
+
+  useEffect(() => {
+    if (!open || !initialImport || consumedInitialImportRef.current === initialImport) return;
+    consumedInitialImportRef.current = initialImport;
+    applyOpenedImport(initialImport);
+    void loadPreview(initialImport.document_id);
+    if (["queued", "processing"].includes(initialImport.status)) {
+      toast.success(
+        tx(
+          "Документ поставлен в очередь на распознавание",
+          "Dokument wurde zur Erkennung eingereiht",
+        ),
+      );
+    } else if (initialImport.status === "review_required") {
+      toast.info(
+        tx(
+          "Открыт существующий черновик распознавания — при необходимости нажмите «Пересканировать документ»",
+          "Vorhandener Erkennungsentwurf geöffnet — bei Bedarf «Dokument neu scannen» klicken",
+        ),
+      );
+    }
+    onInitialImportConsumed?.();
+  }, [open, initialImport]);
+
   async function openImportSnapshot(item: ClinicalDocumentImportSummary) {
     setHistoryBusyId(item.id);
     try {
       const detail = await fetchClinicalDocumentImport(patientId, item.id);
-      const snapshotCandidates = detail.reviewed_draft?.candidates ?? detail.draft.candidates;
-      const nextCandidates = detail.reviewed_draft
-        ? snapshotCandidates
-        : mergeReviewCandidates(snapshotCandidates, []);
-      setDocumentImport(detail);
-      setCandidates(nextCandidates);
-      setActiveCandidateId(snapshotCandidates[0]?.id ?? null);
-      setSourcePageNumber(1);
-      setActiveTab("all");
-      if (detail.status === "applying" || detail.status === "applied") {
-        setSourceCountry(detail.prepared_source_country ?? "");
-        setPatientIdentityConfirmed(detail.prepared_patient_identity_confirmed ?? false);
-      } else if (detail.status === "review_required") {
-        setSourceCountry(deriveClinicalImportSourceCountry(nextCandidates));
-        setPatientIdentityConfirmed(false);
-      } else {
-        setSourceCountry("");
-        setPatientIdentityConfirmed(false);
-      }
+      applyOpenedImport(detail);
       await loadPreview(detail.document_id);
     } catch (error) {
       toast.error(

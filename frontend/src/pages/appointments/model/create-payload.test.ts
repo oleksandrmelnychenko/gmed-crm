@@ -321,3 +321,39 @@ describe("a visit that ends on a later day", () => {
     expect(buildCreateAppointmentPayload(blankAppointmentForm())).toHaveProperty("end_date", null);
   });
 });
+
+describe("buildCreateAppointmentPayload additional doctors", () => {
+  it("deduplicates additional doctors, excludes the primary doctor, and strips them for non-medical visits", () => {
+    const medicalPayload = buildCreateAppointmentPayload({
+      ...blankAppointmentForm(),
+      patientId: "patient-1",
+      providerId: "provider-1",
+      doctorId: "doctor-1",
+      appointmentType: "medical",
+      title: "Joint operation",
+      date: "2026-12-10",
+      additionalDoctors: [
+        { provider_id: "provider-1", provider_name: "Klinik A", doctor_id: "doctor-1", doctor_name: "Prof. A" },
+        { provider_id: "provider-1", provider_name: "Klinik A", doctor_id: "doctor-2", doctor_name: "Prof. B" },
+        { provider_id: "provider-2", provider_name: "Klinik B", doctor_id: "doctor-2", doctor_name: "Prof. B" },
+        { provider_id: "provider-2", provider_name: "Klinik B", doctor_id: "doctor-3", doctor_name: "Prof. C" },
+      ],
+    });
+    expect(medicalPayload.additional_doctors).toEqual([
+      { provider_id: "provider-1", doctor_id: "doctor-2" },
+      { provider_id: "provider-2", doctor_id: "doctor-3" },
+    ]);
+
+    const nonMedicalPayload = buildCreateAppointmentPayload({
+      ...blankAppointmentForm(),
+      patientId: "patient-1",
+      appointmentType: "non_medical",
+      title: "Transfer",
+      date: "2026-12-10",
+      additionalDoctors: [
+        { provider_id: "provider-1", provider_name: "Klinik A", doctor_id: "doctor-2", doctor_name: "Prof. B" },
+      ],
+    });
+    expect(nonMedicalPayload).not.toHaveProperty("additional_doctors");
+  });
+});

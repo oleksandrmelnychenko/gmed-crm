@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { Ban, Eye, FileSignature, Pencil, Plus } from "lucide-react";
+import { Ban, Eye, FileSignature, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import {
   Dialog,
   DialogContent,
@@ -23,11 +24,16 @@ import {
   EmptyCell,
   TabLoader,
 } from "@/components/ui-shell";
+import { Banner as ShellBanner } from "@/components/record-workspace/recipes";
+import { clearApiCache } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 import { useCan } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
+import { deleteContract } from "@/pages/contracts/data/contracts-api";
 import {
+  canDeleteContractStatus,
   canTerminateContractStatus,
+  deleteContractErrorMessage,
   isContractClosed,
 } from "@/pages/contracts/model/contracts-model";
 import {
@@ -78,9 +84,46 @@ export function PatientContractsTab({
   const canTerminateContracts = useCan("contracts.terminate");
   const [selectedContract, setSelectedContract] = useState<ContractItem | null>(null);
   const [terminateTarget, setTerminateTarget] = useState<ContractItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ContractItem | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const terminateLabel = lang === "de" ? "Vertrag kündigen" : "Расторгнуть договор";
+  const deleteLabel = lang === "de" ? "Entwurf löschen" : "Удалить черновик";
+  const deleteConfirmTitle =
+    lang === "de" ? "Rahmenvertrags-Entwurf löschen?" : "Удалить черновик договора?";
+  const deleteConfirmMessage =
+    lang === "de"
+      ? "Der nicht unterschriebene Entwurf des Rahmenvertrags wird dauerhaft gelöscht."
+      : "Неподписанный черновик рамочного договора будет удалён без возможности восстановления.";
   const canTerminate = (contract: ContractItem) =>
     canTerminateContracts && canTerminateContractStatus(contract.status);
+  const canDelete = (contract: ContractItem) =>
+    canTerminateContracts && canDeleteContractStatus(contract);
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deleteBusy) return;
+    const target = deleteTarget;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      await deleteContract(target.id);
+      clearApiCache("/framework-contracts");
+      clearApiCache(`/framework-contracts/${target.id}`);
+      clearApiCache("/patients");
+      setDeleteTarget(null);
+      if (selectedContract?.id === target.id) {
+        setSelectedContract(null);
+      }
+      onContractTerminated();
+    } catch (error) {
+      setDeleteError(
+        deleteContractErrorMessage(error, lang === "de" ? "de" : "ru", t.common_error),
+      );
+      setDeleteTarget(null);
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
   const pagination = useDataTablePagination(
     contracts,
     contracts.map((contract) => contract.id).join(":"),
@@ -164,6 +207,7 @@ export function PatientContractsTab({
   return (
     <>
       <TabsContent value="contracts" className="space-y-4 mt-4 min-h-[400px]">
+        {deleteError ? <ShellBanner tone="error">{deleteError}</ShellBanner> : null}
         {tabLoading ? (
           <TabLoader />
         ) : (
@@ -240,6 +284,24 @@ export function PatientContractsTab({
                     title={terminateLabel}
                   >
                     <Ban className="size-3.5" />
+                  </Button>
+                ) : null}
+                {canDelete(contract) ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-7 rounded-full text-muted-foreground hover:text-destructive"
+                    disabled={deleteBusy}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setDeleteError(null);
+                      setDeleteTarget(contract);
+                    }}
+                    aria-label={`${deleteLabel}: ${contract.contract_number}`}
+                    title={deleteLabel}
+                  >
+                    <Trash2 className="size-3.5" />
                   </Button>
                 ) : null}
               </div>
@@ -320,6 +382,22 @@ export function PatientContractsTab({
           ) : null}
 
           <DialogFooter>
+            {selectedContract && canDelete(selectedContract) ? (
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={deleteBusy}
+                onClick={() => {
+                  const contract = selectedContract;
+                  setSelectedContract(null);
+                  setDeleteError(null);
+                  setDeleteTarget(contract);
+                }}
+              >
+                <Trash2 aria-hidden="true" className="size-3.5" />
+                {deleteLabel}
+              </Button>
+            ) : null}
             {selectedContract && canTerminate(selectedContract) ? (
               <Button
                 type="button"
@@ -355,6 +433,17 @@ export function PatientContractsTab({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <DirtyDismissConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={deleteConfirmTitle}
+        message={deleteConfirmMessage}
+        cancelLabel={t.common_cancel}
+        confirmLabel={t.common_delete}
+        confirmDisabled={deleteBusy}
+        destructive
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
       <TerminateContractDialog
         contract={terminateTarget}
         lang={lang}

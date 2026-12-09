@@ -2319,7 +2319,11 @@ async fn create_import(
         json!({ "patient_id": patient_id, "document_id": body.document_id }),
     ));
 
-    (StatusCode::CREATED, Json(import_json(&row))).into_response()
+    let payload = match fetch_import(&state, patient_id, import_id).await {
+        Ok(Some(full_row)) => import_json(&full_row),
+        _ => import_json(&row),
+    };
+    (StatusCode::CREATED, Json(payload)).into_response()
 }
 
 async fn list_imports(
@@ -2541,7 +2545,11 @@ async fn retry_import(
             "status": "queued",
         }),
     ));
-    Json(import_json(&row)).into_response()
+    let payload = match fetch_import(&state, patient_id, import_id).await {
+        Ok(Some(full_row)) => import_json(&full_row),
+        _ => import_json(&row),
+    };
+    Json(payload).into_response()
 }
 
 #[derive(Deserialize)]
@@ -2799,7 +2807,11 @@ async fn rescan_import(
             "force_reextract": true,
         }),
     ));
-    Json(import_json(&row)).into_response()
+    let payload = match fetch_import(&state, patient_id, queued_import_id).await {
+        Ok(Some(full_row)) => import_json(&full_row),
+        _ => import_json(&row),
+    };
+    Json(payload).into_response()
 }
 
 fn validate_reviewed_draft(
@@ -3728,7 +3740,7 @@ fn import_select() -> &'static str {
               i.applied_by, i.locked_at, i.completed_at, i.applied_at,
               i.created_at, i.updated_at, i.force_reextract, i.replaces_import_id,
               i.attempts, i.abandoned_at, i.abandon_reason,
-              d.original_filename AS document_name, d.mime_type
+              COALESCE(NULLIF(BTRIM(d.auto_name), ''), d.original_filename) AS document_name, d.mime_type
        FROM clinical_document_imports i
        JOIN documents d ON d.id = i.document_id"#
 }
@@ -3742,7 +3754,7 @@ fn import_list_select() -> &'static str {
               i.force_reextract, i.replaces_import_id,
               i.attempts, i.abandoned_at, i.abandon_reason,
               COALESCE(jsonb_array_length(i.draft->'candidates'), 0)::bigint AS candidate_count,
-              d.original_filename AS document_name, d.mime_type
+              COALESCE(NULLIF(BTRIM(d.auto_name), ''), d.original_filename) AS document_name, d.mime_type
        FROM clinical_document_imports i
        JOIN documents d ON d.id = i.document_id"#
 }
@@ -3820,8 +3832,8 @@ fn err(status: StatusCode, message: &str) -> axum::response::Response {
 mod tests {
     use super::{
         ImportedMedicationRequest, SubjectIdentityDecision, evaluate_document_subject_identity,
-        is_manual_candidate_id, normalize_imported_medication, validate_clinical_import_file,
-        validate_medication_review_decisions,
+        import_list_select, import_select, is_manual_candidate_id, normalize_imported_medication,
+        validate_clinical_import_file, validate_medication_review_decisions,
     };
     use serde_json::json;
 
@@ -4295,5 +4307,17 @@ mod tests {
         }))
         .unwrap();
         assert!(normalize_imported_medication(request).is_err());
+    }
+
+    #[test]
+    fn import_queries_prefer_document_auto_name_over_original_filename() {
+        for sql in [import_select(), import_list_select()] {
+            assert!(
+                sql.contains(
+                    "COALESCE(NULLIF(BTRIM(d.auto_name), ''), d.original_filename) AS document_name"
+                ),
+                "unexpected import select SQL: {sql}"
+            );
+        }
     }
 }

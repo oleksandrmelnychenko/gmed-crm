@@ -154,3 +154,41 @@ def test_selected_specialty_category_controls_name_with_sparse_ocr_text() -> Non
         assert suggestion.specialty_code == expected_code
         assert suggestion.category == category
         assert suggestion.auto_name.startswith(f"{expected_code}-Befund vom 23.08.2026")
+
+
+def test_laboratory_reports_without_befund_word_are_marked_medical_lab() -> None:
+    samples = [
+        "SYNLAB MVZ München\nTestbezeichnung  Normwert  12.05.2026\nHämoglobin 14,1 g/dl",
+        "LADR Zentrallabor\nLaborwerte\nLeukozyten 6,2 G/l",
+        "amedes genetics\nBlutbild\nErythrozyten 4,8 T/l",
+        "Klinische Chemie\nParameter  Einheit  Referenzbereich\nCRP 0,4 mg/dl",
+        "Лабораторный анализ\nАнализ крови\nГемоглобин 135 г/л",
+        "Клінічна лабораторія\nАналіз крові\nЕритроцити 4,6",
+    ]
+
+    for text in samples:
+        suggestion = suggest_document_name(
+            extracted_text=text,
+            original_filename="download.pdf",
+            art="document",
+            category="other",
+            is_medical=False,
+            patient_name="Test Patient",
+        )
+        assert suggestion.specialty_code == "LAB", text
+        assert suggestion.category == "medical_lab", text
+        assert suggestion.is_medical is True, text
+
+
+def test_other_specialty_letters_mentioning_blutbild_keep_their_specialty() -> None:
+    suggestion = suggest_document_name(
+        extracted_text="Klinik für Neurologie\nArztbrief\nBlutbild und Laborwerte unauffällig",
+        original_filename="brief.pdf",
+        art="report",
+        category="other",
+        is_medical=False,
+        patient_name="Test Patient",
+    )
+    assert suggestion.specialty_code == "NEURO"
+    assert suggestion.category == "medical_neuro"
+    assert suggestion.is_medical is True

@@ -126,6 +126,126 @@ export type InvoiceDraftLine = {
 
 type BilledState = Pick<BasketItem, "quantity" | "on_invoice" | "open_quantity">;
 
+const WHOLE_NUMBER_UNIT_PATTERNS: readonly RegExp[] = [
+  // Piece / item («Stück», «Stk.», «шт.», «item», «piece», «pcs»)
+  /^(?:item|items|piece|pieces|pcs|pc|stk|st[uü]ck|stueck|шт|штук[аи]?)$/u,
+  // Unit («Einheit», «ед.», «единица», «unit»)
+  /^(?:unit|units|einheit(?:en)?|einh|ед|единиц[аы]?)$/u,
+  // Package / flat fee («Paket», «Pauschale», «пакет», «паушаль»)
+  /^(?:package|packages|paket(?:e|en)?|пакет(?:а|ов)?|pauschale(?:n)?|flat|паушал[ь]?)$/u,
+  // Ride / transfer («Fahrt», «Transfer», «поездка», «трансфер»)
+  /^(?:ride|rides|trip|trips|fahrt(?:en)?|transfer(?:s)?|поездк[аи]|поездок|трансфер(?:а|ов)?)$/u,
+  // Appointment / visit / session («Termin», «Sitzung», «приём», «визит», «сеанс»)
+  /^(?:appointment|appointments|termin(?:e|en)?|visit(?:s)?|sitzung(?:en)?|при[её]м(?:а|ов)?|визит(?:а|ов)?|сеанс(?:а|ов)?)$/u,
+  // Hotel night («Nacht», «Übernachtung», «ночь»)
+  /^(?:night|nights|nacht|n[äa]chte(?:n)?|ноч[ьи]|ночей|[üu]bernachtung(?:en)?)$/u,
+  // Invoice / document / person («Rechnung», «Dokument», «Person», «счёт», «документ», «чел.»)
+  /^(?:invoice|invoices|rechnung(?:en)?|сч[её]т(?:а|ов)?|document|documents|dokument(?:e|en)?|документ(?:а|ов)?|person(?:en)?|чел|человек(?:а)?)$/u,
+];
+
+function normalizedBasketUnit(unitLabel: string | null | undefined): string {
+  return (unitLabel ?? "")
+    .trim()
+    .toLocaleLowerCase("de-DE")
+    .replace(/^(?:pro|per|за)\s+/u, "")
+    .replace(/\((?:e?n|e|s)\)$/u, "")
+    .replace(/\.+$/u, "")
+    .trim();
+}
+
+/**
+ * Whether quantities for this catalogue unit must be whole numbers (integers).
+ * Continuous units (hours, minutes, days, weeks, months, etc.) allow decimals;
+ * discrete/piece units (Stück/шт., Einheit/ед., Paket, Fahrt, Termin, Nacht,
+ * etc.) require whole numbers.
+ */
+export function basketUnitRequiresWholeNumber(unitLabel: string | null | undefined): boolean {
+  const normalized = normalizedBasketUnit(unitLabel);
+  if (!normalized) return false;
+  return WHOLE_NUMBER_UNIT_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+/**
+ * Parses a typed quantity («1,5», «1.255», «2», «1.000,5») matching backend
+ * `quantity_input`: a single dot without a comma is a decimal separator, not
+ * a thousands separator. Incomplete trailing separators («1,», «1.») return `null`.
+ */
+export function parseBasketQuantity(raw: string): number | null {
+  const text = raw.trim().replace(/\s/g, "");
+  if (!text) return null;
+  if (/^\d+(?:[.,]\d+)?$/.test(text)) {
+    const value = Number(text.replace(",", "."));
+    return Number.isFinite(value) ? value : null;
+  }
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(text)) {
+    const value = Number(text.replace(/\./g, "").replace(",", "."));
+    return Number.isFinite(value) ? value : null;
+  }
+  return null;
+}
+
+export function isWholeBasketQuantity(value: number): boolean {
+  return Number.isFinite(value) && Math.abs(value - Math.round(value)) <= 1e-9;
+}
+
+export type BasketQuantityProblem = "invalid" | "whole_number_required";
+
+/**
+ * Validates a typed basket service quantity against positivity and
+ * whole-number unit rules; `null` when valid.
+ */
+export function basketQuantityProblem(
+  raw: string,
+  unitLabel?: string | null,
+): BasketQuantityProblem | null {
+  const text = raw.trim().replace(/\s/g, "");
+  const wholeOnly = basketUnitRequiresWholeNumber(unitLabel);
+  const quantity = parseBasketQuantity(text);
+  if (quantity === null || quantity <= 0) {
+    if (wholeOnly && /^[1-9]\d*[.,]$/.test(text)) {
+      return "whole_number_required";
+    }
+    return "invalid";
+  }
+  if (wholeOnly && !isWholeBasketQuantity(quantity)) {
+    return "whole_number_required";
+  }
+  return null;
+}
+
+/** Localized inline validation message for a basket quantity problem. */
+export function basketQuantityProblemMessage(
+  problem: BasketQuantityProblem,
+  de: boolean,
+  unitLabel?: string | null,
+): string {
+  if (problem === "whole_number_required") {
+    return de
+      ? "Für diese Einheit bitte eine ganze Zahl angeben."
+      : "Для этой единицы измерения укажите целое число.";
+  }
+  if (basketUnitRequiresWholeNumber(unitLabel)) {
+    return de
+      ? "Bitte eine ganze Zahl größer als null angeben."
+      : "Укажите целое число больше нуля.";
+  }
+  return de
+    ? "Bitte eine Menge größer als null angeben."
+    : "Укажите количество больше нуля.";
+}
+
+/**
+ * Formats a stored quantity string for editing in a form field: whole-number
+ * units drop trailing `.00` («1.00» -> «1») while decimal values use a comma.
+ */
+export function formatBasketQuantityInput(raw: string, unitLabel?: string | null): string {
+  const value = parseBasketQuantity(raw);
+  if (value !== null && basketUnitRequiresWholeNumber(unitLabel) && isWholeBasketQuantity(value)) {
+    return String(Math.round(value));
+  }
+  return raw.replace(".", ",");
+}
+
 /** The quantity no invoice bills yet. */
 export function basketOpenQuantity(item: BilledState): number {
   const open = item.on_invoice ? Number(item.open_quantity ?? 0) : Number(item.quantity);
@@ -137,12 +257,17 @@ export function basketItemPartlyBilled(item: BilledState): boolean {
   return item.on_invoice && basketOpenQuantity(item) > 0;
 }
 
+export type InvoiceDraftLineProblem = BasketQuantityProblem | "above_delivered";
+
 /** Why the line cannot be billed as typed; `null` when it can. */
 export function invoiceDraftLineProblem(
   line: Pick<InvoiceDraftLine, "quantity">,
-  item: BilledState,
-): "invalid" | "above_delivered" | null {
-  const quantity = parseBasketAmount(line.quantity);
+  item: BilledState & Partial<Pick<BasketItem, "unit_label" | "is_cost_passthrough" | "source">>,
+): InvoiceDraftLineProblem | null {
+  const enforceWhole = !item.is_cost_passthrough && item.source !== "concierge_service";
+  const quantityProblem = basketQuantityProblem(line.quantity, enforceWhole ? item.unit_label : null);
+  if (quantityProblem !== null) return quantityProblem;
+  const quantity = parseBasketQuantity(line.quantity);
   if (quantity === null || quantity <= 0) return "invalid";
   if (quantity > basketOpenQuantity(item) + 1e-9) return "above_delivered";
   return null;
@@ -155,7 +280,7 @@ export function invoiceDraftRest(
 ): number {
   // The rest of an estimate line billed in part stays on that line.
   if (item.is_cost_passthrough || item.on_invoice) return 0;
-  const quantity = parseBasketAmount(line.quantity);
+  const quantity = parseBasketQuantity(line.quantity);
   if (quantity === null || quantity <= 0) return 0;
   const rest = Math.round((Number(item.quantity) - quantity) * 10_000) / 10_000;
   return rest > 0 ? rest : 0;
@@ -283,10 +408,20 @@ export function openBasketItems(items: readonly BasketItem[], moved: ReadonlySet
 
 /** The draft line an item starts with when it moves into the invoice. */
 export function invoiceDraftLine(item: BasketItem): InvoiceDraftLine {
+  const rawQuantity = item.on_invoice ? item.open_quantity ?? "0" : item.quantity;
+  const parsedQuantity = parseBasketQuantity(rawQuantity);
+  const quantity =
+    !item.is_cost_passthrough
+    && item.source !== "concierge_service"
+    && basketUnitRequiresWholeNumber(item.unit_label)
+    && parsedQuantity !== null
+    && isWholeBasketQuantity(parsedQuantity)
+      ? String(Math.round(parsedQuantity))
+      : rawQuantity;
   return {
     id: item.id,
     source: item.source,
-    quantity: item.on_invoice ? item.open_quantity ?? "0" : item.quantity,
+    quantity,
     discount: item.is_cost_passthrough ? "0" : item.discount_percent,
     note: item.invoice_note ?? "",
     remainder: "open",
@@ -303,7 +438,7 @@ export function invoiceDraftTotals(
   for (const line of lines) {
     const item = items.get(line.id);
     if (!item) continue;
-    const quantity = parseBasketAmount(line.quantity) ?? 0;
+    const quantity = parseBasketQuantity(line.quantity) ?? 0;
     const discount = item.is_cost_passthrough ? 0 : parseBasketAmount(line.discount) ?? 0;
     const rate = item.is_cost_passthrough ? 0 : Number(item.vat_rate) || 0;
     const amounts = moneyLineAmounts(quantity, Number(item.unit_price) || 0, rate, discount);
@@ -314,7 +449,7 @@ export function invoiceDraftTotals(
 }
 
 function requestQuantity(raw: string): string {
-  const value = parseBasketAmount(raw);
+  const value = parseBasketQuantity(raw);
   return value === null ? raw.trim() : String(value);
 }
 

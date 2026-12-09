@@ -537,6 +537,7 @@ const ACTIONS: Record<string, Pair> = {
     "Freigabe der Paketüberschreitung geändert",
   ],
   delete_agency_service: ["Услуга агентства удалена", "Agenturleistung gelöscht"],
+  delete_framework_contract: ["Рамочный договор удалён", "Rahmenvertrag gelöscht"],
   delete_quote: ["Предложение удалено", "Angebot gelöscht"],
   auto_expire_quote: ["Срок предложения истёк", "Angebot automatisch abgelaufen"],
   close_quote_for_cancelled_order: ["Предложение закрыто для отменённого заказа", "Angebot zum stornierten Auftrag geschlossen"],

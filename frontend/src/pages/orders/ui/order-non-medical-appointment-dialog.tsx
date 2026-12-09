@@ -38,6 +38,11 @@ import { useAppointmentLabels } from "@/pages/appointments/model/labels";
 import { namedConflictLines } from "@/pages/appointments/model/quick-create";
 import { useScheduleWarnings } from "@/pages/appointments/model/schedule-warnings";
 import {
+  buildVisitDateWarnings,
+  visitDateWarningText,
+  type VisitOrderPeriod,
+} from "@/pages/appointments/model/visit-date-warnings";
+import {
   addAppointmentDuration,
   DEFAULT_APPOINTMENT_DURATION_MINUTES,
   useAppointmentEndAutofill,
@@ -52,7 +57,6 @@ import {
 import { serializeAppointmentTimes } from "@/pages/appointments/model/date-time";
 import { toRfc3339 } from "@/pages/appointments/model/workflow-helpers";
 
-import { appointmentDateWarning } from "../model/order-date-warnings";
 import { confirmationResetNotice, saveVisitUpdate } from "../model/order-visit-update";
 import { useEndDateRefusal } from "./end-date-refusal";
 
@@ -82,9 +86,9 @@ type OrderNonMedicalAppointmentDialogProps = {
   patientId: string;
   seed: NonMedicalAppointmentSeed | null;
   lang: string;
-  canCreateCalendarSlot?: boolean;
   /** The order's programme period: a date outside it is warned (QA T2-12). */
-  orderPeriod?: { date_from?: string | null; date_to?: string | null };
+  orderPeriod?: VisitOrderPeriod | null;
+  canCreateCalendarSlot?: boolean;
   onClose: () => void;
   onCreated: (notice: string) => void;
 };
@@ -109,8 +113,8 @@ export function OrderNonMedicalAppointmentDialog({
   patientId,
   seed,
   lang,
+  orderPeriod = null,
   canCreateCalendarSlot = true,
-  orderPeriod,
   onClose,
   onCreated,
 }: OrderNonMedicalAppointmentDialogProps) {
@@ -166,12 +170,6 @@ export function OrderNonMedicalAppointmentDialog({
   const [editing, setEditing] = useState<AppointmentDetail | null>(null);
   const isConcierge = !editId && (!canCreateCalendarSlot || mode === "concierge");
   const effectiveWithoutCalendarSlot = !canCreateCalendarSlot || withoutCalendarSlot;
-  // A date in the past or outside the order's period is warned, still saved
-  // (QA T2-12); a stored visit whose date is kept is not warned again.
-  const dateWarning =
-    editing && editing.date === date
-      ? null
-      : appointmentDateWarning(date, orderPeriod ?? {}, appDateKey(), lang);
   const createsCalendarSlot = !isConcierge || !effectiveWithoutCalendarSlot;
   const controlsDisabled = busy || loadingEdit;
   const canWaiveBilling = user?.role === "ceo" || user?.role === "patient_manager";
@@ -289,6 +287,19 @@ export function OrderNonMedicalAppointmentDialog({
     () => assignableInterpreterOptions(interpreters, interpreterId),
     [interpreters, interpreterId],
   );
+  // A date in the past or outside the order's period is warned, still saved
+  // (QA T2-12); a stored visit whose date and end date are unchanged is not warned again.
+  const editDateWarnings = useMemo(() => {
+    if (editing && editing.date === date && (editing.end_date ?? "") === (endDate || "")) {
+      return [];
+    }
+    return buildVisitDateWarnings({
+      status: editing ? editing.status : "planned",
+      date,
+      endDate: endDate || null,
+      orderPeriod,
+    });
+  }, [date, editing, endDate, orderPeriod]);
 
   // Live conflict check for patient and selected interpreter before saving.
   useEffect(() => {
@@ -818,11 +829,6 @@ export function OrderNonMedicalAppointmentDialog({
                   if (next && endDate && endDate <= next) setEndDate("");
                 }}
               />
-              {dateWarning ? (
-                <p data-testid="order-non-medical-date-warning" className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                  {dateWarning}
-                </p>
-              ) : null}
             </Field>
             <Field htmlFor={`${idPrefix}-start`} label={appointmentText("appointments_start")}>
               <Input
@@ -886,6 +892,24 @@ export function OrderNonMedicalAppointmentDialog({
             <p role="alert" className="text-xs text-destructive">
               {endDateRefusal.message}
             </p>
+          ) : null}
+          {editDateWarnings.length > 0 ? (
+            <div
+              role="status"
+              data-testid="order-non-medical-date-warnings"
+              className="space-y-1.5"
+            >
+              {editDateWarnings.map((warning) => (
+                <p
+                  key={warning.kind}
+                  data-testid={`order-non-medical-date-warning-${warning.kind}`}
+                  className="flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+                >
+                  <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                  <span>{visitDateWarningText(warning, lang)}</span>
+                </p>
+              ))}
+            </div>
           ) : null}
 
           <div className={cn("grid gap-2.5", createsCalendarSlot && "sm:grid-cols-2")}>

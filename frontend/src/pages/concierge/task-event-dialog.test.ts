@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { appDayStart } from "@/lib/app-time-zone";
 
 import type { ConciergeAssignee, ConciergeService } from "./model";
-import { initialTaskWindow, isConciergeServiceSelectableForTask, selectTaskAssigneeId } from "./task-event-dialog";
+import { assigneeRoleLabel, initialTaskWindow, isConciergeServiceSelectableForTask, selectTaskAssigneeId } from "./task-event-dialog";
 
 const assignees: ConciergeAssignee[] = [
   { id: "ceo-1", name: "Oleksandr", email: "ceo@example.com", role: "ceo", is_active: true },
@@ -99,5 +99,21 @@ describe("initialTaskWindow", () => {
     expect(iso(window.end)).toBe("2026-09-28T08:00:00.000Z");
     // Winter time: 09:00 CET is 08:00 UTC.
     expect(iso(initialTaskWindow(appDayStart("2026-11-02"), null, now).start)).toBe("2026-11-02T08:00:00.000Z");
+  });
+});
+
+describe("assigneeRoleLabel (QA T2-26)", () => {
+  it("uses canonical RU and DE role labels including it_admin and never leaks raw slugs", () => {
+    expect(assigneeRoleLabel("it_admin", "ru")).toBe("IT-администратор");
+    expect(assigneeRoleLabel("it_admin", "de")).toBe("IT-Admin");
+    expect(assigneeRoleLabel("patient_manager", "ru")).toBe("Менеджер пациентов");
+    expect(assigneeRoleLabel("patient_manager", "de")).toBe("Patientenmanager");
+    expect(assigneeRoleLabel("ceo_assistant", "ru")).toBe("Ассистент директора");
+    expect(assigneeRoleLabel("ceo_assistant", "de")).toBe("CEO-Assistent");
+    expect(assigneeRoleLabel("interpreter", "ru")).toBe("Сотрудник");
+    expect(assigneeRoleLabel("interpreter", "de")).toBe("Mitarbeitender");
+    expect(assigneeRoleLabel("teamlead_interpreter", "ru")).toBe("Тимлид сотрудников");
+    expect(assigneeRoleLabel("teamlead_interpreter", "de")).toBe("Teamlead Mitarbeitende");
+    expect(assigneeRoleLabel("unknown_slug", "ru")).toBe("Неизвестное значение");
   });
 });

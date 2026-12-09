@@ -1,5 +1,6 @@
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import type { Translations } from "@/lib/i18n";
+import { formatRoleLabel, knownRoleLabel } from "@/lib/role-labels";
 
 /**
  * Readable details of an audit row (QA E2-03): known context keys with
@@ -41,9 +42,20 @@ function contextKeyLabel(key: string, t: Translations): string | undefined {
 }
 
 function roleLabel(value: string, t: Translations): string | undefined {
-  const label = (t as unknown as Record<string, unknown>)[`role_${value}`];
-  return typeof label === "string" ? label : undefined;
+  return knownRoleLabel(value, t);
 }
+
+/** Keys whose value (or array items) are internal user role slugs. */
+const ROLE_KEYS = new Set([
+  "role",
+  "actor_role",
+  "user_role",
+  "owner_role",
+  "target_role",
+  "target_roles",
+  "old_role",
+  "new_role",
+]);
 
 /** Keys whose value is the status code of the changed record. */
 const STATUS_KEYS = new Set(["status", "previous_status", "from_status", "to_status", "new_status", "old_status"]);
@@ -59,7 +71,7 @@ const CODE_VALUE = /^[a-z][a-z0-9_]*$/;
 function codeLabel(key: string, text: string, t: Translations): string | undefined {
   const exact = t.uiText[`activity_context_${key}_${text}`];
   if (exact) return exact;
-  if (key === "role") return roleLabel(text, t);
+  if (ROLE_KEYS.has(key)) return roleLabel(text, t);
   if (LANGUAGE_KEYS.has(key)) {
     const language = t.uiText[`activity_language_${text.toLowerCase()}`];
     if (language) return language;
@@ -85,7 +97,7 @@ function formatScalar(key: string, value: unknown, t: Translations): string | nu
   if (!text) return null;
   const mapped = codeLabel(key, text, t);
   if (mapped) return mapped;
-  if (key === "role") return text;
+  if (ROLE_KEYS.has(key)) return formatRoleLabel(text, t);
   if (ISO_DATE_TIME.test(text)) return formatAppDateTime(normalizeInstant(text)) || text;
   if (ISO_DATE.test(text)) return formatAppDate(text) || text;
   if (UUID.test(text)) return null;
@@ -167,7 +179,7 @@ function accessPolicyContextEntries(
     entries.push({
       key: "role",
       label: contextKeyLabel("role", t) ?? "role",
-      value: roleLabel(role, t) ?? role,
+      value: formatRoleLabel(role, t),
     });
   }
   const field = after.field_name as string;

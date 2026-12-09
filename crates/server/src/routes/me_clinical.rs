@@ -117,6 +117,13 @@ pub(crate) async fn portal_clinical_view(
                     AND portal_released_at IS NOT NULL
                     AND status = 'completed' AND date <= $2::date
                  UNION ALL
+                 SELECT adp.doctor_id, true AS treating
+                   FROM appointment_doctor_participants adp
+                   JOIN appointments a ON a.id = adp.appointment_id
+                  WHERE a.patient_id = $1
+                    AND a.portal_released_at IS NOT NULL
+                    AND a.status = 'completed' AND a.date <= $2::date
+                 UNION ALL
                  SELECT doctor_id, false FROM patient_diagnoses
                   WHERE patient_id = $1 AND doctor_id IS NOT NULL
                     AND (

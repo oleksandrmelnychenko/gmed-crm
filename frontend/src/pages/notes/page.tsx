@@ -26,6 +26,7 @@ import { ApiRequestError, apiFetch, clearApiCache, downloadApiFile } from "@/lib
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
+import { formatRoleLabel } from "@/lib/role-labels";
 import { cn } from "@/lib/utils";
 
 type NoteAttachment = {
@@ -262,10 +263,7 @@ export function InternalNotesPage() {
   const labelsRef = useRef(labels);
   labelsRef.current = labels;
   const roleName = useCallback(
-    (role: string) => {
-      const label = (t as unknown as Record<string, unknown>)[`role_${role}`];
-      return typeof label === "string" ? label : role;
-    },
+    (role: string) => formatRoleLabel(role, t),
     [t],
   );
   const fileInputRef = useRef<HTMLInputElement>(null);

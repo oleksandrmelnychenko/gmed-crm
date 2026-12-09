@@ -503,4 +503,55 @@ describe("OrderBasketPanel removal actions", () => {
     expect(html).toContain("Kassenbon Apotheke");
     expect(OUTLAY_RECEIPT_MAX_BYTES).toBe(25 * 1024 * 1024);
   });
+
+  it("blocks fractional quantity on whole-number units with numeric step=1 and RU/DE inline error, while allowing decimals for hours", async () => {
+    state.updateItem.mockReset().mockResolvedValue({});
+    const quantityInput = (html: string) =>
+      html.match(/<input[^>]*data-testid="basket-item-quantity"[^>]*>/)?.[0] ?? "";
+
+    const renderEdit = (overrides: Partial<BasketItem>, de = false) =>
+      renderToStaticMarkup(
+        <BasketItemDialog
+          mode="service"
+          item={makeItem({ service_date: "2026-01-05", ...overrides })}
+          basket={makeBasket([])}
+          orderId="order-1"
+          patientId="patient-1"
+          currentUserId="user-1"
+          tx={(ru, german) => (de ? german : ru)}
+          de={de}
+          onClose={() => undefined}
+          onSaved={() => undefined}
+        />,
+      );
+
+    // Whole-number unit ("item" / "Stück") with valid whole quantity.
+    const validPiece = renderEdit({ unit_label: "item", quantity: "2.00" }, false);
+    expect(quantityInput(validPiece)).toContain('inputMode="numeric"');
+    expect(quantityInput(validPiece)).toContain('step="1"');
+    expect(quantityInput(validPiece)).toContain('value="2"');
+    expect(validPiece).not.toContain('data-testid="basket-quantity-error"');
+
+    // Whole-number unit with fractional quantity shows inline RU & DE alerts and refuses submission.
+    const fractionalPieceRu = renderEdit({ unit_label: "item", quantity: "1.50" }, false);
+    expect(fractionalPieceRu).toContain('data-testid="basket-quantity-error"');
+    expect(fractionalPieceRu).toContain("Для этой единицы измерения укажите целое число.");
+    state.buttons.get("basket-item-save")?.();
+    await Promise.resolve();
+    expect(state.updateItem).not.toHaveBeenCalled();
+
+    const fractionalPieceDe = renderEdit({ unit_label: "Stück", quantity: "1.50" }, true);
+    expect(fractionalPieceDe).toContain('data-testid="basket-quantity-error"');
+    expect(fractionalPieceDe).toContain("Für diese Einheit bitte eine ganze Zahl angeben.");
+
+    // Hourly unit allows fractional quantity with decimal inputMode and step="any".
+    const fractionalHour = renderEdit({ unit_label: "hour", quantity: "1.50" }, false);
+    expect(quantityInput(fractionalHour)).toContain('inputMode="decimal"');
+    expect(quantityInput(fractionalHour)).toContain('step="any"');
+    expect(fractionalHour).not.toContain('data-testid="basket-quantity-error"');
+
+    // Non-basket item whose quantity is read-only (factsEditable=false) can still save note/discount.
+    const nonBasketReadOnly = renderEdit({ basket_item: false, unit_label: "unit", quantity: "1.50" }, false);
+    expect(nonBasketReadOnly).not.toContain('data-testid="basket-quantity-error"');
+  });
 });

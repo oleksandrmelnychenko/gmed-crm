@@ -32,6 +32,7 @@ export function buildConflictQuery(
   interpreterId: string,
   doctorId = "",
   endDate = "",
+  additionalDoctorIds: readonly string[] = [],
 ): string {
   const params = new URLSearchParams({ patient_id: patientId, date });
   const times = normalizeAppointmentTimePair(timeStart, timeEnd);
@@ -44,6 +45,13 @@ export function buildConflictQuery(
   }
   if (interpreterId) params.set("interpreter_id", interpreterId);
   if (doctorId) params.set("doctor_id", doctorId);
+  const uniqueDoctorIds = [
+    ...new Set([doctorId, ...additionalDoctorIds].filter(Boolean)),
+  ];
+  const hasExtraDoctors = uniqueDoctorIds.some((id) => id !== doctorId);
+  if (hasExtraDoctors) {
+    params.set("doctor_ids", uniqueDoctorIds.join(","));
+  }
   return `/appointments/meta/conflicts?${params.toString()}`;
 }
 

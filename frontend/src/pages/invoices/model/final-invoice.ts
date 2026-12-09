@@ -66,11 +66,13 @@ export function createFinalInvoiceSelection(
   lines: InvoiceLineItem[],
   extras: DeliveredOrderService[] = [],
 ) {
+  const isCancelled = (line: InvoiceLineItem) =>
+    Boolean(line.service_cancelled || line.interim_blocked === "service_cancelled");
   return {
-    selectedLineIndexes: lines.map((_, index) => index),
+    selectedLineIndexes: lines.flatMap((line, index) => (isCancelled(line) ? [] : [index])),
     lineQuantities: Object.fromEntries(lines.map((line, index) => [
       String(index),
-      proposedQuantity(line.final_quantity ?? line.remaining_quantity ?? line.quantity),
+      isCancelled(line) ? "" : proposedQuantity(line.final_quantity ?? line.remaining_quantity ?? line.quantity),
     ])),
     orderServiceQuantities: Object.fromEntries(extras.map((extra) => [
       extra.order_leistung_id,
@@ -214,12 +216,21 @@ export function finalInvoiceSummary(
   return { estimate, actual, difference: roundCents(actual - estimate) };
 }
 
-/** Every quantity is a number of at least 0, and the invoice bills something. */
+/** Every quantity is a number of at least 0, no cancelled service is billed, and the invoice bills something. */
 export function isFinalSelectionValid(
   lines: InvoiceLineItem[],
   form: FinalForm,
   extras: DeliveredOrderService[] = [],
 ) {
+  if (
+    lines.some(
+      (line, index) =>
+        (line.service_cancelled || line.interim_blocked === "service_cancelled") &&
+        finalLineQuantity(form, index) > 0,
+    )
+  ) {
+    return false;
+  }
   const quantities = [
     ...lines.map((_, index) => finalLineQuantity(form, index)),
     ...extras.map((extra) => finalServiceQuantity(form, extra.order_leistung_id)),

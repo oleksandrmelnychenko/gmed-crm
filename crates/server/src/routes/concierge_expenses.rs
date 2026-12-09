@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use chrono::{NaiveDate, Utc};
+use chrono::{Datelike, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -2590,6 +2590,34 @@ async fn has_initial_review(
     })
 }
 
+/// Formats a yearly sequential external invoice number for a posted Concierge
+/// receipt expense (`CON-YYYY-NNNN`, e.g. `CON-2026-0001`).
+fn concierge_external_invoice_number_on(posted_on: NaiveDate, seq: i64) -> String {
+    format!("CON-{:04}-{seq:04}", posted_on.year())
+}
+
+/// Allocates the next gapless yearly sequential Concierge external invoice
+/// number (`CON-YYYY-NNNN`) inside the posting transaction. The per-year
+/// counter row stays locked until the transaction ends, so a rolled-back post
+/// does not leave a gap and each calendar year starts at `0001`.
+async fn next_concierge_external_invoice_number(
+    transaction: &mut Transaction<'_, Postgres>,
+    posted_on: NaiveDate,
+) -> Result<String, sqlx::Error> {
+    let year = posted_on.year();
+    let seq: i64 = sqlx::query_scalar(
+        r#"INSERT INTO concierge_expense_invoice_number_counters (year, last_value)
+           VALUES ($1, 1)
+           ON CONFLICT (year) DO UPDATE
+               SET last_value = concierge_expense_invoice_number_counters.last_value + 1
+           RETURNING last_value"#,
+    )
+    .bind(year)
+    .fetch_one(&mut **transaction)
+    .await?;
+    Ok(concierge_external_invoice_number_on(posted_on, seq))
+}
+
 async fn post_expense(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -2995,7 +3023,18 @@ async fn post_expense_for_scope(
     };
 
     let external_invoice_id = Uuid::new_v4();
-    let external_invoice_number = format!("CON-{}", expense.id.simple());
+    let external_invoice_number = match next_concierge_external_invoice_number(
+        &mut transaction,
+        crate::app_time::today(),
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(error = %error, expense_id = %expense_id, "assign Concierge external invoice number");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to post expense");
+        }
+    };
     let initial_status = match expense.paid_by.as_str() {
         "patient" => "paid",
         "agency" => "approved",
@@ -3216,6 +3255,7 @@ async fn post_expense_for_scope(
                 "task_id": scope.task_id(),
                 "review_event_id": review_event_id,
                 "external_invoice_id": external_invoice_id,
+                "external_invoice_number": external_invoice_number,
                 "provider_payment_transaction_id": provider_payment_transaction_id,
                 "patient_id": expense.patient_id,
                 "order_id": body.order_id,
@@ -4101,4 +4141,37 @@ async fn reverse_expense_for_scope(
     publish_notification_deliveries(&state, notification_deliveries, expense_id).await;
     expense_mutation_response_for_scope(&state, &auth, scope, expense_id, false, StatusCode::OK)
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(value: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap()
+    }
+
+    #[test]
+    fn concierge_external_invoice_numbers_use_yearly_sequential_format() {
+        assert_eq!(
+            concierge_external_invoice_number_on(day("2026-12-09"), 1),
+            "CON-2026-0001"
+        );
+        assert_eq!(
+            concierge_external_invoice_number_on(day("2026-06-15"), 42),
+            "CON-2026-0042"
+        );
+        assert_eq!(
+            concierge_external_invoice_number_on(day("2026-12-31"), 9999),
+            "CON-2026-9999"
+        );
+        assert_eq!(
+            concierge_external_invoice_number_on(day("2026-12-31"), 10_000),
+            "CON-2026-10000"
+        );
+        assert_eq!(
+            concierge_external_invoice_number_on(day("2027-01-01"), 1),
+            "CON-2027-0001"
+        );
+    }
 }

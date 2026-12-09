@@ -9,6 +9,7 @@ import { StaffLink } from "@/components/staff-link";
 import { OrderBudgetIndicator } from "@/components/order-budget/order-budget-indicator";
 import { serviceLineDeltaGross } from "@/components/order-budget/order-budget";
 import { taxProfileLabel } from "@/lib/tax-profile-label";
+import { knownRoleLabel } from "@/lib/role-labels";
 import { moneyLineDiscount, parseDiscountPercent, parseMoneyInput } from "@/lib/money";
 import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
 import { openDetachedDocument } from "@/pages/documents/ui/floating-viewer/detached-document-store";
@@ -853,18 +854,7 @@ function useOrdersPageContent() {
   );
   const roleLabels = useMemo(
     () => ({
-      ceo: "CEO",
-      ceo_assistant: l("orders_ceo_assistenz"),
       admin: l("orders_admin"),
-      assistant: l("orders_ceo_assistenz"),
-      patient_manager: l("orders_patientenmanagement"),
-      billing: l("orders_billing"),
-      sales: l("orders_vertrieb"),
-      it_admin: l("orders_it_admin"),
-      patient: l("orders_patient"),
-      concierge: l("orders_concierge"),
-      interpreter: l("orders_dolmetscher"),
-      teamlead_interpreter: l("orders_dolmetscher_teamlead"),
       debt_owner: l("orders_debt_owner"),
     }),
     [l],
@@ -992,7 +982,7 @@ function useOrdersPageContent() {
       created: l("orders_erstellt"),
       phase_change: l("orders_phasenwechsel"),
     });
-  const roleLabel = (value: string) => labelFor(value, roleLabels);
+  const roleLabel = (value: string) => knownRoleLabel(value, t) ?? labelFor(value, roleLabels);
   const debtBlockingReasonLabel = (status: string, overdueInvoiceCount: number) => {
     if (overdueInvoiceCount > 0) {
       const key =

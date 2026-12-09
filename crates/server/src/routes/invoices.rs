@@ -5117,6 +5117,71 @@ async fn load_allocated_quote_quantities_on(
         .collect())
 }
 
+fn quote_line_service_cancelled(
+    source_item: &Value,
+    cancelled_source_line_ids: &BTreeSet<Uuid>,
+) -> bool {
+    source_item
+        .get("source_order_leistung_id")
+        .and_then(Value::as_str)
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .is_some_and(|service_id| cancelled_source_line_ids.contains(&service_id))
+}
+
+fn check_cancelled_quote_line_request(
+    source_item: &Value,
+    line_index: usize,
+    requested: &BTreeMap<usize, Decimal>,
+    cancelled_source_line_ids: &BTreeSet<Uuid>,
+) -> Result<bool, &'static str> {
+    if !quote_line_service_cancelled(source_item, cancelled_source_line_ids) {
+        return Ok(false);
+    }
+    if requested.contains_key(&line_index) {
+        return Err("A cancelled service cannot be invoiced");
+    }
+    Ok(true)
+}
+
+async fn ensure_allocated_services_not_cancelled_tx(
+    conn: &mut sqlx::PgConnection,
+    allocations: &[InvoiceLineAllocationSnapshot],
+) -> Result<(), axum::response::Response> {
+    let mut service_ids = allocations
+        .iter()
+        .filter_map(|allocation| allocation.order_leistung_id)
+        .collect::<Vec<_>>();
+    service_ids.sort();
+    service_ids.dedup();
+    if service_ids.is_empty() {
+        return Ok(());
+    }
+    let statuses: Vec<String> = sqlx::query_scalar(
+        r#"SELECT status
+           FROM order_leistungen
+           WHERE id = ANY($1)
+           ORDER BY id
+           FOR SHARE"#,
+    )
+    .bind(&service_ids)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "check allocated order services not cancelled");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create invoice",
+        )
+    })?;
+    if statuses.iter().any(|status| status == "cancelled") {
+        return Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "A cancelled service cannot be invoiced",
+        ));
+    }
+    Ok(())
+}
+
 async fn build_selected_invoice_snapshot(
     state: &AppState,
     ctx: &QuoteInvoiceContext,
@@ -5274,20 +5339,18 @@ async fn build_selected_invoice_snapshot_on(
         }
         // A cancelled service (by staff, an order cancellation or a contract
         // termination) is never billed, even from an older open quote.
-        let source_service_cancelled = source_item
-            .get("source_order_leistung_id")
-            .and_then(Value::as_str)
-            .and_then(|value| Uuid::parse_str(value).ok())
-            .is_some_and(|service_id| ctx.cancelled_source_line_ids.contains(&service_id));
-        if source_service_cancelled {
-            if requested.contains_key(&line_index) {
-                return Err(err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "A cancelled service cannot be invoiced",
-                ));
+        match check_cancelled_quote_line_request(
+            source_item,
+            line_index,
+            &requested,
+            &ctx.cancelled_source_line_ids,
+        ) {
+            Ok(true) => {
+                skipped_cancelled_lines = true;
+                continue;
             }
-            skipped_cancelled_lines = true;
-            continue;
+            Ok(false) => {}
+            Err(message) => return Err(err(StatusCode::UNPROCESSABLE_ENTITY, message)),
         }
         // An interim invoice bills what was actually delivered (doc 2.4):
         // 3,5 approved hours of a line quoted with 4 are billed as 3,5, never
@@ -5955,12 +6018,7 @@ async fn load_prepayment_advance_groups_on(
     let quote_items = ctx.line_items.as_array().cloned().unwrap_or_default();
     let mut groups = BTreeMap::<(bool, Decimal), Decimal>::new();
     for (line_index, item) in quote_items.iter().enumerate() {
-        let source_service_cancelled = item
-            .get("source_order_leistung_id")
-            .and_then(Value::as_str)
-            .and_then(|value| Uuid::parse_str(value).ok())
-            .is_some_and(|service_id| ctx.cancelled_source_line_ids.contains(&service_id));
-        if source_service_cancelled {
+        if quote_line_service_cancelled(item, &ctx.cancelled_source_line_ids) {
             continue;
         }
         let gross = unbilled_line_gross(item, allocated.get(&line_index));
@@ -11205,11 +11263,18 @@ async fn create_patient_billing_invoice(
                 .try_get::<String, _>("currency")
                 .unwrap_or_else(|_| "EUR".to_string()),
         );
-        if let Some(context) = quote_context.as_ref()
-            && let Err(response) =
+        if let Some(context) = quote_context.as_ref() {
+            if let Err(response) =
                 lock_invoiceable_quote_tx(&mut transaction, context.quote_id).await
-        {
-            return response;
+            {
+                return response;
+            }
+            if let Err(response) =
+                ensure_allocated_services_not_cancelled_tx(&mut transaction, &snapshot.allocations)
+                    .await
+            {
+                return response;
+            }
         }
     } else if body.quote_id.is_some() {
         return err(
@@ -11948,6 +12013,12 @@ async fn create_invoice_from_quote(
         }
     };
     if let Err(resp) = lock_invoiceable_quote_tx(&mut transaction, ctx.quote_id).await {
+        return resp;
+    }
+    if let Err(resp) =
+        ensure_allocated_services_not_cancelled_tx(&mut transaction, &invoice_snapshot.allocations)
+            .await
+    {
         return resp;
     }
     if let Err(resp) = final_delivery::ensure_order_services_unbilled_tx(
@@ -22506,6 +22577,69 @@ mod invoice_cash_target_tests {
                 ("cost_passthrough_revenue", dec("1200"), dec("0")),
                 ("patient_credit", dec("0"), dec("0")),
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod cancelled_service_invoice_tests {
+    use super::{check_cancelled_quote_line_request, quote_line_service_cancelled};
+    use rust_decimal::Decimal;
+    use serde_json::json;
+    use std::collections::{BTreeMap, BTreeSet};
+    use uuid::Uuid;
+
+    #[test]
+    fn quote_line_service_cancelled_detects_cancelled_source_service_ids() {
+        let cancelled_id = Uuid::new_v4();
+        let active_id = Uuid::new_v4();
+        let cancelled = BTreeSet::from([cancelled_id]);
+
+        assert!(quote_line_service_cancelled(
+            &json!({ "source_order_leistung_id": cancelled_id.to_string() }),
+            &cancelled,
+        ));
+        assert!(!quote_line_service_cancelled(
+            &json!({ "source_order_leistung_id": active_id.to_string() }),
+            &cancelled,
+        ));
+        assert!(!quote_line_service_cancelled(
+            &json!({ "description": "Legacy quote line without link" }),
+            &cancelled,
+        ));
+        assert!(!quote_line_service_cancelled(
+            &json!({ "source_order_leistung_id": "not-a-uuid" }),
+            &cancelled,
+        ));
+    }
+
+    #[test]
+    fn cancelled_quote_line_is_refused_when_selected_for_interim_invoicing() {
+        let cancelled_id = Uuid::new_v4();
+        let active_id = Uuid::new_v4();
+        let cancelled = BTreeSet::from([cancelled_id]);
+        let cancelled_line = json!({ "source_order_leistung_id": cancelled_id.to_string() });
+        let active_line = json!({ "source_order_leistung_id": active_id.to_string() });
+
+        let requested_cancelled = BTreeMap::from([(0usize, Decimal::ONE)]);
+        assert_eq!(
+            check_cancelled_quote_line_request(
+                &cancelled_line,
+                0,
+                &requested_cancelled,
+                &cancelled
+            ),
+            Err("A cancelled service cannot be invoiced")
+        );
+
+        let requested_other = BTreeMap::from([(1usize, Decimal::ONE)]);
+        assert_eq!(
+            check_cancelled_quote_line_request(&cancelled_line, 0, &requested_other, &cancelled),
+            Ok(true)
+        );
+        assert_eq!(
+            check_cancelled_quote_line_request(&active_line, 1, &requested_other, &cancelled),
+            Ok(false)
         );
     }
 }

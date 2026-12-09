@@ -27,6 +27,7 @@ import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang, type Lang } from "@/lib/i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
+import { formatRoleLabel } from "@/lib/role-labels";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { publishLeadCabinetLang, storeLeadCabinetLang, useInterfaceLang } from "@/pages/patient-lead/lead-cabinet-language";
 import { leadAccountText } from "@/pages/patient-lead/lead-shell-text";
@@ -423,8 +424,6 @@ function InterpreterSelfProfileSection({ userId }: { userId: string }) {
 function ProfileSection() {
   const { l, lang, setLangFromProfile } = useProfileLanguage();
   const { t } = useLang();
-  // The role name as the sidebar says it, not the role code (QA 2026-11-12).
-  const roleNames = t as unknown as Record<string, string | undefined>;
   const { user, refreshUser } = useAuth();
   const portalUser = user?.role === "patient";
   // The lead cabinet speaks DE, EN, UA and RU: its account offers the same
@@ -527,7 +526,7 @@ function ProfileSection() {
           {/* A raw role code means nothing to a lead, parent or patient. */}
           {portalUser ? null : (
             <Field label={l("account_profile_role")} htmlFor="account-role">
-              <Input id="account-role" value={profile?.role ? (roleNames[`role_${profile.role}`] ?? profile.role) : ""} readOnly disabled className="h-11 rounded-lg border-transparent bg-transparent px-3 text-base text-foreground disabled:opacity-100 lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base" />
+              <Input id="account-role" value={profile?.role ? formatRoleLabel(profile.role, t) : ""} readOnly disabled className="h-11 rounded-lg border-transparent bg-transparent px-3 text-base text-foreground disabled:opacity-100 lg:h-9 lg:text-sm pointer-coarse:h-11 pointer-coarse:text-base" />
             </Field>
           )}
         </div>

@@ -605,6 +605,72 @@ class WorkerHardeningTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 worker._validate_startup_config()
 
+    def test_naming_job_in_worker_prefers_source_file_extraction(self) -> None:
+        from unittest.mock import MagicMock
+
+        naming_job = {
+            "id": "naming-1",
+            "document_id": "doc-1",
+            "storage_key": "doc-1.pdf",
+            "mime_type": "application/pdf",
+            "extracted_text": "flat upload text",
+            "original_filename": "lab.pdf",
+            "art": "document",
+            "category": "other",
+            "is_medical": False,
+            "patient_name": "Max Muster",
+            "patient_number": "P-1",
+            "provisional_auto_name": "lab.pdf",
+            "requested_by": "user-1",
+        }
+        fake_extracted = SimpleNamespace(
+            text="Laborbefund",
+            metadata=extraction_metadata(
+                PageExtractionMetadata(
+                    page_number=1,
+                    source="native",
+                    route_reason="native_text_passed_quality_checks",
+                    native_quality=0.95,
+                    native_char_count=120,
+                    word_count=20,
+                )
+            ),
+        )
+        fake_connection = MagicMock()
+        fake_connection.__enter__.return_value = fake_connection
+        fake_connection.__exit__.return_value = False
+        fake_psycopg = SimpleNamespace(
+            connect=MagicMock(return_value=fake_connection),
+            OperationalError=RuntimeError,
+            InterfaceError=RuntimeError,
+        )
+
+        def finish_and_stop(*_args: object, **_kwargs: object) -> None:
+            worker._SHUTDOWN_EVENT.set()
+
+        extract_mock = MagicMock(return_value=fake_extracted)
+        with (
+            patch.dict(sys.modules, {"psycopg": fake_psycopg}),
+            patch.object(worker, "DATABASE_URL", "postgresql://test"),
+            patch.object(worker, "_validate_startup_config"),
+            patch.object(worker, "_install_signal_handlers"),
+            patch.object(worker, "_touch_heartbeat"),
+            patch.object(worker, "close_paddle_runtime"),
+            patch.object(worker, "claim_naming_job", side_effect=[naming_job]),
+            patch.object(worker, "_read_sealed_document", return_value=b"%PDF-1.7"),
+            patch.object(worker, "extract_document", extract_mock),
+            patch.object(worker, "finish_naming_job", side_effect=finish_and_stop),
+        ):
+            worker.run()
+            worker._SHUTDOWN_EVENT.clear()
+
+        extract_mock.assert_called_once_with(
+            b"%PDF-1.7",
+            "application/pdf",
+            "flat upload text",
+            prefer_source_file=True,
+        )
+
 
 def sample_draft() -> dict:
     return {

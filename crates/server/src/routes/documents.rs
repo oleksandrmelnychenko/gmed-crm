@@ -20142,10 +20142,23 @@ async fn generate_document(
                           NULLIF(btrim(COALESCE(doctor.fachbereich, '')), '') AS doctor_fachbereich,
                           provider_spec.name_de AS provider_spec_de,
                           provider_spec.name_en AS provider_spec_en,
-                          provider_spec.name_ru AS provider_spec_ru
+                          provider_spec.name_ru AS provider_spec_ru,
+                          COALESCE(extra_private.names, ARRAY[]::text[]) AS extra_private_names
                    FROM appointments a
                    LEFT JOIN providers provider ON provider.id = a.provider_id
                    LEFT JOIN provider_doctors doctor ON doctor.id = a.doctor_id
+                   LEFT JOIN LATERAL (
+                       SELECT array_agg(v) FILTER (WHERE v IS NOT NULL AND btrim(v) <> '') AS names
+                       FROM appointment_doctor_participants adp
+                       JOIN providers adp_provider ON adp_provider.id = adp.provider_id
+                       JOIN provider_doctors adp_doctor ON adp_doctor.id = adp.doctor_id
+                       CROSS JOIN LATERAL unnest(ARRAY[
+                           adp_doctor.name,
+                           adp_doctor.last_name,
+                           adp_provider.name
+                       ]) AS v
+                       WHERE adp.appointment_id = a.id
+                   ) extra_private ON TRUE
                    LEFT JOIN LATERAL (
                        SELECT ms.name_de, ms.name_en, ms.name_ru
                        FROM provider_doctor_specializations pds
@@ -20233,10 +20246,21 @@ async fn generate_document(
                             }
                         })
                         .or_else(|| localized_specialization(row, "provider_spec"));
-                    let private_names = ["doctor_name", "doctor_last_name", "provider_name"]
+                    let mut private_names = ["doctor_name", "doctor_last_name", "provider_name"]
                         .into_iter()
                         .filter_map(optional_text)
                         .collect::<Vec<_>>();
+                    for extra in row
+                        .try_get::<Vec<String>, _>("extra_private_names")
+                        .unwrap_or_default()
+                    {
+                        let trimmed = extra.trim();
+                        if !trimmed.is_empty()
+                            && !private_names.iter().any(|existing| existing == trimmed)
+                        {
+                            private_names.push(trimmed.to_string());
+                        }
+                    }
                     GeneratedAppointmentLine {
                         date: row
                             .try_get::<NaiveDate, _>("date")
@@ -20828,10 +20852,21 @@ async fn generate_document(
                 match sqlx::query(
                     r#"SELECT a.title, a.date, a.time_start, a.location,
                               provider.name AS provider_name,
-                              doctor.name AS doctor_name
+                              NULLIF(concat_ws(', ', NULLIF(btrim(doctor.name), ''), extra_doctors.additional_doctor_names), '') AS doctor_name
                        FROM appointments a
                        LEFT JOIN providers provider ON provider.id = a.provider_id
                        LEFT JOIN provider_doctors doctor ON doctor.id = a.doctor_id
+                       LEFT JOIN LATERAL (
+                           SELECT string_agg(
+                                      adp_doctor.name,
+                                      ', '
+                                      ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                                  ) AS additional_doctor_names
+                           FROM appointment_doctor_participants adp
+                           JOIN provider_doctors adp_doctor ON adp_doctor.id = adp.doctor_id
+                           WHERE adp.appointment_id = a.id
+                             AND adp.doctor_id IS DISTINCT FROM a.doctor_id
+                       ) extra_doctors ON TRUE
                        WHERE a.id = $1"#,
                 )
                 .bind(appointment_uuid)

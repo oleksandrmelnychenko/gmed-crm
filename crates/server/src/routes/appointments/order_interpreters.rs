@@ -513,12 +513,23 @@ async fn book_interpreter_in_tx(
         }
     }
 
+    let appointment_ids: Vec<Uuid> = appointments.iter().map(|a| a.id).collect();
+    let additional_by_appointment =
+        super::load_appointments_additional_doctors_in_tx(tx, &appointment_ids).await?;
+
     for appointment in appointments {
+        let doctor_ids = super::collect_appointment_doctor_ids(
+            appointment.doctor_id,
+            additional_by_appointment
+                .get(&appointment.id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
         acquire_appointment_schedule_locks(
             tx,
             appointment.patient_id,
             Some(interpreter_id),
-            appointment.doctor_id,
+            &doctor_ids,
             appointment.date,
             appointment.end_date,
         )
@@ -535,12 +546,19 @@ async fn book_interpreter_in_tx(
     let mut booked_pairs = Vec::new();
     let mut unbooked_pairs = Vec::new();
     for appointment in appointments {
+        let doctor_ids = super::collect_appointment_doctor_ids(
+            appointment.doctor_id,
+            additional_by_appointment
+                .get(&appointment.id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
         if let Err(resp) = ensure_no_overlapping_appointments_in_tx(
             tx,
             auth,
             appointment.patient_id,
             Some(interpreter_id),
-            appointment.doctor_id,
+            &doctor_ids,
             appointment.date,
             appointment.end_date,
             appointment.time_start,

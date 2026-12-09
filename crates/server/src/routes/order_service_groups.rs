@@ -663,7 +663,7 @@ async fn list_appointment_doctor_participants(
            JOIN providers provider ON provider.id = participant.provider_id
            JOIN provider_doctors doctor ON doctor.id = participant.doctor_id
            WHERE participant.appointment_id = $1
-           ORDER BY doctor.name"#,
+           ORDER BY participant.sort_order ASC, participant.created_at ASC, doctor.name ASC"#,
     )
     .bind(appointment_id)
     .fetch_all(&state.db)
@@ -739,7 +739,7 @@ async fn replace_appointment_doctor_participants(
         );
     }
 
-    for participant in body.participants {
+    for (sort_order, participant) in body.participants.into_iter().enumerate() {
         if let Err(resp) =
             validate_provider_doctor_in_tx(&mut tx, participant.provider_id, participant.doctor_id)
                 .await
@@ -748,8 +748,8 @@ async fn replace_appointment_doctor_participants(
         }
         if let Err(error) = sqlx::query(
             r#"INSERT INTO appointment_doctor_participants (
-                    appointment_id, provider_id, doctor_id, role_label, notes, created_by
-               ) VALUES ($1, $2, $3, $4, $5, $6)"#,
+                    appointment_id, provider_id, doctor_id, role_label, notes, created_by, sort_order
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7)"#,
         )
         .bind(appointment_id)
         .bind(participant.provider_id)
@@ -757,6 +757,7 @@ async fn replace_appointment_doctor_participants(
         .bind(normalize_optional_text(participant.role_label))
         .bind(normalize_optional_text(participant.notes))
         .bind(auth.user_id)
+        .bind(sort_order as i32)
         .execute(&mut *tx)
         .await
         {

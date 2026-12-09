@@ -381,6 +381,52 @@ class ExtractionLimitsTest(unittest.TestCase):
         self.assertEqual(result.metadata.pages[0].source, "ocr")
         rendered_page.render.assert_called_once()
 
+    def test_clean_numeric_dense_native_lab_table_skips_ocr_and_existing_fallback(self) -> None:
+        native_text = "\n".join([
+            "Testbezeichnung   Toleranz     Einheit   12.02.22  13.02.22  04.06.23  05.06.23  08.09.24  09.09.24",
+            "HB  Hämoglobin    12,0 - 16,0  g/dl      13,4      13,8      14,1      13,9      14,2      14,0",
+            "HKT Hämatokrit    36 - 46      %         40,2      41,1      42,0      41,5      42,3      41,8",
+            "MCV               80 - 96      fl        88,9      89,3      89,7      90,0      90,0      89,9",
+            "MCH               28 - 33      pg        29,6      30,0      30,1      30,2      30,2      30,1",
+            "MCHC              32 - 36      g/dl      33,3      33,6      33,6      33,5      33,6      33,5",
+            "RDW               11,5 - 14,5  %         12,8      12,7      12,9      12,8      12,6      12,7",
+        ])
+        visible = [ch for ch in native_text if not ch.isspace()]
+        letter_ratio = sum(ch.isalpha() for ch in visible) / len(visible)
+        self.assertLess(letter_ratio, 0.38)
+
+        quality = _assess_text_quality(native_text)
+        self.assertTrue(quality.reliable)
+        self.assertEqual(quality.reason, "native_text_passed_quality_checks")
+
+        rendered_page = FakeRenderedPage()
+        ocr = Mock(return_value="unused")
+        existing_flat = "Befund Diagnose Hypertonie " * 10
+        with mocked_pdf_modules([FakeNativePage(native_text)], [rendered_page], ocr):
+            result = extract_document(
+                b"%PDF-native-lab",
+                "application/pdf",
+                existing_flat,
+                prefer_source_file=True,
+            )
+
+        self.assertEqual(result.text, native_text)
+        self.assertFalse(result.metadata.used_ocr)
+        self.assertEqual(result.metadata.pages[0].source, "native")
+        rendered_page.render.assert_not_called()
+        ocr.assert_not_called()
+
+    def test_pure_digits_or_corrupt_numeric_tables_still_fail_quality_check(self) -> None:
+        pure_numbers = " ".join(["12345 67,89 01.02.2025"] * 20)
+        corrupt_table = (
+            "Testbezeichnung\tNormwert\t12.02.22\n"
+            "HB\t12,0 - 16,0\t13,4\t13,8\t14,1\t13,9\t14,2\t14,0\ufffd\n"
+            "MCV\t80 - 96\t88,9\t89,3\t89,7\t90,0\t90,0\t89,9\n"
+            "MCH\t28 - 33\t29,6\t30,0\t30,1\t30,2\t30,2\t30,1"
+        )
+        self.assertFalse(_assess_text_quality(pure_numbers).reliable)
+        self.assertFalse(_assess_text_quality(corrupt_table).reliable)
+
     def test_word_level_ocr_builds_layout_and_real_confidence_metadata(self) -> None:
         rendered_page = FakeRenderedPage()
         data_ocr = Mock(return_value=fake_tesseract_data())

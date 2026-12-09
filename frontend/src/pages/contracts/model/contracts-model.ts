@@ -71,6 +71,13 @@ export function canTerminateContractStatus(status: string) {
   return status === "signed" || status === "sent";
 }
 
+/** Only unsigned draft framework contracts can be deleted (T6-05). */
+export function canDeleteContractStatus(
+  contract: { status: string; signed_at?: string | null } | null | undefined,
+) {
+  return Boolean(contract && contract.status === "draft" && !contract.signed_at);
+}
+
 /** Terminated contracts are read-only. */
 export function isContractClosed(status: string) {
   return status === "terminated";
@@ -164,6 +171,7 @@ export const DEFAULT_AGENCY_SERVICE_FILTERS: AgencyServiceFilters = {
 
 export function contractsPermissions(actor?: Actor): ContractsPermissions {
   const canManage = hasCapability(actor, "contracts.edit");
+  const canLifecycle = hasCapability(actor, "contracts.terminate");
   return {
     canViewPage: hasCapability(actor, "contracts.view"),
     canCreateContract: canManage,
@@ -171,7 +179,8 @@ export function contractsPermissions(actor?: Actor): ContractsPermissions {
     canCreateQuote: canManage,
     canManageQuote: canManage,
     canManageCatalog: canManage,
-    canTerminateContract: hasCapability(actor, "contracts.terminate"),
+    canTerminateContract: canLifecycle,
+    canDeleteContract: canLifecycle,
   };
 }
 
@@ -317,6 +326,71 @@ function errorMessage(error: unknown) {
 function hasAnyNeedle(message: string, needles: string[]) {
   const normalized = message.toLowerCase();
   return needles.some((needle) => normalized.includes(needle));
+}
+
+function errorCode(error: unknown) {
+  if (!error || typeof error !== "object") return "";
+  if ("code" in error && typeof (error as { code?: unknown }).code === "string") {
+    return (error as { code: string }).code;
+  }
+  if ("body" in error) {
+    const body = (error as { body?: unknown }).body;
+    if (body && typeof body === "object" && "error" in body) {
+      const code = (body as { error?: unknown }).error;
+      if (typeof code === "string") return code;
+    }
+  }
+  return "";
+}
+
+/** Localized RU/DE error copy when `DELETE /framework-contracts/{id}` is refused (T6-05). */
+export function deleteContractErrorMessage(
+  error: unknown,
+  lang: "de" | "ru",
+  fallback: string,
+) {
+  const de = lang === "de";
+  const code = errorCode(error);
+  const message = errorMessage(error);
+  const normalized = message.toLowerCase();
+
+  if (
+    code === "framework_contract_delete_status_blocked"
+    || normalized.includes("only unsigned draft framework contracts")
+  ) {
+    return de
+      ? "Nur nicht unterschriebene Entwürfe von Rahmenverträgen können gelöscht werden."
+      : "Удалить можно только неподписанный черновик рамочного договора.";
+  }
+  if (
+    code === "framework_contract_has_linked_orders"
+    || normalized.includes("linked to orders")
+    || normalized.includes("linked to termination settlements")
+  ) {
+    return de
+      ? "Der Rahmenvertrag kann nicht gelöscht werden, da bereits Aufträge damit verknüpft sind."
+      : "Рамочный договор нельзя удалить: с ним уже связаны заказы.";
+  }
+  if (
+    code === "framework_contract_has_signed_document"
+    || normalized.includes("signed or pending signature document")
+  ) {
+    return de
+      ? "Der Rahmenvertrag kann nicht gelöscht werden, da bereits ein unterschriebenes Dokument oder eine aktive Signaturanfrage vorliegt."
+      : "Рамочный договор нельзя удалить: по нему уже есть подписанный документ или активный запрос на подпись.";
+  }
+  if (errorStatus(error) === 404 || normalized.includes("framework contract not found")) {
+    return de
+      ? "Der Rahmenvertrag wurde nicht gefunden."
+      : "Рамочный договор не найден.";
+  }
+  if (errorStatus(error) === 403 || normalized.includes("insufficient permissions")) {
+    return de
+      ? "Keine Berechtigung zum Löschen dieses Rahmenvertrags."
+      : "Недостаточно прав для удаления этого рамочного договора.";
+  }
+  if (isLocalizedApiError(error) && message.trim()) return message.trim();
+  return fallback;
 }
 
 export function contractActionErrorMessage(

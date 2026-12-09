@@ -38,6 +38,8 @@ pub(super) fn router() -> Router<AppState> {
 struct DraftItem {
     provider_id: Uuid,
     doctor_id: Option<Uuid>,
+    #[serde(default)]
+    additional_doctors: Option<Vec<crate::routes::appointments::AdditionalAppointmentDoctorInput>>,
     title: String,
     date: String,
     /// The day the visit ends when that is later than `date`.
@@ -123,10 +125,27 @@ async fn list_visit_drafts(
                   draft.doctor_id, doctor.name AS doctor_name, draft.title, draft.date,
                   draft.end_date, draft.time_start, draft.time_end, draft.interpreter_needed, draft.interpreter_id,
                   interpreter.name AS interpreter_name,
-                  draft.patient_plan_text, draft.patient_preparation_note
+                  draft.patient_plan_text, draft.patient_preparation_note,
+                  COALESCE(extra_doctors.additional_doctors, '[]'::jsonb) AS additional_doctors
            FROM order_visit_drafts draft
            JOIN providers provider ON provider.id = draft.provider_id
            LEFT JOIN provider_doctors doctor ON doctor.id = draft.doctor_id
+           LEFT JOIN LATERAL (
+               SELECT jsonb_agg(
+                          jsonb_build_object(
+                              'provider_id', ovdd.provider_id,
+                              'provider_name', ovdd_provider.name,
+                              'doctor_id', ovdd.doctor_id,
+                              'doctor_name', ovdd_doctor.name
+                          )
+                          ORDER BY ovdd.sort_order ASC, ovdd.created_at ASC, ovdd_doctor.name ASC
+                      ) AS additional_doctors
+               FROM order_visit_draft_doctors ovdd
+               JOIN providers ovdd_provider ON ovdd_provider.id = ovdd.provider_id
+               JOIN provider_doctors ovdd_doctor ON ovdd_doctor.id = ovdd.doctor_id
+               WHERE ovdd.draft_id = draft.id
+                 AND ovdd.doctor_id IS DISTINCT FROM draft.doctor_id
+           ) extra_doctors ON TRUE
            LEFT JOIN users interpreter ON interpreter.id = draft.interpreter_id
            WHERE draft.order_id = $1
            ORDER BY draft.position, draft.date, draft.time_start"#,
@@ -155,6 +174,9 @@ async fn list_visit_drafts(
                 "provider_name": row.try_get::<String, _>("provider_name").unwrap_or_default(),
                 "doctor_id": row.try_get::<Option<Uuid>, _>("doctor_id").unwrap_or_default(),
                 "doctor_name": row.try_get::<Option<String>, _>("doctor_name").unwrap_or_default(),
+                "additional_doctors": row
+                    .try_get::<serde_json::Value, _>("additional_doctors")
+                    .unwrap_or_else(|_| serde_json::json!([])),
                 "title": row.try_get::<String, _>("title").unwrap_or_default(),
                 "date": row.try_get::<chrono::NaiveDate, _>("date").map(|value| value.to_string()).unwrap_or_default(),
                 "time_start": time(row, "time_start"),
@@ -194,6 +216,7 @@ async fn replace_visit_drafts(
         );
     }
     let mut slots = Vec::with_capacity(body.items.len());
+    let mut normalized_additional = Vec::with_capacity(body.items.len());
     for item in &body.items {
         match parse_draft_slot(
             &item.title,
@@ -203,6 +226,14 @@ async fn replace_visit_drafts(
             &item.time_end,
         ) {
             Ok(slot) => slots.push(slot),
+            Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        }
+        match crate::routes::appointments::normalize_additional_doctors(
+            "medical",
+            item.doctor_id,
+            item.additional_doctors.as_deref(),
+        ) {
+            Ok(extra) => normalized_additional.push(extra.unwrap_or_default()),
             Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
         }
     }
@@ -297,8 +328,14 @@ async fn replace_visit_drafts(
         tracing::error!(error = %e, %order_id, "visit drafts: clear");
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
-    for (position, (item, slot)) in body.items.iter().zip(&slots).enumerate() {
-        let inserted = sqlx::query(
+    for (position, ((item, slot), additional)) in body
+        .items
+        .iter()
+        .zip(&slots)
+        .zip(&normalized_additional)
+        .enumerate()
+    {
+        let inserted = sqlx::query_scalar::<_, Uuid>(
             r#"INSERT INTO order_visit_drafts (order_id, provider_id, doctor_id, title, date,
                     time_start, time_end, interpreter_needed, interpreter_id, position, created_by,
                     patient_plan_text, patient_preparation_note, end_date)
@@ -316,7 +353,8 @@ async fn replace_visit_drafts(
                     )
                 )
                WHERE provider.id = $2
-                 AND ($3::uuid IS NULL OR doctor.id IS NOT NULL)"#,
+                 AND ($3::uuid IS NULL OR doctor.id IS NOT NULL)
+               RETURNING id"#,
         )
         .bind(order_id)
         .bind(item.provider_id)
@@ -342,11 +380,11 @@ async fn replace_visit_drafts(
                 .filter(|text| !text.is_empty()),
         )
         .bind(slot.end_date)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await;
-        match inserted {
-            Ok(result) if result.rows_affected() == 1 => {}
-            Ok(_) => {
+        let draft_id = match inserted {
+            Ok(Some(id)) => id,
+            Ok(None) => {
                 return err(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "Unknown provider, or the doctor does not belong to it",
@@ -355,6 +393,44 @@ async fn replace_visit_drafts(
             Err(e) => {
                 tracing::error!(error = %e, %order_id, "visit drafts: insert");
                 return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid draft visit");
+            }
+        };
+        for (sort_order, extra) in additional.iter().enumerate() {
+            let extra_inserted = sqlx::query(
+                r#"INSERT INTO order_visit_draft_doctors (draft_id, provider_id, doctor_id, sort_order)
+                   SELECT $1, provider.id, doctor.id, $4
+                   FROM providers provider
+                   JOIN provider_doctors doctor
+                     ON doctor.id = $3
+                    AND (
+                        doctor.provider_id = provider.id
+                        OR EXISTS (
+                            SELECT 1
+                            FROM provider_doctor_links link
+                            WHERE link.provider_id = provider.id
+                              AND link.doctor_id = doctor.id
+                        )
+                    )
+                   WHERE provider.id = $2"#,
+            )
+            .bind(draft_id)
+            .bind(extra.provider_id)
+            .bind(extra.doctor_id)
+            .bind(sort_order as i32)
+            .execute(&mut *tx)
+            .await;
+            match extra_inserted {
+                Ok(result) if result.rows_affected() == 1 => {}
+                Ok(_) => {
+                    return err(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "Unknown provider, or the doctor does not belong to it",
+                    );
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, %order_id, "visit drafts: insert additional doctor");
+                    return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid draft visit");
+                }
             }
         }
     }

@@ -1073,8 +1073,15 @@ export function OrderPlanningWorkspace({
           patientId={detailPatientId}
           seed={nonMedicalDialogSeed}
           lang={lang}
+          orderPeriod={
+            orderDetail.date_from || orderDetail.date_to
+              ? {
+                  dateFrom: orderDetail.date_from ?? null,
+                  dateTo: orderDetail.date_to ?? null,
+                }
+              : null
+          }
           canCreateCalendarSlot={canCreateNonMedicalAppointment}
-          orderPeriod={{ date_from: orderDetail.date_from, date_to: orderDetail.date_to }}
           onClose={() => setNonMedicalDialogSeed(null)}
           onCreated={(notice) => {
             setNonMedicalNotice(notice);

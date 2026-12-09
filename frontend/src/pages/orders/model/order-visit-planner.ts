@@ -13,6 +13,8 @@ import {
   type AppointmentSpanSource,
 } from "@/pages/appointments/model/appointment-span";
 
+import type { AppointmentAdditionalDoctor } from "@/pages/appointments/model/types";
+
 import type { OrderPipelineEstimateService } from "./order-pipeline";
 import type { PlanningDoctor } from "./order-planned-appointments";
 import { multiDaySpanLabel, shortDayLabel } from "./visit-span-label";
@@ -47,6 +49,8 @@ export function visitDurationLabel(minutes: number, de: boolean): string {
 export type DraftVisit = {
   key: string;
   doctor: PlanningDoctor;
+  /** Co-operating doctors participating in the same visit/operation. */
+  additionalDoctors?: PlanningDoctor[];
   date: string;
   /** Minutes after midnight. */
   start: number;
@@ -61,6 +65,48 @@ export type DraftVisit = {
   patientPreparationNote: string;
 };
 
+/** All doctors participating in a planned visit: primary first, then additional. */
+export function draftAllDoctors(
+  draft: Pick<DraftVisit, "doctor" | "additionalDoctors">,
+): PlanningDoctor[] {
+  return [draft.doctor, ...(draft.additionalDoctors ?? [])];
+}
+
+/** Unique non-null doctor IDs participating in a planned visit. */
+export function draftDoctorIds(
+  draft: Pick<DraftVisit, "doctor" | "additionalDoctors">,
+): string[] {
+  const ids = new Set<string>();
+  for (const doctor of draftAllDoctors(draft)) {
+    if (doctor.doctorId) ids.add(doctor.doctorId);
+  }
+  return [...ids];
+}
+
+/** Combined display label for all participating doctors ("Prof. Dr. A, Prof. Dr. B"). */
+export function draftDoctorsLabel(
+  draft: Pick<DraftVisit, "doctor" | "additionalDoctors">,
+): string {
+  return draftAllDoctors(draft)
+    .map((doctor) => doctor.doctorName ?? doctor.providerName)
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** Deduplicated additional doctors payload for batch create, draft save and update. */
+export function serializeDraftAdditionalDoctors(
+  draft: Pick<DraftVisit, "doctor" | "additionalDoctors">,
+): Array<{ provider_id: string; doctor_id: string }> {
+  const seen = new Set<string>(draft.doctor.doctorId ? [draft.doctor.doctorId] : []);
+  const out: Array<{ provider_id: string; doctor_id: string }> = [];
+  for (const extra of draft.additionalDoctors ?? []) {
+    if (!extra.providerId || !extra.doctorId || seen.has(extra.doctorId)) continue;
+    seen.add(extra.doctorId);
+    out.push({ provider_id: extra.providerId, doctor_id: extra.doctorId });
+  }
+  return out;
+}
+
 /** Taken time the server reports (`GET /orders/{id}/appointments/busy`). */
 export type BusySlot = {
   id: string | null;
@@ -72,6 +118,8 @@ export type BusySlot = {
   time_end: string | null;
   scopes: Array<"patient" | "doctor" | "interpreter">;
   doctor_id: string | null;
+  /** All requested doctor IDs that match this busy slot (primary and co-doctors). */
+  doctor_ids?: string[];
   interpreter_id: string | null;
   title: string | null;
   same_order: boolean;
@@ -79,6 +127,13 @@ export type BusySlot = {
   doctor_name?: string | null;
   provider_name?: string | null;
 };
+
+function busySlotDoctorIds(slot: BusySlot): string[] {
+  if (Array.isArray(slot.doctor_ids) && slot.doctor_ids.length > 0) {
+    return slot.doctor_ids.filter(Boolean);
+  }
+  return slot.doctor_id ? [slot.doctor_id] : [];
+}
 
 /** A planned visit as the days and times the shared span helpers read. */
 export type DraftSpan = {
@@ -245,7 +300,7 @@ export function dedupeBusySlots(slots: readonly BusySlot[]): BusySlot[] {
       slot.end_date ?? "",
       slot.time_start ?? "",
       slot.time_end ?? "",
-      slot.doctor_id ?? "",
+      busySlotDoctorIds(slot).sort().join(","),
       slot.interpreter_id ?? "",
     ].join("|");
     if (seen.has(key)) continue;
@@ -284,10 +339,14 @@ export function draftConflictDetails(
   const spans = drafts.map(draftSpan);
   drafts.forEach((draft, index) => {
     const span = spans[index];
+    const doctorIds = draftDoctorIds(draft);
     for (const slot of busy) {
       if (!appointmentSpansOverlap(span, slot)) continue;
       if (slot.scopes.includes("patient")) push(draft.key, { kind: "existing", slot });
-      else if (slot.scopes.includes("doctor") && slot.doctor_id && slot.doctor_id === draft.doctor.doctorId) {
+      else if (
+        slot.scopes.includes("doctor") &&
+        busySlotDoctorIds(slot).some((id) => doctorIds.includes(id))
+      ) {
         push(draft.key, { kind: "doctor_busy", slot });
       } else if (
         slot.scopes.includes("interpreter") &&
@@ -300,8 +359,9 @@ export function draftConflictDetails(
     drafts.forEach((other, otherIndex) => {
       if (other.key === draft.key) return;
       if (!appointmentSpansOverlap(span, spans[otherIndex])) return;
+      const otherDoctorIds = draftDoctorIds(other);
       const scopes: Array<"patient" | "doctor" | "interpreter"> = ["patient"];
-      if (draft.doctor.doctorId && draft.doctor.doctorId === other.doctor.doctorId) scopes.push("doctor");
+      if (doctorIds.some((id) => otherDoctorIds.includes(id))) scopes.push("doctor");
       if (draft.interpreterId && draft.interpreterId === other.interpreterId) scopes.push("interpreter");
       push(draft.key, { kind: "plan", other, scopes });
     });
@@ -328,7 +388,7 @@ export function conflictDetailText(detail: ConflictDetail, lang: string): string
     case "interpreter_busy":
       return de ? `Dolmetscher belegt ${range(detail.slot)}` : `переводчик занят ${range(detail.slot)}`;
     default: {
-      const who = detail.other.doctor.doctorName ?? detail.other.doctor.providerName;
+      const who = draftDoctorsLabel(detail.other);
       return de
         ? `überschneidet sich mit ${planStart(detail.other)} ${who} im Plan`
         : `пересекается с ${planStart(detail.other)} ${who} в плане`;
@@ -967,11 +1027,13 @@ export function draftConflicts(
   const spans = drafts.map(draftSpan);
   drafts.forEach((a, index) => {
     const aSpan = spans[index];
+    const aDoctorIds = draftDoctorIds(a);
     for (let other = index + 1; other < drafts.length; other += 1) {
       const b = drafts[other];
       if (!appointmentSpansOverlap(aSpan, spans[other])) continue;
       for (const draft of [a, b]) mark(draft.key, "patient");
-      if (a.doctor.doctorId && a.doctor.doctorId === b.doctor.doctorId) {
+      const bDoctorIds = draftDoctorIds(b);
+      if (aDoctorIds.some((id) => bDoctorIds.includes(id))) {
         mark(a.key, "doctor");
         mark(b.key, "doctor");
       }
@@ -983,7 +1045,10 @@ export function draftConflicts(
     for (const slot of busy) {
       if (!appointmentSpansOverlap(aSpan, slot)) continue;
       if (slot.scopes.includes("patient")) mark(a.key, "patient");
-      if (slot.scopes.includes("doctor") && slot.doctor_id && slot.doctor_id === a.doctor.doctorId) {
+      if (
+        slot.scopes.includes("doctor") &&
+        busySlotDoctorIds(slot).some((id) => aDoctorIds.includes(id))
+      ) {
         mark(a.key, "doctor");
       }
       if (
@@ -1004,9 +1069,11 @@ export function batchPayload(drafts: readonly DraftVisit[], dryRun: boolean) {
     dry_run: dryRun,
     items: drafts.map((draft) => {
       const span = draftSpan(draft);
+      const additionalDoctors = serializeDraftAdditionalDoctors(draft);
       return {
         provider_id: draft.doctor.providerId,
         doctor_id: draft.doctor.doctorId,
+        ...(additionalDoctors.length > 0 ? { additional_doctors: additionalDoctors } : {}),
         title: draft.title.trim(),
         date: span.date,
         time_start: span.time_start,
@@ -1034,6 +1101,7 @@ export type SavedVisitDraft = {
   provider_name: string;
   doctor_id: string | null;
   doctor_name: string | null;
+  additional_doctors?: AppointmentAdditionalDoctor[];
   title: string;
   date: string;
   /** The last day when it is later than `date`; null or absent for one day. */
@@ -1081,6 +1149,14 @@ export function draftsFromSaved(saved: readonly SavedVisitDraft[]): DraftVisit[]
       time_end: item.time_end,
     });
     if (duration === null || !(duration > 0)) return [];
+    const additionalDoctors: PlanningDoctor[] = (item.additional_doctors ?? [])
+      .filter((extra) => extra.provider_id && extra.doctor_id && extra.doctor_id !== item.doctor_id)
+      .map((extra) => ({
+        providerId: extra.provider_id,
+        providerName: extra.provider_name,
+        doctorId: extra.doctor_id,
+        doctorName: extra.doctor_name,
+      }));
     return [
       {
         key: `saved-${item.id}`,
@@ -1090,6 +1166,7 @@ export function draftsFromSaved(saved: readonly SavedVisitDraft[]): DraftVisit[]
           doctorId: item.doctor_id,
           doctorName: item.doctor_name,
         },
+        ...(additionalDoctors.length > 0 ? { additionalDoctors } : {}),
         date: item.date,
         start,
         duration,
@@ -1109,6 +1186,7 @@ export function draftSavePayload(drafts: readonly DraftVisit[]) {
     items: batchPayload(drafts, false).items.map((item) => ({
       provider_id: item.provider_id,
       doctor_id: item.doctor_id,
+      ...(item.additional_doctors ? { additional_doctors: item.additional_doctors } : {}),
       title: item.title,
       date: item.date,
       time_start: item.time_start,
@@ -1176,10 +1254,20 @@ export function plannerDraftStorageKey(orderId: string, userId: string | null) {
   return `gmed:secure:${userId ?? "anon"}:v1:visit-plan:${orderId}`;
 }
 
+function isStoredPlanningDoctor(value: unknown): value is PlanningDoctor {
+  if (!value || typeof value !== "object") return false;
+  const doctor = value as Record<string, unknown>;
+  return (
+    typeof doctor.providerId === "string" &&
+    typeof doctor.providerName === "string" &&
+    (doctor.doctorId === null || typeof doctor.doctorId === "string") &&
+    (doctor.doctorName === null || typeof doctor.doctorName === "string")
+  );
+}
+
 function isStoredDraft(value: unknown): value is DraftVisit {
   if (!value || typeof value !== "object") return false;
   const draft = value as Record<string, unknown>;
-  const doctor = draft.doctor as Record<string, unknown> | null | undefined;
   return (
     typeof draft.key === "string" &&
     typeof draft.date === "string" &&
@@ -1198,11 +1286,10 @@ function isStoredDraft(value: unknown): value is DraftVisit {
     typeof draft.interpreterId === "string" &&
     typeof draft.patientPlanText === "string" &&
     typeof draft.patientPreparationNote === "string" &&
-    !!doctor &&
-    typeof doctor.providerId === "string" &&
-    typeof doctor.providerName === "string" &&
-    (doctor.doctorId === null || typeof doctor.doctorId === "string") &&
-    (doctor.doctorName === null || typeof doctor.doctorName === "string")
+    isStoredPlanningDoctor(draft.doctor) &&
+    (draft.additionalDoctors === undefined ||
+      (Array.isArray(draft.additionalDoctors) &&
+        draft.additionalDoctors.every(isStoredPlanningDoctor)))
   );
 }
 

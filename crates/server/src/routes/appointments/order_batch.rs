@@ -53,6 +53,8 @@ const PLANNER_ROLES: &[Role] = &[Role::Ceo, Role::PatientManager];
 pub(super) struct BatchVisit {
     provider_id: Uuid,
     doctor_id: Option<Uuid>,
+    #[serde(default)]
+    additional_doctors: Option<Vec<super::AdditionalAppointmentDoctorInput>>,
     title: String,
     date: String,
     /// The day the visit ends when that is later than `date`.
@@ -85,7 +87,8 @@ pub(super) struct PlannedSlot {
     pub(super) end_date: Option<chrono::NaiveDate>,
     pub(super) time_start: chrono::NaiveTime,
     pub(super) time_end: chrono::NaiveTime,
-    pub(super) doctor_id: Option<Uuid>,
+    pub(super) doctor_ids: Vec<Uuid>,
+    pub(super) additional_doctors: Vec<super::AdditionalAppointmentDoctorInput>,
     pub(super) interpreter_id: Option<Uuid>,
 }
 
@@ -118,7 +121,7 @@ pub(super) fn batch_overlaps(slots: &[PlannedSlot]) -> Vec<BatchOverlap> {
                 continue;
             }
             let mut scopes = vec!["patient"];
-            if a.doctor_id.is_some() && a.doctor_id == b.doctor_id {
+            if a.doctor_ids.iter().any(|id| b.doctor_ids.contains(id)) {
                 scopes.push("doctor");
             }
             if a.interpreter_id.is_some() && a.interpreter_id == b.interpreter_id {
@@ -355,6 +358,17 @@ pub(super) async fn create_order_appointments(
             failures.push(failure(index, "invalid", message));
             continue;
         }
+        let additional_doctors = match super::normalize_additional_doctors(
+            "medical",
+            item.doctor_id,
+            item.additional_doctors.as_deref(),
+        ) {
+            Ok(value) => value.unwrap_or_default(),
+            Err(message) => {
+                failures.push(failure(index, "invalid", message));
+                continue;
+            }
+        };
         if providers_checked.insert((item.provider_id, item.doctor_id)) {
             if let Err(resp) = validate_provider_doctor_context(
                 &state,
@@ -375,6 +389,36 @@ pub(super) async fn create_order_appointments(
                 failures.push(failure_from_response(index, "invalid", resp).await);
                 continue;
             }
+        }
+        let mut extra_failed = false;
+        for extra in &additional_doctors {
+            let pair = (extra.provider_id, Some(extra.doctor_id));
+            if providers_checked.insert(pair) {
+                if let Err(resp) = validate_provider_doctor_context(
+                    &state,
+                    Some(extra.provider_id),
+                    Some(extra.doctor_id),
+                    "medical",
+                )
+                .await
+                {
+                    refused_providers.insert(pair);
+                    failures.push(failure_from_response(index, "invalid", resp).await);
+                    extra_failed = true;
+                    break;
+                }
+                if let Err(resp) =
+                    ensure_provider_accepts_new_work(&state, Some(extra.provider_id)).await
+                {
+                    refused_providers.insert(pair);
+                    failures.push(failure_from_response(index, "invalid", resp).await);
+                    extra_failed = true;
+                    break;
+                }
+            }
+        }
+        if extra_failed {
+            continue;
         }
         if let Some(interpreter_id) = item.interpreter_id {
             let active = match interpreters_ok.get(&interpreter_id) {
@@ -409,6 +453,7 @@ pub(super) async fn create_order_appointments(
                 continue;
             }
         }
+        let doctor_ids = super::collect_appointment_doctor_ids(item.doctor_id, &additional_doctors);
         slots.push((
             index,
             PlannedSlot {
@@ -416,7 +461,8 @@ pub(super) async fn create_order_appointments(
                 end_date,
                 time_start,
                 time_end,
-                doctor_id: item.doctor_id,
+                doctor_ids,
+                additional_doctors,
                 interpreter_id: item.interpreter_id,
             },
         ));
@@ -427,9 +473,12 @@ pub(super) async fn create_order_appointments(
         .iter()
         .filter_map(|entry| entry["index"].as_u64().map(|value| value as usize))
         .collect();
-    slots.retain(|(index, _)| {
+    slots.retain(|(index, slot)| {
         let item = &body.items[*index];
-        let twin = refused_providers.contains(&(item.provider_id, item.doctor_id));
+        let twin = refused_providers.contains(&(item.provider_id, item.doctor_id))
+            || slot.additional_doctors.iter().any(|extra| {
+                refused_providers.contains(&(extra.provider_id, Some(extra.doctor_id)))
+            });
         if twin && seen_failed.insert(*index) {
             failures.push(failure(
                 *index,
@@ -474,7 +523,7 @@ pub(super) async fn create_order_appointments(
                 &mut tx,
                 patient_id,
                 slot.interpreter_id,
-                slot.doctor_id,
+                &slot.doctor_ids,
                 slot.date,
                 slot.end_date,
             )
@@ -491,7 +540,7 @@ pub(super) async fn create_order_appointments(
             &auth,
             patient_id,
             slot.interpreter_id,
-            slot.doctor_id,
+            &slot.doctor_ids,
             slot.date,
             slot.end_date,
             Some(slot.time_start),
@@ -568,6 +617,17 @@ pub(super) async fn create_order_appointments(
             tracing::error!(error = %e, %order_id, index, "batch visits: insert");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
+        if !slot.additional_doctors.is_empty()
+            && let Err(resp) = super::replace_appointment_additional_doctors_in_tx(
+                &mut tx,
+                appointment_id,
+                &slot.additional_doctors,
+                auth.user_id,
+            )
+            .await
+        {
+            return resp;
+        }
         if let Err(e) = audit::write_in_transaction(
             &mut tx,
             &audit::domain_event(
@@ -579,6 +639,7 @@ pub(super) async fn create_order_appointments(
                     "order_id": order_id,
                     "provider_id": item.provider_id,
                     "doctor_id": item.doctor_id,
+                    "additional_doctors": &slot.additional_doctors,
                     "interpreter_id": slot.interpreter_id,
                     "interpreter_needed": interpreter_needed,
                     "end_date": slot.end_date,
@@ -748,9 +809,26 @@ pub(super) async fn list_order_busy_time(
     let rows = match sqlx::query(
         r#"SELECT a.id, a.date, a.end_date, a.time_start, a.time_end, a.patient_id, a.doctor_id,
                   a.interpreter_id, a.interpreter_response, a.title, a.order_id,
-                  doctor.name AS doctor_name, provider.name AS provider_name
+                  NULLIF(concat_ws(', ', NULLIF(btrim(doctor.name), ''), extra_doctors.additional_doctor_names), '') AS doctor_name,
+                  COALESCE(extra_doctors.participant_doctor_ids, ARRAY[]::uuid[]) AS participant_doctor_ids,
+                  provider.name AS provider_name
            FROM appointments a
            LEFT JOIN provider_doctors doctor ON doctor.id = a.doctor_id
+           LEFT JOIN LATERAL (
+               SELECT array_agg(
+                          adp.doctor_id
+                          ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                      ) AS participant_doctor_ids,
+                      string_agg(
+                          adp_doctor.name,
+                          ', '
+                          ORDER BY adp.sort_order ASC, adp.created_at ASC, adp_doctor.name ASC
+                      ) AS additional_doctor_names
+               FROM appointment_doctor_participants adp
+               JOIN provider_doctors adp_doctor ON adp_doctor.id = adp.doctor_id
+               WHERE adp.appointment_id = a.id
+                 AND adp.doctor_id IS DISTINCT FROM a.doctor_id
+           ) extra_doctors ON TRUE
            LEFT JOIN providers provider ON provider.id = a.provider_id
            -- A visit over several days is taken time on each of its days.
            WHERE a.date <= $2
@@ -759,6 +837,12 @@ pub(super) async fn list_order_busy_time(
              AND (
                  a.patient_id = $3
                  OR a.doctor_id = ANY($4)
+                 OR EXISTS (
+                     SELECT 1
+                     FROM appointment_doctor_participants adp
+                     WHERE adp.appointment_id = a.id
+                       AND adp.doctor_id = ANY($4)
+                 )
                  OR (a.interpreter_id = ANY($5)
                      AND a.interpreter_response IS DISTINCT FROM 'declined')
              )
@@ -785,6 +869,20 @@ pub(super) async fn list_order_busy_time(
             let own =
                 patient_id.is_some() && row.try_get::<Uuid, _>("patient_id").ok() == patient_id;
             let doctor_id: Option<Uuid> = row.try_get("doctor_id").unwrap_or_default();
+            let participant_doctor_ids: Vec<Uuid> = row
+                .try_get::<Vec<Uuid>, _>("participant_doctor_ids")
+                .unwrap_or_default();
+            let mut matching_doctor_ids = Vec::new();
+            if let Some(id) = doctor_id
+                && doctor_ids.contains(&id)
+            {
+                matching_doctor_ids.push(id);
+            }
+            for id in participant_doctor_ids {
+                if doctor_ids.contains(&id) && !matching_doctor_ids.contains(&id) {
+                    matching_doctor_ids.push(id);
+                }
+            }
             let interpreter_id: Option<Uuid> = row.try_get("interpreter_id").unwrap_or_default();
             let declined = row
                 .try_get::<Option<String>, _>("interpreter_response")
@@ -795,7 +893,7 @@ pub(super) async fn list_order_busy_time(
             if own {
                 scopes.push("patient");
             }
-            if doctor_id.is_some_and(|id| doctor_ids.contains(&id)) {
+            if !matching_doctor_ids.is_empty() {
                 scopes.push("doctor");
             }
             if !declined && interpreter_id.is_some_and(|id| interpreter_ids.contains(&id)) {
@@ -813,7 +911,8 @@ pub(super) async fn list_order_busy_time(
                 "time_end": time("time_end"),
                 "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default(),
                 "scopes": scopes,
-                "doctor_id": if scopes.contains(&"doctor") { doctor_id } else { None },
+                "doctor_id": matching_doctor_ids.first().copied(),
+                "doctor_ids": matching_doctor_ids,
                 "interpreter_id": if scopes.contains(&"interpreter") { interpreter_id } else { None },
                 // Another patient's booking shows as taken time only; the
                 // patient's own visit is named so the planner sees what a
@@ -845,9 +944,28 @@ mod tests {
             end_date: None,
             time_start: chrono::NaiveTime::parse_from_str(start, "%H:%M").unwrap(),
             time_end: chrono::NaiveTime::parse_from_str(end, "%H:%M").unwrap(),
-            doctor_id: doctor,
+            doctor_ids: doctor.into_iter().collect(),
+            additional_doctors: Vec::new(),
             interpreter_id: interpreter,
         }
+    }
+
+    #[test]
+    fn overlap_detects_shared_additional_doctor() {
+        let primary_a = Uuid::new_v4();
+        let co_surgeon = Uuid::new_v4();
+        let mut joint_op = slot(16, "09:00", "11:00", Some(primary_a), None);
+        joint_op.doctor_ids.push(co_surgeon);
+        let consult = slot(16, "10:00", "10:30", Some(co_surgeon), None);
+        let found = batch_overlaps(&[joint_op, consult]);
+        assert_eq!(
+            found,
+            vec![BatchOverlap {
+                first: 0,
+                second: 1,
+                scopes: vec!["patient", "doctor"],
+            }]
+        );
     }
 
     #[test]
