@@ -7870,7 +7870,6 @@ function useOrdersPageContent() {
                         type="date"
                         data-testid="order-create-date-to"
                         value={createForm.date_to}
-                        min={createForm.date_from || undefined}
                         onChange={(event) =>
                           setCreateForm((current) => ({ ...current, date_to: event.target.value }))
                         }

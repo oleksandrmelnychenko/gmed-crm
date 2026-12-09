@@ -162,7 +162,6 @@ export function OrderPeriodCard({
                     type="date"
                     data-testid="order-period-to"
                     value={form.date_to}
-                    min={form.date_from || undefined}
                     onChange={(event) => setForm((current) => (current ? { ...current, date_to: event.target.value } : current))}
                   />
                 </Field>
