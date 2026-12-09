@@ -3,7 +3,7 @@
 //! Skribble server on loopback stands in for the provider; the real API is
 //! never called. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

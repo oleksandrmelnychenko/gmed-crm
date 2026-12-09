@@ -1382,19 +1382,17 @@ function usePatientInvoicesTabContent({
   const effectiveFinancialSummary = refreshedFinancialSummary ?? financialSummary;
   const effectiveFinancialLedger = refreshedFinancialLedger ?? financialLedger;
   const accountStatement = refreshedAccountStatement;
-  const accountMovements = useMemo(
-    () =>
-      (accountStatement?.movements ?? []).filter((movement) => {
-        if (
-          movementDirectionFilter !== "all" &&
-          movement.direction !== movementDirectionFilter
-        ) {
-          return false;
-        }
-        return movementKindFilter === "all" || movement.kind === movementKindFilter;
-      }),
-    [accountStatement?.movements, movementDirectionFilter, movementKindFilter],
-  );
+  const statementMovements = accountStatement?.movements;
+  const statementCurrency = accountStatement?.currency;
+  const accountMovements = (statementMovements ?? []).filter((movement) => {
+    if (
+      movementDirectionFilter !== "all" &&
+      movement.direction !== movementDirectionFilter
+    ) {
+      return false;
+    }
+    return movementKindFilter === "all" || movement.kind === movementKindFilter;
+  });
   const ledgerEntries = effectiveFinancialLedger?.entries ?? [];
   const ledgerLabels = useMemo(
     () => ({
@@ -1920,8 +1918,7 @@ function usePatientInvoicesTabContent({
         : localizeFinancialDescription(item.description, lang),
     [lang, t],
   );
-  const accountStatementColumns = useMemo<ColumnDef<PatientAccountStatementItem>[]>(
-    () => [
+  const accountStatementColumns: ColumnDef<PatientAccountStatementItem>[] = [
       {
         id: "entry_date",
         label: lang === "de" ? "Datum" : "Дата",
@@ -2023,7 +2020,7 @@ function usePatientInvoicesTabContent({
         render: (item) => (
           <span className="block text-right font-mono text-xs tabular-nums">
             {item.amounts_visible && item.amount_gross != null
-              ? formatMoney(item.amount_gross, item.currency ?? accountStatement?.currency)
+              ? formatMoney(item.amount_gross, item.currency ?? statementCurrency)
               : "—"}
           </span>
         ),
@@ -2040,7 +2037,7 @@ function usePatientInvoicesTabContent({
           return (
             <span className="block text-right font-mono text-xs tabular-nums text-emerald-700">
               {item.kind === "invoice" || item.kind === "prepayment"
-                ? formatMoney(String(settled), accountStatement?.currency)
+                ? formatMoney(String(settled), statementCurrency)
                 : "—"}
             </span>
           );
@@ -2056,7 +2053,7 @@ function usePatientInvoicesTabContent({
         render: (item) => (
           <span className="block text-right font-mono text-xs tabular-nums text-sky-700">
             {item.kind === "external_expense" && item.allocated_receivable != null
-              ? formatMoney(item.allocated_receivable, item.currency ?? accountStatement?.currency)
+              ? formatMoney(item.allocated_receivable, item.currency ?? statementCurrency)
               : "—"}
           </span>
         ),
@@ -2076,7 +2073,7 @@ function usePatientInvoicesTabContent({
           const due = moneyNumeric(open);
           const credit = moneyNumeric(item.advance_credit) + moneyNumeric(item.credit_applied);
           const netted = credit > 0 && due - moneyNumeric(item.amount_due) > 0.004;
-          const currency = item.currency ?? accountStatement?.currency;
+          const currency = item.currency ?? statementCurrency;
           return (
             <span
               className={cn(
@@ -2096,9 +2093,7 @@ function usePatientInvoicesTabContent({
           );
         },
       },
-    ],
-    [accountStatement?.currency, formatDate, formatMoney, lang, statementItemDescription],
-  );
+    ];
   const servicePackageColumns = useMemo<ColumnDef<PatientServicePackageItem>[]>(
     () => [
       {

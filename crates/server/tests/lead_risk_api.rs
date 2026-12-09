@@ -3,7 +3,7 @@
 //! the ratchet and what the lead cabinet sees (neutral follow-up blocks
 //! only). Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

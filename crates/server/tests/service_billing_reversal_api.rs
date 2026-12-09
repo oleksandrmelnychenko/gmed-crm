@@ -5,7 +5,7 @@
 //! billed concierge services are cancelled with their billing reversed, in
 //! one transaction. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

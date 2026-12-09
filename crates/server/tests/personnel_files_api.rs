@@ -2,7 +2,7 @@
 //! versions, the hash chain, the employee's own file, the scan intake,
 //! retention and the audit export. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use std::io::Cursor;
 

@@ -37,7 +37,7 @@
 //   - medikamente full repeat-block round-trip was only partially covered
 //     (existing case_doctor_registry_metadata test focuses on doctor FK)
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -51,7 +51,7 @@ test("connection stays disconnected and demo never writes or contacts DATEV", as
   await expect(page.getByRole("option", { name: "DEMO-O-1003", exact: true })).toHaveCount(0);
   await page.getByRole("option", { name: "DEMO-O-1001", exact: true }).click();
   await expect(page.getByRole("listbox")).toHaveCount(0);
-  await page.screenshot({ path: "../artifacts/design-qa/datev-invoice-desktop.png", animations: "disabled" });
+  await page.screenshot({ path: "test-results/design-qa/datev-invoice-desktop.png", animations: "disabled" });
   await invoice.getByRole("checkbox").check();
   const downloadEvent = page.waitForEvent("download");
   await invoice.getByRole("link", { name: "Скачать демо-PDF" }).click();
@@ -106,13 +106,13 @@ test("mobile demo supports search, manual assignment and centered dialogs", asyn
   expect(rect).not.toBeNull();
   expect(Math.abs(rect!.x + rect!.width / 2 - 195)).toBeLessThan(2);
   expect(Math.abs(rect!.y + rect!.height / 2 - 422)).toBeLessThan(2);
-  await page.screenshot({ path: "../artifacts/design-qa/datev-invoice-mobile.png", animations: "disabled" });
+  await page.screenshot({ path: "test-results/design-qa/datev-invoice-mobile.png", animations: "disabled" });
   await dialog.getByRole("button", { name: "Сохранить демо-привязку" }).click();
   await panel.getByRole("combobox", { name: "Привязка к клиенту", exact: true }).click();
   await page.getByRole("option", { name: "Привязан в демо", exact: true }).click();
   await expect(panel.getByRole("button", { name: "Просмотреть DEMO-2026-003" })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Просмотреть DEMO-2026-001" })).toHaveCount(0);
-  await page.screenshot({ path: "../artifacts/design-qa/datev-list-mobile.png", animations: "disabled" });
+  await page.screenshot({ path: "test-results/design-qa/datev-list-mobile.png", animations: "disabled" });
 });
 
 test("German DATEV administration page is separate and links back to invoices", async ({ page }) => {
@@ -123,14 +123,14 @@ test("German DATEV administration page is separate and links back to invoices", 
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator('a[href="/admin/datev"]').first()).toHaveAttribute("aria-current", "page");
   await expect(screen.getByRole("button", { name: "Mit DATEV verbinden", exact: true })).toBeDisabled();
-  await page.screenshot({ path: "../artifacts/design-qa/datev-admin-desktop.png", animations: "disabled" });
+  await page.screenshot({ path: "test-results/design-qa/datev-admin-desktop.png", animations: "disabled" });
   await page.getByRole("button", { name: "DATEV-Rechnungen öffnen", exact: true }).click();
   await page.getByRole("button", { name: "DATEV-Verbindung", exact: true }).click();
   await expect(page).toHaveURL(/\/admin\/datev$/);
   await page.reload();
   await expect(screen).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: "../artifacts/design-qa/datev-admin-mobile.png", animations: "disabled", fullPage: true });
+  await page.screenshot({ path: "test-results/design-qa/datev-admin-mobile.png", animations: "disabled", fullPage: true });
   await page.getByRole("button", { name: "Demo öffnen" }).click();
   await expect(page).toHaveURL(/invoices\?source=datev&datev_mode=demo/);
   await expect(page.getByTestId("datev-workspace").getByText("GMED Demo · Testunternehmen")).toBeVisible();
@@ -161,7 +161,7 @@ test("DATEV profile persists module choices and does not grant DATEV access", as
   expect((await download).suggestedFilename()).toBe("GMED-DATEV-Checkliste.txt");
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.screenshot({ path: "../artifacts/design-qa/datev-modules-mobile.png", fullPage: true });
+  await page.screenshot({ path: "test-results/design-qa/datev-modules-mobile.png", fullPage: true });
   expect(writes).toEqual(["/admin/datev/setup"]);
   expect(datevRequests).toEqual([]);
 });

@@ -1,5 +1,5 @@
 //! Contracting parents have independent country follow-up answers. Synthetic data only.
-mod support;
+use crate::support;
 
 use axum::{
     body::Body,

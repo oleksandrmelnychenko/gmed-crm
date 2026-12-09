@@ -579,7 +579,7 @@ static CONVERSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Whether a LibreOffice binary answers on this machine.
 pub(crate) async fn converter_available() -> bool {
-    tokio::process::Command::new(soffice_binary())
+    crate::subprocess::sanitized_tokio_command(soffice_binary())
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -623,7 +623,9 @@ fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
 
 /// The Word file as a PDF, laid out by LibreOffice.
 pub(crate) async fn docx_to_pdf(docx: &[u8]) -> Result<Vec<u8>, ConvertError> {
-    let _guard = CONVERSION.lock().await;
+    let _guard = tokio::time::timeout(CONVERSION_TIMEOUT, CONVERSION.lock())
+        .await
+        .map_err(|_| ConvertError::Failed("conversion queue timed out".to_string()))?;
     let root = conversion_root();
     let work = root.join(Uuid::new_v4().to_string());
     let profile = work.join("profile");
@@ -641,7 +643,7 @@ pub(crate) async fn docx_to_pdf(docx: &[u8]) -> Result<Vec<u8>, ConvertError> {
     let input = work.join("document.docx");
     write_private_file(&input, docx).map_err(|error| failed("write conversion input", error))?;
 
-    let mut command = tokio::process::Command::new(soffice_binary());
+    let mut command = crate::subprocess::sanitized_tokio_command(soffice_binary());
     command
         .args([
             "--headless",

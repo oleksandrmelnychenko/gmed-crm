@@ -4,7 +4,7 @@
 //! performed the work and items the patient is not billed for. Billing
 //! reviews, discounts and bills the basket. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

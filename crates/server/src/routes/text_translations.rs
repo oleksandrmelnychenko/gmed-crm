@@ -53,7 +53,7 @@ const CACHE_MAX_BYTES: usize = 4 * 1024 * 1024;
 const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 const DOCUMENT_SLOT_WAIT: Duration = Duration::from_secs(5);
 const SCREEN_SLOT_WAIT: Duration = Duration::from_secs(10);
-const SCREEN_REQUEST_DEADLINE: Duration = Duration::from_secs(45);
+const SCREEN_REQUEST_DEADLINE: Duration = Duration::from_secs(90);
 
 #[derive(Clone)]
 struct CacheEntry {
@@ -365,52 +365,108 @@ async fn translate_texts(
         }
     };
     let deadline = tokio::time::Instant::now() + SCREEN_REQUEST_DEADLINE;
-    let mut translations = Vec::with_capacity(texts.len());
-    let mut failed = 0_usize;
-    for text in texts {
+    let mut resolved = HashMap::<String, Option<String>>::with_capacity(texts.len());
+    let mut uncached = Vec::<String>::new();
+    for text in &texts {
         let key = (target.clone(), text.clone());
-        let translated = match cached(&key) {
-            Some(known) => known,
-            None => {
-                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if remaining.is_zero() {
-                    failed += 1;
-                    None
-                } else {
-                    match tokio::time::timeout(
-                        remaining,
-                        state.machine_translation.translate(&text, None, &target),
-                    )
-                    .await
-                    {
-                        Ok(Ok(result)) => {
-                            let value = Some(result.text.trim().to_string())
-                                .filter(|value| !value.is_empty() && *value != text);
-                            remember(key, value.clone());
-                            value
-                        }
-                        // Already in the target language, or a language the models
-                        // do not read: the original stays.
-                        Ok(Err(MachineTranslationError::UnsupportedLanguage)) => {
-                            remember(key, None);
-                            None
-                        }
-                        Ok(Err(error)) => {
-                            tracing::warn!(code = error.code(), "screen text translation failed");
-                            failed += 1;
-                            None
-                        }
-                        Err(_) => {
-                            tracing::warn!("screen text translation request deadline exceeded");
-                            failed += 1;
-                            None
-                        }
-                    }
-                }
+        match cached(&key) {
+            Some(known) => {
+                resolved.insert(text.clone(), known);
+            }
+            None => uncached.push(text.clone()),
+        }
+    }
+
+    let mut failed = 0_usize;
+    if !uncached.is_empty() {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let batch_outcome = if remaining.is_zero() {
+            Err(MachineTranslationError::Timeout)
+        } else {
+            match tokio::time::timeout(
+                remaining,
+                state
+                    .machine_translation
+                    .translate_batch(&uncached, None, &target),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => Err(MachineTranslationError::Timeout),
             }
         };
-        translations.push(json!({ "source": text, "text": translated }));
+
+        match batch_outcome {
+            Ok(batch) => {
+                failed = batch.failed;
+                let batch_clean = batch.failed == 0;
+                for item in batch.translations {
+                    let value = item
+                        .text
+                        .filter(|value| !value.is_empty() && value != &item.source);
+                    if value.is_some() || batch_clean {
+                        remember((target.clone(), item.source.clone()), value.clone());
+                    }
+                    resolved.insert(item.source, value);
+                }
+            }
+            // Rolling-upgrade fallback: older MT images only expose `/v1/translate`.
+            Err(MachineTranslationError::UpstreamStatus(404)) => {
+                for text in uncached {
+                    let key = (target.clone(), text.clone());
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    let translated = if remaining.is_zero() {
+                        failed += 1;
+                        None
+                    } else {
+                        match tokio::time::timeout(
+                            remaining,
+                            state.machine_translation.translate(&text, None, &target),
+                        )
+                        .await
+                        {
+                            Ok(Ok(result)) => {
+                                let value = Some(result.text.trim().to_string())
+                                    .filter(|value| !value.is_empty() && *value != text);
+                                remember(key, value.clone());
+                                value
+                            }
+                            Ok(Err(MachineTranslationError::UnsupportedLanguage)) => {
+                                remember(key, None);
+                                None
+                            }
+                            Ok(Err(error)) => {
+                                tracing::warn!(
+                                    code = error.code(),
+                                    "screen text translation failed"
+                                );
+                                failed += 1;
+                                None
+                            }
+                            Err(_) => {
+                                tracing::warn!("screen text translation request deadline exceeded");
+                                failed += 1;
+                                None
+                            }
+                        }
+                    };
+                    resolved.insert(text, translated);
+                }
+            }
+            Err(error) => {
+                tracing::warn!(code = error.code(), "screen batch translation failed");
+                failed = uncached.len();
+            }
+        }
     }
+
+    let translations: Vec<_> = texts
+        .into_iter()
+        .map(|text| {
+            let translated = resolved.remove(&text).flatten();
+            json!({ "source": text, "text": translated })
+        })
+        .collect();
     (
         no_store_headers(),
         Json(json!({ "translations": translations, "failed": failed })),

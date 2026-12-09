@@ -310,7 +310,10 @@ async fn upload_provider_document(
     match scan_upload_bytes(Some(&file_name), &data).await {
         Ok(FileScanOutcome::Clean) => {}
         Ok(FileScanOutcome::Skipped) => {
-            tracing::warn!(file_name = %file_name, "virus scanner unavailable; provider document scan skipped")
+            tracing::warn!(
+                size_bytes = data.len(),
+                "virus scanner unavailable; provider document scan skipped"
+            )
         }
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
     }

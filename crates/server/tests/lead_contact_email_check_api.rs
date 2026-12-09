@@ -1,7 +1,7 @@
 //! `POST /leads/{id}/contact-email-check` (DEV QA V-A6, owner 2026-10-26):
 //! the wizard warns when a contact's e-mail is the login of another person.
 //! Synthetic data only, in disposable databases.
-mod support;
+use crate::support;
 
 use axum::{
     Router,

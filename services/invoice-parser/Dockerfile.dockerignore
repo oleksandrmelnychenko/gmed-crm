@@ -10,4 +10,5 @@
 !services/clinical-document-parser/app
 !services/clinical-document-parser/app/__init__.py
 !services/clinical-document-parser/app/extraction.py
+!services/clinical-document-parser/app/lab_grid.py
 !services/clinical-document-parser/app/paddle_runtime.py

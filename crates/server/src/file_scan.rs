@@ -3,7 +3,7 @@ use std::{
     io::{self, Read, Write},
     net::{TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
@@ -249,7 +249,7 @@ fn build_temp_scan_path(original_filename: Option<&str>) -> PathBuf {
 
 fn run_scan_command(path: &Path) -> Result<FileScanOutcome, String> {
     for scanner in ["clamdscan", "clamscan"] {
-        match Command::new(scanner)
+        match crate::subprocess::sanitized_std_command(scanner)
             .arg("--no-summary")
             .arg(path)
             .stdout(Stdio::null())

@@ -245,7 +245,7 @@ for (const scope of ["company", "patient_order"] as const) {
     expect(supplierBounds!.x + supplierBounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
     if (process.env.INVOICE_SUPPLIER_QA) {
       await dialog.getByRole("combobox", { name: supplierLabel }).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: `../artifacts/design-qa/invoice-supplier-${lang}.png` });
+      await page.screenshot({ path: `test-results/design-qa/invoice-supplier-${lang}.png` });
     }
     await expect(dialog.getByRole("checkbox", { name: /Я сверил|Ich habe/ })).not.toBeChecked();
     await dialog.getByRole("checkbox", { name: /Я сверил|Ich habe/ }).check();
@@ -416,7 +416,7 @@ for (const lang of ["ru", "de"] as const) {
     if (process.env.INVOICE_VAT_QA) {
       await rate.scrollIntoViewIfNeeded();
       await expect(page.getByRole("listbox")).toHaveCount(0);
-      await page.screenshot({ path: `../artifacts/design-qa/invoice-vat-${lang}.png` });
+      await page.screenshot({ path: `test-results/design-qa/invoice-vat-${lang}.png` });
     }
     await rate.click();
     await page.getByRole("option", { name: "7 %", exact: true }).click();
@@ -531,7 +531,7 @@ test("XML original is escaped, buyer fills client and prepaid amount does not re
   const downloadEvent = page.waitForEvent("download");
   await dialog.getByRole("link", { name: /Скачать оригинал|Original herunterladen/ }).click();
   expect((await downloadEvent).suggestedFilename()).toBe("invoice.xml");
-  await dialog.screenshot({ path: "../artifacts/design-qa/invoice-xml-desktop.png" });
+  await dialog.screenshot({ path: "test-results/design-qa/invoice-xml-desktop.png" });
   await dialog.getByRole("button", { name: /Подтвердить и сохранить|Bestätigen und speichern/ }).click();
   await expect(dialog).toHaveCount(0);
   expect(uploads[0]).toContain("application/xml");
@@ -584,7 +584,7 @@ test("review links corrected invoice and original to selected patient, retry reu
   await dialog.getByLabel(grossAmountLabel).fill("119,00");
   await expect(dialog.getByRole("checkbox", { name: /Я сверил|Ich habe/ })).not.toBeChecked();
   await dialog.getByRole("checkbox", { name: /Я сверил|Ich habe/ }).check();
-  await dialog.screenshot({ path: "../artifacts/design-qa/invoice-import-desktop.png" });
+  await dialog.screenshot({ path: "test-results/design-qa/invoice-import-desktop.png" });
   await save.click();
   await expect(dialog.getByRole("combobox", { name: /^(Клиент|Patient)$/ })).toBeDisabled();
   await save.click();
@@ -638,7 +638,7 @@ test("manual review stays available when parser is unavailable, including mobile
   await expect(invoiceDate.locator("input")).not.toHaveValue("");
   await dialog.getByRole("heading", { name: /Проверка входящего инвойса|Eingangsrechnung prüfen/ }).click();
   await dialog.getByRole("checkbox", { name: /Я сверил|Ich habe/ }).check();
-  await dialog.screenshot({ path: "../artifacts/design-qa/invoice-import-mobile.png" });
+  await dialog.screenshot({ path: "test-results/design-qa/invoice-import-mobile.png" });
   await dialog.getByRole("button", { name: /Подтвердить и сохранить|Bestätigen und speichern/ }).click();
   await expect(dialog).toHaveCount(0);
   expect(writes[0]).toMatchObject({ patient_id: patientA, amount_net: 80, amount_vat: 0, amount_gross: 80 });

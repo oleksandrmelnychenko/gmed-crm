@@ -2407,18 +2407,7 @@ async fn list_specialization_work_types(
     Path(specialization_id): Path<Uuid>,
     Query(query): Query<ListSpecializationWorkTypesQuery>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        // The CEO assistant reads the provider catalogues (RBAC matrix, QA
-        // 2026-11-12 A-08).
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::Concierge,
-        Role::Billing,
-        Role::Sales,
-        Role::Patient,
-        Role::ItAdmin,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersView) {
         return e;
     }
 
@@ -2440,18 +2429,7 @@ async fn get_specialization_work_type(
     Extension(auth): Extension<AuthUser>,
     Path((specialization_id, work_type_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        // The CEO assistant reads the provider catalogues (RBAC matrix, QA
-        // 2026-11-12 A-08).
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::Concierge,
-        Role::Billing,
-        Role::Sales,
-        Role::Patient,
-        Role::ItAdmin,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersView) {
         return e;
     }
 

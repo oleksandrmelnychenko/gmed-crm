@@ -12,7 +12,7 @@
 //!     --test lead_documents_render_api -- --nocapture
 //! ```
 
-mod support;
+use crate::support;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

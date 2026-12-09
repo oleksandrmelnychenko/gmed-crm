@@ -9,9 +9,9 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use gmed_server::auth::jwt;
 #[allow(dead_code)]
-mod support;
+use crate::support;
+use gmed_server::auth::jwt;
 
 const TEST_SECRET: &str = "test-secret-at-least-32-characters-long!!";
 

@@ -51,9 +51,14 @@ compose() {
   if [[ -f "$1/.release-images.pins" ]]; then
     image_options=(--env-file "$1/.release-images.pins" -f "$1/docker-compose.ghcr.yml")
   fi
-  # Optional DEV-only fine-tuned MT models (host folder mounted read-only).
+  # Optional DEV-only fine-tuned OPUS-MT models (host folder mounted read-only).
   if [[ -f "$1/docker-compose.dev-mt-ft.yml" ]]; then
     image_options+=(-f "$1/docker-compose.dev-mt-ft.yml")
+  fi
+  # Optional DEV offline TranslateGemma 4B GGUF (enabled when host folder has a .gguf).
+  local mt_llm_dir="${GMED_MT_LLM_MODEL_DIR:-/home/gmed/mt-models-llm}"
+  if [[ -f "$1/docker-compose.dev-mt-llm.yml" && -d "$mt_llm_dir" ]] && compgen -G "${mt_llm_dir}/*.gguf" >/dev/null; then
+    image_options+=(-f "$1/docker-compose.dev-mt-llm.yml")
   fi
   docker compose \
     --project-name gmed-crm \

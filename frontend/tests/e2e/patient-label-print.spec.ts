@@ -70,7 +70,7 @@ for (const lang of ["ru", "de"] as const) {
       const option = page.getByRole("option", { name: label, exact: true });
       await expect(option).toBeVisible();
       if (format === "compact-90x48") {
-        await page.screenshot({ path: `../artifacts/design-qa/patient-label-menu-${lang}.png` });
+        await page.screenshot({ path: `test-results/design-qa/patient-label-menu-${lang}.png` });
       }
       const popup = page.waitForEvent("popup");
       await option.click();

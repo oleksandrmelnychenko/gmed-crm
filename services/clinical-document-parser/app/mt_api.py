@@ -7,6 +7,7 @@ Request and response text is medical data and is never logged.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import hmac
 import logging
@@ -23,18 +24,25 @@ from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .mt_engine import (
+    LANGUAGES,
     MAX_SOURCE_CHARS,
     MTEngine,
+    SameLanguage,
     TranslationError,
     TranslationTimeout,
+    UnsupportedLanguage,
     default_engine,
 )
+from .mt_llm import HybridMTEngine, TranslateGemmaEngine, build_default_llm_engine
 from .mt_models import MODELS
 
 logger = logging.getLogger("gmed.mt")
 
 MAX_PROTECTED_ITEMS = 200
 MAX_PROTECTED_ITEM_CHARS = 256
+MAX_BATCH_TEXTS = 60
+MAX_BATCH_ITEM_CHARS = 2000
+MAX_BATCH_TOTAL_CHARS = 30_000
 MAX_BODY_BYTES = int(os.environ.get("MT_MAX_BODY_BYTES", str(1024 * 1024)))
 MIN_HOSTED_API_KEY_CHARS = 32
 MAX_CONCURRENCY = max(1, min(4, int(os.environ.get("MT_MAX_CONCURRENCY", "2"))))
@@ -114,13 +122,41 @@ class _BodySizeLimitMiddleware:
             await response(scope, receive, send)
 
 
+_service_engine: HybridMTEngine | None = None
+_service_engine_lock = threading.Lock()
+
+
+def _default_service_engine() -> HybridMTEngine:
+    global _service_engine
+    with _service_engine_lock:
+        if _service_engine is None:
+            opus = default_engine()
+            llm = build_default_llm_engine(glossary=opus.glossary)
+            fallback_on_error = os.environ.get("MT_LLM_FALLBACK_TO_OPUS", "1").strip().lower() not in (
+                "0", "false", "no", "off",
+            )
+            _service_engine = HybridMTEngine(opus, llm=llm, fallback_on_error=fallback_on_error)
+        return _service_engine
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     try:
         os.umask(0o077)
     except OSError:
         pass
-    yield
+    warmup = os.environ.get("MT_LLM_WARMUP", "1").strip().lower() not in ("0", "false", "no", "off")
+    if warmup and get_engine not in app.dependency_overrides:
+        engine = _default_service_engine()
+        if engine.llm_active:
+            # Warm llama-server in the background so /health answers right away.
+            threading.Thread(target=engine.start, name="mt-llm-warmup", daemon=True).start()
+    try:
+        yield
+    finally:
+        with _service_engine_lock:
+            if _service_engine is not None:
+                _service_engine.close()
 
 
 app = FastAPI(
@@ -177,8 +213,20 @@ class TranslateRequest(BaseModel):
     )
 
 
-def get_engine() -> MTEngine:
-    return default_engine()
+class TranslateBatchRequest(BaseModel):
+    texts: list[Annotated[str, Field(max_length=MAX_BATCH_ITEM_CHARS)]] = Field(
+        max_length=MAX_BATCH_TEXTS,
+    )
+    source_language: str | None = Field(default=None, max_length=16)
+    target_language: str = Field(max_length=16)
+    protected: list[Annotated[str, Field(max_length=MAX_PROTECTED_ITEM_CHARS)]] = Field(
+        default_factory=list,
+        max_length=MAX_PROTECTED_ITEMS,
+    )
+
+
+def get_engine() -> MTEngine | HybridMTEngine | TranslateGemmaEngine:
+    return _default_service_engine()
 
 
 def _error(
@@ -208,9 +256,14 @@ def health() -> dict[str, str]:
 
 
 @app.get("/ready")
-def ready(engine: MTEngine = Depends(get_engine)) -> JSONResponse:
-    # Fast disk-only check of baseline model artifacts without loading into RAM.
-    available = [name for name in sorted(MODELS) if engine.backend.available(name)]
+def ready(engine=Depends(get_engine)) -> JSONResponse:
+    # Fast disk-only check of model artifacts without loading into RAM.
+    llm_ready = bool(getattr(engine, "llm_active", False)) or (
+        isinstance(engine, TranslateGemmaEngine) and engine.ready_on_disk()
+    )
+    backend = getattr(engine, "backend", None)
+    opus_available = [name for name in sorted(MODELS) if backend is not None and backend.available(name)]
+    available = (["translategemma"] if llm_ready else []) + opus_available
     if not available:
         return JSONResponse(
             status_code=503,
@@ -218,7 +271,11 @@ def ready(engine: MTEngine = Depends(get_engine)) -> JSONResponse:
         )
     return JSONResponse(
         status_code=200,
-        content={"status": "ready", "available_models": available},
+        content={
+            "status": "ready",
+            "engine": "translategemma" if llm_ready else "opus-mt",
+            "available_models": available,
+        },
     )
 
 
@@ -276,3 +333,104 @@ async def translate(request: TranslateRequest, engine: MTEngine = Depends(get_en
         "characters": result.characters,
         "warnings": result.warnings,
     }
+
+
+def _batch_worker_count(engine: object) -> int:
+    llm = getattr(engine, "llm", None)
+    if llm is not None and getattr(engine, "llm_active", False):
+        return max(1, min(4, int(getattr(llm, "parallel", 1))))
+    if isinstance(engine, TranslateGemmaEngine):
+        return max(1, min(4, int(engine.parallel)))
+    return 1
+
+
+def _translate_batch_sync(
+    engine,
+    request: TranslateBatchRequest,
+    *,
+    deadline: float,
+) -> tuple[list[dict[str, str | None]], int]:
+    workers = _batch_worker_count(engine)
+
+    def translate_item(source_text: str) -> tuple[dict[str, str | None], int]:
+        trimmed = source_text.strip()
+        if not trimmed:
+            return {"source": source_text, "text": None, "detected_source_language": None}, 0
+        if time.monotonic() >= deadline:
+            return {"source": source_text, "text": None, "detected_source_language": None}, 1
+        try:
+            result = engine.translate(
+                trimmed,
+                request.source_language,
+                request.target_language,
+                request.protected,
+                deadline=deadline,
+            )
+        except (SameLanguage, UnsupportedLanguage):
+            return {"source": source_text, "text": None, "detected_source_language": None}, 0
+        except (TranslationTimeout, TranslationError):
+            return {"source": source_text, "text": None, "detected_source_language": None}, 1
+        except Exception as error:  # noqa: BLE001 - never echo text-bearing messages
+            logger.error("batch item translation failed: %s", type(error).__name__)
+            return {"source": source_text, "text": None, "detected_source_language": None}, 1
+        translated = result.text.strip()
+        value = translated if translated and translated != trimmed else None
+        return {
+            "source": source_text,
+            "text": value,
+            "detected_source_language": result.detected_source_language,
+        }, 0
+
+    if workers <= 1 or len(request.texts) <= 1:
+        results = [translate_item(item) for item in request.texts]
+    else:
+        with ThreadPoolExecutor(max_workers=min(workers, len(request.texts))) as pool:
+            results = list(pool.map(translate_item, request.texts))
+    items = [entry for entry, _ in results]
+    failed = sum(flag for _, flag in results)
+    return items, failed
+
+
+@app.post("/v1/translate/batch", dependencies=[Depends(require_service_auth)])
+async def translate_batch(request: TranslateBatchRequest, engine=Depends(get_engine)):
+    if request.target_language not in LANGUAGES or (
+        request.source_language is not None and request.source_language not in LANGUAGES
+    ):
+        return _error(422, "unsupported_language")
+    if sum(len(item) for item in request.texts) > MAX_BATCH_TOTAL_CHARS:
+        return _error(422, "too_large")
+    if not request.texts:
+        return {"translations": [], "failed": 0}
+
+    if not await _acquire_slot():
+        return _error(429, "service_busy", headers={"Retry-After": "5"})
+
+    started = time.monotonic()
+    deadline = started + REQUEST_TIMEOUT_SECONDS
+    try:
+        async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS + 2.0):
+            items, failed = await run_in_threadpool(
+                _translate_batch_sync,
+                engine,
+                request,
+                deadline=deadline,
+            )
+    except (TranslationTimeout, TimeoutError):
+        logger.warning(
+            "mt_batch_timeout target=%s items=%d elapsed_ms=%d",
+            request.target_language,
+            len(request.texts),
+            int((time.monotonic() - started) * 1000),
+        )
+        return _error(504, "translation_timeout")
+    finally:
+        _release_slot()
+
+    logger.info(
+        "mt_batch_ok tgt=%s items=%d failed=%d elapsed_ms=%d",
+        request.target_language,
+        len(items),
+        failed,
+        int((time.monotonic() - started) * 1000),
+    )
+    return {"translations": items, "failed": failed}

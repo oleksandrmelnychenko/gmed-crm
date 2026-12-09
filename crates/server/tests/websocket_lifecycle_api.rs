@@ -1,5 +1,5 @@
 //! Exercise real transports: idle close must release shared account quotas.
-mod support;
+use crate::support;
 
 use std::time::Duration;
 

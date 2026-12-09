@@ -7,7 +7,7 @@
 //! address of its own, so the tight limiter of the link never interferes.
 //! Synthetic data only.
 
-mod support;
+use crate::support;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

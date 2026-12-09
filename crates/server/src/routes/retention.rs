@@ -75,6 +75,7 @@ pub async fn flag_expired_patient_files(
         });
     };
 
+    let mut tx = state.db.begin().await?;
     let flagged: Vec<Uuid> = sqlx::query_scalar(
         r#"INSERT INTO patient_privacy_requests (
                patient_id, requested_by, request_type, source, status, reason, due_at, context
@@ -108,11 +109,11 @@ pub async fn flag_expired_patient_files(
     .bind(requester)
     .bind(i32::try_from(retention_days).unwrap_or(i32::MAX))
     .bind(Utc::now() + Duration::days(due_days))
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?;
 
     for patient_id in &flagged {
-        state.audit_sender.try_send(audit::domain_event(
+        let event = audit::domain_event(
             "privacy_request_created",
             Some(requester),
             "patient",
@@ -123,8 +124,10 @@ pub async fn flag_expired_patient_files(
                 "origin": "retention_sweep",
                 "retention_days": retention_days,
             }),
-        ));
+        );
+        audit::write_in_transaction(&mut tx, &event).await?;
     }
+    tx.commit().await?;
 
     if let Some(first) = flagged.first() {
         sqlx::query(
@@ -218,6 +221,7 @@ pub async fn requeue_expired_retention_holds(state: &AppState) -> Result<u64, sq
     let due_days =
         numeric_setting(state, "patient_erasure_due_days", DEFAULT_ERASURE_DUE_DAYS).await?;
     let due_at = Utc::now() + Duration::days(due_days.max(1));
+    let mut tx = state.db.begin().await?;
     let requeued: Vec<RequeuedRequest> = sqlx::query_as(
         r#"WITH due AS (
                SELECT pr.id, pr.retention_until
@@ -261,7 +265,7 @@ pub async fn requeue_expired_retention_holds(state: &AppState) -> Result<u64, sq
                       FROM patients p WHERE p.id = pr.patient_id) AS patient_label"#,
     )
     .bind(due_at)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?;
 
     let due_date = crate::app_time::local(due_at)
@@ -273,11 +277,9 @@ pub async fn requeue_expired_retention_holds(state: &AppState) -> Result<u64, sq
             patient_id,
             request_type,
             retention_until,
-            patient_label,
+            patient_label: _,
         } = request;
-        let retention_date = retention_until
-            .map(|value| crate::app_time::local(value).format("%Y-%m-%d").to_string());
-        state.audit_sender.try_send(audit::domain_event(
+        let event = audit::domain_event(
             "privacy_request_requeued",
             None,
             "patient",
@@ -291,7 +293,21 @@ pub async fn requeue_expired_retention_holds(state: &AppState) -> Result<u64, sq
                 "due_at": due_at.to_rfc3339(),
                 "origin": "retention_hold_ended",
             }),
-        ));
+        );
+        audit::write_in_transaction(&mut tx, &event).await?;
+    }
+    tx.commit().await?;
+
+    for request in &requeued {
+        let RequeuedRequest {
+            id: request_id,
+            patient_id,
+            request_type,
+            retention_until,
+            patient_label,
+        } = request;
+        let retention_date = retention_until
+            .map(|value| crate::app_time::local(value).format("%Y-%m-%d").to_string());
         sqlx::query(
             r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
                SELECT u.id, 'privacy_request', $1, $2, 'patient', $3, $4
@@ -440,10 +456,7 @@ pub async fn requeue_closed_business_holds(state: &AppState) -> Result<u64, sqlx
         }))
         .execute(&mut *tx)
         .await?;
-        tx.commit().await?;
-        requeued += 1;
-
-        state.audit_sender.try_send(audit::domain_event(
+        let requeued_audit_event = audit::domain_event(
             "privacy_request_requeued",
             None,
             "patient",
@@ -456,7 +469,10 @@ pub async fn requeue_closed_business_holds(state: &AppState) -> Result<u64, sqlx
                 "due_at": due_at.to_rfc3339(),
                 "origin": "open_business_closed",
             }),
-        ));
+        );
+        audit::write_in_transaction(&mut tx, &requeued_audit_event).await?;
+        tx.commit().await?;
+        requeued += 1;
         crate::realtime::publish_privacy_request_event(
             state,
             None,

@@ -4,7 +4,7 @@
 //! figures come from the patient's own invoices. A GMED-paid supplier cost no
 //! billed service covers is still re-billed at cost.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

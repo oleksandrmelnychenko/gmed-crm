@@ -41,7 +41,7 @@ test("catalog description items retain order and internal newlines after saving"
   await expect(dialog.getByLabel(/^(Пункт|Punkt) 3$/)).toHaveCount(0);
   await dialog.getByRole("button", { name: /Добавить пункт|Punkt hinzufügen/ }).click();
   await dialog.getByLabel(/^(Пункт|Punkt) 3$/).fill("Added point for [Fachrichtung 1]");
-  await dialog.screenshot({ path: "../artifacts/design-qa/catalog-description-items.png" });
+  await dialog.screenshot({ path: "test-results/design-qa/catalog-description-items.png" });
   await dialog.getByRole("button", { name: /Сохранить|speichern/i }).click();
   await expect(dialog).toHaveCount(0);
   expect(service.description_items?.map((item) => item.text)).toEqual([

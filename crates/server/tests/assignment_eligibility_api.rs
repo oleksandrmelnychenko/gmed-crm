@@ -2,7 +2,7 @@
 //! blocked, terminated or AVV-less interpreters take no new work; existing
 //! records keep them; deleting a provider archives it. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

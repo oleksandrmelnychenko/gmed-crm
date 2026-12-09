@@ -280,7 +280,8 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
   const [bookingsError, setBookingsError] = useState(false);
   // The concierge's open portal requests (no task yet) join the focus (QA D-2).
   const [serviceRequestRows, setServiceRequestRows] = useState<DashboardServiceRequest[]>([]);
-  const loadsServiceRequests = Boolean(user?.id && user.role === role && role === "concierge");
+  const userId = user?.id;
+  const loadsServiceRequests = Boolean(userId && user?.role === role && role === "concierge");
 
   const refreshDashboard = useCallback(() => {
     if (preview) {
@@ -321,9 +322,9 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
           })
       : Promise.resolve();
 
-    const taskRequest = user?.id && canUseTaskManager
+    const taskRequest = userId && canUseTaskManager
       ? apiFetch<ConciergeTask[]>(
-          `/concierge-operational-items?assigned_to=${encodeURIComponent(user.id)}`,
+          `/concierge-operational-items?assigned_to=${encodeURIComponent(userId)}`,
           { forceFresh: true },
         )
           .then((items) => {
@@ -391,7 +392,7 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
     loadsBookings,
     loadsServiceRequests,
     preview,
-    user?.id,
+    userId,
   ]);
 
   useEffect(() => refreshDashboard(), [refreshDashboard]);

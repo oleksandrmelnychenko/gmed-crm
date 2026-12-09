@@ -10,7 +10,7 @@
 //! for the signature provider; the real APIs are never called. Synthetic data
 //! only (Viktor Zahler, Mia/Anna/Ben Muster, Beispiel GmbH, example.com).
 
-mod support;
+use crate::support;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

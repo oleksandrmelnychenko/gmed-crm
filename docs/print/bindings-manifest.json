@@ -6,49 +6,167 @@
       "template_id": "single_order",
       "highlight_count": 74,
       "highlight_sha256": "9da4246bd5ce7b7e6b59c5ccacee18b8a48a9ddb74a0819f017ba2b1d8f30432",
-      "manual_binding_keys": ["order_sequence", "order_number", "order_date", "contract_date", "party_address_supplement", "party_street", "party_zip", "party_city", "party_country", "party_email", "party_phone", "specialties", "examination_purpose", "treatment_purpose", "period_from", "period_to", "order_components", "quote_number", "service_lines", "bank_holder", "bank_name", "bank_swift", "bank_iban", "party_sign_place", "party_sign_date", "agency_sign_place", "agency_sign_date"],
-      "runtime_tokens": ["GeneratedSingleOrderContext", "patient_pid", "party", "agency", "line_items", "total_net", "total_vat", "total_gross", "ContractingDoc", "party_line_groups", "contract_signature_rows"]
+      "manual_binding_keys": [
+        "order_sequence",
+        "order_number",
+        "order_date",
+        "contract_date",
+        "party_address_supplement",
+        "party_street",
+        "party_zip",
+        "party_city",
+        "party_country",
+        "party_email",
+        "party_phone",
+        "specialties",
+        "examination_purpose",
+        "treatment_purpose",
+        "period_from",
+        "period_to",
+        "order_components",
+        "quote_number",
+        "service_lines",
+        "bank_holder",
+        "bank_name",
+        "bank_swift",
+        "bank_iban",
+        "party_sign_place",
+        "party_sign_date",
+        "agency_sign_place",
+        "agency_sign_date"
+      ],
+      "runtime_tokens": [
+        "GeneratedSingleOrderContext",
+        "patient_pid",
+        "party",
+        "agency",
+        "line_items",
+        "total_net",
+        "total_vat",
+        "total_gross",
+        "ContractingDoc",
+        "party_line_groups",
+        "contract_signature_rows"
+      ]
     },
     {
       "file": "ADMIN-1. Einzelauftrag vom 11.11.25 (Mit KU)- M. Musterman Kopie.docx",
       "template_id": "single_order",
       "highlight_count": 32,
       "highlight_sha256": "d03415d5d0ff0831b9c150495b58bf7874520a114eeaf567dbcbfa616607ab07",
-      "manual_binding_keys": ["order_sequence", "order_number", "order_date", "contract_date", "specialties", "period_from", "period_to", "payer_salutation", "payer_name", "payer_birth_date", "order_components", "party_sign_place", "party_sign_date", "agency_sign_place", "agency_sign_date"],
-      "runtime_tokens": ["GeneratedSingleOrderContext", "payer", "load_invoice_payer", "invoice_recipient_resolve"]
+      "manual_binding_keys": [
+        "order_sequence",
+        "order_number",
+        "order_date",
+        "contract_date",
+        "specialties",
+        "period_from",
+        "period_to",
+        "payer_salutation",
+        "payer_name",
+        "payer_birth_date",
+        "order_components",
+        "party_sign_place",
+        "party_sign_date",
+        "agency_sign_place",
+        "agency_sign_date"
+      ],
+      "runtime_tokens": [
+        "GeneratedSingleOrderContext",
+        "payer",
+        "load_invoice_payer",
+        "invoice_recipient_resolve"
+      ]
     },
     {
-      "file": "ADMIN-DSVO und Schweigepflicht für alleinigen Sorgeberechtigten vom 11.11.2025-M. Musterman Kopie.docx",
+      "file": "ADMIN-DSVO und Schweigepflicht für alleinigen Sorgeberechtigten vom 11.11.2025-M. Musterman Kopie.docx",
       "template_id": "consent_data_release_single",
       "highlight_count": 0,
       "highlight_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "allow_no_highlights": true,
-      "manual_binding_keys": ["child_name", "child_birth_date", "child_address", "guardian_name", "guardian_birth_date", "guardian_address", "extra_release_recipients"],
-      "runtime_tokens": ["GeneratedConsentContext", "agency_legal_identity", "data_system_name"]
+      "manual_binding_keys": [
+        "child_name",
+        "child_birth_date",
+        "child_address",
+        "guardian_name",
+        "guardian_birth_date",
+        "guardian_address",
+        "extra_release_recipients"
+      ],
+      "runtime_tokens": [
+        "GeneratedConsentContext",
+        "agency_legal_identity",
+        "data_system_name"
+      ]
     },
     {
       "file": "ADMIN-Ettiketen-M. Musterman Kopie.docx",
       "template_id": "patient_sticker_standard",
       "highlight_count": 78,
       "highlight_sha256": "498d69d9dd13cf082ae92c8f298b579c2c6af5efc6b4aac5e3162a4da68260ab",
-      "manual_binding_keys": ["kt1", "kt2", "cost_code"],
-      "runtime_tokens": ["GeneratedPatientStickerContext", "patient_pid", "patient_salutation", "patient_first_name", "patient_last_name", "birth_date"]
+      "manual_binding_keys": [
+        "kt1",
+        "kt2",
+        "cost_code"
+      ],
+      "runtime_tokens": [
+        "GeneratedPatientStickerContext",
+        "patient_pid",
+        "patient_salutation",
+        "patient_first_name",
+        "patient_last_name",
+        "birth_date"
+      ]
     },
     {
       "file": "ADMIN-Rahmendientsleistungsvertrag vom TT.MM.JJJJ- M. Mustermann.docx",
       "template_id": "framework_contract",
       "highlight_count": 87,
       "highlight_sha256": "b822ea6ff9b86c1aea03dc7139750b3f80981795bc903117e1d6cff8a06a9ef7",
-      "manual_binding_keys": ["contract_date", "party_address_supplement", "party_street", "party_zip", "party_city", "party_country", "party_email", "party_phone", "order_sequence", "cost_threshold", "extra_release_recipients", "party_sign_place", "party_sign_date", "agency_sign_place", "agency_sign_date"],
-      "runtime_tokens": ["GeneratedFrameworkContractContext", "contract_number", "quote_number", "line_items", "agency_legal_identity", "data_system_name", "ContractingDoc", "beneficiary_lines", "contract_signature_rows"]
+      "manual_binding_keys": [
+        "contract_date",
+        "party_address_supplement",
+        "party_street",
+        "party_zip",
+        "party_city",
+        "party_country",
+        "party_email",
+        "party_phone",
+        "order_sequence",
+        "cost_threshold",
+        "extra_release_recipients",
+        "party_sign_place",
+        "party_sign_date",
+        "agency_sign_place",
+        "agency_sign_date"
+      ],
+      "runtime_tokens": [
+        "GeneratedFrameworkContractContext",
+        "contract_number",
+        "quote_number",
+        "line_items",
+        "agency_legal_identity",
+        "data_system_name",
+        "ContractingDoc",
+        "beneficiary_lines",
+        "contract_signature_rows"
+      ]
     },
     {
-      "file": "ADMIN-Unverbindl. voraussichtl. Kostenschätzung f. med. Unters. vom 11.11.25-M. Musterman Kopie.docx",
+      "file": "ADMIN-Unverbindl. voraussichtl. Kostenschätzung f. med. Unters. vom 11.11.25-M. Musterman Kopie.docx",
       "template_id": "cost_estimate",
       "highlight_count": 8,
       "highlight_sha256": "8d6a1c819419f3f95318c33da4b715227b927778349574fe6545d6a94b4f9357",
-      "manual_binding_keys": ["order_date", "service_lines", "estimate_total"],
-      "runtime_tokens": ["GeneratedCostEstimateContext", "cost_estimate_price_text", "total_range"]
+      "manual_binding_keys": [
+        "order_date",
+        "service_lines",
+        "estimate_total"
+      ],
+      "runtime_tokens": [
+        "GeneratedCostEstimateContext",
+        "cost_estimate_price_text",
+        "total_range"
+      ]
     },
     {
       "file": "DSVO und Schweigepflicht (Kind) Kopie.docx",
@@ -56,24 +174,92 @@
       "highlight_count": 0,
       "highlight_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "allow_no_highlights": true,
-      "manual_binding_keys": ["child_name", "child_birth_date", "child_address", "guardian_name", "guardian_label", "guardian_birth_date", "guardian2_name", "guardian2_label", "guardian2_birth_date", "extra_release_recipients"],
-      "runtime_tokens": ["GeneratedConsentContext", "guardian_label", "guardian2_label", "agency_legal_identity", "data_system_name"]
+      "manual_binding_keys": [
+        "child_name",
+        "child_birth_date",
+        "child_address",
+        "guardian_name",
+        "guardian_label",
+        "guardian_birth_date",
+        "guardian2_name",
+        "guardian2_label",
+        "guardian2_birth_date",
+        "extra_release_recipients"
+      ],
+      "runtime_tokens": [
+        "GeneratedConsentContext",
+        "guardian_label",
+        "guardian2_label",
+        "agency_legal_identity",
+        "data_system_name"
+      ]
     },
     {
-      "file": "Kostenübernahmeerklärung zum 1. Einzelauftrag vom 11.11.25- M. Musterman-J. Geldgeber Kopie.docx",
+      "file": "Kostenübernahmeerklärung zum 1. Einzelauftrag vom 11.11.25- M. Musterman-J. Geldgeber Kopie.docx",
       "template_id": "cost_coverage_declaration",
       "highlight_count": 84,
       "highlight_sha256": "0ac5e3a1100759fbf0d1047f57d1f44782cbeb13401cb06d5c373c91c818bd4d",
-      "manual_binding_keys": ["order_sequence", "order_date", "contract_date", "quote_number", "payer_salutation", "payer_name", "payer_birth_date", "payer_address_supplement", "payer_street", "payer_zip", "payer_city", "payer_country", "payer_email", "bank_holder", "bank_name", "bank_swift", "bank_iban", "service_lines", "payer_sign_place", "payer_sign_date", "agency_sign_place", "agency_sign_date"],
-      "runtime_tokens": ["GeneratedCostCoverageContext", "load_invoice_payer", "line_items", "total_net", "total_vat", "total_gross", "invoice_recipient_resolve", "debtor_name"]
+      "manual_binding_keys": [
+        "order_sequence",
+        "order_date",
+        "contract_date",
+        "quote_number",
+        "payer_salutation",
+        "payer_name",
+        "payer_birth_date",
+        "payer_address_supplement",
+        "payer_street",
+        "payer_zip",
+        "payer_city",
+        "payer_country",
+        "payer_email",
+        "bank_holder",
+        "bank_name",
+        "bank_swift",
+        "bank_iban",
+        "service_lines",
+        "payer_sign_place",
+        "payer_sign_date",
+        "agency_sign_place",
+        "agency_sign_date"
+      ],
+      "runtime_tokens": [
+        "GeneratedCostCoverageContext",
+        "load_invoice_payer",
+        "line_items",
+        "total_net",
+        "total_vat",
+        "total_gross",
+        "invoice_recipient_resolve",
+        "debtor_name"
+      ]
     },
     {
-      "file": "Terminbestätigung vom 19.11.25-M. Musterman Kopie.docx",
+      "file": "Terminbestätigung vom 19.11.25-M. Musterman Kopie.docx",
       "template_id": "appointment_confirmation",
       "highlight_count": 22,
       "highlight_sha256": "4c5afa2f10c3805a8e3b1b0289a61dc659a733828e3af84d8692cf1560631171",
-      "manual_binding_keys": ["passport_number", "passport_valid_until", "period_from", "examination_weeks", "clinics", "recipient_block", "contact_phones", "continuation_statement", "sign_place", "sign_date"],
-      "runtime_tokens": ["GeneratedAppointmentConfirmationContext", "load_generated_appointment_scope", "doc_id", "clinics", "first_examination", "examination_weeks", "continuation_statement"]
+      "manual_binding_keys": [
+        "passport_number",
+        "passport_valid_until",
+        "period_from",
+        "examination_weeks",
+        "clinics",
+        "recipient_block",
+        "contact_phones",
+        "continuation_statement",
+        "sign_place",
+        "sign_date"
+      ],
+      "runtime_tokens": [
+        "GeneratedAppointmentConfirmationContext",
+        "load_generated_appointment_scope",
+        "doc_id",
+        "clinics",
+        "first_examination",
+        "examination_weeks",
+        "continuation_statement"
+      ]
     }
   ],
   "generated_templates": [
@@ -95,14 +281,14 @@
   ],
   "pdf_references": [
     {
-      "file": "ADMIN-DSGVO-Einversta\u0308ndniserkla\u0308rung zur Datenu\u0308bermittlung - \u0421\u043e\u0433\u043b\u0430\u0441\u0438\u0435 \u043d\u0430 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u043d\u0438\u0435 \u0438 \u043f\u0435\u0440\u0435\u0434\u0430\u0447\u0443 \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u043b\u044c\u043d\u044b\u0445 \u0438 \u043c\u0435\u0434\u0438\u0446\u0438\u043d\u0441\u043a\u0438\u0445 \u0434\u0430\u043d\u043d\u044b\u0445.pdf",
+      "file": "ADMIN-DSGVO-Einverständniserklärung zur Datenübermittlung - Согласие на использование и передачу персональных и медицинских данных.pdf",
       "template_id": "privacy_consents",
       "wizard_kind": "privacy_consents",
       "page_count": 5,
       "sha256": "64bd0311061c87e2bad00688db91104e3e2f05cb2a24c62ce4f52df52657630c",
       "wizard_heading_tokens": [
-        "\u0421\u043e\u0433\u043b\u0430\u0441\u0438\u0435 \u043d\u0430 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u043d\u0438\u0435 \u0438 \u043f\u0435\u0440\u0435\u0434\u0430\u0447\u0443 \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u043b\u044c\u043d\u044b\u0445 \u0438 \u043c\u0435\u0434\u0438\u0446\u0438\u043d\u0441\u043a\u0438\u0445 \u0434\u0430\u043d\u043d\u044b\u0445",
-        "Einverst\u00e4ndniserkl\u00e4rung zur Daten\u00fcbermittlung"
+        "Согласие на использование и передачу персональных и медицинских данных",
+        "Einverständniserklärung zur Datenübermittlung"
       ],
       "manual_binding_keys": [
         "extra_release_recipients",
@@ -119,13 +305,13 @@
       ]
     },
     {
-      "file": "ADMIN-Schweigepflichtsentbindung - \u041e\u0441\u0432\u043e\u0431\u043e\u0436\u0434\u0435\u043d\u0438\u0435 \u043e\u0442 \u043c\u0435\u0434\u0438\u0446\u0438\u043d\u0441\u043a\u043e\u0438\u0306 \u0442\u0430\u0438\u0306\u043d\u044b.pdf",
+      "file": "ADMIN-Schweigepflichtsentbindung - Освобождение от медицинской тайны.pdf",
       "template_id": "confidentiality_release",
       "wizard_kind": "confidentiality_release",
       "page_count": 1,
       "sha256": "fc2bac0b5120b4118a16e9518b1c8fb9163d0808cf26afa90dff5dff7e2ceb2b",
       "wizard_heading_tokens": [
-        "\u041e\u0441\u0432\u043e\u0431\u043e\u0436\u0434\u0435\u043d\u0438\u0435 \u043e\u0442 \u043c\u0435\u0434\u0438\u0446\u0438\u043d\u0441\u043a\u043e\u0439 \u0442\u0430\u0439\u043d\u044b",
+        "Освобождение от медицинской тайны",
         "Schweigepflichtsentbindung"
       ],
       "manual_binding_keys": [

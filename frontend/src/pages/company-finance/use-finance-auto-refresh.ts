@@ -31,7 +31,8 @@ export function useFinanceAutoRefresh(
   const busyRef = useRef(busy);
   const enabledRef = useRef(enabled);
   const queuedRef = useRef(false);
-  const lastRefreshRef = useRef(Date.now());
+  const lastRefreshRef = useRef(0);
+  useEffect(() => { lastRefreshRef.current = Date.now(); }, []);
   useEffect(() => { refreshRef.current = refresh; }, [refresh]);
   useEffect(() => { enabledRef.current = enabled; if (!enabled) queuedRef.current = false; }, [enabled]);
 

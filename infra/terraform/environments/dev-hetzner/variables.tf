@@ -16,8 +16,8 @@ variable "datacenter" {
 
 variable "server_type" {
   type        = string
-  description = "Hetzner Cloud server type. cpx32 (x86_64) gives comfortable DEV iteration headroom and matches the release workflow architecture."
-  default     = "cpx32"
+  description = "Hetzner Cloud server type. cpx42 (8 vCPU, 16 GB RAM, x86_64) gives comfortable DEV build and offline TranslateGemma 4B headroom and matches the release workflow architecture."
+  default     = "cpx42"
 }
 
 variable "image" {

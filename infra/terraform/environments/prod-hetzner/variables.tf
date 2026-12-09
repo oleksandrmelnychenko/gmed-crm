@@ -17,12 +17,13 @@ variable "datacenter" {
 variable "server_type" {
   type        = string
   description = <<-EOT
-    Hetzner Cloud server type. cpx42 (x86_64) is the PROD default so
-    one release image architecture can run on both DEV and PROD. It is
-    comfortable for the app + Postgres + Caddy + frontend co-tenant
-    while keeping the GitHub release workflow on standard amd64 runners.
+    Hetzner Cloud server type. cpx52 (12 vCPU, 24 GB RAM, 480 GB NVMe, x86_64)
+    gives comfortable headroom for app + Postgres + OCR + offline TranslateGemma
+    4B translation while matching the amd64 release workflow architecture. For
+    lower-latency CPU inference, ccx33 (8 dedicated AMD EPYC vCPU, 32 GB RAM)
+    can be selected with CPU+RAM-only rescale (root disk stays 320 GB).
   EOT
-  default     = "cpx42"
+  default     = "cpx52"
 }
 
 variable "image" {

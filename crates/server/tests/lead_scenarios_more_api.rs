@@ -8,7 +8,7 @@
 //! staff wizard call it; a local stand-in for the eusend API records the
 //! e-mails. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

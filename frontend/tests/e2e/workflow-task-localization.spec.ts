@@ -85,10 +85,10 @@ for (const lang of ["ru", "de"] as const) {
     await confirmation.getByRole("button", { name: l.cancel, exact: true }).click();
     await expect(dialog).toBeVisible();
     if (lang === "ru") {
-      await page.screenshot({ path: "../artifacts/design-qa/task-localized-desktop.png" });
+      await page.screenshot({ path: "test-results/design-qa/task-localized-desktop.png" });
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(remove).toBeInViewport();
-      await page.screenshot({ path: "../artifacts/design-qa/task-localized-mobile.png" });
+      await page.screenshot({ path: "test-results/design-qa/task-localized-mobile.png" });
     }
   });
 

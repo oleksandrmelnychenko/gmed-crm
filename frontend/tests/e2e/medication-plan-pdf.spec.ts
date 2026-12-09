@@ -52,7 +52,7 @@ for (const lang of ["ru", "de"] as const) {
       expect(requests).toBe(1);
       await expect(button).toBeEnabled();
       await button.scrollIntoViewIfNeeded();
-      await page.screenshot({path: `../artifacts/design-qa/medication-plan-${lang}-${view}.png`});
+      await page.screenshot({path: `test-results/design-qa/medication-plan-${lang}-${view}.png`});
     }
   });
 }

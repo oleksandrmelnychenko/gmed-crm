@@ -3,7 +3,7 @@
 //! These tests provision a temporary PostgreSQL database, run migrations,
 //! execute the suite, and drop the database on teardown.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::Request;

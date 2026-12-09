@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use gmed_db::DbPool;
 use secrecy::{ExposeSecret, SecretString};
@@ -43,6 +43,7 @@ pub struct AppState {
     pub mollie_connection_cache: Arc<crate::payments::mollie_connection::Cache>,
     pub cors_origin: Arc<String>,
     pub dev_demo_onboarding: bool,
+    pub keyed_locks: Arc<KeyedAsyncLocks>,
 }
 
 impl AppState {
@@ -93,6 +94,7 @@ impl AppState {
                     .unwrap_or_else(|_| "http://localhost:5173,http://localhost:8080".to_string()),
             ),
             dev_demo_onboarding: false,
+            keyed_locks: Arc::new(KeyedAsyncLocks::default()),
         }
     }
 
@@ -363,6 +365,57 @@ impl Drop for WebSocketConnectionPermit {
     }
 }
 
+/// Per-key async serialization locks stored in memory on [`AppState`].
+///
+/// Used to serialize long-running workflows (PDF/DOCX generation, non-medical
+/// artifact bootstrap) per entity without holding a PostgreSQL transaction or
+/// pool connection `idle in transaction` across LibreOffice, rendering, disk
+/// I/O, or nested `&state.db` pool queries.
+#[derive(Debug, Default)]
+pub struct KeyedAsyncLocks {
+    locks: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+}
+
+/// RAII guard for a [`KeyedAsyncLocks`] entry. Dropping it releases the mutex
+/// immediately, even on cancellation or panic.
+pub struct KeyedAsyncLockGuard {
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl KeyedAsyncLocks {
+    pub async fn lock(&self, key: impl Into<String>) -> KeyedAsyncLockGuard {
+        let key = key.into();
+        let entry = {
+            let mut map = self
+                .locks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(existing) = map.get(&key).and_then(Weak::upgrade) {
+                existing
+            } else {
+                let arc = Arc::new(tokio::sync::Mutex::new(()));
+                map.insert(key, Arc::downgrade(&arc));
+                if map.len() > 64 {
+                    map.retain(|_, weak| weak.strong_count() > 0);
+                }
+                arc
+            }
+        };
+        let guard = entry.lock_owned().await;
+        KeyedAsyncLockGuard { _guard: guard }
+    }
+
+    #[cfg(test)]
+    fn live_entries(&self) -> usize {
+        self.locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .filter(|weak| weak.strong_count() > 0)
+            .count()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,5 +514,32 @@ mod tests {
         drop(extra);
         drop(permits);
         assert_eq!(registry.active_total(), 0);
+    }
+
+    #[tokio::test]
+    async fn keyed_async_locks_serialize_same_key_and_release_on_drop() {
+        let locks = Arc::new(KeyedAsyncLocks::default());
+        let first = locks.lock("order-intake-pdf:1").await;
+        assert_eq!(locks.live_entries(), 1);
+
+        let locks_clone = Arc::clone(&locks);
+        let acquired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let acquired_clone = Arc::clone(&acquired);
+        let waiter = tokio::spawn(async move {
+            let _second = locks_clone.lock("order-intake-pdf:1").await;
+            acquired_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+
+        // Different keys never contend.
+        let other = locks.lock("order-intake-pdf:2").await;
+        tokio::task::yield_now().await;
+        assert!(!acquired.load(std::sync::atomic::Ordering::SeqCst));
+
+        drop(first);
+        waiter.await.expect("waiter completed");
+        assert!(acquired.load(std::sync::atomic::Ordering::SeqCst));
+
+        drop(other);
+        assert_eq!(locks.live_entries(), 0);
     }
 }

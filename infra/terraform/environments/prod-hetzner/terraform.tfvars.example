@@ -20,10 +20,10 @@ environment  = "prod"
 # Nuremberg DC3. DE only.
 datacenter = "nbg1-dc3"
 
-# cpx42 (x86_64) matches the release workflow architecture and keeps
-# PROD at the 16 GB RAM class. The same GHCR build can be promoted to
-# both DEV and PROD because both are amd64 hosts.
-server_type = "cpx42"
+# cpx52 (12 vCPU, 24 GB RAM, x86_64) gives headroom for OCR + offline
+# TranslateGemma 4B translation on the same amd64 release image as DEV.
+# Alternatively use ccx33 (8 dedicated vCPU, 32 GB RAM) with CPU+RAM-only rescale.
+server_type = "cpx52"
 
 image = "ubuntu-24.04"
 

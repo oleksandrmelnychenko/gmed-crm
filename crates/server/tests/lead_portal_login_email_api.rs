@@ -2,7 +2,7 @@
 //! (owner decision 2026-10-05). A local stand-in for the eusend API records
 //! what would have been sent. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

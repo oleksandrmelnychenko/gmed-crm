@@ -676,4 +676,50 @@ describe("API error handling", () => {
     });
     expect(sessionExpired).toHaveBeenCalledTimes(1);
   });
+
+  it("deduplicates and caches GET requests even when callers supply an AbortSignal", async () => {
+    setWindowOrigin("http://app.local:4173");
+    let resolveFetch!: (value: Response) => void;
+    const fetchMock = vi.fn().mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { apiFetch } = await loadApiModule();
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+
+    const first = apiFetch<{ ok: boolean }>("/health", {
+      cacheTtlMs: 30_000,
+      signal: firstController.signal,
+    });
+    const second = apiFetch<{ ok: boolean }>("/health", {
+      cacheTtlMs: 30_000,
+      signal: secondController.signal,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    firstController.abort();
+    await expect(first).rejects.toMatchObject({ name: "AbortError" });
+
+    resolveFetch(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await expect(second).resolves.toEqual({ ok: true });
+
+    const thirdController = new AbortController();
+    const third = await apiFetch<{ ok: boolean }>("/health", {
+      cacheTtlMs: 30_000,
+      signal: thirdController.signal,
+    });
+    expect(third).toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

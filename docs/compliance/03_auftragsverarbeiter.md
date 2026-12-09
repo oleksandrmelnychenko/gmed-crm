@@ -16,7 +16,7 @@ Weitergabe nicht privilegiert.
 | BfArM, G-BA | kein Personenbezug | nur Abruf öffentlicher Arzneimitteldaten | DE | entfällt | — |
 
 Selbst betrieben, daher keine Weitergabe: OCR und Dokumentenanalyse,
-maschinelle Übersetzungsentwürfe (OPUS-MT, seit 2026-09-23; DeepL wird nicht mehr genutzt),
+maschinelle Übersetzungsentwürfe (TranslateGemma 4B lokal über llama.cpp mit OPUS-MT-Fallback, ohne Internetzugang; DeepL wird nicht mehr genutzt),
 Rechnungserkennung, Monitoring (Prometheus, Loki), Virenscanner.
 
 Das System versendet selbst keine E-Mails, SMS oder Messenger-Nachrichten; ein

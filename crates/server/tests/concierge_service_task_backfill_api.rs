@@ -2,7 +2,7 @@
 //! follow their tasks (Q1) and patient-portal tasks get a staff author (Q15).
 //! The migrations are re-runnable; this suite writes inconsistent rows the
 //! way the old code left them (triggers off) and runs them again.
-mod support;
+use crate::support;
 
 use sqlx::PgPool;
 use uuid::Uuid;

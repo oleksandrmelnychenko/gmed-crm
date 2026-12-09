@@ -1,0 +1,35 @@
+# PROD: offline TranslateGemma 4B IT (GGUF via llama-server) mounted read-only
+# alongside the baseline OPUS-MT models (/app/mt-models, untouched as fallback).
+# scripts/deploy-prod.sh adds this file automatically while /opt/gmed/mt-models-llm
+# contains a verified .gguf file installed via scripts/install-translategemma-model.sh.
+#
+# Container stays confined on translation-internal (no internet egress, read-only
+# root filesystem, cap_drop: ALL).
+#
+# Recommended host sizing: Hetzner cpx52 (12 vCPU, 24 GB RAM) or ccx33 (8 dedicated
+# vCPU, 32 GB RAM).
+#
+# Roll back to OPUS-MT without deleting the GGUF: set GMED_MT_LLM_ENABLED=false in
+# secrets/release.env or move /opt/gmed/mt-models-llm away and rerun
+# `sudo -n /opt/gmed/repo/scripts/deploy-prod.sh --upgrade-only`.
+
+services:
+  machine-translation:
+    environment:
+      MT_LLM_ENABLED: "${GMED_MT_LLM_ENABLED:-true}"
+      MT_LLM_MODEL_DIR: /app/mt-models-llm
+      MT_LLM_MODEL_PATH: "${GMED_MT_LLM_MODEL_PATH:-}"
+      MT_LLM_PARALLEL: "${GMED_MT_LLM_PARALLEL:-2}"
+      MT_LLM_CTX_SIZE: "${GMED_MT_LLM_CTX_SIZE:-4096}"
+      MT_LLM_WARMUP: "${GMED_MT_LLM_WARMUP:-true}"
+      MT_THREADS: "${GMED_MT_THREADS:-6}"
+    mem_limit: "${GMED_MT_MEMORY_LIMIT:-6g}"
+    cpus: "${GMED_MT_CPUS:-6.0}"
+    pids_limit: 256
+    volumes:
+      - type: bind
+        source: /opt/gmed/mt-models-llm
+        target: /app/mt-models-llm
+        read_only: true
+        bind:
+          create_host_path: false

@@ -217,7 +217,7 @@ async function mount(page: Page, mock: Mock) {
 /** The whole page, however tall: the harness lets it scroll so the card is never cut. */
 async function screenshot(page: Page, name: string, mock: Pick<Mock, "lang" | "width">) {
   await page.screenshot({
-    path: `../artifacts/design-qa/patient-payer-summary-${name}-${mock.lang}-${mock.width}.png`,
+    path: `test-results/design-qa/patient-payer-summary-${name}-${mock.lang}-${mock.width}.png`,
     animations: "disabled",
     fullPage: true,
   });

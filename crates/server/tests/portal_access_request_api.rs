@@ -2,7 +2,7 @@
 //! 2026-12-09): a client asks for new access, the CEO and the patient
 //! managers are notified, a new password closes the request. Synthetic data.
 
-mod support;
+use crate::support;
 
 use std::net::SocketAddr;
 

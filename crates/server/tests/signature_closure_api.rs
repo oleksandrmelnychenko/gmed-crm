@@ -2,7 +2,7 @@
 //! resolve are closed after an age cap, staff can abandon them with a reason,
 //! and `needs_review` can be resolved. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -14963,18 +14963,13 @@ async fn bootstrap_non_medical_artifacts(
     time_end: Option<chrono::NaiveTime>,
     reactivate_service: bool,
 ) -> Result<(), axum::response::Response> {
-    let mut guard = state.db.begin().await.map_err(|e| {
-        tracing::error!(error = %e, appointment_id = %appointment_id, "bootstrap concierge artifacts: begin guard");
-        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
-    })?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(appointment_artifact_lock_key(appointment_id))
-        .execute(&mut *guard)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, appointment_id = %appointment_id, "lock concierge artifact bootstrap");
-            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
-        })?;
+    // Serialize per-appointment artifact bootstrap in memory first so we never
+    // hold a PostgreSQL transaction open while calling helpers that acquire
+    // additional connections from `&state.db` (avoids 20-conn pool deadlock).
+    let _artifact_lock = state
+        .keyed_locks
+        .lock(format!("appointment-artifact:{appointment_id}"))
+        .await;
 
     let mut bootstrap_error = bootstrap_concierge_workflow(
         state,
@@ -14999,6 +14994,19 @@ async fn bootstrap_non_medical_artifacts(
     {
         bootstrap_error = Some(resp);
     }
+
+    let mut guard = state.db.begin().await.map_err(|e| {
+        tracing::error!(error = %e, appointment_id = %appointment_id, "bootstrap concierge artifacts: begin guard");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+    })?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(appointment_artifact_lock_key(appointment_id))
+        .execute(&mut *guard)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, appointment_id = %appointment_id, "lock concierge artifact bootstrap");
+            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+        })?;
     if let Err(resp) = reconcile_auto_concierge_schedule_in_tx(
         &mut guard,
         appointment_id,
@@ -16836,24 +16844,7 @@ async fn ensure_patient_access(
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<(), axum::response::Response> {
-    if matches!(auth.role, Role::Ceo) {
-        return Ok(());
-    }
-
-    let assigned = access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, patient_id = %patient_id, "Failed to validate patient assignment");
-            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to validate appointment access")
-        })?;
-
-    // An explicit per-user deny on the patient closes the appointment module
-    // too: the assignment admits, the canonical patient check may still refuse.
-    if assigned && super::patients::has_patient_access(state, auth, patient_id).await? {
-        Ok(())
-    } else {
-        Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
-    }
+    super::patients::ensure_assigned_patient_access(state, auth, patient_id).await
 }
 
 /// [`ensure_patient_access`] for a change (new appointment, request decision,

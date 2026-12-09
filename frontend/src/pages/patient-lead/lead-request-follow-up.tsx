@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -456,8 +456,7 @@ function FundsBlock({
   const leadId = request.lead_id;
   const extra = request.follow_up;
   const asks = blockAAsks(request);
-  const asksKey = JSON.stringify(asks);
-  const asked = useMemo(() => askedExtraFields(JSON.parse(asksKey) as typeof asks), [asksKey]);
+  const asked = askedExtraFields(asks);
   const [draft, setDraft] = useState<ExtraDraft>(() => draftFromExtra(extra));
   const savedRef = useRef<ExtraDraft>(draftFromExtra(extra));
   const queuedDraftRef = useRef<ExtraDraft>(draftFromExtra(extra));
@@ -479,8 +478,7 @@ function FundsBlock({
     setDraft((current) => mergeSavedDraft(current, saved, incoming, saved, changed));
   }, [extra]);
 
-  const save = useCallback(
-    (snapshot: ExtraDraft) => {
+  const save = (snapshot: ExtraDraft) => {
       const fields = queuedDraftFields(
         extraPatch(savedRef.current, snapshot, asked),
         extraPatch(queuedDraftRef.current, snapshot, asked),
@@ -526,9 +524,7 @@ function FundsBlock({
           return false;
         }
       });
-    },
-    [asked, enqueue, leadId, onChange, onSaveState],
-  );
+    };
 
   useAutosave(draft, save);
 

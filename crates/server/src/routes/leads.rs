@@ -80,14 +80,24 @@ pub(crate) async fn check_lead_attachment(
     match scan_upload_bytes(Some(file_name), data).await {
         Ok(FileScanOutcome::Clean) => {}
         Ok(FileScanOutcome::Skipped) => {
-            tracing::warn!(file_name, "lead attachment malware scan skipped");
+            tracing::warn!(
+                size_bytes = data.len(),
+                "lead attachment malware scan skipped"
+            );
         }
         Err(error) if error == crate::file_scan::MALWARE_FOUND => {
-            tracing::warn!(file_name, "lead attachment rejected by malware scan");
+            tracing::warn!(
+                size_bytes = data.len(),
+                "lead attachment rejected by malware scan"
+            );
             return Err(LeadAttachmentRefusal::FileRejected(error));
         }
         Err(error) => {
-            tracing::error!(file_name, error = %error, "lead attachment malware scan failed");
+            tracing::error!(
+                size_bytes = data.len(),
+                error = %error,
+                "lead attachment malware scan failed"
+            );
             return Err(LeadAttachmentRefusal::ScanUnavailable);
         }
     }

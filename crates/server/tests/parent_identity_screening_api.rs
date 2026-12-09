@@ -1,7 +1,7 @@
 //! Explicit links to an existing parent's basic identity, without copying
 //! clinical data, and their effect on the child's sanctions/country gate.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

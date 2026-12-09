@@ -3,7 +3,7 @@
 //! the legacy `wizard_state.registration_country` into the list and leaves
 //! names, unknown codes and filled lists alone. It is re-runnable; this suite
 //! writes the rows the way an older client left them and runs it again.
-mod support;
+use crate::support;
 
 use sqlx::PgPool;
 use uuid::Uuid;

@@ -1,9 +1,8 @@
 //! QA3 billing fixes (qa-fix-114): billed = signed estimate terms, quote
 //! refresh for orders billed in part, estimated outlays credited on the
 //! final, extra lines billed everywhere. Synthetic data only.
-#![allow(dead_code)]
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -4,7 +4,7 @@
 //! since 2026-10-05 the lead's own statements for the GwG identification
 //! sheet with a copy of the identity document. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

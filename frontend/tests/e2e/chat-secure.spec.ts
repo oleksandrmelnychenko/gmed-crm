@@ -881,9 +881,9 @@ test.describe("chat secure flows", () => {
     await expect(page.getByText("Gesendet", { exact: true })).toBeVisible();
     await expect(composer).toBeInViewport();
     expect(await page.getByTestId("chat-workspace").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await page.screenshot({ path: "../artifacts/design-qa/chat-mobile.png", fullPage: true });
+    await page.screenshot({ path: "test-results/design-qa/chat-mobile.png", fullPage: true });
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.screenshot({ path: "../artifacts/design-qa/chat-desktop.png", fullPage: true });
+    await page.screenshot({ path: "test-results/design-qa/chat-desktop.png", fullPage: true });
   });
 
   test("HTTP fallback receives messages and deletions when websocket is unavailable", async ({ page }) => {
@@ -1087,14 +1087,14 @@ test.describe("chat secure flows", () => {
     await page.keyboard.press("Escape");
     await page.locator('input[type="file"]').setInputFiles(["Clinical-report-for-care-team.txt", "Laboratory-values.csv", "Medical-record.pdf"].map((name) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from("Report content") })));
     await expect(page.locator("form button[type='submit']")).toBeEnabled();
-    await page.screenshot({ path: "../artifacts/design-qa/chat-attachments-desktop.png", fullPage: true });
+    await page.screenshot({ path: "test-results/design-qa/chat-attachments-desktop.png", fullPage: true });
     await page.setViewportSize({ width: 393, height: 852 });
     const composer = page.getByPlaceholder(/Nachricht eingeben/i);
     await expect(composer).toBeVisible();
     const box = await composer.boundingBox();
     expect(box!.y + box!.height).toBeLessThanOrEqual(852);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
-    await page.screenshot({ path: "../artifacts/design-qa/chat-attachments-mobile.png", fullPage: true });
+    await page.screenshot({ path: "test-results/design-qa/chat-attachments-mobile.png", fullPage: true });
   });
 
   test("PDF attachments use a PDF preview and corrupt PDF files keep a download fallback", async ({ page }) => {

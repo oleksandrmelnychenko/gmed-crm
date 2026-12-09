@@ -39,12 +39,12 @@ for (const lang of ["ru", "de"]) {
       const cancel = sheet.getByRole("button", { name: lang === "de" ? "Abbrechen" : "Отмена", exact: true });
       await expect(save).toBeDisabled();
       await expect(sheet.locator('input[value="Alex"]')).toBeVisible();
-      await page.screenshot({ path: `../artifacts/design-qa/patient-editor-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/patient-editor-${lang}-${width}.png`, animations: "disabled" });
       expect(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
       await sheet.getByRole("heading", { name: lang === "de" ? "Kontakt" : "Контакты", exact: true }).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: `../artifacts/design-qa/patient-editor-contacts-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/patient-editor-contacts-${lang}-${width}.png`, animations: "disabled" });
       await sheet.locator("textarea").last().scrollIntoViewIfNeeded();
-      await page.screenshot({ path: `../artifacts/design-qa/patient-editor-bottom-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/patient-editor-bottom-${lang}-${width}.png`, animations: "disabled" });
       await cancel.click();
       await expect(sheet).toBeHidden();
       await expect(page.getByRole("alertdialog")).toHaveCount(0);
@@ -64,7 +64,7 @@ for (const lang of ["ru", "de"]) {
       await expect(sheet.getByRole("alert")).toContainText(saveError);
       const alertBounds = await sheet.getByRole("alert").boundingBox();
       expect(alertBounds && alertBounds.y + alertBounds.height).toBeLessThanOrEqual(width === 390 ? 844 : 1000);
-      await page.screenshot({ path: `../artifacts/design-qa/patient-editor-footer-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/patient-editor-footer-${lang}-${width}.png`, animations: "disabled" });
       rejectSave = false;
       await save.click();
       await expect(save).toBeDisabled();

@@ -1,6 +1,6 @@
 //! A guardian login can acquire its owner's adult record without rotating the
 //! login or losing child access. All fixtures are synthetic, in disposable DBs.
-mod support;
+use crate::support;
 
 use axum::{
     Router,

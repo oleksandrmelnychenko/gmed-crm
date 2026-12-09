@@ -49,7 +49,8 @@ export function useTaskRealtimeRefresh(
   const { status } = useRealtimeConnectionStatus();
   const latest = useRef({ refresh, enabled, busy });
   const queued = useRef(false);
-  const lastRefresh = useRef(Date.now());
+  const lastRefresh = useRef(0);
+  useEffect(() => { lastRefresh.current = Date.now(); }, []);
   const requestRefresh = useCallback(() => {
     const current = latest.current;
     if (!current.enabled) return;

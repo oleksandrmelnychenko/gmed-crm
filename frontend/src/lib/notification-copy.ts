@@ -12,10 +12,10 @@
  */
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { formatUiText, t as translationsFor, type Lang, type Translations } from "@/lib/i18n";
-import { humanizeAuditCode } from "@/lib/i18n/catalogs/audit-activity";
+import { humanizeAuditCode } from "@/lib/i18n/audit-code";
 import { pluralWord } from "@/lib/i18n/plural";
 import { formatRoleLabel } from "@/lib/role-labels";
-import { leadSourceLabel } from "@/pages/leads/model/leads-model";
+import { leadSourceLabel } from "@/lib/lead-source-label";
 
 export interface NotificationFacts {
   kind: string;

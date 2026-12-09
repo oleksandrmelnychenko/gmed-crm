@@ -266,10 +266,8 @@ function PatientRelationEditorSheet({
     },
     [
       busy,
-      dictionary.common_active,
-      dictionary.common_failed_create,
-      dictionary.common_failed_update,
-      editingRelation?.id,
+      dictionary,
+      editingRelation,
       form,
       lang,
       onError,
@@ -277,9 +275,7 @@ function PatientRelationEditorSheet({
       onSaved,
       patientId,
       selectedRelatedPatient,
-      t.cf_required,
-      t.login_error_email_invalid,
-      t.patient_relation_name,
+      t,
     ],
   );
 

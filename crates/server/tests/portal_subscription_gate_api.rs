@@ -1,5 +1,5 @@
 //! Synthetic fixtures against a disposable database only.
-mod support;
+use crate::support;
 
 use axum::{
     body::Body,

@@ -2,7 +2,7 @@
 //! (owner decision 2026-11-15): prefill, staff edit with audit, list filter,
 //! status in the API and the once-per-stage notices of the daily job.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

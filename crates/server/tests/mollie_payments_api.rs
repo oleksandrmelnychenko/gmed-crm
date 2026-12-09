@@ -2,7 +2,7 @@
 //! button, the webhook booking and the pay link behind the invoice QR code,
 //! against a stand-in Mollie API.
 
-mod support;
+use crate::support;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

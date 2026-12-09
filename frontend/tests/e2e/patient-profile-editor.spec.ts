@@ -41,11 +41,11 @@ for (const lang of ["ru", "de"]) {
       await expect(birthDate).toBeVisible();
       expect((await sheet.getByRole("group").first().boundingBox())!.width).toBeGreaterThan(190);
       expect(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-      await page.screenshot({ path: `../artifacts/design-qa/patient-profile-editor-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/patient-profile-editor-${lang}-${width}.png`, animations: "disabled" });
       await sheet.getByRole("heading", { name: lang === "de" ? "Kontakt" : "Контакты", exact: true }).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: `../artifacts/design-qa/patient-profile-editor-contacts-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/patient-profile-editor-contacts-${lang}-${width}.png`, animations: "disabled" });
       await sheet.locator("textarea").last().scrollIntoViewIfNeeded();
-      await page.screenshot({ path: `../artifacts/design-qa/patient-profile-editor-bottom-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/patient-profile-editor-bottom-${lang}-${width}.png`, animations: "disabled" });
       // DSGVO consent and the confidentiality release are read-only here.
       for (const name of lang === "de"
         ? ["DSGVO unterschrieben", "Schweigepflicht freigegeben"]
@@ -70,7 +70,7 @@ for (const lang of ["ru", "de"]) {
       await expect(sheet.getByRole("alert")).toContainText(saveError);
       const bounds = await sheet.getByRole("alert").boundingBox();
       expect(bounds && bounds.y + bounds.height).toBeLessThanOrEqual(height);
-      await page.screenshot({ path: `../artifacts/design-qa/patient-profile-editor-footer-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/patient-profile-editor-footer-${lang}-${width}.png`, animations: "disabled" });
       rejectSave = false;
       await save.click();
       await expect(sheet).toBeHidden();

@@ -227,7 +227,7 @@ test("a position remark is sent with the invoice and can be changed on the draft
   await expect(dialog.getByRole("button", { name: "Добавить примечание: Service 2", exact: true })).toHaveCount(1);
   await dialog.getByRole("button", { name: "Добавить примечание: Service 1", exact: true }).click();
   await dialog.getByRole("textbox", { name: "Примечание в счёте: Service 1", exact: true }).fill("  за 2 и 3 квартал 2026 ");
-  await page.screenshot({ path: "../artifacts/design-qa/invoice-create-remark-ru.png", animations: "disabled" });
+  await page.screenshot({ path: "test-results/design-qa/invoice-create-remark-ru.png", animations: "disabled" });
   await dialog.getByRole("button", { name: "Создать счёт", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   const [write] = fixture.writes as { line_items: unknown[] }[];
@@ -247,7 +247,7 @@ test("a position remark is sent with the invoice and can be changed on the draft
   ]);
   await expect(remark).toHaveValue("счёт клиники № 4711");
   await remark.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: "../artifacts/design-qa/invoice-lines-remark-ru.png", animations: "disabled" });
+  await page.screenshot({ path: "test-results/design-qa/invoice-lines-remark-ru.png", animations: "disabled" });
   expect(fixture.errors).toEqual([]);
 });
 
@@ -377,7 +377,7 @@ test("a final invoice proposes the delivered quantities, services outside the es
     line_items: [{ line_index: 0, quantity: 5 }],
     order_services: [{ order_leistung_id: "service-x", quantity: 1 }],
   });
-  await page.screenshot({ path: "../artifacts/design-qa/invoice-create-final-actuals-ru.png", animations: "disabled" });
+  await page.screenshot({ path: "test-results/design-qa/invoice-create-final-actuals-ru.png", animations: "disabled" });
   await dialog.getByRole("button", { name: "Создать счёт", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(fixture.writes).toEqual([{
@@ -412,7 +412,7 @@ for (const lang of ["ru", "de"]) {
       fixture.postError = "Invoice quantity changed; reload the quote and try again";
       const dialog = await openCreate(page, lang);
       await expect(dialog.getByRole("button", { name: lang === "de" ? "Rechnung erstellen" : "Создать счёт", exact: true })).toBeEnabled();
-      await page.screenshot({ path: `../artifacts/design-qa/invoice-create-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/invoice-create-${lang}-${width}.png`, animations: "disabled" });
       await dialog.locator("textarea").first().fill("Invoice note");
       await dialog.getByRole("button", { name: lang === "de" ? "Rechnung erstellen" : "Создать счёт", exact: true }).click();
       const alert = dialog.getByTestId("invoice-create-footer").getByRole("alert");
@@ -423,7 +423,7 @@ for (const lang of ["ru", "de"]) {
       expect(box.y).toBeGreaterThan(0);
       expect(box.y + box.height).toBeLessThanOrEqual(width === 390 ? 844 : 1000);
       expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-      await page.screenshot({ path: `../artifacts/design-qa/invoice-create-error-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/invoice-create-error-${lang}-${width}.png`, animations: "disabled" });
       fixture.postError = "";
       await dialog.getByTestId("invoice-create-footer").getByRole("button", { name: lang === "de" ? "Prüfen" : "Проверить", exact: true }).click();
       await expect(alert).toHaveCount(0);
@@ -438,11 +438,11 @@ for (const lang of ["ru", "de"]) {
       const sheet = page.getByRole("dialog");
       await expect(sheet.getByText("Anna Beispiel", { exact: true })).toBeVisible();
       expect(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-      await page.screenshot({ path: `../artifacts/design-qa/invoice-detail-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/invoice-detail-${lang}-${width}.png`, animations: "disabled" });
       const firstService = sheet.getByText("Service 1", { exact: true }).filter({ visible: true });
       await firstService.scrollIntoViewIfNeeded();
       await expect(sheet.getByText(fixture.quote.line_items[0].notes, { exact: true })).toHaveCount(0);
-      await page.screenshot({ path: `../artifacts/design-qa/invoice-lines-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/invoice-lines-${lang}-${width}.png`, animations: "disabled" });
       await sheet.getByRole("button", { name: lang === "de" ? "PDF-Vorschau" : "Предпросмотр PDF", exact: true }).click();
       await expect.poll(() => fixture.pdfReads).toBe(1);
       // Drawn by pdf.js: a PDF <iframe> stays blank without the browser's viewer.

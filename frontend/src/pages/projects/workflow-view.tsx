@@ -561,9 +561,10 @@ export function ProjectWorkflowView({
   const outgoing = selectedTask ? dependencies.filter((dependency) => dependency.depends_on_task_id === selectedTask.id) : [];
   const stats = useMemo(() => projectWorkflowStats(tasks, dependencies), [dependencies, tasks]);
   const blockedTaskIds = useMemo(() => projectWorkflowBlockedTaskIds(tasks, dependencies), [dependencies, tasks]);
+  const [workflowRenderedAtMs] = useState(() => Date.now());
   const visibleTasks = useMemo(() => {
     const normalizedQuery = taskQuery.trim().toLocaleLowerCase();
-    const now = Date.now();
+    const now = workflowRenderedAtMs;
     return tasks.filter((task) => {
       const matchesQuery = !normalizedQuery || [task.title, localizeTaskTitle(task.title, lang), task.assigned_to_name, conciergeTaskCode(task), task.id]
         .some((value) => value.toLocaleLowerCase().includes(normalizedQuery));

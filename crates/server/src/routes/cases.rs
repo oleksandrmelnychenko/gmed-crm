@@ -513,7 +513,7 @@ async fn list_case_text_snippets(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo, Role::CeoAssistant]) {
         return e;
     }
 
@@ -1362,7 +1362,7 @@ async fn list_case_doctors(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo, Role::CeoAssistant]) {
         return e;
     }
 
@@ -1568,12 +1568,7 @@ async fn update_intake_completion(
         }
     };
 
-    if let Err(error) = transaction.commit().await {
-        tracing::error!(error = %error, case_id = %case_uuid, "commit case intake completion");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
-    }
-
-    state.audit_sender.try_send(audit::domain_event(
+    let intake_audit_event = audit::domain_event(
         if body.completed {
             "complete_case_intake"
         } else {
@@ -1583,7 +1578,16 @@ async fn update_intake_completion(
         "case",
         Some(case_uuid),
         serde_json::json!({ "completed": body.completed }),
-    ));
+    );
+    if let Err(error) = audit::write_in_transaction(&mut transaction, &intake_audit_event).await {
+        tracing::error!(error = %error, case_id = %case_uuid, "write case intake completion audit");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
+
+    if let Err(error) = transaction.commit().await {
+        tracing::error!(error = %error, case_id = %case_uuid, "commit case intake completion");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
     crate::realtime::publish_case_event(
         &state,
         Some(auth.user_id),

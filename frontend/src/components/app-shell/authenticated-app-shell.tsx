@@ -1,5 +1,5 @@
 import { AppearanceProvider } from "@/lib/use-appearance-theme";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { LoaderCircle } from "lucide-react";
 
@@ -19,8 +19,13 @@ import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { AppShellFrame } from "./app-shell-frame";
 import { PortalPatientSwitcherBanner } from "./portal-patient-switcher";
 import { resolveWorkspaceRailKind } from "./workspace-rail-resolver";
-import { ChildQuestionnairePanel } from "@/pages/patient-lead/child-questionnaire-panel";
 import { TwoFactorReminder } from "@/components/two-factor-reminder";
+
+const ChildQuestionnairePanel = lazy(() =>
+  import("@/pages/patient-lead/child-questionnaire-panel").then((module) => ({
+    default: module.ChildQuestionnairePanel,
+  })),
+);
 import { clearApiCache } from "@/lib/api";
 import { selectPortalPatient, usePortalPatientId } from "@/lib/portal-patient-context";
 import {
@@ -139,7 +144,11 @@ function AuthenticatedAppShellContent() {
       <TwoFactorReminder />
       {user?.role === "patient" && (
         normalizedPath === "/account" || (normalizedPath === "/" && !isLeadPortalUser(user))
-      ) && <ChildQuestionnairePanel key={`child-questionnaire-${user.id}`} />}
+      ) && (
+        <Suspense fallback={null}>
+          <ChildQuestionnairePanel key={`child-questionnaire-${user.id}`} />
+        </Suspense>
+      )}
       {!accountPage && patients.length > 1 ? (
         <PortalPatientSwitcherBanner
           patients={patients}

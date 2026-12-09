@@ -173,9 +173,9 @@ jobs:
           cosign-release: v3.1.4
 
       - name: Sign DEV image (keyless)
+        # All tags of a matrix leg share the exact same repo@digest, so sign once.
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-          TAGS: ${{ steps.meta.outputs.tags }}
+          IMAGE_REF: ${{ env.REGISTRY }}/${{ github.repository }}-${{ matrix.name }}@${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
           sign_with_retry() {
@@ -191,10 +191,7 @@ jobs:
               sleep $((attempt * 5))
             done
           }
-          for tag in $TAGS; do
-            ref="${tag%%:*}@${DIGEST}"
-            sign_with_retry "$ref"
-          done
+          sign_with_retry "$IMAGE_REF"
 
       - name: Output DEV digest
         run: |

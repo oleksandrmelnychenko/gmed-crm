@@ -11,10 +11,9 @@ environment  = "dev"
 # Nuremberg DC3. DE only — the compute module fails the plan otherwise.
 datacenter = "nbg1-dc3"
 
-# cpx32 = x86_64 DEV baseline. It matches the release workflow
-# architecture, so DEV can either build locally on host or pull the same
-# digest-pinned GHCR release images as PROD.
-server_type = "cpx32"
+# cpx42 = x86_64 DEV baseline (8 vCPU, 16 GB RAM) with headroom for local
+# builds and offline TranslateGemma 4B translation alongside OCR.
+server_type = "cpx42"
 
 image = "ubuntu-24.04"
 

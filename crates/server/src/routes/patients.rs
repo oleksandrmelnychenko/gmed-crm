@@ -10848,7 +10848,7 @@ async fn list_patient_invoices(
     let rows = sqlx::query(
         r#"SELECT i.id, i.invoice_number, i.invoice_type, i.status, i.issued_at, i.due_date,
                   i.total_gross, i.credited_amount, i.paid_amount, i.prepayment_applied_amount,
-                  o.order_number, q.quote_number
+                  i.line_items, o.order_number, q.quote_number
            FROM invoices i
            LEFT JOIN orders o ON o.id = i.order_id
            LEFT JOIN quotes q ON q.id = i.quote_id
@@ -10869,6 +10869,10 @@ async fn list_patient_invoices(
     let items = rows
         .into_iter()
         .map(|row| {
+            let invoice_type = row.try_get::<String, _>("invoice_type").unwrap_or_default();
+            let line_items = row
+                .try_get::<Value, _>("line_items")
+                .unwrap_or_else(|_| Value::Array(Vec::new()));
             let total_gross = row
                 .try_get::<rust_decimal::Decimal, _>("total_gross")
                 .unwrap_or(rust_decimal::Decimal::ZERO);
@@ -10884,7 +10888,7 @@ async fn list_patient_invoices(
             serde_json::json!({
                 "id": row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
                 "invoice_number": row.try_get::<String, _>("invoice_number").unwrap_or_default(),
-                "invoice_type": row.try_get::<String, _>("invoice_type").unwrap_or_default(),
+                "invoice_type": invoice_type,
                 "status": row.try_get::<String, _>("status").unwrap_or_default(),
                 "display_status": crate::routes::invoices::invoice_display_status(
                     &row.try_get::<String, _>("status").unwrap_or_default(),
@@ -10900,7 +10904,10 @@ async fn list_patient_invoices(
                 "prepayment_applied_amount": prepayment_applied_amount.round_cents().normalize().to_string(),
                 "balance_due": (total_gross - credited_amount - paid_amount - prepayment_applied_amount).max(rust_decimal::Decimal::ZERO).round_cents().normalize().to_string(),
                 "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
-                "quote_number": row.try_get::<Option<String>, _>("quote_number").unwrap_or_default(),
+                "quote_number": row
+                    .try_get::<Option<String>, _>("quote_number")
+                    .unwrap_or_default()
+                    .filter(|_| crate::routes::invoices::invoice_bills_quote(&invoice_type, &line_items)),
             })
         })
         .collect::<Vec<_>>();
@@ -13681,6 +13688,81 @@ pub(crate) async fn has_patient_access(
     }
 
     has_baseline_patient_access(state, auth, patient_id).await
+}
+
+/// Assignment-scoped patient access that also honors explicit per-user/profile
+/// `DENY` rules without allowing a `View` allow-rule to widen assignment scope.
+/// Runs a single assignment lookup instead of querying twice.
+pub(crate) async fn has_assigned_patient_access(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Uuid,
+) -> Result<bool, axum::response::Response> {
+    if auth.role == Role::Ceo {
+        return Ok(true);
+    }
+
+    match resolve_explicit_patient_access(state, auth, patient_id, AccessCapability::View).await? {
+        ResourceAccessDecision::DenySystemBoundary | ResourceAccessDecision::Deny(_) => {
+            return Ok(false);
+        }
+        ResourceAccessDecision::NoExplicitRule if !auth.can(Capability::PatientsView) => {
+            return Ok(false);
+        }
+        ResourceAccessDecision::Allow(_) | ResourceAccessDecision::NoExplicitRule => {}
+    }
+
+    access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, patient_id = %patient_id, "Failed to validate patient assignment");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to validate patient access",
+            )
+        })
+}
+
+pub(crate) async fn ensure_assigned_patient_access(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Uuid,
+) -> Result<(), axum::response::Response> {
+    if has_assigned_patient_access(state, auth, patient_id).await? {
+        Ok(())
+    } else {
+        Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
+    }
+}
+
+/// Billing/package patient access: CEO always has access; CEO Assistant and
+/// Billing follow canonical [`has_patient_access`] (so explicit `DENY` rules on
+/// sensitive/VIP patients are enforced); other staff roles require both an
+/// active assignment and absence of an explicit `DENY`.
+pub(crate) async fn has_billing_patient_access(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Uuid,
+) -> Result<bool, axum::response::Response> {
+    if auth.role == Role::Ceo {
+        return Ok(true);
+    }
+    if matches!(auth.role, Role::CeoAssistant | Role::Billing) {
+        return has_patient_access(state, auth, patient_id).await;
+    }
+    has_assigned_patient_access(state, auth, patient_id).await
+}
+
+pub(crate) async fn ensure_billing_patient_access(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Uuid,
+) -> Result<(), axum::response::Response> {
+    if has_billing_patient_access(state, auth, patient_id).await? {
+        Ok(())
+    } else {
+        Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
+    }
 }
 
 /// Art. 18 DSGVO: once a restriction request is executed the record may still

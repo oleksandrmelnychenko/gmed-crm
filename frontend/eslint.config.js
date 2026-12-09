@@ -26,14 +26,59 @@ export default defineConfig([
     rules: {
       'react-refresh/only-export-components': 'off',
       'react-hooks/exhaustive-deps': 'off',
-      // React Hooks 7 adds compiler diagnostics to its recommended preset.
-      // The current application has not enabled the React Compiler yet; keep
-      // the established Rules of Hooks gate while that migration is handled
-      // separately from release stabilization.
-      'react-hooks/preserve-manual-memoization': 'off',
-      'react-hooks/purity': 'off',
-      'react-hooks/refs': 'off',
+      // React Compiler is enabled in vite.config.ts (babel-plugin-react-compiler).
+      // Enforce purity, preserve-manual-memoization, and refs globally; legacy
+      // ref-during-render debt (36 files) is ratcheted below, and
+      // set-state-in-effect (285 legacy sites) is tracked separately.
+      'react-hooks/preserve-manual-memoization': 'error',
+      'react-hooks/purity': 'error',
+      'react-hooks/refs': 'error',
       'react-hooks/set-state-in-effect': 'off',
+    },
+  },
+  {
+    // Legacy baseline for react-hooks/refs (36 files). Do NOT add new files here;
+    // remove entries as these files are refactored.
+    files: [
+      'src/lib/use-appearance-theme.ts',
+      'src/lib/use-unsaved-guard.ts',
+      'src/pages/documents/ui/document-review-status.tsx',
+      'src/pages/documents/ui/document-translation-dialog.tsx',
+      'src/pages/documents/ui/floating-viewer/detached-document-host.tsx',
+      'src/pages/documents/ui/floating-viewer/zoomable-image.tsx',
+      'src/pages/invoices/page.tsx',
+      'src/pages/leads/model/use-lead-payer-declaration.ts',
+      'src/pages/leads/ui/lead-identity-document-data.tsx',
+      'src/pages/leads/ui/lead-identity-recognition.tsx',
+      'src/pages/leads/ui/lead-payer-paper-path.tsx',
+      'src/pages/leads/ui/lead-payer-payment-route.tsx',
+      'src/pages/leads/ui/lead-payer-section.tsx',
+      'src/pages/leads/ui/lead-representative-details.tsx',
+      'src/pages/medications/page.tsx',
+      'src/pages/notes/page.tsx',
+      'src/pages/orders/ui/order-appointment-entry.tsx',
+      'src/pages/orders/ui/order-non-medical-appointment-dialog.tsx',
+      'src/pages/orders/ui/order-plan-agreement.tsx',
+      'src/pages/orders/ui/order-planning-workspace.tsx',
+      'src/pages/orders/ui/order-visit-planner.tsx',
+      'src/pages/patient-lead/lead-request-billing.tsx',
+      'src/pages/patient-lead/lead-request-consent-form.tsx',
+      'src/pages/patient-lead/lead-request-date-refusal.tsx',
+      'src/pages/patient-lead/lead-request-disclosure-step.tsx',
+      'src/pages/patient-lead/lead-request-follow-up.tsx',
+      'src/pages/patient-lead/lead-request-invoice-recipient.tsx',
+      'src/pages/patient-lead/lead-request-page.tsx',
+      'src/pages/patient-lead/lead-request-parts.tsx',
+      'src/pages/patient-lead/lead-request-payer-section.tsx',
+      'src/pages/patient-lead/lead-request-representation.tsx',
+      'src/pages/patient-lead/lead-request-server-sync.ts',
+      'src/pages/patients/ui/sections/patient-documents-tab.tsx',
+      'src/pages/payer-link/payer-link-form.tsx',
+      'src/pages/payer-link/payer-link-page.tsx',
+      'src/pages/payer-link/payer-link-parts.tsx',
+    ],
+    rules: {
+      'react-hooks/refs': 'off',
     },
   },
   {

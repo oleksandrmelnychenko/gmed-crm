@@ -3,7 +3,7 @@
 //! and of a third-party payer, and staff's confirmation of the payment from
 //! the person's own account. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

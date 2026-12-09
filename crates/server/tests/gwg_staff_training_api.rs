@@ -2,7 +2,7 @@
 //! Lernen": records, the generated sheet in the personnel file, the signed
 //! scan, the employee's own view and who may do what. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

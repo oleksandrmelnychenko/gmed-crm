@@ -161,7 +161,8 @@ pub(crate) async fn blocked_by_ip_whitelist(state: &AppState, ip: Option<&str>) 
             });
     let allowed = ip_whitelist_allows(client_ip, &entries);
     if !allowed {
-        tracing::warn!(ip = client_ip, "Blocked by IP whitelist");
+        let ip_hash = state.audit_sender.hash_ip_from_str(client_ip);
+        tracing::warn!(ip_hash = ?ip_hash, "Blocked by IP whitelist");
     }
     !allowed
 }

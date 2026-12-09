@@ -20,7 +20,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 use uuid::Uuid;
 
-use crate::access;
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::money::{self, CommercialRounding};
@@ -4478,7 +4477,7 @@ fn line_outside_quote(line: &serde_json::Map<String, Value>) -> bool {
 /// Whether the printed invoice names its estimate («Angebot»): every invoice
 /// linked to one does, except one whose lines all bill something outside the
 /// estimate, like an interim of basket items (QA 2026-12-08 T3-18).
-fn invoice_bills_quote(invoice_type: &str, line_items: &Value) -> bool {
+pub(crate) fn invoice_bills_quote(invoice_type: &str, line_items: &Value) -> bool {
     if invoice_type == "advance" {
         return true;
     }
@@ -4707,19 +4706,7 @@ async fn can_access_patient(
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<bool, axum::response::Response> {
-    if matches!(auth.role, Role::Ceo | Role::CeoAssistant | Role::Billing) {
-        return Ok(true);
-    }
-
-    access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, patient_id = %patient_id, "validate patient access");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to validate patient access",
-            )
-        })
+    super::patients::has_billing_patient_access(state, auth, patient_id).await
 }
 
 async fn ensure_patient_access(
@@ -7523,6 +7510,7 @@ async fn load_invoice_detail(
         "updated_at": row.try_get::<Option<DateTime<Utc>>, _>("payer_updated_at").unwrap_or_default().map(|v| v.to_rfc3339()),
     });
 
+    let detail_invoice_type = row.try_get::<String, _>("invoice_type").unwrap_or_default();
     let mut detail = serde_json::json!({
         "advance_categories": advance_categories,
         "expected_prepayment_gross": expected_prepayment.map(decimal_to_string),
@@ -7530,7 +7518,10 @@ async fn load_invoice_detail(
         "mollie_issues": mollie_issues,
         "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
         "quote_id": row.try_get::<Option<Uuid>, _>("quote_id").unwrap_or_default(),
-        "quote_number": row.try_get::<Option<String>, _>("quote_number").unwrap_or_default(),
+        "quote_number": row
+            .try_get::<Option<String>, _>("quote_number")
+            .unwrap_or_default()
+            .filter(|_| invoice_bills_quote(&detail_invoice_type, &line_items)),
         "recipient": recipient,
         "release_checks": release_checks,
         "stored_document": stored_document,
@@ -7545,7 +7536,7 @@ async fn load_invoice_detail(
         "patient_pid": patient_pid_opt,
         "invoice_number": row.try_get::<Option<String>, _>("invoice_number").unwrap_or_default(),
         "released_at": row.try_get::<Option<DateTime<Utc>>, _>("released_at").unwrap_or_default().map(|value| value.to_rfc3339()),
-        "invoice_type": row.try_get::<String, _>("invoice_type").unwrap_or_default(),
+        "invoice_type": detail_invoice_type,
                     "currency": row.try_get::<String, _>("currency").unwrap_or_else(|_| "EUR".to_string()),
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
         "display_status": invoice_display_status(&invoice_status, total_gross, credited_amount),

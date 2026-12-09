@@ -1,8 +1,18 @@
+import { lazy, Suspense } from "react";
 import { matchPath } from "react-router-dom";
 
 import { OrderWorkspaceNav } from "../order-workspace-nav";
-import { AppointmentWorkspaceNav } from "@/pages/appointments/ui/appointment-workspace-nav";
-import { PatientWorkspaceNav } from "@/pages/patients/ui/patient-workspace-nav";
+
+const AppointmentWorkspaceNav = lazy(() =>
+  import("@/pages/appointments/ui/appointment-workspace-nav").then((module) => ({
+    default: module.AppointmentWorkspaceNav,
+  })),
+);
+const PatientWorkspaceNav = lazy(() =>
+  import("@/pages/patients/ui/patient-workspace-nav").then((module) => ({
+    default: module.PatientWorkspaceNav,
+  })),
+);
 
 export type WorkspaceRailKind =
   | "patient"
@@ -51,13 +61,21 @@ type WorkspaceRailResolverProps = {
 export function WorkspaceRailResolver({ workspaceRailKind }: WorkspaceRailResolverProps) {
   switch (workspaceRailKind) {
     case "patient":
-      return <PatientWorkspaceNav />;
+      return (
+        <Suspense fallback={null}>
+          <PatientWorkspaceNav />
+        </Suspense>
+      );
     case "order":
       return <OrderWorkspaceNav />;
     case "patient-order":
       return <OrderWorkspaceNav />;
     case "appointment":
-      return <AppointmentWorkspaceNav />;
+      return (
+        <Suspense fallback={null}>
+          <AppointmentWorkspaceNav />
+        </Suspense>
+      );
     default:
       return null;
   }

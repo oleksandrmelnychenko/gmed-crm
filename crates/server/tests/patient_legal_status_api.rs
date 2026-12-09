@@ -5,7 +5,7 @@
 //! by hand before stay set, keep counting for the gates and are flagged on
 //! the card. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

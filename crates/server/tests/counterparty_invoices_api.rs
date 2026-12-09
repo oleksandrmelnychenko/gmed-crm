@@ -1,7 +1,7 @@
 //! Integration tests for Task D: Outgoing invoices to clinics/providers,
 //! doctors, and any person/entity in the system (`invoice_scope = 'counterparty'`).
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

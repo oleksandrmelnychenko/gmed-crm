@@ -7,7 +7,7 @@
 //! suite drops the constraint in its own disposable database, writes the rows
 //! the old code left behind, runs the very same migration file again and
 //! checks the repaired rows, their audit rows and the validated constraint.
-mod support;
+use crate::support;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;

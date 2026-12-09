@@ -2,7 +2,7 @@
 //! patient or a trusted contact of an open request becomes a lead of their own
 //! with the identity data GMED already holds pre-filled (`POST /leads` with
 //! `source_person`). Synthetic data only, in disposable databases.
-mod support;
+use crate::support;
 
 use axum::{
     Router,

@@ -3,7 +3,7 @@
 //! goes through the HTTP API the way the cabinet and the staff wizard call
 //! it, and asserts what the screens would show next. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

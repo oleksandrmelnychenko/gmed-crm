@@ -881,20 +881,22 @@ function useReportsPageContent() {
     () => new Set(forecasting?.allowed_sections ?? []),
     [forecasting?.allowed_sections],
   );
+  const reportDoctors = data?.doctors;
   const visibleDoctors = useMemo(() => {
-    if (!data?.doctors) return [];
-    if (!selectedClinicId) return data.doctors;
-    return data.doctors.filter((item) => item.provider_id === selectedClinicId);
-  }, [data?.doctors, selectedClinicId]);
+    if (!reportDoctors) return [];
+    if (!selectedClinicId) return reportDoctors;
+    return reportDoctors.filter((item) => item.provider_id === selectedClinicId);
+  }, [reportDoctors, selectedClinicId]);
   const selectedClinic = useMemo(
     () => data?.clinics.find((item) => item.provider_id === selectedClinicId) ?? null,
     [data?.clinics, selectedClinicId],
   );
+  const reportProviderCosts = data?.provider_costs;
   const visibleProviderCosts = useMemo(() => {
-    if (!data?.provider_costs) return [];
-    if (!selectedClinicId) return data.provider_costs;
-    return data.provider_costs.filter((item) => item.provider_id === selectedClinicId);
-  }, [data?.provider_costs, selectedClinicId]);
+    if (!reportProviderCosts) return [];
+    if (!selectedClinicId) return reportProviderCosts;
+    return reportProviderCosts.filter((item) => item.provider_id === selectedClinicId);
+  }, [reportProviderCosts, selectedClinicId]);
   const taxonomyFilterLabel = t.providers_category;
   const taxonomyAllLabel = t.providers_all;
   const clinicColumns = useMemo<ColumnDef<ClinicReportRow>[]>(

@@ -3,7 +3,7 @@
 //! portal. A removal applies at once, an addition once the new version of the
 //! consent form is signed; the lead the patient came from stays frozen.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

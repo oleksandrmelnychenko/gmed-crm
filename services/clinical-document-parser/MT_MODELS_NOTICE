@@ -34,3 +34,21 @@ Attribution / citation:
 Each model directory also contains SOURCE.json with its repository and
 revision. Translations produced with these models are unreviewed drafts and
 must be checked by a human before clinical use.
+
+Optional host-mounted TranslateGemma 4B IT model (/app/mt-models-llm)
+=====================================================================
+
+When deployed with `docker-compose.prod-mt-llm.yml` or
+`docker-compose.dev-mt-llm.yml`, `app/mt_api.py` runs Google's TranslateGemma
+4B IT model (`google/translategemma-4b-it`) offline via `llama-server`
+(`ggml-org/llama.cpp`, MIT license) with the baseline OPUS-MT models above kept
+as fallback.
+
+| Quant  | Hugging Face repository              | Filename                           | SHA-256                                                          | License            |
+|--------|--------------------------------------|------------------------------------|------------------------------------------------------------------|--------------------|
+| Q4_K_M | mradermacher/translategemma-4b-it-GGUF | translategemma-4b-it.Q4_K_M.gguf | 526747309109c016db547c6fc1c7b0c9c286b5e7a7556827b5419fd9543a09cd | Gemma Terms of Use |
+| Q6_K   | mradermacher/translategemma-4b-it-GGUF | translategemma-4b-it.Q6_K.gguf   | 5a3870618fe6e0d90232efa3b4dba3877e9be5da4ea998de52605d7f2b6b808f | Gemma Terms of Use |
+
+Gemma is provided under and subject to the Gemma Terms of Use found at
+https://ai.google.dev/gemma/terms. Translations remain unreviewed drafts and
+must be checked by a human before clinical use.

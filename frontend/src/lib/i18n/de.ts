@@ -1,10 +1,10 @@
 import type { TranslationShape as Translations } from "./translations-shape";
 import { accessSecurityDe } from "./catalogs/access-security";
-import { adminSystemDe } from "./catalogs/admin-system";
+import { adminSystemDe } from "./catalogs/admin-system.de";
 import { auditActivityUiTextDe } from "./catalogs/audit-activity";
-import { casesClinicalDe } from "./catalogs/cases-clinical";
-import { clinicalDe } from "./catalogs/clinical";
-import { extractedUiDe } from "./catalogs/extracted-ui";
+import { casesClinicalDe } from "./catalogs/cases-clinical.de";
+import { clinicalDe } from "./catalogs/clinical.de";
+import { extractedUiDe } from "./catalogs/extracted-ui.de";
 import { ordersUiDe } from "./catalogs/orders-ui";
 import { billingUiDe } from "./catalogs/billing-ui";
 import { legalStatusUiDe } from "./catalogs/legal-status-ui";
@@ -13,11 +13,11 @@ import { careUiDe } from "./catalogs/care-ui";
 import { ordersRound3UiDe } from "./catalogs/orders-round3-ui";
 import { financeBalancesDe } from "./catalogs/finance-balances";
 import { gwgTrainingDe } from "./catalogs/gwg-training";
-import { operationsDe } from "./catalogs/operations";
-import { patientsPortalDe } from "./catalogs/patients-portal";
+import { operationsDe } from "./catalogs/operations.de";
+import { patientsPortalDe } from "./catalogs/patients-portal.de";
 import { portalQaUiDe } from "./catalogs/portal-qa-ui";
-import { personnelDe } from "./catalogs/personnel";
-import { revenueDe } from "./catalogs/revenue";
+import { personnelDe } from "./catalogs/personnel.de";
+import { revenueDe } from "./catalogs/revenue.de";
 import { sanctionsDe } from "./catalogs/sanctions";
 import { sharedCoreDe } from "./catalogs/shared";
 import { staffAccessDe } from "./catalogs/staff-access";
@@ -203,8 +203,8 @@ export const de = {
   role_ceo: "CEO",
   role_ceo_assistant: "CEO-Assistent",
   role_patient_manager: "Patientenmanager",
-  role_teamlead_interpreter: "Teamlead Mitarbeitende",
-  role_interpreter: "Mitarbeitender",
+  role_teamlead_interpreter: "Teamlead Dolmetscher",
+  role_interpreter: "Dolmetscher",
   role_concierge: "Concierge",
   role_billing: "Abrechnung",
   role_sales: "Vertrieb",
@@ -220,9 +220,9 @@ export const de = {
   cabinet_subtitle_patient_manager:
     "Cockpit der Patientenbetreuung: eigene Patienten, Leads, Aufträge und Verträge.",
   cabinet_subtitle_teamlead_interpreter:
-    "Teamlead-Cockpit: Einsatzplanung, Dokumente und Stundenfreigabe.",
+    "Teamlead-Cockpit: Einsatzplanung der Dolmetscher, Dokumente und Stundenfreigabe.",
   cabinet_subtitle_interpreter:
-    "Mitarbeiter-Cockpit: eigene Termine, Dokumente, Aufgaben und Stunden.",
+    "Dolmetscher-Cockpit: eigene Termine, Dokumente, Aufgaben und Stunden.",
   cabinet_subtitle_concierge:
     "Concierge-Cockpit: Services, Hotels, Termine und das Service-Raster der Leads.",
   cabinet_subtitle_billing:

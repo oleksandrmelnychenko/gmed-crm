@@ -1,7 +1,7 @@
 //! Several visits of an order created in one action from the planning grid
 //! (planning stage 6) and the busy time the grid shows. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

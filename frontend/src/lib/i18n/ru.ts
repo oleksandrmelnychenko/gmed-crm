@@ -1,10 +1,10 @@
 import type { TranslationShape as Translations } from "./translations-shape";
 import { accessSecurityRu } from "./catalogs/access-security";
-import { adminSystemRu } from "./catalogs/admin-system";
+import { adminSystemRu } from "./catalogs/admin-system.ru";
 import { auditActivityUiTextRu } from "./catalogs/audit-activity";
-import { casesClinicalRu } from "./catalogs/cases-clinical";
-import { clinicalRu } from "./catalogs/clinical";
-import { extractedUiRu } from "./catalogs/extracted-ui";
+import { casesClinicalRu } from "./catalogs/cases-clinical.ru";
+import { clinicalRu } from "./catalogs/clinical.ru";
+import { extractedUiRu } from "./catalogs/extracted-ui.ru";
 import { ordersUiRu } from "./catalogs/orders-ui";
 import { billingUiRu } from "./catalogs/billing-ui";
 import { legalStatusUiRu } from "./catalogs/legal-status-ui";
@@ -13,11 +13,11 @@ import { careUiRu } from "./catalogs/care-ui";
 import { ordersRound3UiRu } from "./catalogs/orders-round3-ui";
 import { financeBalancesRu } from "./catalogs/finance-balances";
 import { gwgTrainingRu } from "./catalogs/gwg-training";
-import { operationsRu } from "./catalogs/operations";
-import { patientsPortalRu } from "./catalogs/patients-portal";
+import { operationsRu } from "./catalogs/operations.ru";
+import { patientsPortalRu } from "./catalogs/patients-portal.ru";
 import { portalQaUiRu } from "./catalogs/portal-qa-ui";
-import { personnelRu } from "./catalogs/personnel";
-import { revenueRu } from "./catalogs/revenue";
+import { personnelRu } from "./catalogs/personnel.ru";
+import { revenueRu } from "./catalogs/revenue.ru";
 import { sanctionsRu } from "./catalogs/sanctions";
 import { sharedCoreRu } from "./catalogs/shared";
 import { staffAccessRu } from "./catalogs/staff-access";
@@ -202,8 +202,8 @@ export const ru = {
   role_ceo: "Генеральный директор",
   role_ceo_assistant: "Ассистент директора",
   role_patient_manager: "Менеджер пациентов",
-  role_teamlead_interpreter: "Тимлид сотрудников",
-  role_interpreter: "Сотрудник",
+  role_teamlead_interpreter: "Тимлид переводчиков",
+  role_interpreter: "Переводчик",
   role_concierge: "Консьерж",
   role_billing: "Бухгалтерия",
   role_sales: "Отдел продаж",
@@ -218,9 +218,9 @@ export const ru = {
   cabinet_subtitle_patient_manager:
     "Кабинет менеджера пациентов: свои пациенты, лиды, заказы и контракты.",
   cabinet_subtitle_teamlead_interpreter:
-    "Кабинет тимлида: планирование сотрудников, документы и подтверждение часов.",
+    "Кабинет тимлида переводчиков: планирование переводчиков, документы и подтверждение часов.",
   cabinet_subtitle_interpreter:
-    "Кабинет сотрудника: свои приёмы, документы, задачи и учёт часов.",
+    "Кабинет переводчика: свои приёмы, документы, задачи и учёт часов.",
   cabinet_subtitle_concierge:
     "Кабинет консьержа: сервисы, отели, приёмы и сервисная сетка лидов.",
   cabinet_subtitle_billing:

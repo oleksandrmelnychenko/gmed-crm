@@ -175,7 +175,7 @@ test("named suppliers without registry links stay separate and preserve paid fil
   await expect(table.locator('[role="cell"][data-column-id="provider"]')).toHaveCount(1);
   await table.getByText(telekom.provider_name, { exact: true }).click();
   await expect(table.getByText("TELEKOM-PAID", { exact: true })).toBeVisible();
-  await page.screenshot({ path: "../artifacts/design-qa/provider-names-and-filters.png" });
+  await page.screenshot({ path: "test-results/design-qa/provider-names-and-filters.png" });
 });
 
 test("patient search combines with balance filters and zero advances have no minus sign", async ({ page }) => {
@@ -239,11 +239,11 @@ for (const lang of ["ru", "de"] as const) test(`incoming invoice approval and pa
   await page.keyboard.press("Escape");
   await expect(table.getByText(lang === "ru" ? "Оплачен" : "Bezahlt", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/invoices\?source=incoming/);
-  await page.screenshot({ path: `../artifacts/design-qa/incoming-invoices-${lang}-desktop.png` });
+  await page.screenshot({ path: `test-results/design-qa/incoming-invoices-${lang}-desktop.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
   await expect(pay).toBeVisible();
-  await page.screenshot({ path: `../artifacts/design-qa/incoming-invoices-${lang}-mobile.png`, fullPage: true });
+  await page.screenshot({ path: `test-results/design-qa/incoming-invoices-${lang}-mobile.png`, fullPage: true });
   // The paid invoice keeps its GMED payment history reachable on a phone.
   await pay.click();
   await expect(choice.getByRole("button", { name: lang === "ru" ? /^История оплат GMED/ : /^GMED-Zahlungsverlauf/ })).toBeEnabled();
@@ -275,10 +275,10 @@ test("financial events update balances without a refresh button and coalesce dur
   gate.release();
   await expect(summary(page, "Patientenforderungen")).toContainText("250,00");
   expect(api.state.positionReads).toBe(reads + 1);
-  await page.screenshot({ path: "../artifacts/design-qa/company-finance-live-desktop.png", fullPage: true });
+  await page.screenshot({ path: "test-results/design-qa/company-finance-live-desktop.png", fullPage: true });
   await page.setViewportSize({ width: 393, height: 852 });
   await expect(page.getByRole("button", { name: "Aktualisieren", exact: true })).toHaveCount(0);
-  await page.screenshot({ path: "../artifacts/design-qa/company-finance-live-mobile.png", fullPage: true });
+  await page.screenshot({ path: "test-results/design-qa/company-finance-live-mobile.png", fullPage: true });
 });
 
 test("lost realtime connections recover automatically, pause in hidden tabs, and retry errors", async ({ page }) => {
@@ -393,7 +393,7 @@ for (const lang of ["ru", "de"] as const) {
       await expect(surface.getByText("NO-SOURCE", { exact: true })).toBeVisible();
       await expect(surface.getByRole("button", { name: /NO-SOURCE/ })).toHaveCount(0);
       await link.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: `../artifacts/design-qa/provider-original-${lang}-${width}.png` });
+      await page.screenshot({ path: `test-results/design-qa/provider-original-${lang}-${width}.png` });
     }
     expect(requests).toHaveLength(2);
     expect(requests.every(url => new URL(url).search === "")).toBe(true);
@@ -432,7 +432,7 @@ for (const lang of ["ru", "de"] as const) {
       expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(tableBounds!.x + tableBounds!.width);
     }
     await table.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `../artifacts/design-qa/provider-documents-${lang}-desktop.png` });
+    await page.screenshot({ path: `test-results/design-qa/provider-documents-${lang}-desktop.png` });
     // The payment action stays visible without horizontal scrolling.
     const pay = table.getByRole("button", { name: lang === "ru" ? "Записать оплату" : "Zahlung erfassen", exact: true });
     const payBounds = await pay.boundingBox();
@@ -447,7 +447,7 @@ for (const lang of ["ru", "de"] as const) {
     await expect(page.getByRole("listitem").getByText("LIVE-INVOICE-1", { exact: true })).toBeVisible();
     await expect(page.getByRole("listitem").getByText(lang === "ru" ? "Статус" : "Status", { exact: true })).toBeVisible();
     await expect(page.getByRole("listitem").getByText(lang === "ru" ? "Осталось выплатить" : "Noch zu zahlen", { exact: true })).toBeVisible();
-    await page.screenshot({ path: `../artifacts/design-qa/provider-documents-${lang}-mobile.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/design-qa/provider-documents-${lang}-mobile.png`, fullPage: true });
   });
 }
 

@@ -58,7 +58,7 @@ static HAS_OCRB_LANG: OnceLock<bool> = OnceLock::new();
 
 fn tesseract_has_ocrb() -> bool {
     *HAS_OCRB_LANG.get_or_init(|| {
-        std::process::Command::new("tesseract")
+        crate::subprocess::sanitized_std_command("tesseract")
             .arg("--list-langs")
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -192,7 +192,7 @@ async fn pdf_pages(
     work_dir: &Path,
     deadline: tokio::time::Instant,
 ) -> Result<Vec<PathBuf>, RecognitionError> {
-    let mut command = tokio::process::Command::new("pdftoppm");
+    let mut command = crate::subprocess::sanitized_tokio_command("pdftoppm");
     command
         .arg("-r")
         .arg("250")
@@ -242,7 +242,7 @@ async fn ocr_mrz(
     thresholding: &str,
     deadline: tokio::time::Instant,
 ) -> Result<Option<String>, RecognitionError> {
-    let mut command = tokio::process::Command::new("tesseract");
+    let mut command = crate::subprocess::sanitized_tokio_command("tesseract");
     command
         .env("OMP_THREAD_LIMIT", "1")
         .arg(image)
@@ -290,7 +290,7 @@ async fn ocr_words(
     deadline: tokio::time::Instant,
 ) -> Result<Option<Vec<Word>>, RecognitionError> {
     for &lang in languages {
-        let mut command = tokio::process::Command::new("tesseract");
+        let mut command = crate::subprocess::sanitized_tokio_command("tesseract");
         command
             .env("OMP_THREAD_LIMIT", "1")
             .arg(image)

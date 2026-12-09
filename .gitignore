@@ -17,7 +17,14 @@ node_modules/
 /uploads/
 /frontend/test-results/
 /frontend/playwright-report/
-/output/**/test-results/
+/artifacts/
+/output/
+/audit-orders-gates/
+/design-qa-artifacts/
+/qa/
+/*.png
+/design-qa.md
+/docker-compose.override.yml
 /frontend/.playwright-live-state.json
 __pycache__/
 *.py[cod]

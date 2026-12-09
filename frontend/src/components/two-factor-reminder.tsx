@@ -4,7 +4,7 @@ import { useLocation } from "react-router-dom";
 import { StaffLink } from "@/components/staff-link";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
-import { fetchTotpStatus } from "@/pages/two-factor";
+import { fetchTotpStatus } from "@/lib/totp-api";
 
 /**
  * Shown on every staff page until a role that must use a second factor has

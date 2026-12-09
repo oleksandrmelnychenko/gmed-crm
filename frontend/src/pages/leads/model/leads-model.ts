@@ -669,35 +669,12 @@ const LEAD_LEGAL_SEX_LABEL_KEYS = {
   no_entry: "lead_legal_sex_no_entry",
 } satisfies Partial<Record<string, TranslationKey>>;
 
-const LEAD_SOURCE_LABEL_KEYS = {
-  manual: "lead_source_manual",
-  existing_patient: "lead_source_existing_patient",
-  agent: "lead_source_agent",
-  website: "lead_source_website",
-  apply: "lead_source_website_wizard",
-  website_wizard: "lead_source_website_wizard",
-  wizard: "lead_source_website_wizard",
-  // The public questionnaire (website_questionnaire; older rows: questionnaire, oprosnik).
-  website_questionnaire: "lead_source_website_questionnaire",
-  questionnaire: "lead_source_website_questionnaire",
-  oprosnik: "lead_source_website_questionnaire",
-  website_contact: "lead_source_visitor_facade",
-  website_contact_form: "lead_source_visitor_facade",
-  website_form: "lead_source_visitor_facade",
-  contact_form: "lead_source_visitor_facade",
-  visitor_facade: "lead_source_visitor_facade",
-  referral: "lead_source_referral",
-  phone: "lead_source_phone",
-  email: "lead_source_email",
-  whatsapp: "lead_source_whatsapp",
-  partner: "lead_source_partner",
-  social_media: "lead_source_social_media",
-  google_ads: "lead_source_google_ads",
-  facebook: "lead_source_facebook",
-  instagram: "lead_source_instagram",
-  walk_in: "lead_source_walk_in",
-  other: "lead_source_other",
-} satisfies Partial<Record<string, TranslationKey>>;
+import {
+  LEAD_SOURCE_LABEL_KEYS,
+  leadSourceLabel,
+  normalizeLeadOrigin,
+} from "@/lib/lead-source-label";
+export { leadSourceLabel };
 
 /**
  * The sources staff pick when they create a lead (one key per label; older
@@ -1158,24 +1135,6 @@ export function legalSexLabel(
     LEAD_LEGAL_SEX_LABEL_KEYS,
     runtimeTranslations(translations),
   );
-}
-
-export function leadSourceLabel(
-  source: string | null | undefined,
-  translations?: Translations,
-) {
-  const normalizedSource = normalizeLeadOrigin(source);
-  // An anonymised lead keeps the placeholder source "Deleted" (QA 2026-10-11 N-17): no source to name.
-  if (normalizedSource === "deleted") return runtimeTranslations(translations).common_not_set;
-  return formatEnumLabelFromKeys(
-    normalizedSource,
-    LEAD_SOURCE_LABEL_KEYS,
-    runtimeTranslations(translations),
-  );
-}
-
-function normalizeLeadOrigin(value: string | null | undefined) {
-  return value?.trim().toLowerCase().replace(/[-\s]+/g, "_") ?? "";
 }
 
 export function leadIntakeTypeFromLead(

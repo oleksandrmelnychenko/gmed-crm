@@ -51,7 +51,7 @@ function shouldScanFile(relPosix) {
   if (EXCLUDED_BASENAMES.has(base)) {
     return false;
   }
-  if (relPosix.includes("/ui/")) {
+  if (relPosix.startsWith("components/ui/")) {
     return false;
   }
   if (relPosix.endsWith(".test.ts") || relPosix.endsWith(".test.tsx")) {

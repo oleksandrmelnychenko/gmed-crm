@@ -60,6 +60,7 @@ services:
       # Set GMED_RUST_LOG in the secrets bundle to raise it for a diagnosis.
       RUST_LOG: "${GMED_RUST_LOG:-info}"
       GMED_ENV: "production"
+      REQUIRE_ENCRYPTED_BLOBS: "${GMED_REQUIRE_ENCRYPTED_BLOBS:-true}"
       INVOICE_PARSER_URL: "http://invoice-parser:8091"
       INVOICE_PARSER_API_KEY: "${GMED_INVOICE_PARSER_API_KEY:?Set the internal invoice parser service key}"
       GMED_MT_API_KEY: "${GMED_MT_API_KEY:?Set the internal machine translation service key}"
@@ -85,6 +86,7 @@ services:
   clinical-document-parser:
     environment:
       GMED_ENV: "production"
+      REQUIRE_ENCRYPTED_BLOBS: "${GMED_REQUIRE_ENCRYPTED_BLOBS:-true}"
     logging:
       driver: json-file
       options:

@@ -4,6 +4,9 @@ from dataclasses import dataclass
 from datetime import date, datetime
 import re
 import unicodedata
+from zoneinfo import ZoneInfo
+
+_APP_TIME_ZONE = ZoneInfo("Europe/Berlin")
 
 
 @dataclass(frozen=True)
@@ -321,7 +324,7 @@ def _safe_date(year: int, month: int, day: int) -> date | None:
         value = date(year, month, day)
     except ValueError:
         return None
-    if value.year < 1900 or value > datetime.now().date():
+    if value.year < 1900 or value > datetime.now(_APP_TIME_ZONE).date():
         return None
     return value
 

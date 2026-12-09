@@ -244,12 +244,46 @@ The same image also serves offline de/ru/uk/en machine-translation drafts
 python -m uvicorn app.mt_api:app --host 0.0.0.0 --port 8092
 ```
 
-`GET /health` answers without loading models. `POST /v1/translate` takes
-`{"text", "source_language" (de|ru|uk|en|null = detect), "target_language",
-"protected": [names, addresses, clinics]}` and returns `{"text",
-"detected_source_language", "characters", "warnings"}`. Errors are
-`422 {"detail":{"code":"unsupported_language"|"same_language"|"empty_text"|"too_large"}}`
+`GET /health` answers without loading models. `GET /ready` reports the active
+engine (`translategemma` or `opus-mt`) and available models without loading
+weights into RAM. `POST /v1/translate` takes `{"text", "source_language"
+(de|ru|uk|en|null = detect), "target_language", "protected": [names, addresses,
+clinics]}` and returns `{"text", "detected_source_language", "characters",
+"warnings"}`. `POST /v1/translate/batch` translates up to 60 short screen texts
+in one request across parallel slots. Errors are `422
+{"detail":{"code":"unsupported_language"|"same_language"|"empty_text"|"too_large"}}`
 (limit 100 000 characters) and `503 model_unavailable`. Text is never logged.
+
+### Primary engine: TranslateGemma 4B IT (offline via `llama-server`)
+
+The image bundles `llama-server` (pinned `ggml-org/llama.cpp` `v1.1.0` with
+dynamic multi-variant CPU backends: SSE4.2 / AVX2 / AVX-512) at
+`/opt/llama/llama-server`. When a checksum-verified TranslateGemma 4B IT GGUF
+is installed on the host and mounted read-only at `/app/mt-models-llm`,
+`app/mt_api.py` automatically serves direct `de↔ru/uk/en` paragraph-aware
+translations through `app/mt_llm.py` (`HybridMTEngine`):
+
+```bash
+# PROD (recommended: Hetzner cpx52 12 vCPU / 24 GB RAM or ccx33 8 dedicated vCPU / 32 GB RAM)
+sudo bash scripts/install-translategemma-model.sh --quant Q4_K_M --dir /opt/gmed/mt-models-llm
+
+# DEV (recommended: Hetzner cpx42 8 vCPU / 16 GB RAM)
+bash scripts/install-translategemma-model.sh --quant Q4_K_M --dir /home/gmed/mt-models-llm
+```
+
+Both `scripts/deploy-prod.sh` and `scripts/deploy-dev-current.sh` detect the
+verified `.gguf` file and include `docker-compose.prod-mt-llm.yml` or
+`docker-compose.dev-mt-llm.yml` automatically. Settings: `MT_LLM_ENABLED`
+(default `true`), `MT_LLM_MODEL_DIR` (`/app/mt-models-llm`),
+`MT_LLM_MODEL_PATH` (optional explicit `.gguf`), `MT_LLM_PARALLEL` (default
+`2`), `MT_LLM_CTX_SIZE` (default `4096`), `MT_THREADS`, and
+`MT_LLM_FALLBACK_TO_OPUS` (default `true`). Protected names are masked verbatim,
+numeric tokens are checked and repaired/retried with strict masking if altered,
+and Gemma control tokens are stripped before prompting. Set
+`GMED_MT_LLM_ENABLED=false` (or move the host folder away) to roll back to
+OPUS-MT immediately without rebuilding images.
+
+### Baseline / fallback engine: OPUS-MT (CTranslate2)
 
 Models are pinned OPUS-MT revisions converted to CTranslate2 int8 in the
 `mt-models` Docker stage (`app/mt_models.py`, `app/build_mt_models.py`); ru↔uk

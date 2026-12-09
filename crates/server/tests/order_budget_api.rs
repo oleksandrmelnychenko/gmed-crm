@@ -3,7 +3,7 @@
 //! costs never count, cancelled services drop out, approved amendments and
 //! follow-up quotes add to the contract. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

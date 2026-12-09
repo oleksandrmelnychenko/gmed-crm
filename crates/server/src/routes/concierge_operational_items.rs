@@ -907,7 +907,10 @@ async fn upload_attachment(
     match scan_upload_bytes(Some(file_name.as_str()), &data).await {
         Ok(FileScanOutcome::Clean) => {}
         Ok(FileScanOutcome::Skipped) => {
-            tracing::warn!(file_name = %file_name, "virus scanner unavailable; operational task attachment scan skipped");
+            tracing::warn!(
+                size_bytes = data.len(),
+                "virus scanner unavailable; operational task attachment scan skipped"
+            );
         }
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
     }

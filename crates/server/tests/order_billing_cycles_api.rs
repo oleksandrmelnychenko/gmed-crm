@@ -2,7 +2,7 @@
 //! bills the actual quantities, a cancelled order has a settlement, a credited
 //! final invoice leaves the quote open again. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

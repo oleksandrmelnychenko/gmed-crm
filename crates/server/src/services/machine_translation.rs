@@ -1,9 +1,10 @@
 //! Offline machine-translation drafts for the document translation workspace.
 //!
-//! Drafts come from the internal `machine-translation` service (OPUS-MT
-//! models run with CTranslate2 inside the clinical-document-parser image).
-//! Document text never leaves the host. The draft is a starting point for a
-//! human reviewer, never a completed translation.
+//! Drafts come from the internal `machine-translation` service (TranslateGemma
+//! 4B GGUF via `llama-server` when mounted, with CTranslate2 OPUS-MT fallback,
+//! inside the clinical-document-parser image). Document text never leaves the
+//! host. The draft is a starting point for a human reviewer, never a completed
+//! translation.
 
 use std::{
     sync::{Arc, Mutex},
@@ -99,6 +100,19 @@ pub struct MachineTranslation {
     pub characters: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineTranslationBatchItem {
+    pub source: String,
+    pub text: Option<String>,
+    pub detected_source_language: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineTranslationBatch {
+    pub translations: Vec<MachineTranslationBatchItem>,
+    pub failed: usize,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum MachineTranslationError {
     #[error("machine translation is not configured")]
@@ -145,6 +159,22 @@ struct ServiceResponse {
     text: String,
     #[serde(default)]
     detected_source_language: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ServiceBatchItemResponse {
+    source: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    detected_source_language: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ServiceBatchResponse {
+    translations: Vec<ServiceBatchItemResponse>,
+    #[serde(default)]
+    failed: usize,
 }
 
 #[derive(Deserialize)]
@@ -412,6 +442,150 @@ impl MachineTranslator {
             characters,
         })
     }
+
+    /// Translate a batch of short screen texts in one HTTP call so the
+    /// translation service can process them concurrently across its slots.
+    pub async fn translate_batch(
+        &self,
+        texts: &[String],
+        source_language: Option<&str>,
+        target_language: &str,
+    ) -> Result<MachineTranslationBatch, MachineTranslationError> {
+        let TranslatorState::Ready {
+            base_url,
+            api_key,
+            client,
+            circuit,
+        } = &self.state
+        else {
+            return Err(MachineTranslationError::Unavailable);
+        };
+        if let Ok(mut breaker) = circuit.lock()
+            && breaker.is_open(Instant::now())
+        {
+            return Err(MachineTranslationError::Unavailable);
+        }
+        let source = source_language.map(normalize_language).transpose()?;
+        let target = normalize_language(target_language)?;
+        if texts.is_empty() {
+            return Ok(MachineTranslationBatch {
+                translations: Vec::new(),
+                failed: 0,
+            });
+        }
+        let total_chars: usize = texts.iter().map(|item| item.chars().count()).sum();
+        if total_chars > MAX_SOURCE_CHARS {
+            return Err(MachineTranslationError::TooLarge);
+        }
+
+        let body = json!({
+            "texts": texts,
+            "source_language": source,
+            "target_language": target,
+            "protected": [],
+        });
+        let mut request = client
+            .post(format!("{base_url}/v1/translate/batch"))
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(serde_json::to_vec(&body).map_err(|_| MachineTranslationError::InvalidOutput)?);
+        if let Some(key) = api_key {
+            use secrecy::ExposeSecret;
+            request = request.header(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {}", key.expose_secret()),
+            );
+        }
+        let mut response = match request.send().await {
+            Ok(response) => response,
+            Err(err) => {
+                if let Ok(mut breaker) = circuit.lock() {
+                    breaker.record_failure(Instant::now());
+                }
+                if err.is_timeout() {
+                    return Err(MachineTranslationError::Timeout);
+                }
+                return Err(MachineTranslationError::Request);
+            }
+        };
+        let status = response.status();
+        if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
+            if let Ok(mut breaker) = circuit.lock() {
+                breaker.record_success();
+            }
+            let mut err_bytes = Vec::new();
+            while let Ok(Some(chunk)) = response.chunk().await {
+                if err_bytes.len() + chunk.len() > MAX_ERROR_BODY_BYTES {
+                    break;
+                }
+                err_bytes.extend_from_slice(&chunk);
+            }
+            return Err(map_unprocessable_body(&err_bytes));
+        }
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(MachineTranslationError::Busy);
+        }
+        if status == reqwest::StatusCode::GATEWAY_TIMEOUT {
+            if let Ok(mut breaker) = circuit.lock() {
+                breaker.record_failure(Instant::now());
+            }
+            return Err(MachineTranslationError::Timeout);
+        }
+        if !status.is_success() {
+            if status.is_server_error()
+                && let Ok(mut breaker) = circuit.lock()
+            {
+                breaker.record_failure(Instant::now());
+            }
+            return Err(MachineTranslationError::UpstreamStatus(status.as_u16()));
+        }
+        if response
+            .content_length()
+            .is_some_and(|size| size > MAX_RESPONSE_BYTES as u64)
+        {
+            return Err(MachineTranslationError::ResponseTooLarge);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| {
+            if let Ok(mut breaker) = circuit.lock() {
+                breaker.record_failure(Instant::now());
+            }
+            MachineTranslationError::Request
+        })? {
+            if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                return Err(MachineTranslationError::ResponseTooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let parsed = parse_batch_response(&bytes)?;
+        if let Ok(mut breaker) = circuit.lock() {
+            breaker.record_success();
+        }
+        Ok(parsed)
+    }
+}
+
+fn parse_batch_response(bytes: &[u8]) -> Result<MachineTranslationBatch, MachineTranslationError> {
+    let parsed: ServiceBatchResponse =
+        serde_json::from_slice(bytes).map_err(|_| MachineTranslationError::InvalidOutput)?;
+    let translations = parsed
+        .translations
+        .into_iter()
+        .map(|item| MachineTranslationBatchItem {
+            source: item.source,
+            text: item
+                .text
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
+            detected_source_language: item
+                .detected_source_language
+                .and_then(|value| normalize_language(&value).ok())
+                .map(str::to_string),
+        })
+        .collect();
+    Ok(MachineTranslationBatch {
+        translations,
+        failed: parsed.failed,
+    })
 }
 
 fn parse_response(bytes: &[u8]) -> Result<ServiceResponse, MachineTranslationError> {
@@ -600,5 +774,42 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, MachineTranslationError::Unavailable));
+
+        let batch_err = translator
+            .translate_batch(&["Befund".to_string()], Some("de"), "ru")
+            .await
+            .unwrap_err();
+        assert!(matches!(batch_err, MachineTranslationError::Unavailable));
+    }
+
+    #[test]
+    fn batch_response_parses_items_and_filters_empty_text() {
+        let parsed = parse_batch_response(
+            r#"{"translations":[{"source":"Befund","text":" Заключение ","detected_source_language":"de"},{"source":"Русский","text":"   ","detected_source_language":"ru"}],"failed":0}"#
+                .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(parsed.failed, 0);
+        assert_eq!(parsed.translations.len(), 2);
+        assert_eq!(parsed.translations[0].text.as_deref(), Some("Заключение"));
+        assert_eq!(
+            parsed.translations[0].detected_source_language.as_deref(),
+            Some("de")
+        );
+        assert_eq!(parsed.translations[1].text, None);
+    }
+
+    #[tokio::test]
+    async fn empty_batch_returns_immediately_without_network() {
+        let translator = MachineTranslator::from_parts(
+            MachineTranslationConfig {
+                service_url: Some("http://127.0.0.1:1".to_string()),
+            },
+            None,
+            false,
+        );
+        let batch = translator.translate_batch(&[], None, "ru").await.unwrap();
+        assert!(batch.translations.is_empty());
+        assert_eq!(batch.failed, 0);
     }
 }

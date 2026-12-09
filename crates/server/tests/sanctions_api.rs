@@ -4,7 +4,7 @@
 //! The list is a tiny synthetic file in the FSF 1.1 layout; every name in it is
 //! invented.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

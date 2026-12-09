@@ -1250,7 +1250,11 @@ function useOrdersPageContent() {
   const externalInvoiceStatusInFlightRef = useRef(false);
   // When the workspace last loaded (mount, a reload): a passive realtime
   // frame shortly after it does not load everything again (QA C-33).
-  const workspaceLoadedAtRef = useRef(Date.now());
+  const workspaceLoadedAtRef = useRef(0);
+  useEffect(() => {
+    workspaceLoadedAtRef.current = Date.now();
+  }, []);
+  const [workflowRenderedAtMs] = useState(() => Date.now());
   // «Переводчики по дням» hides itself while the order has no appointment.
   const [interpreterDaysEmpty, setInterpreterDaysEmpty] = useState(false);
   // A wizard draft opened by URL points to its wizard (route crawl 2026-11-30).
@@ -1777,7 +1781,7 @@ function useOrdersPageContent() {
   const workflowMetrics = useMemo(() => {
     const items = workflowChecklist?.items ?? [];
     const ownerKeys = new Set<string>();
-    const now = Date.now();
+    const now = workflowRenderedAtMs;
     let overdue = 0;
 
     for (const item of items) {

@@ -145,6 +145,16 @@ jobs:
       - name: Production migration preflight checks
         run: python -m unittest discover -s scripts -p test_preflight_prod_migrations.py
 
+      - name: Release image coverage and deploy script syntax
+        run: |
+          bash -n scripts/deploy-prod.sh
+          bash -n scripts/ci-rust-tests.sh
+          python -m unittest discover -s scripts -p test_release_image_coverage.py -v
+          python -m unittest discover -s scripts -p test_generate_api_contracts.py -v
+
+      - name: API contract sync
+        run: python scripts/generate_api_contracts.py --check
+
       - name: Repository hygiene
         run: python scripts/check_repo_hygiene.py
 
@@ -176,11 +186,12 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium
 
-      - name: Secure chat mocked, lead cabinet and payer browser gate
+      - name: Secure chat, clinical import, lead cabinet and payer browser gate
         working-directory: frontend
         run: >-
           npx playwright test
           'tests/e2e/chat-secure\.spec\.ts'
+          'tests/e2e/clinical-document-import\.spec\.ts'
           'lead-.*\.spec\.ts'
           'payer-link\.spec\.ts'
           --shard=${{ matrix.shard }}/4
@@ -231,14 +242,17 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium
 
-      - name: Secure chat, realtime and cabinet live gate
+      - name: Operations P0, RBAC, chat, realtime and cabinet live gate
         working-directory: frontend
         run: >-
           npx playwright test
           -c playwright.live.config.ts
+          tests/e2e-live/operations-p0.live.spec.ts
+          tests/e2e-live/rbac-denied-routes.live.spec.ts
           tests/e2e-live/chat-secure.live.spec.ts
           tests/e2e-live/realtime.live.spec.ts
           tests/e2e-live/cabinet-roundtrip.spec.ts
+          tests/e2e-live/staff-client-form.live.spec.ts
 
       - name: Upload browser failure diagnostics
         if: failure()
@@ -318,6 +332,74 @@ jobs:
         env:
           INVOICE_PARSER_API_KEY: synthetic-compose-validation-key-000000000
         run: docker compose -f services/invoice-parser/compose.yml config --quiet
+
+  rust-security-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install cargo-deny
+        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
+        with:
+          command: check
+
+  einvoice-validation-gate:
+    # Outgoing e-invoices must pass the official EN 16931 / ZUGFeRD and PDF/A-3
+    # rules before any production release is signed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      SQLX_OFFLINE: "true"
+      MUSTANG_VERSION: 2.26.0
+      MUSTANG_SHA256: 42d7868cb68264874a7b8cab4c3587b03b23ccc7cd72373da917f66758bb9736
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: "1.100"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: rust-lint
+          save-if: false
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Export sample e-invoices
+        run: EINVOICE_SAMPLE_DIR="$PWD/target/einvoice-samples" cargo test -p gmed-server --locked --lib -- zugferd::tests::samples_can_be_exported_for_external_validation correction_einvoice::tests::correction_samples_can_be_exported_for_external_validation routes::invoices::tests::invoice_pdf_preserves_cyrillic_text
+
+      - name: Download Mustang validator
+        run: |
+          curl -sSL -o Mustang-CLI.jar "https://github.com/ZUGFeRD/mustangproject/releases/download/core-${MUSTANG_VERSION}/Mustang-CLI-${MUSTANG_VERSION}.jar"
+          echo "${MUSTANG_SHA256}  Mustang-CLI.jar" | sha256sum -c -
+
+      - name: Validate XML (EN 16931 Schematron) and hybrid PDF (PDF/A-3)
+        run: |
+          set -euo pipefail
+          status=0
+          for file in target/einvoice-samples/*.xml target/einvoice-samples/*.pdf; do
+            echo "== $file"
+            java -Xmx1G -Dfile.encoding=UTF-8 -jar Mustang-CLI.jar --action validate --source "$file" --no-notices > "$file.report.xml" 2>/dev/null || true
+            if ! grep -q '<summary status="valid"/>' "$file.report.xml" || grep -q 'status="invalid"' "$file.report.xml"; then
+              grep -oE '\[BR[^]]*\][^<]{0,240}' "$file.report.xml" | sort -u || true
+              status=1
+            fi
+          done
+          exit "$status"
 
   # Builds, verifies and scans the images while the gates run. The images are
   # pushed by digest only: no tag points at them and nothing signs them until
@@ -519,6 +601,8 @@ jobs:
     needs:
       - application-quality-gate
       - application-test-gate
+      - rust-security-gate
+      - einvoice-validation-gate
       - frontend-quality-gate
       - frontend-browser-gate
       - frontend-live-gate

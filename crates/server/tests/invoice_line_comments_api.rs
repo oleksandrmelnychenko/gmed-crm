@@ -1,7 +1,7 @@
 //! Remarks on invoice positions: given at creation, changed on the draft,
 //! printed on the PDF and fixed once the invoice is released.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -469,7 +469,7 @@ for (const lang of ["ru", "de"] as const) {
     await check.click();
     await expect(dialog.locator('[data-signature-progress]')).toContainText(lang === "ru" ? "Подписи: 1/2" : "Unterschriften: 1/2", { timeout: 12000 });
     expect(checks).toBe(3);
-    await dialog.screenshot({ path: `../artifacts/design-qa/signature-status-check-${lang}.png` });
+    await dialog.screenshot({ path: `test-results/design-qa/signature-status-check-${lang}.png` });
   });
 }
 
@@ -492,7 +492,7 @@ test("German workflow requires checked recipients and reconciles uncertain sendi
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("dialog", { name: "Elektronische Unterschrift", exact: true }).scrollIntoViewIfNeeded();
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
-  await page.getByRole("dialog", { name: "Elektronische Unterschrift", exact: true }).screenshot({ path: "../artifacts/design-qa/signature-germany-mobile.png" });
+  await page.getByRole("dialog", { name: "Elektronische Unterschrift", exact: true }).screenshot({ path: "test-results/design-qa/signature-germany-mobile.png" });
   await send.click();
   await expect(page.getByText("Versand wird geprüft – bitte nicht erneut senden", { exact: true })).toBeVisible();
   await expect(send).toHaveCount(0);
@@ -514,7 +514,7 @@ test("German workflow requires checked recipients and reconciles uncertain sendi
     expect((await download).suggestedFilename()).toBe(filename);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole("dialog", { name: "Elektronische Unterschrift", exact: true }).screenshot({ path: "../artifacts/design-qa/signature-germany-completed.png" });
+  await page.getByRole("dialog", { name: "Elektronische Unterschrift", exact: true }).screenshot({ path: "test-results/design-qa/signature-germany-completed.png" });
 });
 
 test("unconfigured integration does not offer sending", async ({ page }) => {
@@ -554,7 +554,7 @@ test("registry action opens the selected PDF without navigating the row and also
   await preview.locator(`[data-document-signature-id="${documentId}"]`).click();
   await expect(signing.getByLabel("Vorname", { exact: true }).first()).toHaveValue("");
   await page.setViewportSize({ width: 390, height: 844 });
-  await signing.screenshot({ path: "../artifacts/design-qa/signature-nested-mobile.png" });
+  await signing.screenshot({ path: "test-results/design-qa/signature-nested-mobile.png" });
   // Press Escape from inside the signing dialog, as a user working in it would.
   await signing.getByLabel("Vorname", { exact: true }).first().press("Escape");
   await expect(signing).toHaveCount(0);
@@ -619,7 +619,7 @@ test("contract picker uses its patient context and resets recipients when the PD
   await expect(dialog.getByRole("button", { name: "Zur Unterschrift senden", exact: true })).toBeDisabled();
   expect([...new Set(reads)]).toEqual([`/api/v1/documents/${documentId}/signature-requests`, `/api/v1/documents/${secondId}/signature-requests`]);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await dialog.screenshot({ path: "../artifacts/design-qa/signature-contract-picker.png" });
+  await dialog.screenshot({ path: "test-results/design-qa/signature-contract-picker.png" });
   const signers = [
     { first_name: "Erika", last_name: "Mustermann", email: "erika@example.org", role: "client" },
     { first_name: "Max", last_name: "Muster", email: "max@example.org", role: "agency" },
@@ -746,9 +746,9 @@ for (const [lang, mode] of [["ru", "demo"], ["de", "live"]] as const) {
     await expect(page.getByRole("button", { name: lang === "ru" ? "Проверить и подключить" : "Prüfen und verbinden", exact: true })).toHaveCount(0);
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
-    await page.screenshot({ path: `../artifacts/design-qa/signature-connected-${lang}-mobile.png` });
+    await page.screenshot({ path: `test-results/design-qa/signature-connected-${lang}-mobile.png` });
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.screenshot({ path: `../artifacts/design-qa/signature-connected-${lang}-desktop.png` });
+    await page.screenshot({ path: `test-results/design-qa/signature-connected-${lang}-desktop.png` });
     await change.click();
     await expect(username).toHaveValue(savedUsername);
     await expect(key).toHaveValue("");
@@ -767,7 +767,7 @@ for (const [lang, mode] of [["ru", "demo"], ["de", "live"]] as const) {
     await key.fill("replacement-secret");
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
-    await page.screenshot({ path: `../artifacts/design-qa/signature-edit-${lang}-mobile.png` });
+    await page.screenshot({ path: `test-results/design-qa/signature-edit-${lang}-mobile.png` });
     await save.click();
     await expect(key).toHaveCount(0);
     await expect(change).toBeEnabled();
@@ -933,11 +933,11 @@ test("separate German connection dialog validates setup and clears the secret", 
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("fixture-secret-only");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(dialog).toBeVisible();
-  await dialog.screenshot({ path: "../artifacts/design-qa/signature-login-mobile.png" });
+  await dialog.screenshot({ path: "test-results/design-qa/signature-login-mobile.png" });
   await expect(dialog.getByText("api_demo_fixture", { exact: true })).toBeVisible();
   await expect(dialog.getByLabel("API-Schlüssel", { exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await dialog.screenshot({ path: "../artifacts/design-qa/signature-login-desktop.png" });
+  await dialog.screenshot({ path: "test-results/design-qa/signature-login-desktop.png" });
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(open).toHaveCount(0);
@@ -966,10 +966,10 @@ test("separate German connection dialog validates setup and clears the secret", 
   await expect(page.getByRole("heading", { name: "API-подключения", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Кабинет Skribble", exact: true })).toHaveAttribute("href", "https://my.skribble.de/");
   await page.locator('nav a[href="/admin/api-connections"]').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: "../artifacts/design-qa/signature-admin-desktop.png" });
+  await page.screenshot({ path: "test-results/design-qa/signature-admin-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
-  await page.screenshot({ path: "../artifacts/design-qa/signature-admin-mobile.png" });
+  await page.screenshot({ path: "test-results/design-qa/signature-admin-mobile.png" });
   expect(fixture.submissions).toHaveLength(0);
 });
 
@@ -1070,7 +1070,7 @@ for (const lang of ["de", "ru"] as const) {
     expect(fixture.defaultSaves).toEqual([[agency]]);
     await page.reload();
     await expect(page.getByText("Max Muster", { exact: true })).toBeVisible();
-    await page.screenshot({ path: `../artifacts/design-qa/signature-defaults-${lang}-desktop.png` });
+    await page.screenshot({ path: `test-results/design-qa/signature-defaults-${lang}-desktop.png` });
     await page.goto(`/documents/${documentId}`);
     const action = page.getByRole("button", { name: `${tx("Электронная подпись", "Elektronische Unterschrift")}: vertrag.pdf`, exact: true });
     await action.click();
@@ -1099,13 +1099,13 @@ for (const lang of ["de", "ru"] as const) {
       const pixels = context.getImageData(0, 0, (canvas as HTMLCanvasElement).width, (canvas as HTMLCanvasElement).height).data;
       return pixels.some((value, index) => index % 4 !== 3 && value < 180);
     })).toBe(true);
-    await dialog.screenshot({ path: `../artifacts/design-qa/signature-workspace-${lang}-desktop.png` });
+    await dialog.screenshot({ path: `test-results/design-qa/signature-workspace-${lang}-desktop.png` });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
     await expect(pdf).toHaveAccessibleDescription(/GMED.*DEMO SIGNATURE TEST/);
-    await dialog.screenshot({ path: `../artifacts/design-qa/signature-workspace-${lang}-mobile-preview.png` });
+    await dialog.screenshot({ path: `test-results/design-qa/signature-workspace-${lang}-mobile-preview.png` });
     await dialog.getByText("Max Muster", { exact: true }).scrollIntoViewIfNeeded();
-    await dialog.screenshot({ path: `../artifacts/design-qa/signature-workspace-${lang}-mobile.png` });
+    await dialog.screenshot({ path: `test-results/design-qa/signature-workspace-${lang}-mobile.png` });
     await dialog.getByRole("checkbox", { name: /Ich habe die gespeicherte PDF|Я проверил сохранённый PDF/ }).check();
     await dialog.getByRole("button", { name: `${tx("Изменить подписанта", "Person bearbeiten")} 1`, exact: true }).click();
     const firstName = dialog.getByLabel(tx("Имя", "Vorname"), { exact: true });
@@ -1423,7 +1423,7 @@ for (const lang of ["ru", "de"] as const) {
     await dialog.getByRole("button", { name: tx("Скачать PDF", "PDF herunterladen"), exact: true }).click();
     expect((await download).suggestedFilename()).toBe("TEST-signed.pdf");
     await expect(dialog.getByRole("img", { name: tx("PDF, страница 1", "PDF, Seite 1"), exact: true })).toBeVisible();
-    await dialog.screenshot({ path: `../artifacts/design-qa/signature-result-${lang}-desktop.png` });
+    await dialog.screenshot({ path: `test-results/design-qa/signature-result-${lang}-desktop.png` });
     await page.keyboard.press("Escape");
     await expect(action).toHaveAttribute("data-signature-status", "completed");
     await expect(action).toHaveAttribute("title", `TEST · ${tx("Подписано", "Unterzeichnet")}`);
@@ -1431,7 +1431,7 @@ for (const lang of ["ru", "de"] as const) {
     await action.click();
     await expect(dialog.getByRole("img", { name: tx("PDF, страница 1", "PDF, Seite 1"), exact: true })).toBeVisible();
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
-    await dialog.screenshot({ path: `../artifacts/design-qa/signature-result-${lang}-mobile.png` });
+    await dialog.screenshot({ path: `test-results/design-qa/signature-result-${lang}-mobile.png` });
     await page.keyboard.press("Escape");
     await expect(action).toHaveAttribute("data-signature-status", "completed");
     await expect(action).toHaveAttribute("title", `TEST · ${tx("Подписано", "Unterzeichnet")}`);

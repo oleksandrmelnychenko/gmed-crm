@@ -155,12 +155,12 @@ for (const lang of ["ru", "de"]) {
     await table.locator('[role="columnheader"][data-column-id="planned_revenue_net"]').click();
     await expect(table.locator('[role="row"][aria-rowindex="2"]')).toContainText("Beratung");
     await expect(table).toContainText(lang === "ru" ? "Нельзя рассчитать" : "Nicht berechenbar");
-    await page.screenshot({ path: `../artifacts/design-qa/order-economics-table-${lang}-desktop.png`, animations: "disabled" });
+    await page.screenshot({ path: `test-results/design-qa/order-economics-table-${lang}-desktop.png`, animations: "disabled" });
     await page.setViewportSize({ width: 390, height: 844 });
     await section.scrollIntoViewIfNeeded();
     const box = (await section.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(390);
-    await page.screenshot({ path: `../artifacts/design-qa/order-economics-table-${lang}-mobile.png`, animations: "disabled" });
+    await page.screenshot({ path: `test-results/design-qa/order-economics-table-${lang}-mobile.png`, animations: "disabled" });
 
     economics.margin_visible = false;
     await page.setViewportSize({ width: 1720, height: 1120 });
@@ -292,9 +292,9 @@ for (const lang of ["ru", "de"]) {
       await expect(economics.locator("dd:visible")).toHaveCount(19);
       const overflow = await economics.locator("dd").evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.textContent));
       expect(overflow).toEqual([]);
-      await page.screenshot({path:`../artifacts/design-qa/order-overview-${lang}-${width}.png`, fullPage:true});
+      await page.screenshot({path:`test-results/design-qa/order-overview-${lang}-${width}.png`, fullPage:true});
       await page.locator("#main-content").evaluate(node => { node.scrollTop = node.scrollHeight; });
-      await page.screenshot({path:`../artifacts/design-qa/order-overview-bottom-${lang}-${width}.png`, fullPage:true});
+      await page.screenshot({path:`test-results/design-qa/order-overview-bottom-${lang}-${width}.png`, fullPage:true});
       expect(errors).toEqual([]);
     });
   }

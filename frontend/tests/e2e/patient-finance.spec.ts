@@ -171,9 +171,9 @@ for (const lang of ["ru", "de"]) for (const width of [1440, 390]) {
     await page.getByRole("button", { name: lang === "de" ? "Dieses Quartal" : "Этот квартал", exact: true }).click();
     await expect(page.getByTestId("finance-closing")).toContainText("650,00");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
-    await page.screenshot({ path: `../artifacts/design-qa/patient-finance-${lang}-${width}.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/design-qa/patient-finance-${lang}-${width}.png`, fullPage: true });
     await page.getByTestId("patient-finance").getByRole("heading", { name: lang === "de" ? "Nach Monaten" : "По месяцам", exact: true }).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `../artifacts/design-qa/patient-finance-months-${lang}-${width}.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/design-qa/patient-finance-months-${lang}-${width}.png`, fullPage: true });
     expect(api.errors).toEqual([]);
   });
 }

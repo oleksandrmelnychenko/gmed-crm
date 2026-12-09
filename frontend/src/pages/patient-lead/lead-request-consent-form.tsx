@@ -157,7 +157,9 @@ export function ConsentFormChoicesSection({
     flushers?.add(flush);
     return () => { flushers?.delete(flush); };
   }, [flushers, staffMode]);
-  const save = useCallback(async (snapshot: ConsentFormChoices, recorded: StaffConsentRecord | null = null): Promise<boolean> => {
+  const leadId = request.lead_id;
+  const outdatedMessage = personsText.outdated;
+  const save = async (snapshot: ConsentFormChoices, recorded: StaffConsentRecord | null = null): Promise<boolean> => {
     if (!version || ownMinor) return true;
     // Unchanged choices must not queue behind running file uploads and stall switching steps or requests.
     if (!editedRef.current && !recorded) return true;
@@ -185,7 +187,7 @@ export function ConsentFormChoicesSection({
       onSaveState?.("saving");
       try {
         const saved = await saveLeadConsentFormChoicesAndRefresh(
-          request.lead_id, { ...snapshot, named_recipients: namedRecipients }, version, lang, [], recorded,
+          leadId, { ...snapshot, named_recipients: namedRecipients }, version, lang, [], recorded,
         );
         savedRef.current = saved.consent_form;
         setBaseline(saved.consent_form);
@@ -197,7 +199,7 @@ export function ConsentFormChoicesSection({
         return true;
       } catch (cause) {
         const code = errorBody(cause)?.code;
-        setError(code === "disclosure_choice_changed" ? personsText.outdated
+        setError(code === "disclosure_choice_changed" ? outdatedMessage
           : code === "consent_core_required" ? text.coreRequired
           : code === CONSENT_CHOICE_BY_GUARDIAN ? text.byGuardianOnly
           : code === CONSENT_RECIPIENTS_REQUIRED ? text.recipientsRequired
@@ -209,7 +211,7 @@ export function ConsentFormChoicesSection({
         setBusy(false);
       }
     });
-  }, [version, ownMinor, enqueue, request.lead_id, namedRecipients, lang, onChange, onSaveState, personsText.outdated, text]);
+  };
   // Staff: the timer and leaving the step save nothing; an unrecorded change keeps the step.
   const staffAutosave = useCallback((snapshot: ConsentFormChoices): boolean =>
     !version || ownMinor || !consentFormChanged(snapshot, savedRef.current?.choices), [version, ownMinor]);

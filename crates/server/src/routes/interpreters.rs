@@ -636,7 +636,10 @@ async fn upload_interpreter_profile_document(
     match scan_upload_bytes(file_name.as_deref(), &data).await {
         Ok(FileScanOutcome::Clean) => {}
         Ok(FileScanOutcome::Skipped) => {
-            tracing::warn!(filename = ?file_name, "virus scanner unavailable; interpreter profile document scan skipped");
+            tracing::warn!(
+                size_bytes = data.len(),
+                "virus scanner unavailable; interpreter profile document scan skipped"
+            );
         }
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
     }

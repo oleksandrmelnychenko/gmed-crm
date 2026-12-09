@@ -2,7 +2,7 @@
 //! reports, reminders and checklists (status reference
 //! docs/architecture/statuses/02_care-tasks_ua.md). Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

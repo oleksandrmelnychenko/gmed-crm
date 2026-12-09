@@ -24,12 +24,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Check DEV runner syntax and recovery
+      - name: Check deployment scripts syntax and unit tests
         run: |
           bash -n scripts/deploy-dev-current.sh
           bash -n scripts/deploy-dev.sh
+          bash -n scripts/deploy-prod.sh
+          bash -n scripts/ci-rust-tests.sh
           python3 -m unittest discover -s scripts -p test_deploy_dev_current.py -v
+          python3 -m unittest discover -s scripts -p test_preflight_prod_migrations.py -v
           python3 -m unittest discover -s scripts -p test_release_image_coverage.py -v
+          python3 -m unittest discover -s scripts -p test_generate_api_contracts.py -v
 
   # fmt and clippy run beside the test shards: clippy only type-checks, so it
   # shares no build output with the tests and would only lengthen a shard.
@@ -501,6 +505,37 @@ jobs:
           -f docker-compose.ghcr.yml
           config > /dev/null
 
+      - name: Validate DEV Hetzner compose stack
+        if: matrix.image == 'compose'
+        env:
+          GMED_JWT_SECRET: ci-secret-at-least-32-characters-long!!
+          GMED_MESSAGE_ENCRYPTION_KEYS: v1:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=
+          GMED_MESSAGE_ENCRYPTION_KEY_ACTIVE: v1
+          GMED_CORS_ORIGIN: https://dev.example.test
+          CADDY_HOSTNAME: dev.example.test
+          ACME_EMAIL: ops@example.test
+          GMED_INVOICE_PARSER_API_KEY: synthetic-compose-validation-key-000000000
+          GMED_MT_API_KEY: 0000000000000000000000000000000000000000000000000000000000000000
+        run: >-
+          docker compose
+          -f docker-compose.yml
+          -f docker-compose.release.yml
+          -f docker-compose.hetzner.yml
+          -f docker-compose.dev-hetzner.yml
+          config > /dev/null
+
+      - name: Validate monitoring compose stack
+        if: matrix.image == 'compose'
+        env:
+          ALERTMANAGER_SMTP_HOST: smtp.example.test:587
+          ALERTMANAGER_SMTP_FROM: alerts@example.test
+          ALERTMANAGER_SMTP_USERNAME: alerts
+          ALERTMANAGER_SMTP_PASSWORD: synthetic-ci-password
+          ALERTMANAGER_TO_EMAIL: ops@example.test
+          GRAFANA_ADMIN_PASSWORD: synthetic-ci-password
+          GRAFANA_SECRET_KEY: synthetic-ci-secret-key
+        run: docker compose -f monitoring/docker-compose.yml config > /dev/null
+
   # The required status check: green only when every image leg and the
   # compose validations passed.
   containers:
@@ -579,3 +614,6 @@ jobs:
 
       - name: Print binding audit
         run: python scripts/audit_print_bindings.py
+
+      - name: API contract sync
+        run: python scripts/generate_api_contracts.py --check

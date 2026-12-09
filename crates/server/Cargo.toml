@@ -3,6 +3,7 @@ name = "gmed-server"
 version = "0.1.0"
 edition = "2024"
 publish = false
+autotests = false
 
 [lib]
 name = "gmed_server"
@@ -11,6 +12,30 @@ path = "src/lib.rs"
 [[bin]]
 name = "gmed-server"
 path = "src/main.rs"
+
+[[test]]
+name = "billing_suite"
+path = "tests/billing_suite.rs"
+
+[[test]]
+name = "leads_suite"
+path = "tests/leads_suite.rs"
+
+[[test]]
+name = "patients_suite"
+path = "tests/patients_suite.rs"
+
+[[test]]
+name = "orders_appointments_suite"
+path = "tests/orders_appointments_suite.rs"
+
+[[test]]
+name = "documents_clinical_suite"
+path = "tests/documents_clinical_suite.rs"
+
+[[test]]
+name = "platform_ops_suite"
+path = "tests/platform_ops_suite.rs"
 
 [dependencies]
 axum = { version = "0.8", features = ["multipart", "ws"] }

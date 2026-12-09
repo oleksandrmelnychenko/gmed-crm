@@ -10,4 +10,17 @@ tmp-*.log
 frontend
 **/node_modules
 **/dist
+artifacts
+output
+audit-orders-gates
+design-qa-artifacts
+qa
+*.png
+design-qa.md
+infra
+monitoring
+docs/**
+!docs/comparison
+!docs/comparison/fonts
+!docs/comparison/fonts/**
 

@@ -13,6 +13,7 @@ use crate::access;
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
 pub fn router() -> Router<AppState> {
@@ -60,15 +61,7 @@ async fn list_tasks(
     Extension(auth): Extension<AuthUser>,
     Query(query): Query<ListTasksQuery>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::TasksUse) {
         return e;
     }
 
@@ -157,15 +150,7 @@ async fn get_task(
     Extension(auth): Extension<AuthUser>,
     Path(task_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::TasksUse) {
         return e;
     }
 

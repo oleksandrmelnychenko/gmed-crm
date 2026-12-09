@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import dayjs from "dayjs";
 
+import { normalizeInputStep } from "./input";
 import {
   formatPickerValue,
   getTimePickerReferenceDate,
-  normalizeInputStep,
   parseTimeValue,
   PICKER_ADAPTER_LOCALE,
   PICKER_LOCALE_TEXT,
@@ -12,7 +12,7 @@ import {
   pickerValueFormat,
   pickerVisibleLabel,
   timePickerMinutesStep,
-} from "./input";
+} from "./date-time-input";
 
 describe("Input", () => {
   it("uses one-minute steps for time inputs by default", () => {

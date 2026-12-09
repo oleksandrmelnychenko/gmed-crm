@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -2832,4 +2832,314 @@ async fn posting_onto_an_order_with_pass_through_lines_names_the_order_service()
     .await;
     assert_eq!(status, StatusCode::OK, "{posted}");
     assert_eq!(invoices_of(expense_id).await, 1);
+}
+
+/// QA T7-17: posting a Concierge expense links its receipt onto
+/// `external_invoices.source_document_id` (even when submitted without an order
+/// and mapped to an order at posting time), exposes the document to authorized
+/// supplier-invoice viewers, keeps receipt provenance immutable, and allows
+/// paying and reversing a patient invoice that re-bills the receipt without
+/// tripping the receipt immutability trigger.
+#[tokio::test]
+async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_reversal() {
+    let Some(context) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let pool = &context.pool;
+    let tag = Uuid::new_v4().simple().to_string();
+    let concierge_id = seed_user(pool, "concierge", &format!("t717-concierge-{tag}")).await;
+    let other_concierge_id = seed_user(pool, "concierge", &format!("t717-other-{tag}")).await;
+    let billing_id = seed_user(pool, "billing", &format!("t717-billing-{tag}")).await;
+    let ceo_assistant_id = seed_user(pool, "ceo_assistant", &format!("t717-asst-{tag}")).await;
+    let manager_id = seed_user(pool, "patient_manager", &format!("t717-pm-{tag}")).await;
+    let unassigned_manager_id =
+        seed_user(pool, "patient_manager", &format!("t717-pm-other-{tag}")).await;
+    let (patient_id, _provider_id, service_id, order_id, _order_leistung_id) =
+        seed_financial_fixture(pool, context.admin_id, concierge_id, &tag).await;
+
+    for user_id in [manager_id, other_concierge_id] {
+        sqlx::query(
+            r#"INSERT INTO patient_assignments (patient_id, user_id, assigned_by)
+               VALUES ($1, $2, $3)"#,
+        )
+        .bind(patient_id)
+        .bind(user_id)
+        .bind(context.admin_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    let account_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO company_financial_accounts (
+               name, account_type, currency, opening_balance, opening_balance_on,
+               is_default, is_active, created_by
+           ) VALUES ($1, 'bank', 'EUR', 1000, '2020-01-01', false, true, $2)
+           RETURNING id"#,
+    )
+    .bind(format!("T7-17 Bank {tag}"))
+    .bind(context.admin_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+
+    let ceo = auth_header(context.admin_id, "ceo");
+    let concierge = auth_header(concierge_id, "concierge");
+    let other_concierge = auth_header(other_concierge_id, "concierge");
+    let billing = auth_header(billing_id, "billing");
+    let ceo_assistant = auth_header(ceo_assistant_id, "ceo_assistant");
+    let manager = auth_header(manager_id, "patient_manager");
+    let unassigned_manager = auth_header(unassigned_manager_id, "patient_manager");
+    let today = gmed_server::app_time::today();
+    let expense_date = today - Duration::days(1);
+
+    // 1. Submit an agency-paid delivered receipt WITHOUT order_id (documents.order_id IS NULL).
+    let (status, created) = submit_fixture_expense(
+        &context.app,
+        &concierge,
+        service_id,
+        Uuid::new_v4(),
+        "agency",
+        true,
+        expense_date,
+        &format!("t717-{tag}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert!(created["item"]["order_id"].is_null(), "{created}");
+    let expense_id = Uuid::parse_str(created["item"]["id"].as_str().unwrap()).unwrap();
+    let receipt_document_id =
+        Uuid::parse_str(created["item"]["receipt"]["document_id"].as_str().unwrap()).unwrap();
+
+    let download_document = |bearer: &str| {
+        let app = context.app.clone();
+        let bearer = bearer.to_string();
+        async move {
+            let request = Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/documents/{receipt_document_id}/download"))
+                .header("Authorization", &bearer)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            (status, bytes)
+        }
+    };
+
+    // Before posting, assigned Patient Manager and another Concierge cannot open the receipt.
+    assert_eq!(download_document(&manager).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        download_document(&other_concierge).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(download_document(&ceo_assistant).await.0, StatusCode::OK);
+
+    // 2. Post the receipt WITH order_id mapped at review time: succeeds and links source_document_id.
+    let (status, posted) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/concierge-services/{service_id}/expenses/{expense_id}/post"),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": order_id,
+            "financial_account_id": account_id,
+            "paid_on": expense_date,
+            "payment_method": "bank_transfer",
+            "payment_reference": "T717-SUPPLIER-1",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+    assert_eq!(
+        posted["item"]["external_invoice"]["source_document_id"],
+        json!(receipt_document_id),
+        "{posted}"
+    );
+    let external_invoice_id =
+        Uuid::parse_str(posted["item"]["external_invoice"]["id"].as_str().unwrap()).unwrap();
+    let stored_source_doc: Option<Uuid> =
+        sqlx::query_scalar("SELECT source_document_id FROM external_invoices WHERE id = $1")
+            .bind(external_invoice_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(stored_source_doc, Some(receipt_document_id));
+
+    // Supplier invoice listings and order details surface source_document_id.
+    let (status, incoming_list) = json_request(
+        &context.app,
+        "GET",
+        &format!("/api/v1/external-invoices?patient_id={patient_id}"),
+        &manager,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{incoming_list}");
+    let listed_row = incoming_list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(external_invoice_id))
+        .expect("posted concierge invoice listed for assigned manager");
+    assert_eq!(
+        listed_row["source_document_id"],
+        json!(receipt_document_id),
+        "{listed_row}"
+    );
+
+    // Authorized supplier-invoice viewers can open the linked receipt; unauthorized roles stay blocked.
+    for bearer in [&billing, &ceo_assistant, &manager] {
+        let (status, bytes) = download_document(bearer).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(bytes.starts_with(b"%PDF-"));
+    }
+    assert_eq!(
+        download_document(&unassigned_manager).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        download_document(&other_concierge).await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    // 3. Receipt provenance remains immutable against staff edits, raw tampering, and deletion.
+    let (status, edit_refused) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/documents/{receipt_document_id}/update"),
+        &ceo,
+        Some(json!({ "financial_status": "reimbursed" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{edit_refused}");
+    assert!(
+        sqlx::query("UPDATE documents SET notes = 'tampered' WHERE id = $1")
+            .bind(receipt_document_id)
+            .execute(pool)
+            .await
+            .is_err(),
+        "metadata tampering on concierge receipt must fail"
+    );
+    assert!(
+        sqlx::query("DELETE FROM documents WHERE id = $1")
+            .bind(receipt_document_id)
+            .execute(pool)
+            .await
+            .is_err(),
+        "deleting concierge receipt must fail"
+    );
+    assert!(
+        sqlx::query("UPDATE external_invoices SET source_document_id = NULL WHERE id = $1")
+            .bind(external_invoice_id)
+            .execute(pool)
+            .await
+            .is_err(),
+        "clearing source_document_id on posted concierge external invoice must fail"
+    );
+
+    // 4. Re-bill the posted receipt onto a patient invoice, release it, and pay it in full.
+    let (status, rebilled) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/billing-invoices"),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": order_id,
+            "invoice_type": "interim",
+            "external_invoice_ids": [external_invoice_id],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{rebilled}");
+    let patient_invoice_id = Uuid::parse_str(rebilled["id"].as_str().unwrap()).unwrap();
+    let line_source_doc: Option<String> = sqlx::query_scalar(
+        "SELECT line_items->0->>'source_document_id' FROM invoices WHERE id = $1",
+    )
+    .bind(patient_invoice_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        line_source_doc.as_deref(),
+        Some(receipt_document_id.to_string().as_str())
+    );
+
+    let (status, released) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/invoices/{patient_invoice_id}/status"),
+        &billing,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released}");
+
+    let (status, paid) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/invoices/{patient_invoice_id}/payments"),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "amount_gross": "119.00",
+            "payment_method": "bank_transfer",
+            "payment_reference": "T717-PAT-PAY-1",
+            "received_on": today.to_string(),
+            "financial_account_id": account_id,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{paid}");
+    assert_eq!(paid["invoice"]["status"], "paid", "{paid}");
+    let payment_id = Uuid::parse_str(paid["payment_transaction_id"].as_str().unwrap()).unwrap();
+
+    // Paying the patient invoice cleanly marks the receipt reimbursed (no trigger crash).
+    let (receipt_status, receipt_pay_date, receipt_pay_method): (
+        Option<String>,
+        Option<chrono::NaiveDate>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT financial_status, payment_date, payment_method FROM documents WHERE id = $1",
+    )
+    .bind(receipt_document_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(receipt_status.as_deref(), Some("reimbursed"));
+    assert!(receipt_pay_date.is_some());
+    assert_eq!(receipt_pay_method.as_deref(), Some("bank_transfer"));
+
+    // 5. Reversing the patient invoice payment cleanly restores the receipt to open.
+    let (status, reversed) = json_request(
+        &context.app,
+        "POST",
+        &format!("/api/v1/invoices/{patient_invoice_id}/payments/{payment_id}/reversal"),
+        &billing,
+        Some(json!({
+            "reversed_on": today.to_string(),
+            "note": "Patient transfer returned",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reversed}");
+    let (restored_status, restored_pay_date, restored_pay_method): (
+        Option<String>,
+        Option<chrono::NaiveDate>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT financial_status, payment_date, payment_method FROM documents WHERE id = $1",
+    )
+    .bind(receipt_document_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(restored_status.as_deref(), Some("open"));
+    assert!(restored_pay_date.is_none());
+    assert!(restored_pay_method.is_none());
 }

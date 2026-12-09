@@ -105,7 +105,7 @@ for (const lang of ["ru", "de"] as const) {
     await expect(sheet.getByText("Existing insurer", { exact: true })).toBeVisible();
     expect(state.creates).toBe(0);
     await expect(sheet).not.toContainText(/Как вы узнали|Опросник|Fragebogen/);
-    await page.screenshot({ path: `../artifacts/design-qa/order-wizard-${lang}-desktop.png` });
+    await page.screenshot({ path: `test-results/design-qa/order-wizard-${lang}-desktop.png` });
     await sheet.getByRole("button", { name: lang === "ru" ? "Изменить сведения" : "Angaben ändern", exact: true }).click();
     await sheet.locator('input[value="Existing insurer"]').fill("New insurer");
     await expect.poll(() => state.actions.includes("save")).toBe(true);
@@ -116,7 +116,7 @@ for (const lang of ["ru", "de"] as const) {
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     await expect(sheet.getByRole("button", { name: lang === "ru" ? "Далее" : "Weiter", exact: true })).toBeInViewport();
-    await page.screenshot({ path: `../artifacts/design-qa/order-wizard-${lang}-mobile.png` });
+    await page.screenshot({ path: `test-results/design-qa/order-wizard-${lang}-mobile.png` });
     await sheet.getByRole("navigation").getByRole("tab").nth(5).click();
     await expect(sheet.getByRole("button", { name: lang === "ru" ? "Оформить заказ" : "Auftrag bestätigen", exact: true })).toBeDisabled();
     expect(errors).toEqual([]);
@@ -255,7 +255,7 @@ for (const lang of ["ru", "de"] as const) {
     await dialog.getByRole("checkbox", { name: tx("Предоплата предусмотрена", "Vorauszahlung vorgesehen") }).check();
     await dialog.getByRole("textbox", { name: tx("Сумма предоплаты, EUR", "Vorauszahlung, EUR") }).fill("100");
     await expect.poll(() => state.workspace.data.prepayment_amount).toBe("100");
-    await page.screenshot({ path: `../artifacts/design-qa/order-wizard-${lang}-services-desktop.png` });
+    await page.screenshot({ path: `test-results/design-qa/order-wizard-${lang}-services-desktop.png` });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(dialog).toBeInViewport();
     await expect(steps.nth(2)).toBeInViewport({ ratio: 1 });
@@ -265,7 +265,7 @@ for (const lang of ["ru", "de"] as const) {
     await expect(mobileService.getByRole("textbox", { name: new RegExp(`^${tx("Объём", "Umfang")}`) })).toHaveValue("2");
     await expect(mobileService.getByText(/240,00/)).toBeVisible();
     await mobileService.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `../artifacts/design-qa/order-wizard-${lang}-services-mobile.png` });
+    await page.screenshot({ path: `test-results/design-qa/order-wizard-${lang}-services-mobile.png` });
     await page.setViewportSize({ width: 1440, height: 1000 });
     await steps.nth(4).click();
     const docs = dialog.locator("section").filter({ has: page.getByText(tx("Документы этого заказа", "Dokumente dieses Auftrags"), { exact: true }) }).getByRole("table");
@@ -285,12 +285,12 @@ for (const lang of ["ru", "de"] as const) {
     await dialog.getByRole("button", { name: tx("Создать документ", "Dokument erstellen"), exact: true }).click();
     await expect.poll(() => state.generated).toEqual(["order_cost_estimate"]);
     await expect(dialog.getByRole("button", { name: tx("Создать документ", "Dokument erstellen"), exact: true })).toBeEnabled();
-    await page.screenshot({ path: `../artifacts/design-qa/order-wizard-${lang}-documents-desktop.png` });
+    await page.screenshot({ path: `test-results/design-qa/order-wizard-${lang}-documents-desktop.png` });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(steps.nth(4)).toBeInViewport({ ratio: 1 });
     await expect(dialog.getByRole("button", { name: tx("Далее", "Weiter"), exact: true })).toBeInViewport();
     expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-    await page.screenshot({ path: `../artifacts/design-qa/order-wizard-${lang}-documents-mobile.png` });
+    await page.screenshot({ path: `test-results/design-qa/order-wizard-${lang}-documents-mobile.png` });
     await steps.nth(5).click();
     await dialog.getByRole("button", { name: new RegExp(`^${tx("Открыть этап", "Schritt öffnen")}:`) }).click();
     await expect(steps.nth(4)).toHaveAttribute("aria-selected", "true");
@@ -298,7 +298,7 @@ for (const lang of ["ru", "de"] as const) {
       await steps.nth(index).click();
       await expect(steps.nth(index)).toHaveAttribute("aria-selected", "true");
       expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-      await page.screenshot({ path: `../artifacts/design-qa/order-wizard-${lang}-step-${index + 1}-mobile.png` });
+      await page.screenshot({ path: `test-results/design-qa/order-wizard-${lang}-step-${index + 1}-mobile.png` });
     }
     expect(state.actions).toContain("prepare");
     expect(state.actions).toContain("review_documents");
@@ -339,11 +339,11 @@ for (const lang of ["ru", "de"] as const) {
     expect(state.creates).toBe(0);
     expect(state.workspace.current_facts).toEqual(facts);
     await expect(dialog.getByText(tx("Паспорт действителен", "Reisepass gültig"), { exact: true }).filter({ visible: true })).toHaveClass(/border-emerald-200/);
-    await page.screenshot({ path: `../artifacts/design-qa/repeat-order-documents-${lang}-desktop.png`, animations: "disabled" });
+    await page.screenshot({ path: `test-results/design-qa/repeat-order-documents-${lang}-desktop.png`, animations: "disabled" });
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     await expect(dialog.getByRole("button", { name: tx("Далее", "Weiter"), exact: true })).toBeInViewport();
-    await page.screenshot({ path: `../artifacts/design-qa/repeat-order-documents-${lang}-mobile.png`, animations: "disabled" });
+    await page.screenshot({ path: `test-results/design-qa/repeat-order-documents-${lang}-mobile.png`, animations: "disabled" });
   });
 }
 

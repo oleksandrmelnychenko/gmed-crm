@@ -2,7 +2,7 @@
 //! 2026-10-31): service groups, the order tariff, the discard of an order
 //! wizard draft and the orders list. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   ArrowLeftRight,
@@ -489,9 +489,10 @@ export function ExecutiveBusinessMap({
   const providerTrend = operations?.top_providers?.slice(0, 8).map((item) => ({ label: item.name, value: item.appointment_count })) ?? [];
   const cashTrend = cashData.map((item) => ({ label: item.label, value: item.net }));
 
+  const [renderedAtMs] = useState(() => Date.now());
   const statusLabel = (tone: "good" | "warning" | "danger") => tone === "good" ? copy.good : tone === "warning" ? copy.warning : copy.danger;
   const taskTone = (task: TaskItem): "good" | "warning" | "danger" => {
-    if (task.due_date && new Date(task.due_date).getTime() < Date.now()) return "danger";
+    if (task.due_date && new Date(task.due_date).getTime() < renderedAtMs) return "danger";
     if (task.priority === "urgent" || task.priority === "high") return "danger";
     if (task.priority === "medium") return "warning";
     return "good";

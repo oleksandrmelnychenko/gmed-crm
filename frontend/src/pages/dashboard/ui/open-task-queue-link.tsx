@@ -46,19 +46,20 @@ export function OpenTaskQueueLink({
   const [fetchedCount, setFetchedCount] = useState<number | null>(null);
   const [fetchLoading, setFetchLoading] = useState(!usesExternalCount);
   const [fetchFailed, setFetchFailed] = useState(false);
+  const userId = user?.id;
   const canUseTaskManager = Boolean(
-    user?.id && TASK_MANAGER_ROLES.includes(user.role as (typeof TASK_MANAGER_ROLES)[number]),
+    userId && TASK_MANAGER_ROLES.includes(user.role as (typeof TASK_MANAGER_ROLES)[number]),
   );
 
   const refresh = useCallback(() => {
-    if (usesExternalCount || !user?.id || !canUseTaskManager) {
+    if (usesExternalCount || !userId || !canUseTaskManager) {
       setFetchLoading(false);
       return;
     }
     setFetchLoading(true);
     setFetchFailed(false);
     void apiFetch<ConciergeTask[]>(
-      `/concierge-operational-items?assigned_to=${encodeURIComponent(user.id)}`,
+      `/concierge-operational-items?assigned_to=${encodeURIComponent(userId)}`,
       { forceFresh: true },
     )
       .then((tasks) => {
@@ -72,7 +73,7 @@ export function OpenTaskQueueLink({
       .finally(() => {
         setFetchLoading(false);
       });
-  }, [canUseTaskManager, user?.id, usesExternalCount]);
+  }, [canUseTaskManager, userId, usesExternalCount]);
 
   useEffect(refresh, [refresh]);
   useDebouncedRealtimeSubscription(TASK_EVENTS, refresh, 250);

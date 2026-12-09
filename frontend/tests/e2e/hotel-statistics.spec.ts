@@ -109,12 +109,12 @@ for (const lang of ["ru", "de"] as const) {
     expect((await page.getByTestId("hotel-filters").boundingBox())!.height).toBeLessThan(90);
     await expect(page.getByTestId("hotel-trend").locator(".recharts-bar-rectangle").first()).toBeVisible();
     await expect(page.getByTestId("hotel-ranking").locator(".recharts-bar-rectangle").first()).toBeVisible();
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-statistics-${lang}-desktop.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/design-qa/hotel-statistics-${lang}-desktop.png`, fullPage: true });
     await page.setViewportSize({ width: 1720, height: 1700 });
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-statistics-${lang}-overview.png` });
+    await page.screenshot({ path: `test-results/design-qa/hotel-statistics-${lang}-overview.png` });
     await page.setViewportSize({ width: 1720, height: 1120 });
     await page.getByTestId("hotel-table").scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-statistics-${lang}-table.png` });
+    await page.screenshot({ path: `test-results/design-qa/hotel-statistics-${lang}-table.png` });
     await chooseFilter(page, lang === "ru" ? "Гостиница" : "Hotel", "Hotel Lindenhof");
     await expect(page.getByTestId("hotel-table").getByRole("table")).toHaveAttribute("aria-rowcount", "1");
     await expect(page.getByTestId("hotel-kpis").getByText("34", { exact: true })).toBeVisible();
@@ -129,10 +129,10 @@ for (const lang of ["ru", "de"] as const) {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole("heading", { name: lang === "ru" ? "Гостиницы" : "Hotels", exact: true })).toBeVisible();
     expect((await page.getByRole("heading", { name: lang === "ru" ? "Гостиницы" : "Hotels", exact: true }).boundingBox())!.height).toBeLessThan(64);
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-statistics-${lang}-mobile.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/design-qa/hotel-statistics-${lang}-mobile.png`, fullPage: true });
     await page.getByTestId("hotel-trend").scrollIntoViewIfNeeded();
     await expect(page.getByTestId("hotel-trend").locator(".recharts-bar-rectangle").first()).toBeVisible();
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-statistics-${lang}-mobile-charts.png` });
+    await page.screenshot({ path: `test-results/design-qa/hotel-statistics-${lang}-mobile-charts.png` });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     expect(overflow).toBe(false); expect(failures).toEqual([]);
   });
@@ -152,11 +152,11 @@ for (const [lang, role] of [["ru", "ceo"], ["de", "patient_manager"], ["ru", "co
     await sheet.getByRole("textbox", { name: labels.country, exact: true }).fill("Deutschland");
     await sheet.getByRole("textbox", { name: labels.phone, exact: true }).fill("+49 30 123456");
     await sheet.getByRole("textbox", { name: labels.email, exact: true }).fill("hotel@example.test");
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-create-${lang}-desktop.png` });
+    await page.screenshot({ path: `test-results/design-qa/hotel-create-${lang}-desktop.png` });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(async () => { const bounds = await sheet.boundingBox(); return bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390; }).toBe(true);
     await expect(sheet.getByRole("textbox", { name: labels.name, exact: true })).toBeInViewport();
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-create-${lang}-mobile.png` });
+    await page.screenshot({ path: `test-results/design-qa/hotel-create-${lang}-mobile.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(false);
     state.fail = true;
     await sheet.getByRole("button", { name: labels.save, exact: true }).click();
@@ -176,7 +176,7 @@ for (const [lang, role] of [["ru", "ceo"], ["de", "patient_manager"], ["ru", "co
     await expect(page.getByRole("button", { name: "Hotel Neue Mitte", exact: true })).toBeVisible();
     await expect(page.getByTestId("hotel-kpis")).toHaveCount(0);
     expect(state.rows).toHaveLength(0); expect(state.providerCreates).toBe(2); expect(state.directory).toHaveLength(1);
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-directory-${lang}-mobile.png` });
+    await page.screenshot({ path: `test-results/design-qa/hotel-directory-${lang}-mobile.png` });
   });
 }
 
@@ -227,7 +227,7 @@ test("concierge saves general hotel breakfast terms without rewriting stays or p
   await expect(terms.getByRole("status")).toHaveText("Условия сохранены");
   expect(state.hotelTerms["/stats/reports/hotels/hotel-0/breakfast-terms"].price_per_person).toBe("12.50");
   expect(JSON.stringify(state.rows)).toBe(original);
-  await page.screenshot({ path: "../artifacts/design-qa/hotel-profile-breakfast-terms.png" });
+  await page.screenshot({ path: "test-results/design-qa/hotel-profile-breakfast-terms.png" });
   await page.reload();
   await page.getByRole("button", { name: "Hotel Lindenhof", exact: true }).click();
   await expect(terms.getByText("07:00–10:00, per person", { exact: true })).toBeVisible();
@@ -348,7 +348,7 @@ test("empty, unavailable and read-only states are explicit", async ({ page }) =>
   await page.getByRole("button", { name: "Применить период", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Не удалось загрузить статистику гостиниц");
   await expect(page.getByTestId("hotel-kpis")).toHaveCount(0);
-  await page.screenshot({ path: "../artifacts/design-qa/hotel-statistics-load-error.png" });
+  await page.screenshot({ path: "test-results/design-qa/hotel-statistics-load-error.png" });
   state.fail = false;
   await page.getByRole("alert").getByRole("button", { name: "Повторить загрузку", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
@@ -382,9 +382,9 @@ for (const lang of ["ru", "de"] as const) {
     state.fail = true;
     await editor.getByRole("button", { name: ru ? "Сохранить завтраки" : "Frühstück speichern", exact: true }).click();
     await expect(editor.getByRole("alert")).toBeVisible(); await expect(amount).toHaveValue("32,50");
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-breakfast-editor-${lang}.png` });
+    await page.screenshot({ path: `test-results/design-qa/hotel-breakfast-editor-${lang}.png` });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-breakfast-editor-${lang}-mobile.png` });
+    await page.screenshot({ path: `test-results/design-qa/hotel-breakfast-editor-${lang}-mobile.png` });
     const editorBounds = await editor.boundingBox();
     expect(editorBounds!.x).toBeGreaterThanOrEqual(0);
     expect(editorBounds!.x + editorBounds!.width).toBeLessThanOrEqual(390);
@@ -413,10 +413,10 @@ for (const lang of ["ru", "de"] as const) {
     const downloaded = page.waitForEvent("download");
     await docs.getByRole("button", { name: `${ru ? "Скачать" : "Herunterladen"}: Hotel contract 2026`, exact: true }).click();
     expect((await downloaded).suggestedFilename()).toBe("contract.pdf");
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-breakfast-documents-${lang}.png` });
+    await page.screenshot({ path: `test-results/design-qa/hotel-breakfast-documents-${lang}.png` });
     await page.setViewportSize({ width: 390, height: 844 });
     await docs.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `../artifacts/design-qa/hotel-documents-${lang}-mobile.png` });
+    await page.screenshot({ path: `test-results/design-qa/hotel-documents-${lang}-mobile.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(false);
     await page.reload();
     await page.getByRole("button", { name: "Hotel Lindenhof", exact: true }).click();

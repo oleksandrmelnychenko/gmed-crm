@@ -3,7 +3,7 @@
 //! sign-in e-mail through eusend, and the order tariff that becomes the
 //! patient's account type. Synthetic data only.
 
-mod support;
+use crate::support;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

@@ -93,6 +93,23 @@ if [ "$shard" -eq 1 ]; then
     annotate_failure "$doc_log"
     status="$doc_status"
   fi
+
+  # Verify every SQL statement in scripts/prod-data-checks.sql still parses and
+  # runs cleanly against the latest migrated schema (catches column/table drift).
+  if [ -f scripts/prod-data-checks.sql ] && docker exec "$container" psql -h 127.0.0.1 -U postgres -d postgres -tAc \
+      "SELECT 1 FROM pg_database WHERE datname = '${TEST_DATABASE_SHARED_TEMPLATE}'" | grep -q 1; then
+    sql_log="$(mktemp)"
+    set +e
+    sed '/^\\set ON_ERROR_STOP/d' scripts/prod-data-checks.sql \
+      | docker exec -i "$container" psql -h 127.0.0.1 -U postgres -d "$TEST_DATABASE_SHARED_TEMPLATE" \
+          -X -v ON_ERROR_STOP=1 -P pager=off >"$sql_log" 2>&1
+    sql_status="$?"
+    set -e
+    if [ "$sql_status" -ne 0 ]; then
+      annotate_failure "$sql_log"
+      status="$sql_status"
+    fi
+  fi
 fi
 
 exit "$status"

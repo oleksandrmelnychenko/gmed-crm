@@ -5,7 +5,7 @@
 //! last change of the terms no longer records a signature. Synthetic data only
 //! (Anna Muster, example.com).
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -949,4 +949,134 @@ async fn changing_the_prepayment_of_a_signed_order_needs_a_confirmed_signature_r
     .await
     .unwrap();
     assert_eq!(source, "order_commercial_basis");
+}
+
+/// QA 2026-12-08, T1-11: adding an operational service to a signed order in
+/// execution with `keep_signature: true` («Добавить без сброса подписи») keeps
+/// `process_gates.estimate_outdated` null while a regular commercial edit or
+/// upward update clears the flag and triggers `estimate_outdated`.
+#[tokio::test]
+async fn adding_service_keeping_signature_does_not_mark_accepted_estimate_outdated() {
+    let Some((app, pool, admin_id, ceo)) = test_context().await else {
+        return;
+    };
+    let patient_id = seed_patient(&pool, admin_id).await;
+    let order_id = create_order_with_interpreter_hours(&app, &ceo, patient_id).await;
+
+    // Create and accept the order's quote, then sign the Einzelauftrag and enter execution.
+    let (status, quote) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/quotes"),
+        &ceo,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{quote}");
+    let quote_id = quote["id"].as_str().unwrap();
+    let (status, accepted) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/quotes/{quote_id}/status"),
+        &ceo,
+        Some(json!({ "status": "accepted" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+
+    let document = seed_order_document(&pool, patient_id, order_id, admin_id).await;
+    let (status, signed) = sign_on_paper(&app, document, &ceo).await;
+    assert_eq!(status, StatusCode::OK, "{signed}");
+    sqlx::query("UPDATE orders SET phase = 'execution' WHERE id = $1")
+        .bind(order_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Operational addition with keep_signature=true: stamped and stays out of estimate_outdated.
+    let path = format!("/api/v1/orders/{order_id}/leistungen");
+    let (status, added) = json_request(
+        &app,
+        "POST",
+        &path,
+        &ceo,
+        Some(json!({
+            "description": "Flughafentransfer",
+            "quantity": 1.0,
+            "unit_price": 120.0,
+            "vat_rate": 19.0,
+            "client_reference": "t1-11-keep-transfer",
+            "keep_signature": true,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
+    assert_eq!(added["signature_reset"], false);
+    let added_id = Uuid::parse_str(added["id"].as_str().unwrap()).unwrap();
+    let stamped: bool = sqlx::query_scalar(
+        "SELECT added_keeping_signature_at IS NOT NULL FROM order_leistungen WHERE id = $1",
+    )
+    .bind(added_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(stamped);
+
+    let (status, order) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}"),
+        &ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{order}");
+    assert!(
+        order["process_gates"]["estimate_outdated"].is_null(),
+        "keep_signature addition must not trigger estimate_outdated: {}",
+        order["process_gates"]
+    );
+
+    // A commercial update on that line with confirm_signature_reset clears the flag
+    // and marks the accepted estimate outdated.
+    let (status, updated) = json_request(
+        &app,
+        "POST",
+        &path,
+        &ceo,
+        Some(json!({
+            "description": "Flughafentransfer",
+            "quantity": 2.0,
+            "unit_price": 120.0,
+            "vat_rate": 19.0,
+            "client_reference": "t1-11-keep-transfer",
+            "confirm_signature_reset": true,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let cleared: bool = sqlx::query_scalar(
+        "SELECT added_keeping_signature_at IS NULL FROM order_leistungen WHERE id = $1",
+    )
+    .bind(added_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(cleared);
+
+    let (status, order_after) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}"),
+        &ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{order_after}");
+    assert_eq!(
+        order_after["process_gates"]["estimate_outdated"]["reasons"],
+        json!(["lines"]),
+        "{}",
+        order_after["process_gates"]
+    );
 }

@@ -90,14 +90,14 @@ for (const lang of ["ru", "de"] as const) {
     expect(state.rows.find(row => row.id === "nested")!.status).toBe("on_hold");
     await expect(dialog.getByTestId("workflow-item-done").getByRole("button")).toHaveCount(2);
     await expect(dialog.getByTestId("workflow-item-archived").getByRole("button")).toHaveCount(2);
-    await page.screenshot({ path: `../artifacts/design-qa/task-workflow-${lang}-desktop.png`, animations: "disabled" });
+    await page.screenshot({ path: `test-results/design-qa/task-workflow-${lang}-desktop.png`, animations: "disabled" });
     await page.setViewportSize({ width: 390, height: 844 });
     const box = (await dialog.boundingBox())!;
     expect(box.width).toBeLessThanOrEqual(390);
     expect(box.x).toBeGreaterThanOrEqual(0);
     const close = dialog.getByRole("button", { name: lang === "ru" ? "Закрыть" : "Schließen", exact: true }).last();
     await expect(close).toBeInViewport();
-    await page.screenshot({ path: `../artifacts/design-qa/task-workflow-${lang}-mobile.png`, animations: "disabled" });
+    await page.screenshot({ path: `test-results/design-qa/task-workflow-${lang}-mobile.png`, animations: "disabled" });
     await close.click();
     await expect(dialog).toHaveCount(0);
     await page.reload();
@@ -177,7 +177,7 @@ test("subtask count stays stable and paused subtasks have a linked Kanban card",
   await expect(pausedCard.getByText("↳ Подзадача", { exact: true })).toBeVisible();
   await expect(page.getByTestId("task-column-in_progress").getByTestId("task-card-root")).toBeVisible();
   await expect(page.getByTestId("task-sub-count-root")).toHaveText("2/5");
-  await page.screenshot({ path: "../artifacts/design-qa/task-workflow-paused-kanban.png" });
+  await page.screenshot({ path: "test-results/design-qa/task-workflow-paused-kanban.png" });
   await pausedCard.getByRole("button", { name: `В составе: ${titles.root}` }).click();
   await expect(dialog.getByRole("listitem")).toHaveCount(6);
   await dialog.getByTestId("workflow-item-child").getByRole("button", { name: `Продолжить: ${titles.child}` }).click();
@@ -233,7 +233,7 @@ for (const lang of ["ru", "de"] as const) {
     await columns.click();
     await section.getByRole("menuitemcheckbox", { name: "ID", exact: true }).click();
     await columns.click();
-    await page.screenshot({ path: `../artifacts/design-qa/task-children-table-${lang}-desktop.png`, animations: "disabled" });
+    await page.screenshot({ path: `test-results/design-qa/task-children-table-${lang}-desktop.png`, animations: "disabled" });
 
     await page.setViewportSize({ width: 390, height: 844 });
     const titleButton = section.getByRole("button", { name: titles.event, exact: true });
@@ -241,7 +241,7 @@ for (const lang of ["ru", "de"] as const) {
     const box = (await section.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(390);
-    await page.screenshot({ path: `../artifacts/design-qa/task-children-table-${lang}-mobile.png`, animations: "disabled" });
+    await page.screenshot({ path: `test-results/design-qa/task-children-table-${lang}-mobile.png`, animations: "disabled" });
     await titleButton.click();
     await expect(page.getByRole("dialog").getByRole("heading", { name: titles.event, exact: true })).toBeVisible();
     await page.getByRole("button", { name: lang === "ru" ? "К основной задаче" : "Zur übergeordneten Aufgabe", exact: true }).click();

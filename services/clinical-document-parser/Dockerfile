@@ -1,3 +1,35 @@
+# Offline llama.cpp server binary for TranslateGemma GGUF inference (build
+# stage only). Built with dynamic multi-variant CPU backends (SSE4.2 / AVX2 /
+# AVX-512) so one linux/amd64 image picks the optimal SIMD kernels on any
+# Hetzner host. The GGUF weights stay outside the image (mounted read-only at
+# /app/mt-models-llm) to keep release images lean and fast to verify.
+FROM python:3.12-slim AS llama-server
+
+ARG LLAMA_CPP_TAG=v1.1.0
+ARG LLAMA_CPP_COMMIT_PREFIX=1715275
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       build-essential cmake ninja-build git ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && git clone --depth 1 --branch "${LLAMA_CPP_TAG}" https://github.com/ggml-org/llama.cpp.git /src \
+    && cd /src \
+    && git rev-parse HEAD | grep -q "^${LLAMA_CPP_COMMIT_PREFIX}" \
+    && cmake -B build -G Ninja \
+       -DCMAKE_BUILD_TYPE=Release \
+       -DLLAMA_CURL=OFF \
+       -DGGML_NATIVE=OFF \
+       -DGGML_CPU_ALL_VARIANTS=ON \
+       -DGGML_BACKEND_DL=ON \
+       -DLLAMA_BUILD_TESTS=OFF \
+       -DLLAMA_BUILD_EXAMPLES=OFF \
+       -DCMAKE_INSTALL_RPATH='$ORIGIN' \
+       -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+    && cmake --build build --target llama-server -j "$(nproc)" \
+    && mkdir -p /out \
+    && cp -a build/bin/llama-server build/bin/*.so* /out/ \
+    && rm -rf /src
+
 # Offline machine-translation models (build stage only). Pinned OPUS-MT
 # revisions are converted to CTranslate2 int8; torch/transformers never reach
 # the runtime image. See MT_MODELS_NOTICE for licenses and attribution.
@@ -45,7 +77,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata \
     FLAGS_use_mkldnn=0 \
     OPENBLAS_NUM_THREADS=1 \
-    MKL_NUM_THREADS=1
+    MKL_NUM_THREADS=1 \
+    MT_LLM_SERVER_BIN=/opt/llama/llama-server \
+    LD_LIBRARY_PATH=/opt/llama
 
 RUN echo "security-refresh=${DEBIAN_SECURITY_REFRESH}" >/dev/null \
     && apt-get update \
@@ -91,8 +125,12 @@ RUN test -d /root/.paddlex \
     && mv /root/.paddlex /home/gmed/.paddlex \
     && chown -R gmed:gmed /home/gmed/.paddlex
 
+COPY --from=llama-server /out /opt/llama
 COPY --from=translation-model /out /app/models
 COPY --from=mt-models /out /app/mt-models
+
+# Verify llama-server and its dynamic GGML CPU backends load cleanly in this runtime.
+RUN /opt/llama/llama-server --version && chmod -R a+rX /opt/llama
 
 # Application code. Reinstall the project without its dependencies so the
 # installed copy of `app` is the real code, as with a single install.

@@ -3,7 +3,7 @@
 //! tells the staff once to issue the patient's own login, and the login the
 //! child had as a lead becomes the patient's login. Synthetic data only, in
 //! disposable databases.
-mod support;
+use crate::support;
 
 use axum::{
     Router,

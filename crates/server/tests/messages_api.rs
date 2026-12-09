@@ -5,7 +5,7 @@
 //!
 //! Provisions a temporary PostgreSQL database per suite and drops it on teardown.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

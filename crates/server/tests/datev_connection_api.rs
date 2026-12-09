@@ -1,3 +1,5 @@
+#[allow(dead_code)]
+use crate::support;
 use axum::{
     Extension,
     body::Body,
@@ -11,8 +13,6 @@ use gmed_server::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
-#[allow(dead_code)]
-mod support;
 
 async fn call(
     app: &axum::Router,

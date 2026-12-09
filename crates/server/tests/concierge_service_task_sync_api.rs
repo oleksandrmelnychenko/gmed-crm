@@ -2,7 +2,7 @@
 //! of a concierge service (Q1), billing moves forward only and billed amounts
 //! are locked (Q3), appointment cancellation keeps staff services and partner
 //! bookings (Q4), and portal requests are authored by staff (Q15).
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

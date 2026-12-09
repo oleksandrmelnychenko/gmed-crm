@@ -15,7 +15,6 @@ use sqlx::Row;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-use crate::access;
 use crate::auth::middleware::AuthUser;
 use crate::money::{self, CommercialRounding};
 use crate::routes::me::resolve_self_patient_id;
@@ -218,21 +217,7 @@ async fn ensure_patient_access(
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<(), axum::response::Response> {
-    if matches!(auth.role, Role::Ceo | Role::CeoAssistant | Role::Billing) {
-        return Ok(());
-    }
-
-    match access::has_active_patient_assignment(&state.db, patient_id, auth.user_id).await {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(err(StatusCode::FORBIDDEN, "Insufficient permissions")),
-        Err(e) => {
-            tracing::error!(error = %e, patient_id = %patient_id, "validate package access");
-            Err(err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to validate patient access",
-            ))
-        }
-    }
+    super::patients::ensure_billing_patient_access(state, auth, patient_id).await
 }
 
 fn decimal_to_string(value: Decimal) -> String {

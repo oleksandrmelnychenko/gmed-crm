@@ -1,0 +1,59 @@
+name: Full Mocked E2E Suite
+
+# Runs every mocked Playwright spec under frontend/tests/e2e/ so previously
+# orphaned specs (invoices, DATEV, orders, appointments, documents, sanctions,
+# portals, admin) are continuously verified against regressions.
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-full-mocked-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mocked-e2e-full:
+    name: mocked-e2e-full (${{ matrix.shard }}/6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm --prefix frontend ci
+
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run full mocked Playwright suite
+        working-directory: frontend
+        run: npx playwright test --shard=${{ matrix.shard }}/6
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-full-mocked-diagnostics-${{ matrix.shard }}
+          path: |
+            frontend/test-results
+            frontend/playwright-report
+          if-no-files-found: ignore
+          retention-days: 7

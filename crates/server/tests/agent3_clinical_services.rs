@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 
 use sqlx::{PgPool, Row};
 use uuid::Uuid;

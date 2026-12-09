@@ -2201,6 +2201,23 @@ const ESTIMATE_OUTDATED_CODE: &str = "estimate_outdated";
 /// `sent`, so marking an outdated draft as sent can be confirmed first (QA
 /// 2026-12-08, T1-05); the prepayment and party terms are compared with an
 /// estimate document only a signed quote has, so they stay out of it.
+/// Whether an `order_leistungen` row participates in `estimate_outdated`
+/// comparison against the order's current quote (mirrors `load_estimate_outdated`
+/// `order_lines` CTE; QA 2026-12-08, T1-11).
+#[cfg_attr(not(test), allow(dead_code))]
+fn estimate_outdated_includes_order_line(
+    is_cancelled: bool,
+    is_basket_item: bool,
+    added_keeping_signature: bool,
+    is_invoiced: bool,
+    referenced_by_quote: bool,
+) -> bool {
+    !is_cancelled
+        && !is_basket_item
+        && (!added_keeping_signature || referenced_by_quote)
+        && (!is_invoiced || referenced_by_quote)
+}
+
 async fn load_estimate_outdated(
     state: &AppState,
     order_id: Uuid,
@@ -2242,6 +2259,12 @@ async fn load_estimate_outdated(
                  -- terms the client signed (client 2026-12-01): they never
                  -- make the accepted estimate outdated.
                  AND s.basket_added_at IS NULL
+                 -- Services added with «Добавить без сброса подписи» on a signed
+                 -- order in execution/closure stay out of `estimate_outdated`
+                 -- until a newer quote includes them (QA 2026-12-08, T1-11).
+                 AND (s.added_keeping_signature_at IS NULL
+                      OR s.id::text IN (SELECT source_id FROM quoted
+                                        WHERE source_id IS NOT NULL))
                  AND (s.status <> 'invoiced'
                       OR s.id::text IN (SELECT source_id FROM quoted
                                         WHERE source_id IS NOT NULL))
@@ -4085,7 +4108,7 @@ async fn create_order(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<CreateOrderRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Sales]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEdit) {
         return e;
     }
 
@@ -12952,6 +12975,18 @@ async fn add_leistung(
                 && terms_before.is_signed_patient()
                 && terms_before.allows_keep_signature_on_add();
             let terms_change = if allow_keep_signature {
+                if let Err(error) = sqlx::query(
+                    "UPDATE order_leistungen
+                     SET added_keeping_signature_at = now()
+                     WHERE id = $1",
+                )
+                .bind(id)
+                .execute(&mut *transaction)
+                .await
+                {
+                    tracing::error!(%error, %order_id, leistung_id = %id, "stamp keep-signature flag on added service");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
                 if let Err(error) = client_terms::preserve_signature_for_added_service(
                     &mut transaction,
                     order_id,
@@ -12966,7 +13001,7 @@ async fn add_leistung(
                 }
                 client_terms::TermsChange::Unchanged
             } else {
-                match client_terms::settle(
+                let change = match client_terms::settle(
                     &mut transaction,
                     order_id,
                     &terms_before,
@@ -12992,7 +13027,23 @@ async fn add_leistung(
                         tracing::error!(%error, %order_id, "check signed order terms for a service");
                         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
                     }
+                };
+                if !inserted
+                    && (body.confirm_signature_reset
+                        || !matches!(change, client_terms::TermsChange::Unchanged))
+                    && let Err(error) = sqlx::query(
+                        "UPDATE order_leistungen
+                         SET added_keeping_signature_at = NULL
+                         WHERE id = $1 AND added_keeping_signature_at IS NOT NULL",
+                    )
+                    .bind(id)
+                    .execute(&mut *transaction)
+                    .await
+                {
+                    tracing::error!(%error, %order_id, leistung_id = %id, "clear keep-signature flag after commercial update");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
                 }
+                change
             };
             if let Err(error) = audit::write_in_transaction(
                 &mut transaction,
@@ -13014,6 +13065,7 @@ async fn add_leistung(
                         "vat_rate": vat,
                         "is_cost_passthrough": passthrough,
                         "inserted": inserted,
+                        "keep_signature": allow_keep_signature,
                     }),
                 ),
             )
@@ -13785,7 +13837,7 @@ async fn insert_delivered_split_line(
                is_cost_passthrough, tax_profile_id, vat_source, provider_id, doctor_id,
                notes, external_document_id, status, delivered_at, service_date,
                invoice_note, performed_by, patient_billable, not_billable_reason,
-               split_from_leistung_id
+               split_from_leistung_id, added_keeping_signature_at
            )
            SELECT parent.order_id, parent.patient_id, parent.agency_service_id,
                   parent.agency_service_price_version_id, parent.description, $2,
@@ -13795,7 +13847,8 @@ async fn insert_delivered_split_line(
                   parent.notes, parent.external_document_id, 'delivered', now(), $3,
                   parent.invoice_note, parent.performed_by, parent.patient_billable,
                   parent.not_billable_reason,
-                  COALESCE(parent.split_from_leistung_id, parent.id)
+                  COALESCE(parent.split_from_leistung_id, parent.id),
+                  parent.added_keeping_signature_at
            FROM order_leistungen parent
            WHERE parent.id = $1
            RETURNING id"#,
@@ -16979,22 +17032,7 @@ async fn ensure_patient_access(
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<(), axum::response::Response> {
-    if auth.role == Role::Ceo {
-        return Ok(());
-    }
-
-    let assigned = access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, patient_id = %patient_id, "Failed to validate patient assignment");
-            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to validate patient access")
-        })?;
-
-    if assigned && super::patients::has_patient_access(state, auth, patient_id).await? {
-        Ok(())
-    } else {
-        Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
-    }
+    super::patients::ensure_assigned_patient_access(state, auth, patient_id).await
 }
 
 /// How much of an order a role may read.
@@ -18278,6 +18316,36 @@ mod tests {
                 false,
             ),
             Err(DeliveryPlanError::SplitNotAllowed(_))
+        ));
+    }
+
+    #[test]
+    fn estimate_outdated_skips_unquoted_keep_signature_lines_until_quoted() {
+        // Regular open planned line participates.
+        assert!(estimate_outdated_includes_order_line(
+            false, false, false, false, false
+        ));
+        // Basket actuals never trigger estimate_outdated.
+        assert!(!estimate_outdated_includes_order_line(
+            false, true, false, false, false
+        ));
+        // Keep-signature operational line is excluded while not yet in the quote (QA T1-11).
+        assert!(!estimate_outdated_includes_order_line(
+            false, false, true, false, false
+        ));
+        // Once a newer quote references that line, it re-enters estimate_outdated tracking.
+        assert!(estimate_outdated_includes_order_line(
+            false, false, true, false, true
+        ));
+        // Cancelled lines never participate; invoiced lines participate only when quoted.
+        assert!(!estimate_outdated_includes_order_line(
+            true, false, false, false, true
+        ));
+        assert!(!estimate_outdated_includes_order_line(
+            false, false, false, true, false
+        ));
+        assert!(estimate_outdated_includes_order_line(
+            false, false, false, true, true
         ));
     }
 }

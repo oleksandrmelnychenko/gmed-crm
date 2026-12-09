@@ -3,7 +3,7 @@
 //! every note. Every read path — list, search, detail, attachments, edits —
 //! applies the choice on the server.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -4,7 +4,7 @@
 //! "send to the manager" needs of them, and what staff read and change.
 //! Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

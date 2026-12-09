@@ -24,10 +24,14 @@ from .extraction import (
     MAX_FILE_BYTES,
     OCR_LOW_CONFIDENCE_THRESHOLD,
     ExtractionMetadata,
+    ExtractionResult,
     OcrBlockMetadata,
     PageExtractionMetadata,
     close_paddle_runtime,
-    extract_document,
+)
+from .extraction_runner import (
+    close_extraction_runner,
+    extract_document_isolated,
 )
 from .models import ClinicalCandidate, DraftExtractionMetadata, ParseDraft
 from .naming import DocumentNameSuggestion, suggest_document_name
@@ -970,6 +974,25 @@ def _read_sealed_document(storage_key: str) -> bytes:
     return data
 
 
+def extract_document(
+    data: bytes,
+    mime_type: str | None,
+    existing_text: str | None = None,
+    *,
+    prefer_ocr_for_scan_pdf: bool = False,
+    prefer_source_file: bool = False,
+) -> ExtractionResult:
+    """Run untrusted PDF/image extraction inside the secret-free child process."""
+
+    return extract_document_isolated(
+        data,
+        mime_type,
+        existing_text,
+        prefer_ocr_for_scan_pdf=prefer_ocr_for_scan_pdf,
+        prefer_source_file=prefer_source_file,
+    )
+
+
 def run() -> None:
     if not DATABASE_URL:
         raise RuntimeError("DATABASE_URL is required")
@@ -1116,6 +1139,7 @@ def run() -> None:
                 )
                 _SHUTDOWN_EVENT.wait(POLL_SECONDS)
     finally:
+        close_extraction_runner()
         close_paddle_runtime()
         LOGGER.info("parser worker %s stopped", WORKER_ID)
 

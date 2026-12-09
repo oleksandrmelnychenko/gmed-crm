@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::access;
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::routes::me::resolve_self_patient_id;
@@ -1452,29 +1451,7 @@ async fn ensure_patient_access(
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<(), axum::response::Response> {
-    if matches!(auth.role, Role::Ceo) {
-        return Ok(());
-    }
-
-    match access::has_active_patient_assignment(&state.db, patient_id, auth.user_id).await {
-        Ok(true) => {}
-        Ok(false) => return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions")),
-        Err(e) => {
-            tracing::error!(error = %e, patient_id = %patient_id, "validate recommendation access");
-            return Err(err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to validate patient access",
-            ));
-        }
-    }
-
-    // The assignment admits; an explicit per-user deny on the patient still
-    // refuses (canonical patient check, never wider than the assignment).
-    if super::patients::has_patient_access(state, auth, patient_id).await? {
-        Ok(())
-    } else {
-        Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
-    }
+    super::patients::ensure_assigned_patient_access(state, auth, patient_id).await
 }
 
 /// [`ensure_patient_access`] for a write: an explicit deny of editing the

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight, FileSignature, FileText, History, Info, KeyRound, LoaderCircle, Mail, Undo2, Link2 } from "lucide-react";
 
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
@@ -111,10 +111,14 @@ export function LeadPayerLinkPanel({
 
   const [share, setShare] = useState<{ leadId: string; data: PayerLinkShare } | null>(null);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(0);
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, [share]);
   const link = state.link;
   const currentShare = link && share?.leadId === leadId && share.data.id === link.id
     && !["revoked", "expired", "locked", "submitted"].includes(link.status)
-    && Date.parse(share.data.expires_at) > Date.now() ? share.data : null;
+    && Date.parse(share.data.expires_at) > nowMs ? share.data : null;
   const actions = payerLinkActions({ ...state, can_send: state.can_prepare === true, mail_available: true }, reopen, tx, leadSubmitted);
   const chosenLanguage = language ?? link?.language ?? payerLinkLanguageOf(leadLanguage);
   const status = link ? payerLinkStatusLine(link, state.questionnaire?.submitted_at, tx) : null;

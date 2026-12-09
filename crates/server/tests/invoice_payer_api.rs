@@ -2,7 +2,7 @@
 //! release, release checks (address, minor, contracting party, advances),
 //! payer inheritance, relation guards, audit and the recipient statement.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -2,7 +2,7 @@
 //! 2026-11-10): import → variable check → preview → activation → generation,
 //! with the role, file-type and audit rules.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

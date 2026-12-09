@@ -624,10 +624,16 @@ compose_cmd=(
   -f docker-compose.prod-hetzner.yml
   -f docker-compose.ghcr.yml
 )
-# Fine-tuned MT packages: only while the root-owned folder exists (see the file).
+# Fine-tuned OPUS-MT packages: only while the root-owned folder exists (see the file).
 if [[ -d /opt/gmed/mt-models-ft ]]; then
   compose_cmd+=(-f docker-compose.prod-mt-ft.yml)
   echo "Fine-tuned MT models enabled from /opt/gmed/mt-models-ft"
+fi
+# Offline TranslateGemma 4B GGUF: enabled automatically while /opt/gmed/mt-models-llm
+# contains a verified .gguf package (OPUS-MT stays baked into the image as fallback).
+if [[ -d /opt/gmed/mt-models-llm ]] && compgen -G '/opt/gmed/mt-models-llm/*.gguf' >/dev/null; then
+  compose_cmd+=(-f docker-compose.prod-mt-llm.yml)
+  echo "TranslateGemma 4B LLM translation enabled from /opt/gmed/mt-models-llm"
 fi
 
 # The backend service drops every capability (security hardening). This

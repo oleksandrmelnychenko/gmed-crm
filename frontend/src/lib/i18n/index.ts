@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { de } from "./de";
-import { ru } from "./ru";
 import { resolveDefaultLanguage } from "./default-language";
 import type { AccessSecurityTranslations } from "./catalogs/access-security";
 import type { AdminSystemTranslations } from "./catalogs/admin-system";
@@ -1695,20 +1693,77 @@ export function getLang(): Lang {
   return DEFAULT_LANG;
 }
 
+const preloadedCatalogs = (
+  globalThis as { __GMED_PRELOADED_I18N__?: Partial<Record<Lang, Translations>> }
+).__GMED_PRELOADED_I18N__;
+const loadedCatalogs: Partial<Record<Lang, Translations>> = preloadedCatalogs
+  ? { ...preloadedCatalogs }
+  : {};
+const loadingCatalogs: Partial<Record<Lang, Promise<Translations>>> = {};
+let catalogRevision = 0;
+
+const fallbackUiText = new Proxy<Record<string, string>>(
+  {},
+  { get: (_target, prop) => (typeof prop === "string" ? prop : "") },
+);
+const fallbackCatalog = new Proxy<Record<string, unknown>>(
+  { uiText: fallbackUiText },
+  {
+    get(target, prop) {
+      if (prop in target) return target[prop as string];
+      return typeof prop === "string" ? prop : "";
+    },
+  },
+) as unknown as Translations;
+
+/**
+ * Dynamically loads one language bundle (`de` or `ru`) on demand so cold boot
+ * only ships the active UI language. Called in `main.tsx` before mount and in
+ * `vitest` setup for synchronous unit tests.
+ */
+export async function ensureLangLoaded(lang: Lang): Promise<Translations> {
+  const existing = loadedCatalogs[lang];
+  if (existing) return existing;
+  const pending = loadingCatalogs[lang];
+  if (pending) return pending;
+  const loader = (
+    lang === "de"
+      ? import("./de").then((module) => module.de)
+      : import("./ru").then((module) => module.ru)
+  ).then((catalog) => {
+    loadedCatalogs[lang] = catalog;
+    delete loadingCatalogs[lang];
+    catalogRevision += 1;
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(LANG_EVENT));
+    }
+    return catalog;
+  });
+  loadingCatalogs[lang] = loader;
+  return loader;
+}
+
 function setLang(lang: Lang): void {
-  localStorage.setItem(LANG_KEY, lang);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(LANG_EVENT));
+  if (loadedCatalogs[lang]) {
+    localStorage.setItem(LANG_KEY, lang);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(LANG_EVENT));
+    }
+    return;
   }
+  void ensureLangLoaded(lang).then(() => {
+    localStorage.setItem(LANG_KEY, lang);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(LANG_EVENT));
+    }
+  });
 }
 
 export function t(lang: Lang): Translations {
-  switch (lang) {
-    case "de":
-      return de;
-    case "ru":
-      return ru;
-  }
+  const catalog = loadedCatalogs[lang];
+  if (catalog) return catalog;
+  void ensureLangLoaded(lang);
+  return loadedCatalogs.de ?? loadedCatalogs.ru ?? fallbackCatalog;
 }
 
 export type UiTextValues = Record<string, string | number | boolean | null | undefined>;
@@ -1812,8 +1867,17 @@ function subscribe(onStoreChange: () => void) {
   };
 }
 
+function getLangSnapshot(): string {
+  return `${getLang()}:${catalogRevision}`;
+}
+
 export function useLang() {
-  const lang = useSyncExternalStore<Lang>(subscribe, getLang, () => "ru");
+  const snapshot = useSyncExternalStore<string>(
+    subscribe,
+    getLangSnapshot,
+    () => "ru:0",
+  );
+  const lang = snapshot.slice(0, 2) as Lang;
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -1823,7 +1887,10 @@ export function useLang() {
     setLang(newLang);
   }, []);
 
-  const translations = useMemo(() => t(lang), [lang]);
+  const translations = useMemo(() => {
+    void snapshot;
+    return t(lang);
+  }, [lang, snapshot]);
 
   return { lang, setLang: changeLang, t: translations };
 }

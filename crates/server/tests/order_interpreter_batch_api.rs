@@ -2,7 +2,7 @@
 //! 5) and the planning readiness rule "an interpreter on every open medical
 //! appointment". Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

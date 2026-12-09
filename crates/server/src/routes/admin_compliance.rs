@@ -1804,7 +1804,7 @@ fn patient_export_archive_name(payload: &Value) -> String {
         .unwrap_or("patient");
     format!(
         "{patient_pid}-dsgvo-export-{}.zip",
-        Utc::now().format("%Y-%m-%d")
+        crate::app_time::today().format("%Y-%m-%d")
     )
 }
 
@@ -2450,20 +2450,12 @@ async fn upsert_patient_consent(
     } else {
         Vec::new()
     };
-    if let Err(e) = tx.commit().await {
-        tracing::error!(error = %e, patient_id = %patient_id, "commit patient consent");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to save patient consent",
-        );
-    }
-
     let audit_action = if action == "grant" {
         "consent_granted"
     } else {
         "consent_revoked"
     };
-    state.audit_sender.try_send(audit::domain_event(
+    let consent_audit_event = audit::domain_event(
         audit_action,
         Some(auth.user_id),
         "patient",
@@ -2477,9 +2469,16 @@ async fn upsert_patient_consent(
             "third_party_sharing_revoked": revoked_shares.third_party_sharing_revoked,
             "legal_status_items_withdrawn": legal_status_items_withdrawn,
         }),
-    ));
+    );
+    if let Err(e) = audit::write_in_transaction(&mut tx, &consent_audit_event).await {
+        tracing::error!(error = %e, patient_id = %patient_id, "write patient consent audit");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to save patient consent",
+        );
+    }
     if !revoked_shares.share_ids.is_empty() {
-        state.audit_sender.try_send(audit::domain_event(
+        let share_audit_event = audit::domain_event(
             "revoke_document_share_bundle",
             Some(auth.user_id),
             "patient",
@@ -2492,7 +2491,21 @@ async fn upsert_patient_consent(
                 "revoked_document_ids": revoked_shares.document_ids,
                 "revoked_at": happened_at.to_rfc3339(),
             }),
-        ));
+        );
+        if let Err(e) = audit::write_in_transaction(&mut tx, &share_audit_event).await {
+            tracing::error!(error = %e, patient_id = %patient_id, "write revoked share bundle audit");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to save patient consent",
+            );
+        }
+    }
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, patient_id = %patient_id, "commit patient consent");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to save patient consent",
+        );
     }
 
     crate::realtime::publish_patient_event(
@@ -2657,6 +2670,16 @@ async fn create_patient_privacy_request(
         return open_privacy_request_exists();
     }
 
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, patient_id = %patient_id, "begin create privacy request");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create privacy request",
+            );
+        }
+    };
     // The request takes a snapshot of the patient's retention, so the review
     // shows from the start until when the medical documentation is kept.
     let request_id = match sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(format!(
@@ -2678,7 +2701,7 @@ async fn create_patient_privacy_request(
         "record_summary": record_summary,
         "created_via": "admin_compliance_workspace",
     }))
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await
     {
         Ok(request_id) => request_id,
@@ -2694,7 +2717,7 @@ async fn create_patient_privacy_request(
         }
     };
 
-    state.audit_sender.try_send(audit::domain_event(
+    let created_audit_event = audit::domain_event(
         "privacy_request_created",
         Some(auth.user_id),
         "patient",
@@ -2706,7 +2729,21 @@ async fn create_patient_privacy_request(
             "reason": reason,
             "due_at": due_at.to_rfc3339(),
         }),
-    ));
+    );
+    if let Err(e) = audit::write_in_transaction(&mut tx, &created_audit_event).await {
+        tracing::error!(error = %e, patient_id = %patient_id, "write privacy request created audit");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create privacy request",
+        );
+    }
+    if let Err(e) = tx.commit().await {
+        tracing::error!(error = %e, patient_id = %patient_id, "commit create privacy request");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create privacy request",
+        );
+    }
 
     crate::realtime::publish_privacy_request_event(
         &state,
@@ -3175,11 +3212,7 @@ async fn review_privacy_request(
             return failed(e);
         }
     }
-    if let Err(e) = tx.commit().await {
-        return failed(e);
-    }
-
-    state.audit_sender.try_send(audit::domain_event(
+    let review_audit_event = audit::domain_event(
         if revises_approval {
             "privacy_request_decision_revised"
         } else {
@@ -3202,7 +3235,13 @@ async fn review_privacy_request(
             "processing_restricted": restrict_processing,
             "hold_reason": hold_reason,
         }),
-    ));
+    );
+    if let Err(e) = audit::write_in_transaction(&mut tx, &review_audit_event).await {
+        return failed(e);
+    }
+    if let Err(e) = tx.commit().await {
+        return failed(e);
+    }
 
     crate::realtime::publish_privacy_request_event(
         &state,

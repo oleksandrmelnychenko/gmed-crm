@@ -1804,7 +1804,7 @@ test.describe("staff smoke flows", () => {
     for (const margins of statusMargins) {
       for (const margin of margins) expect(margin).toBeGreaterThanOrEqual(0);
     }
-    await page.screenshot({ path: "../artifacts/design-qa/patient-demo-documents.png" });
+    await page.screenshot({ path: "test-results/design-qa/patient-demo-documents.png" });
   });
 
   test("navigation categories persist and reveal the active route", async ({ page }) => {
@@ -4972,5 +4972,5 @@ test("leads page hides patient document review for an unconverted lead linked to
   await expect(wizard.getByText("Сохранённые договоры пациента", {exact: true})).toHaveCount(0);
   await expect(wizard.getByRole("heading", {name: "Согласие на использование и передачу персональных и медицинских данных", exact: true})).toBeVisible();
   expect(reviewReads).toEqual([]);
-  await page.screenshot({path: "../artifacts/design-qa/leads-linked-patient-documents-ru.png", animations: "disabled"});
+  await page.screenshot({path: "test-results/design-qa/leads-linked-patient-documents-ru.png", animations: "disabled"});
 });

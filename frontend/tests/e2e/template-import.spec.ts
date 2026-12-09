@@ -167,7 +167,7 @@ test("a template is imported, corrected and activated", async ({ page }) => {
   // A file with an unknown field cannot be saved; it is corrected in Word.
   await expect(selected.getByRole("alert")).toContainText("{{geburtsdatum}}");
   await expect(dialog.getByRole("button", { name: "Сохранить шаблон" })).toBeDisabled();
-  await page.screenshot({ path: "../artifacts/design-qa/template-import-unknown-variable.png" });
+  await page.screenshot({ path: "test-results/design-qa/template-import-unknown-variable.png" });
   await dialog.getByRole("button", { name: "Отменить", exact: true }).click();
   await expect(page.getByTestId("template-import-selected")).toHaveCount(0);
   expect(calls).toEqual(["import", "disable"]);
@@ -194,5 +194,5 @@ test("a template is imported, corrected and activated", async ({ page }) => {
   await expect(selected.getByRole("button")).toHaveText(["Отключить", "Заменить файлом"]);
   // The discarded upload is not listed.
   await expect(dialog.getByRole("listitem").filter({ hasText: "Bescheinigung" })).toHaveCount(1);
-  await page.screenshot({ path: "../artifacts/design-qa/template-import-active.png" });
+  await page.screenshot({ path: "test-results/design-qa/template-import-active.png" });
 });

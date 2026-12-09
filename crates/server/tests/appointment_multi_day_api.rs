@@ -4,7 +4,7 @@
 //! lists show it on its later days, and a same-day visit behaves as before.
 //! Synthetic data only.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

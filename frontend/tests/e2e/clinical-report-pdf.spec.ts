@@ -53,7 +53,7 @@ for (const lang of ["ru", "de"] as const) {
     await expect(dialog.getByRole("button", {name:lang === "ru" ? "Скачать PDF" : "PDF herunterladen"})).toBeDisabled();
     await dialog.getByRole("checkbox", {name:lang === "ru" ? "Диагнозы" : "Diagnosen"}).check({force:true});
     await dialog.getByRole("checkbox", {name:lang === "ru" ? "Процедуры" : "Prozeduren"}).check({force:true});
-    await page.screenshot({path:`../artifacts/design-qa/clinical-report-dialog-${lang}-${page.viewportSize()?.width}.png`});
+    await page.screenshot({path:`test-results/design-qa/clinical-report-dialog-${lang}-${page.viewportSize()?.width}.png`});
     const download = page.waitForEvent("download");
     await dialog.getByRole("button", {name:lang === "ru" ? "Скачать PDF" : "PDF herunterladen"}).click();
     const file = await download;

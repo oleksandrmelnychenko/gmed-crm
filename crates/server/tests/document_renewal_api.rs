@@ -3,7 +3,7 @@
 //! до …»), an identical new version is refused, and «Загрузить новый» uploads
 //! the next version of an expired scan.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

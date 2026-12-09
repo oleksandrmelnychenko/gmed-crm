@@ -9,14 +9,11 @@ import { Banner, PageHeader, Section } from "@/components/ui-shell";
 import { apiFetch, clearApiCache, refreshAuthSession } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
+import { fetchTotpStatus, type TotpStatus } from "@/lib/totp-api";
 import { twoFactorErrorMessage } from "@/pages/two-factor-errors";
 
-type TotpStatus = { enrolled: boolean; required: boolean };
+export { fetchTotpStatus };
 type Enrolment = { secret: string; otpauth_uri: string; issuer: string; account: string };
-
-export function fetchTotpStatus() {
-  return apiFetch<TotpStatus>("/me/totp", { cache: "no-store" });
-}
 
 function TwoFactorContent({ embedded, title, children }: { embedded: boolean; title: string; children: ReactNode }) {
   return embedded ? <div className="space-y-3">{children}</div> : <Section icon={ShieldCheck} title={title}>{children}</Section>;

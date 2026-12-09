@@ -635,7 +635,10 @@ pub(crate) async fn accept_file(
     match scan_upload_bytes(Some(file_name), data).await {
         Ok(FileScanOutcome::Clean) => {}
         Ok(FileScanOutcome::Skipped) => {
-            tracing::warn!(file_name = %file_name, "virus scanner unavailable; personnel document scan skipped");
+            tracing::warn!(
+                size_bytes = data.len(),
+                "virus scanner unavailable; personnel document scan skipped"
+            );
         }
         Err(message) => return Err(err(StatusCode::UNPROCESSABLE_ENTITY, &message)),
     }

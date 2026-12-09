@@ -3,7 +3,7 @@
 //! gapless archived credit notes, the "credited" display status, dunning
 //! blocks, the grace period and debt states that stop automatic dunning.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

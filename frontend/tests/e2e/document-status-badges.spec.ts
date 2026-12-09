@@ -57,7 +57,7 @@ for (const lang of ["de", "ru"] as const) {
           }
         }
       }
-      await page.screenshot({ path: `../artifacts/design-qa/document-status-densities-${lang}-${width}.png` });
+      await page.screenshot({ path: `test-results/design-qa/document-status-densities-${lang}-${width}.png` });
     });
   }
 }

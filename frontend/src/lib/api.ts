@@ -471,9 +471,43 @@ function isCacheableJsonGet(init: RequestInit) {
   return (
     requestMethod(init) === "GET" &&
     !init.body &&
-    !init.signal &&
     init.cache !== "no-store"
   );
+}
+
+function abortErrorForSignal(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
+/**
+ * Allows an individual caller to cancel waiting on a shared deduplicated GET
+ * without aborting the underlying network request for other mounted callers.
+ */
+function raceWithAbortSignal<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal | null,
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    // Prevent unhandled rejection if the shared promise fails later.
+    promise.catch(() => {});
+    return Promise.reject(abortErrorForSignal(signal));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortErrorForSignal(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 function headersCacheKey(headers: Headers) {
@@ -745,7 +779,12 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
   }
 
   const canCacheGet = isCacheableJsonGet(requestInit);
+  const callerSignal = requestInit.signal;
   const cacheKey = canCacheGet ? jsonRequestCacheKey(url, headers) : "";
+
+  if (canCacheGet && callerSignal?.aborted) {
+    throw abortErrorForSignal(callerSignal);
+  }
 
   if (canCacheGet && !forceFresh) {
     const cached = readFreshJsonCache(cacheKey);
@@ -754,14 +793,20 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
     if (!skipDedupe) {
       const inFlight = inFlightJsonGets.get(cacheKey);
       if (inFlight?.generation === jsonCacheGeneration) {
-        return cloneJsonPayload(await inFlight.request) as T;
+        const result = await raceWithAbortSignal(inFlight.request, callerSignal);
+        return cloneJsonPayload(result) as T;
       }
     }
   }
 
   const requestGeneration = jsonCacheGeneration;
+  // Shared cacheable GETs decouple the underlying fetch from any single
+  // caller's AbortSignal so one unmount never cancels another mounted caller.
+  const fetchInit: RequestInit = canCacheGet
+    ? { ...requestInit, signal: undefined, headers }
+    : { ...requestInit, headers };
   const request = (async () => {
-    let res = await fetchWithRateLimitRetry(url, { ...requestInit, headers }, timeoutMs);
+    let res = await fetchWithRateLimitRetry(url, fetchInit, timeoutMs);
 
     if (res.status === 401 && isProtectedRequest) {
       if (canRetryAuth) {
@@ -771,7 +816,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
           retriedHeaders.set("Authorization", `Bearer ${newAccessToken}`);
           res = await fetchWithRateLimitRetry(
             url,
-            { ...requestInit, headers: retriedHeaders },
+            { ...fetchInit, headers: retriedHeaders },
             timeoutMs,
           );
         }
@@ -798,7 +843,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
   })();
 
   if (!canCacheGet || skipDedupe) {
-    return request;
+    return canCacheGet ? raceWithAbortSignal(request, callerSignal) : request;
   }
 
   const requestToken = Symbol(cacheKey);
@@ -807,14 +852,15 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
     request,
     token: requestToken,
   });
-  try {
-    return await request;
-  } finally {
+  const cleanup = () => {
     const current = inFlightJsonGets.get(cacheKey);
     if (current?.token === requestToken) {
       inFlightJsonGets.delete(cacheKey);
     }
-  }
+  };
+  void request.then(cleanup, cleanup);
+  const result = await raceWithAbortSignal(request, callerSignal);
+  return cloneJsonPayload(result) as T;
 }
 
 export function buildApiWebSocketUrl(

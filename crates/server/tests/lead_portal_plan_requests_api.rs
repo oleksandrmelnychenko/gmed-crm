@@ -1,5 +1,5 @@
 //! Catalog interest must create actionable staff work, never a paid subscription.
-mod support;
+use crate::support;
 
 use axum::{
     Router,

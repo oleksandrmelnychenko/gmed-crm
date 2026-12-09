@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path, PurePosixPath
 
 
@@ -14,6 +15,13 @@ FORBIDDEN_TRACKED_PATHS = (
     "frontend/dist",
     "node_modules",
     "frontend/node_modules",
+    "artifacts",
+    "output",
+    "audit-orders-gates",
+    "design-qa-artifacts",
+    "qa",
+    "design-qa.md",
+    "docker-compose.override.yml",
 )
 
 
@@ -52,7 +60,7 @@ AUDIT_PATTERN = "INSERT INTO audit_log"
 
 def git_ls_files() -> list[str]:
     result = subprocess.run(
-        ["git", "ls-files"],
+        ["git", "-c", "core.quotePath=false", "ls-files"],
         check=True,
         capture_output=True,
         text=True,
@@ -66,6 +74,10 @@ def is_forbidden(path: str) -> bool:
     for forbidden in FORBIDDEN_TRACKED_PATHS:
         if path_str == forbidden or path_str.startswith(f"{forbidden}/"):
             return True
+    if len(posix_path.parts) == 1 and posix_path.suffix.lower() == ".png":
+        return True
+    if posix_path.suffix.lower() in {".pyc", ".pyo"} or "__pycache__" in posix_path.parts:
+        return True
     return False
 
 
@@ -129,6 +141,16 @@ def main() -> int:
     if forbidden:
         print("Tracked runtime/build artifacts are not allowed:", file=sys.stderr)
         for path in forbidden:
+            print(f" - {path}", file=sys.stderr)
+        return 1
+
+    non_nfc = sorted(path for path in tracked if unicodedata.normalize("NFC", path) != path)
+    if non_nfc:
+        print(
+            "Tracked non-NFC Unicode filenames are not allowed (causes phantom untracked files on macOS):",
+            file=sys.stderr,
+        )
+        for path in non_nfc:
             print(f" - {path}", file=sys.stderr)
         return 1
 

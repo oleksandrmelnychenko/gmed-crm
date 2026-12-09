@@ -163,7 +163,7 @@ groups:
           sum by (instance) (
             rate(axum_http_requests_total{
               job="backend-prod",
-              endpoint=~"/auth/(login|refresh|pending/.*)",
+              endpoint=~"(/api/v1)?/auth/(login|refresh|pending/.*)",
               status=~"4(01|03|29)"
             }[5m])
           ) > 0.5
@@ -254,7 +254,7 @@ groups:
         # within the eval window means the container restarted. If it
         # keeps restarting we see the metric churn.
         expr: |
-          changes(container_start_time_seconds{job="cadvisor-prod",name=~"gmed-.+"}[15m]) > 3
+          changes(container_start_time_seconds{job="cadvisor-prod",name=~"(gmed|repo)-.+"}[15m]) > 3
         for: 5m
         labels:
           severity: warning
@@ -267,8 +267,8 @@ groups:
         # No `mem_limit` set on most services means this denominator
         # is the host's total — alert fires only on truly oversized.
         expr: |
-          container_memory_working_set_bytes{job="cadvisor-prod",name=~"gmed-.+"}
-            / on (instance,name) container_spec_memory_limit_bytes{job="cadvisor-prod",name=~"gmed-.+"} > 0.90
+          container_memory_working_set_bytes{job="cadvisor-prod",name=~"(gmed|repo)-.+"}
+            / on (instance,name) container_spec_memory_limit_bytes{job="cadvisor-prod",name=~"(gmed|repo)-.+"} > 0.90
         for: 10m
         labels:
           severity: warning

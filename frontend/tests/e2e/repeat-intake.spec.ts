@@ -235,7 +235,7 @@ for (const lang of ["ru", "de"] as const) {
     await wizard.getByRole("tab", {name: lang === "ru" ? /Подписание и завершение/ : /Unterschrift & Abschluss/}).click();
     await expect(wizard.getByRole("button", {name: lang === "ru" ? "Завершить обращение" : "Anfrage abschließen", exact: true})).toBeDisabled();
     await expect(wizard.getByRole("button", {name: lang === "ru" ? "Создать пациента" : "Patient anlegen", exact: true})).toHaveCount(0);
-    await page.screenshot({path: `../artifacts/design-qa/repeat-intake-${lang}-release.png`});
+    await page.screenshot({path: `test-results/design-qa/repeat-intake-${lang}-release.png`});
   });
 }
 
@@ -327,11 +327,11 @@ for (const lang of ["ru", "de"] as const) {
     await wizard.getByRole("button", {name: tx("Сохранить срок в карточке пациента", "Gültigkeit in Patientenakte speichern"), exact: true}).click();
     await expect(wizard.getByText(tx("Паспорт действителен", "Reisepass gültig"), {exact: true}).filter({visible: true})).toBeVisible();
     expect(writes.filter(item => item.path === `/patients/${patientId}/update`).map(item => item.body)).toEqual([{passport_expiry: "2035-12-20"}]);
-    await page.screenshot({path: `../artifacts/design-qa/repeat-lead-documents-${lang}-desktop.png`, animations: "disabled"});
+    await page.screenshot({path: `test-results/design-qa/repeat-lead-documents-${lang}-desktop.png`, animations: "disabled"});
     await page.setViewportSize({width: 390, height: 844});
     expect(await wizard.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     await expect(wizard.getByRole("button", {name: tx("К подписанию и готовности", "Zu Unterschrift & Abschluss"), exact: true})).toBeInViewport();
-    await page.screenshot({path: `../artifacts/design-qa/repeat-lead-documents-${lang}-mobile.png`, animations: "disabled"});
+    await page.screenshot({path: `test-results/design-qa/repeat-lead-documents-${lang}-mobile.png`, animations: "disabled"});
   });
 }
 

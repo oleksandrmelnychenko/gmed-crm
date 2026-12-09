@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use reqwest::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE};
 use reqwest::{Client, StatusCode, Url, redirect};
+use sqlx::Connection;
 
 use super::fsf::MAX_XML_BYTES;
 use super::store::{self, ImportOutcome, ImportSource};
@@ -214,22 +215,74 @@ pub enum RunOutcome {
     Failed(&'static str),
 }
 
+/// Cancel-safe guard around a PostgreSQL session-level advisory lock.
+///
+/// On normal exit [`release`] unlocks and returns the clean connection to the
+/// pool. If the surrounding future is cancelled or panics before [`release`],
+/// [`Drop`] detaches the connection from the pool and closes it in the
+/// background so a locked session is never recycled into the SQLx pool and
+/// PostgreSQL releases the advisory lock immediately.
+struct SessionAdvisoryLockGuard {
+    conn: Option<sqlx::pool::PoolConnection<sqlx::Postgres>>,
+    key: i64,
+}
+
+impl SessionAdvisoryLockGuard {
+    async fn try_acquire(db: &sqlx::PgPool, key: i64) -> Result<Option<Self>, sqlx::Error> {
+        let mut conn = db.acquire().await?;
+        let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+            .bind(key)
+            .fetch_one(&mut *conn)
+            .await?;
+        if locked {
+            Ok(Some(Self {
+                conn: Some(conn),
+                key,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    async fn release(mut self) {
+        if let Some(mut conn) = self.conn.take()
+            && sqlx::query("SELECT pg_advisory_unlock($1)")
+                .bind(self.key)
+                .execute(&mut *conn)
+                .await
+                .is_err()
+        {
+            // Unlock failed; close the detached session so the pool never
+            // inherits an ambiguous advisory-lock state.
+            let raw = conn.detach();
+            let _ = raw.close().await;
+        }
+    }
+}
+
+impl Drop for SessionAdvisoryLockGuard {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            let raw = conn.detach();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    let _ = raw.close().await;
+                });
+            }
+        }
+    }
+}
+
 /// Downloads, imports and re-screens when the last success is old enough
 /// (or always with `force`). A failure keeps the active version.
 pub async fn run_once(state: &AppState, force: bool) -> Result<RunOutcome, sqlx::Error> {
-    let mut lock_conn = state.db.acquire().await?;
-    let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
-        .bind(DOWNLOAD_LOCK_KEY)
-        .fetch_one(&mut *lock_conn)
-        .await?;
-    if !locked {
+    let Some(lock_guard) =
+        SessionAdvisoryLockGuard::try_acquire(&state.db, DOWNLOAD_LOCK_KEY).await?
+    else {
         return Ok(RunOutcome::Skipped);
-    }
+    };
     let outcome = run_locked(state, force).await;
-    let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
-        .bind(DOWNLOAD_LOCK_KEY)
-        .execute(&mut *lock_conn)
-        .await;
+    lock_guard.release().await;
     outcome
 }
 

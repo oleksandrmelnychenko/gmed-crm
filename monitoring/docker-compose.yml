@@ -37,7 +37,7 @@ services:
       # this repository uses it. Apply config or rule changes with
       # `docker kill --signal=HUP gmed-prometheus` or a container restart.
     ports:
-      - "${GMED_METRICS_BIND_ADDR:-0.0.0.0}:9090:9090"
+      - "${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9090:9090"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/healthy"]
       interval: 30s
@@ -55,7 +55,7 @@ services:
       - loki_data:/loki
     command: -config.file=/etc/loki/loki-config.yml
     ports:
-      - "${GMED_METRICS_BIND_ADDR:-0.0.0.0}:3100:3100"
+      - "${GMED_METRICS_BIND_ADDR:-127.0.0.1}:3100:3100"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3100/ready | grep -q 'ready'"]
       interval: 30s
@@ -84,7 +84,7 @@ services:
       # (SMTP creds piped through from the sops-decrypted env).
       - '--config.expand-env=true'
     ports:
-      - "${GMED_METRICS_BIND_ADDR:-0.0.0.0}:9093:9093"
+      - "${GMED_METRICS_BIND_ADDR:-127.0.0.1}:9093:9093"
 
   grafana:
     image: grafana/grafana:11.4.0
@@ -119,7 +119,8 @@ services:
     image: tecnativa/docker-socket-proxy:0.3.0
     container_name: gmed-docker-socket-proxy
     restart: unless-stopped
-    read_only: true
+    # haproxy renders its runtime config into /usr/local/etc/haproxy at start,
+    # so read_only: true makes the container crash-loop.
     tmpfs:
       - /run
     cap_drop: [ALL]
@@ -131,7 +132,8 @@ services:
       AUTH: "0"
       EXEC: "0"
       IMAGES: "0"
-      NETWORKS: "0"
+      # Promtail's docker_sd queries network metadata when discovering targets.
+      NETWORKS: "1"
       SERVICES: "0"
       VOLUMES: "0"
     volumes:

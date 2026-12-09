@@ -955,8 +955,4 @@ function catalog(index: 0 | 1): Record<string, string> {
 export const auditActivityUiTextRu: Record<string, string> = catalog(0);
 export const auditActivityUiTextDe: Record<string, string> = catalog(1);
 
-/** "update_invoice_status" → "Update invoice status": readable, never "unknown". */
-export function humanizeAuditCode(code: string): string {
-  const words = code.replace(/[._\s]+/g, " ").trim();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : code;
-}
+export { humanizeAuditCode } from "../audit-code";

@@ -4,7 +4,7 @@
 //! deletion that frees what the draft reserved. An advance smaller than the
 //! quote covers GMED's own services first, then the pass-through costs.
 
-mod support;
+use crate::support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

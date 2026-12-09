@@ -282,7 +282,7 @@ for (const lang of ["ru", "de"] as const) {
     await expect(release.getByRole("button", { name: words[lang].paperSigned })).toHaveCount(0);
     await expectNoHorizontalScroll(page, 390);
     await release.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `../artifacts/design-qa/patient-demo-card-${lang}.png` });
+    await page.screenshot({ path: `test-results/design-qa/patient-demo-card-${lang}.png` });
     expect(state.paperSignatures).toEqual([]);
     expect(state.updates).toEqual([]);
     expect(errors).toEqual([]);
@@ -309,7 +309,7 @@ for (const lang of ["ru", "de"] as const) {
       await expect(page.getByTestId("legal-status-document-confidentiality_release-state")).toHaveText(w.missing);
       await expect(release).toContainText(w.toSign);
       await expectNoHorizontalScroll(page, width);
-      await page.screenshot({ path: `../artifacts/design-qa/patient-legal-status-${lang}-${width}.png`, animations: "disabled", fullPage: true });
+      await page.screenshot({ path: `test-results/design-qa/patient-legal-status-${lang}-${width}.png`, animations: "disabled", fullPage: true });
 
       // "Подписано на бумаге": the scan of the signed copy, attested.
       await release.getByRole("button", { name: w.paperSigned }).click();
@@ -348,7 +348,7 @@ for (const lang of ["ru", "de"] as const) {
       // Every earlier copy is signed: a new consent is generated and signed.
       await expect(dsgvo.getByRole("button", { name: w.create })).toBeVisible();
       await expectNoHorizontalScroll(page, width);
-      await page.screenshot({ path: `../artifacts/design-qa/patient-legal-status-revoked-${lang}-${width}.png`, animations: "disabled", fullPage: true });
+      await page.screenshot({ path: `test-results/design-qa/patient-legal-status-revoked-${lang}-${width}.png`, animations: "disabled", fullPage: true });
 
       // "Compliance completed" is off while the consent stays revoked, and
       // the card says why (QA 2026-10-12 B2-13).
@@ -376,7 +376,7 @@ for (const lang of ["ru", "de"] as const) {
       await expect(dsgvoRow.getByRole("button")).toHaveCount(0);
       await expect(releaseRow.getByRole("button")).toHaveCount(0);
       await expectNoHorizontalScroll(page, width);
-      await page.screenshot({ path: `../artifacts/design-qa/patient-legal-status-sheet-${lang}-${width}.png`, animations: "disabled" });
+      await page.screenshot({ path: `test-results/design-qa/patient-legal-status-sheet-${lang}-${width}.png`, animations: "disabled" });
 
       // The other items stay editable; the save carries no DSGVO or release value.
       await sheet.getByRole("button", { name: w.identity }).click();
