@@ -2023,6 +2023,13 @@ function useOrdersPageContent() {
     setWorkflowChecklist(null);
     setWorkflowAssignments([]);
     setWorkflowCreateOpen(false);
+    // Order-bound sheets close with the order: Back to the list left the
+    // «Добавить услугу» sheet open over it, and saving it then failed with
+    // «Сначала выберите заказ.» (QA T1-29).
+    setLeistungOpen(false);
+    setLeistungError(null);
+    setExternalInvoiceOpen(false);
+    setExternalInvoiceError(null);
     setDetailError(null);
     setProcessGateError(null);
     setProcessGateForm(blankOrderProcessGateForm());
