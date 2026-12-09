@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { blankCreateForm } from "@/pages/invoices/model/invoice-model";
-import type { DeliveredOrderService, InvoiceLineItem } from "@/pages/invoices/model/types";
+import type { DeliveredOrderService, InvoiceLineItem, QuoteOption } from "@/pages/invoices/model/types";
 
-import { orderInvoiceCreateForm } from "./order-invoice-create";
+import { orderInvoiceCreateForm, orderInvoiceUnavailableMessage } from "./order-invoice-create";
 
 function line(overrides: Partial<InvoiceLineItem>): InvoiceLineItem {
   return {
@@ -61,5 +61,52 @@ describe("orderInvoiceCreateForm (QA 2026-12-08, T4-02)", () => {
       ...blankCreateForm(""),
       invoiceType: "final",
     });
+  });
+});
+
+describe("orderInvoiceUnavailableMessage (QA 2026-12-08, T4-09)", () => {
+  const option = (overrides: Partial<QuoteOption>): QuoteOption => ({
+    id: "quote-1",
+    order_id: "order-1",
+    order_number: "A-1",
+    patient_id: "patient-1",
+    patient_name: "Synthetic Patient",
+    patient_pid: "P-1",
+    quote_number: "KV-1",
+    status: "accepted",
+    total_gross: "339.15",
+    line_items: [line({ remaining_quantity: "3", final_quantity: "3" })],
+    ...overrides,
+  });
+
+  it("says nothing when a quote of the order can be billed with the type", () => {
+    expect(orderInvoiceUnavailableMessage([option({})], "advance", "ru")).toBeNull();
+    expect(orderInvoiceUnavailableMessage([option({})], "final", "de")).toBeNull();
+  });
+
+  it("names the missing estimate and the type nothing can be billed with", () => {
+    expect(orderInvoiceUnavailableMessage([], "final", "ru")).toBe("По заказу ещё нет сметы.");
+    expect(orderInvoiceUnavailableMessage([], "advance", "de")).toBe(
+      "Zum Auftrag gibt es noch keinen Kostenvoranschlag.",
+    );
+    // After the released final invoice: no advance, no reason on the quote.
+    const settled = option({
+      active_invoice_types: ["final"],
+      line_items: [line({ remaining_quantity: "0", final_quantity: "0" })],
+    });
+    expect(orderInvoiceUnavailableMessage([settled], "advance", "ru")).toBe(
+      "Аванс: по сметам заказа сейчас нечего выставить.",
+    );
+    expect(orderInvoiceUnavailableMessage([settled], "interim", "de")).toBe(
+      "Zwischenrechnung: Aus den Kostenvoranschlägen des Auftrags ist derzeit nichts abzurechnen.",
+    );
+  });
+
+  it("adds the reason a quote is blocked for the type", () => {
+    const advanced = option({ active_invoice_types: ["advance"] });
+    expect(orderInvoiceUnavailableMessage([advanced], "advance", "ru")).toBe(
+      "Аванс: по сметам заказа сейчас нечего выставить. KV-1: аванс уже выставлен – остаток промежуточным или финальным счётом.",
+    );
+    expect(orderInvoiceUnavailableMessage([advanced], "interim", "ru")).toBeNull();
   });
 });

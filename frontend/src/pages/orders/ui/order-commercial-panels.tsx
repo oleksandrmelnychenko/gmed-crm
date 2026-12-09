@@ -68,7 +68,7 @@ import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
 
 import { splitOrderBasketItem } from "../data/order-basket-api";
 import { type EstimateOutdatedGate, openEstimateOutdatedQuestion } from "../model/estimate-outdated";
-import { orderInvoiceCreateForm } from "../model/order-invoice-create";
+import { orderInvoiceCreateForm, orderInvoiceUnavailableMessage } from "../model/order-invoice-create";
 import { orderLineFormula } from "../model/order-line-formula";
 import {
   isOwnOrderInvoice,
@@ -849,7 +849,7 @@ export function OrderPatientInvoicesPanel({
   }, [orderId, reloadNonce, localReload]);
 
   const loadOrderCreateQuotes = useCallback(
-    async (preferredType?: InvoiceType) => {
+    async (preferredType?: InvoiceType): Promise<QuoteOption[] | null> => {
       setCreateOptionsBusy(true);
       setCreateOptionsError(null);
       try {
@@ -869,12 +869,14 @@ export function OrderPatientInvoicesPanel({
             merged.find((q) => isQuoteAvailableForInvoice(q, preferredType)) ?? merged[0] ?? null;
           setCreateForm(orderInvoiceCreateForm(matchingQuote, preferredType));
         }
+        return merged;
       } catch (cause: unknown) {
         setCreateOptionsError(
           cause instanceof Error
             ? cause.message
             : tx("Не удалось загрузить сметы заказа.", "Kostenvoranschläge konnten nicht geladen werden."),
         );
+        return null;
       } finally {
         setCreateOptionsBusy(false);
       }
@@ -882,11 +884,29 @@ export function OrderPatientInvoicesPanel({
     [orderId, de],
   );
 
-  function openCreateDialog(invoiceType: InvoiceType) {
+  // The order's quotes are checked first: when none can be billed with the
+  // type the reason shows here instead of an empty dialog (QA 2026-12-08, T4-09).
+  const [createPendingType, setCreatePendingType] = useState<InvoiceType | null>(null);
+  async function openCreateDialog(invoiceType: InvoiceType) {
+    if (createPendingType) return;
+    setError(null);
     setCreateError(null);
     setCreateForm({ ...blankCreateForm(""), invoiceType });
-    setCreateOpen(true);
-    void loadOrderCreateQuotes(invoiceType);
+    setCreatePendingType(invoiceType);
+    try {
+      const quotes = await loadOrderCreateQuotes(invoiceType);
+      const unavailable = quotes
+        ? orderInvoiceUnavailableMessage(quotes, invoiceType, de ? "de" : "ru")
+        : null;
+      if (unavailable) {
+        setError(unavailable);
+        return;
+      }
+      // A failed load opens the dialog with its error and «Повторить».
+      setCreateOpen(true);
+    } finally {
+      setCreatePendingType(null);
+    }
   }
 
   const selectedCreateQuote = useMemo(
@@ -1083,9 +1103,10 @@ export function OrderPatientInvoicesPanel({
                 size="sm"
                 className="h-8 rounded-lg px-2.5 text-xs"
                 data-testid="order-create-advance-invoice"
-                onClick={() => openCreateDialog("advance")}
+                disabled={createPendingType !== null}
+                onClick={() => void openCreateDialog("advance")}
               >
-                <Plus className="size-3.5" />
+                {createPendingType === "advance" ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
                 {tx("Аванс", "Anzahlung")}
               </Button>
               <Button
@@ -1094,9 +1115,10 @@ export function OrderPatientInvoicesPanel({
                 size="sm"
                 className="h-8 rounded-lg px-2.5 text-xs"
                 data-testid="order-create-interim-invoice"
-                onClick={() => openCreateDialog("interim")}
+                disabled={createPendingType !== null}
+                onClick={() => void openCreateDialog("interim")}
               >
-                <Plus className="size-3.5" />
+                {createPendingType === "interim" ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
                 {tx("Промежуточный", "Zwischenrechnung")}
               </Button>
               <Button
@@ -1104,9 +1126,10 @@ export function OrderPatientInvoicesPanel({
                 size="sm"
                 className="h-8 rounded-lg px-2.5 text-xs"
                 data-testid="order-create-final-invoice"
-                onClick={() => openCreateDialog("final")}
+                disabled={createPendingType !== null}
+                onClick={() => void openCreateDialog("final")}
               >
-                <Plus className="size-3.5" />
+                {createPendingType === "final" ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />
                 {tx("Итоговый счёт", "Schlussrechnung")}
               </Button>
             </>
