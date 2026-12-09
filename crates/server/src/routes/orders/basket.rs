@@ -63,6 +63,9 @@ const NOTE_MAX_CHARS: usize = 300;
 pub(crate) const BASKET_ITEM_INVOICED: &str = "basket_item_invoiced";
 /// Error code: an amount, unit price or line total above 9.999.999.999,99 (QA T3-08).
 const AMOUNT_OUT_OF_RANGE: &str = "basket_amount_out_of_range";
+/// Error code: a catalogue service counted in whole pieces (rides, pieces,
+/// appointments) was given a fractional quantity (QA T2-36).
+const ORDER_SERVICE_WHOLE_QUANTITY: &str = "order_service_whole_quantity";
 
 /// The service is on an active settlement invoice, draft included: the rule
 /// invoices bill by (`final_delivery`). An advance asks for money ahead and
@@ -992,14 +995,48 @@ async fn existing_request(
     .map_err(|error| failed(error, "check basket request id"))
 }
 
+/// Refuses a fractional quantity when `unit_label` counts whole pieces only
+/// (`Stück`, `Fahrt`, `Termin` and their plural/RU/DE variants; QA T2-36).
+fn check_whole_piece_quantity(
+    unit_label: Option<&str>,
+    quantity: Decimal,
+) -> Result<(), axum::response::Response> {
+    if !quantity.fract().is_zero()
+        && unit_label.is_some_and(crate::order_document_texts::is_whole_piece_unit)
+    {
+        return Err(coded_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ORDER_SERVICE_WHOLE_QUANTITY,
+            "This service is counted in whole units: enter a whole quantity",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether a Kostenübernahme basket edit may sync `external_invoices.source_document_id`:
+/// always on open (`expected`/`received`) supplier invoices, when attaching the
+/// first receipt to a settled invoice without one, or when already synced to
+/// the same document. Replacing an existing receipt on an approved/paid
+/// supplier invoice is refused so basket and accounting never diverge.
+fn can_sync_outlay_supplier_receipt(
+    invoice_status: &str,
+    existing_document_id: Option<Uuid>,
+    next_document_id: Option<Uuid>,
+) -> bool {
+    existing_document_id == next_document_id
+        || matches!(invoice_status, "expected" | "received")
+        || existing_document_id.is_none()
+}
+
 /// A catalogue service priced on `day`: price version, unit price, VAT rate,
-/// the catalogue's tax profile and its name.
+/// the catalogue's tax profile, unit label and name.
 struct CatalogPrice {
     price_version_id: Option<Uuid>,
     unit_price: Decimal,
     vat_rate: Decimal,
     tax_profile_id: Option<Uuid>,
     name: String,
+    unit_label: String,
     currency: String,
 }
 
@@ -1014,7 +1051,8 @@ async fn catalog_price(
                   UPPER(COALESCE(price.currency, catalog.currency)) AS currency,
                   COALESCE(price.vat_rate, catalog.vat_rate) AS vat_rate,
                   catalog.tax_profile_id,
-                  catalog.service_name
+                  catalog.service_name,
+                  catalog.unit_label
            FROM agency_service_catalog catalog
            LEFT JOIN LATERAL (
                SELECT version.id, version.unit_price, version.currency, version.vat_rate
@@ -1042,6 +1080,7 @@ async fn catalog_price(
             .try_get::<Option<Uuid>, _>("tax_profile_id")
             .unwrap_or_default(),
         name: row.try_get::<String, _>("service_name").unwrap_or_default(),
+        unit_label: row.try_get::<String, _>("unit_label").unwrap_or_default(),
         currency: row
             .try_get::<String, _>("currency")
             .unwrap_or_else(|_| "EUR".to_string()),
@@ -1427,6 +1466,7 @@ async fn service_item(
             "Agency service currency must match order currency",
         ));
     }
+    check_whole_piece_quantity(Some(&catalog.unit_label), quantity)?;
     let unit_price = decimal_input(body.unit_price.as_ref(), "unit price")
         .map_err(|m| unprocessable(&m))?
         .unwrap_or(catalog.unit_price)
@@ -1728,6 +1768,7 @@ struct CurrentLine {
     performed_by: Option<Uuid>,
     provider_id: Option<Uuid>,
     document_id: Option<Uuid>,
+    unit_label: Option<String>,
     /// An open estimate line bills it: its terms are the estimate's.
     quoted: bool,
 }
@@ -1744,6 +1785,7 @@ async fn lock_line(
                   line.service_date, line.service_date_to, line.invoice_note, line.outlay_kind,
                   line.patient_billable, line.not_billable_reason, line.description,
                   line.performed_by, line.provider_id, line.external_document_id,
+                  COALESCE(line.agency_service_unit_label_snapshot, catalog.unit_label) AS unit_label,
                   EXISTS (
                       SELECT 1 FROM quotes quote
                       WHERE quote.order_id = line.order_id
@@ -1754,6 +1796,7 @@ async fn lock_line(
                   {billed} AS billed,
                   {billed_quantity} AS billed_quantity
            FROM order_leistungen line
+           LEFT JOIN agency_service_catalog catalog ON catalog.id = line.agency_service_id
            WHERE line.id = $1 AND line.order_id = $2
            FOR UPDATE OF line"#,
         billed = LINE_BILLED_SQL,
@@ -1788,6 +1831,7 @@ async fn lock_line(
         performed_by: row.try_get("performed_by").unwrap_or_default(),
         provider_id: row.try_get("provider_id").unwrap_or_default(),
         document_id: row.try_get("external_document_id").unwrap_or_default(),
+        unit_label: row.try_get("unit_label").unwrap_or_default(),
         quoted: row.try_get("quoted").unwrap_or(false),
     })
 }
@@ -1998,7 +2042,14 @@ pub(super) async fn update_basket_item(
         }
         match quantity_input(body.quantity.as_ref(), "quantity") {
             Ok(Some(value)) if value > Decimal::ZERO && value <= Decimal::new(1_000_000, 0) => {
-                quantity = value.round_commercial(4);
+                let next_quantity = value.round_commercial(4);
+                if next_quantity != current.quantity
+                    && let Err(response) =
+                        check_whole_piece_quantity(current.unit_label.as_deref(), next_quantity)
+                {
+                    return response;
+                }
+                quantity = next_quantity;
             }
             Ok(Some(_)) => return unprocessable("Service quantity must be greater than zero"),
             Ok(None) => {}
@@ -2209,30 +2260,68 @@ pub(super) async fn update_basket_item(
     }
     // A receipt added or replaced later is the open supplier invoice's
     // source document too, and the first one of a settled invoice without one.
+    // Replacing an existing receipt on an already approved or paid supplier
+    // invoice is refused so the basket line and accounting never diverge.
     if current.pass_through && document_id != current.document_id {
-        let moved = sqlx::query(
-            r#"UPDATE external_invoices
-               SET source_document_id = $2
-               WHERE order_leistung_id = $1
-                 AND status <> 'cancelled'
-                 AND (status IN ('expected', 'received') OR source_document_id IS NULL)
-                 AND source_document_id IS DISTINCT FROM $2"#,
+        let externals = match sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>(
+            r#"SELECT id, status, source_document_id
+               FROM external_invoices
+               WHERE order_leistung_id = $1 AND status <> 'cancelled'
+               FOR UPDATE"#,
         )
         .bind(line_id)
-        .bind(document_id)
-        .execute(&mut *tx)
-        .await;
-        if let Err(error) = moved {
-            if error
-                .as_database_error()
-                .is_some_and(|error| error.is_unique_violation())
-            {
-                return err(
+        .fetch_all(&mut *tx)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                return failed(error, "load Kostenübernahme supplier invoice for receipt");
+            }
+        };
+        for (external_id, status, existing_document_id) in externals {
+            if !can_sync_outlay_supplier_receipt(&status, existing_document_id, document_id) {
+                return coded_err(
                     StatusCode::CONFLICT,
-                    "This invoice number or source document has already been imported",
+                    OUTLAY_SUPPLIER_INVOICE_SETTLED,
+                    "The supplier invoice of this outlay is already approved or paid: its receipt can no longer be replaced here",
                 );
             }
-            return failed(error, "attach the Kostenübernahme receipt");
+            if existing_document_id == document_id {
+                continue;
+            }
+            let moved = sqlx::query(
+                r#"UPDATE external_invoices
+                   SET source_document_id = $2
+                   WHERE id = $1
+                     AND status <> 'cancelled'
+                     AND (status IN ('expected', 'received') OR source_document_id IS NULL)"#,
+            )
+            .bind(external_id)
+            .bind(document_id)
+            .execute(&mut *tx)
+            .await;
+            match moved {
+                Ok(result) if result.rows_affected() == 1 => {}
+                Ok(_) => {
+                    return coded_err(
+                        StatusCode::CONFLICT,
+                        OUTLAY_SUPPLIER_INVOICE_SETTLED,
+                        "The supplier invoice of this outlay is already approved or paid: its receipt can no longer be replaced here",
+                    );
+                }
+                Err(error) => {
+                    if error
+                        .as_database_error()
+                        .is_some_and(|error| error.is_unique_violation())
+                    {
+                        return err(
+                            StatusCode::CONFLICT,
+                            "This invoice number or source document has already been imported",
+                        );
+                    }
+                    return failed(error, "attach the Kostenübernahme receipt");
+                }
+            }
         }
     }
     // The supplier invoice of a Kostenübernahme follows its amount and linked
@@ -2600,6 +2689,9 @@ pub(super) async fn split_basket_item(
     if current.pass_through {
         return unprocessable("A Kostenübernahme is billed at its amount, not in parts");
     }
+    if let Err(response) = check_whole_piece_quantity(current.unit_label.as_deref(), billed) {
+        return response;
+    }
     if billed > current.quantity {
         return coded_err(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -2782,5 +2874,92 @@ mod tests {
             Some("Apotheke".to_string())
         );
         assert!(note_input(Some(&"x".repeat(301)), "note").is_err());
+    }
+
+    #[test]
+    fn whole_piece_units_reject_fractional_quantities_in_the_basket() {
+        for unit in [
+            "Stück",
+            "pro stück",
+            "pcs",
+            "piece",
+            "pieces",
+            "Fahrt",
+            "Fahrten",
+            "ride",
+            "rides",
+            "trip",
+            "trips",
+            "transfer",
+            "поездки",
+            "Termin",
+            "Termine",
+            "appointment",
+            "appointments",
+            "приёмы",
+        ] {
+            let err = check_whole_piece_quantity(Some(unit), Decimal::new(15, 1)).unwrap_err();
+            assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY, "{unit}");
+            assert!(
+                check_whole_piece_quantity(Some(unit), Decimal::new(20000, 4)).is_ok(),
+                "{unit} must accept whole 2.0000"
+            );
+        }
+        for unit in [
+            Some("hour"),
+            Some("day"),
+            Some("unit"),
+            Some("package"),
+            Some("Paket"),
+            Some("Pauschale"),
+            Some("Sitzung"),
+            None,
+        ] {
+            assert!(
+                check_whole_piece_quantity(unit, Decimal::new(15, 1)).is_ok(),
+                "{unit:?} must allow fractional 1.5"
+            );
+        }
+    }
+
+    #[test]
+    fn outlay_receipt_sync_refuses_replacing_a_settled_invoices_existing_receipt() {
+        let doc_a = Uuid::new_v4();
+        let doc_b = Uuid::new_v4();
+        // Open supplier invoices can add or replace receipts.
+        assert!(can_sync_outlay_supplier_receipt(
+            "expected",
+            None,
+            Some(doc_a)
+        ));
+        assert!(can_sync_outlay_supplier_receipt(
+            "received",
+            Some(doc_a),
+            Some(doc_b)
+        ));
+        // A settled invoice without a receipt may still attach its first receipt.
+        assert!(can_sync_outlay_supplier_receipt(
+            "approved",
+            None,
+            Some(doc_a)
+        ));
+        assert!(can_sync_outlay_supplier_receipt("paid", None, Some(doc_a)));
+        // Already synced to the same document is a no-op.
+        assert!(can_sync_outlay_supplier_receipt(
+            "paid",
+            Some(doc_a),
+            Some(doc_a)
+        ));
+        // Settled invoices with an existing receipt refuse replacement to avoid divergence.
+        assert!(!can_sync_outlay_supplier_receipt(
+            "approved",
+            Some(doc_a),
+            Some(doc_b)
+        ));
+        assert!(!can_sync_outlay_supplier_receipt(
+            "paid",
+            Some(doc_a),
+            Some(doc_b)
+        ));
     }
 }

@@ -116,6 +116,11 @@ function isTextualPreviewType(mime: string) {
   );
 }
 
+export function supportsInlineDocumentPreview(contentType?: string | null) {
+  const mime = normalizedMime(contentType);
+  return mime === "application/pdf" || mime === "text/plain" || INLINE_PREVIEW_IMAGE_TYPES.has(mime);
+}
+
 /**
  * The `sandbox` attribute of an iframe that shows a preview blob. Chromium's
  * built-in PDF viewer cannot start inside a sandboxed frame, so a PDF (whose
@@ -254,11 +259,16 @@ export async function openDocumentPreview(
   }
 }
 
-export async function createDocumentPreviewObjectUrl(
-  id: string,
-): Promise<DocumentPreviewObjectUrl> {
-  const { blob, contentType, filename } = await fetchDocumentBlob(id, true);
-  const previewBlob = await safePreviewBlob(blob, contentType, filename ?? undefined);
+export async function createPreviewObjectUrlFromFile(file: {
+  blob: Blob;
+  contentType: string;
+  filename?: string | null;
+}): Promise<DocumentPreviewObjectUrl> {
+  const previewBlob = await safePreviewBlob(
+    file.blob,
+    file.contentType,
+    file.filename ?? undefined,
+  );
   const previewType = previewBlob.type || "application/octet-stream";
 
   return {
@@ -268,6 +278,12 @@ export async function createDocumentPreviewObjectUrl(
       ? { pdfData: await previewBlob.arrayBuffer() }
       : {}),
   };
+}
+
+export async function createDocumentPreviewObjectUrl(
+  id: string,
+): Promise<DocumentPreviewObjectUrl> {
+  return createPreviewObjectUrlFromFile(await fetchDocumentBlob(id, true));
 }
 
 export function revokeDocumentPreviewObjectUrl(url: string) {

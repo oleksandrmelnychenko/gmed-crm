@@ -4449,9 +4449,13 @@ fn fallback_vat_source(line: &serde_json::Map<String, Value>) -> &'static str {
 /// A line that stands for the estimate: copied from the quote, the credit of
 /// a never delivered quantity, the closing line of a final or an advance.
 fn line_bills_quote(line: &serde_json::Map<String, Value>) -> bool {
-    line.contains_key("quote_id")
-        || line.contains_key("quote_line_index")
-        || line.contains_key("credited_quote_line_index")
+    line.get("quote_id").is_some_and(|value| !value.is_null())
+        || line
+            .get("quote_line_index")
+            .is_some_and(|value| !value.is_null())
+        || line
+            .get("credited_quote_line_index")
+            .is_some_and(|value| !value.is_null())
         || line.get("source").and_then(Value::as_str) == Some(closing_final::CLOSING_LINE_SOURCE)
         || line
             .get("source")
@@ -9155,7 +9159,7 @@ async fn list_my_invoices(
                   i.paid_amount, i.credited_amount, i.prepayment_applied_amount, i.paid_at, i.notes,
                   i.created_at, i.updated_at, i.released_at,
                   i.portal_visible, i.hide_amounts_from_patient, i.line_items_visible_to_patient,
-                  i.pdf_visible_to_patient,
+                  i.pdf_visible_to_patient, i.line_items,
                   o.order_number, i.currency, q.quote_number,
                   -- A minor's invoice to the other parent (the contracting
                   -- one): that parent pays it (owner decision 2026-11-13).
@@ -9268,16 +9272,23 @@ async fn list_my_invoices(
                         return None;
                     }
 
+                    let invoice_type = row.try_get::<String, _>("invoice_type").unwrap_or_default();
+                    let line_items = row
+                        .try_get::<Value, _>("line_items")
+                        .unwrap_or_else(|_| Value::Array(Vec::new()));
                     let mut invoice = serde_json::json!({
                         "id": id,
                         "quote_id": row.try_get::<Option<Uuid>, _>("quote_id").unwrap_or_default(),
-                        "quote_number": row.try_get::<Option<String>, _>("quote_number").unwrap_or_default(),
+                        "quote_number": row
+                            .try_get::<Option<String>, _>("quote_number")
+                            .unwrap_or_default()
+                            .filter(|_| invoice_bills_quote(&invoice_type, &line_items)),
                         "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
                         "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
                         "patient_id": row.try_get::<Uuid, _>("patient_id").unwrap_or_default(),
                         "invoice_number": row.try_get::<Option<String>, _>("invoice_number").unwrap_or_default(),
                         "released_at": row.try_get::<Option<DateTime<Utc>>, _>("released_at").unwrap_or_default().map(|value| value.to_rfc3339()),
-                        "invoice_type": row.try_get::<String, _>("invoice_type").unwrap_or_default(),
+                        "invoice_type": invoice_type,
                         "currency": row.try_get::<String, _>("currency").unwrap_or_else(|_| "EUR".to_string()),
                         "status": status_str,
                         "display_status": invoice_display_status(&status_str, total_gross, credited_amount),
@@ -9910,7 +9921,7 @@ async fn list_invoices(
                   i.recipient_provider_id, i.recipient_provider_doctor_id,
                   i.recipient_entity_type, i.recipient_entity_id,
                   i.payer_vat_id, i.payer_tax_number, i.payer_buyer_reference,
-                  i.recipient_language,
+                  i.recipient_language, i.line_items,
                   rcpt.value ->> 'name' AS recipient_name,
                   COALESCE((rcpt.value ->> 'is_payer')::boolean, false) AS recipient_is_payer,
                   rcpt.value ->> 'kind' AS recipient_kind,
@@ -10051,11 +10062,18 @@ async fn list_invoices(
                     .try_get::<Option<String>, _>("patient_pid")
                     .unwrap_or_default();
 
+                let invoice_type = row.try_get::<String, _>("invoice_type").unwrap_or_default();
+                let line_items = row
+                    .try_get::<Value, _>("line_items")
+                    .unwrap_or_else(|_| Value::Array(Vec::new()));
                 items.push(serde_json::json!({
                     "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
                     "invoice_scope": row.try_get::<String, _>("invoice_scope").unwrap_or_else(|_| "patient".to_string()),
                     "quote_id": row.try_get::<Option<Uuid>, _>("quote_id").unwrap_or_default(),
-                    "quote_number": row.try_get::<Option<String>, _>("quote_number").unwrap_or_default(),
+                    "quote_number": row
+                        .try_get::<Option<String>, _>("quote_number")
+                        .unwrap_or_default()
+                        .filter(|_| invoice_bills_quote(&invoice_type, &line_items)),
                     "order_id": row.try_get::<Option<Uuid>, _>("order_id").unwrap_or_default(),
                     "order_number": row.try_get::<Option<String>, _>("order_number").unwrap_or_default(),
                     "related_order_id": row.try_get::<Option<Uuid>, _>("related_order_id").unwrap_or_default(),
@@ -10073,7 +10091,7 @@ async fn list_invoices(
                     "recipient_language": row.try_get::<Option<String>, _>("recipient_language").unwrap_or_default(),
                     "invoice_number": row.try_get::<Option<String>, _>("invoice_number").unwrap_or_default(),
                     "released_at": row.try_get::<Option<DateTime<Utc>>, _>("released_at").unwrap_or_default().map(|value| value.to_rfc3339()),
-                    "invoice_type": row.try_get::<String, _>("invoice_type").unwrap_or_default(),
+                    "invoice_type": invoice_type,
                     "currency": row.try_get::<String, _>("currency").unwrap_or_else(|_| "EUR".to_string()),
                     "status": row.try_get::<String, _>("status").unwrap_or_default(),
                     "display_status": invoice_display_status(&row.try_get::<String, _>("status").unwrap_or_default(), total_gross, credited_amount),
@@ -21310,6 +21328,17 @@ mod tests {
         assert!(invoice_bills_quote(
             "final",
             &serde_json::json!([{ "description": "Schluss", "source": "final_closing" }])
+        ));
+        // Explicit null estimate keys do not count as billing the estimate.
+        assert!(!invoice_bills_quote(
+            "interim",
+            &serde_json::json!([{
+                "description": "Labor",
+                "source": "final_order_service",
+                "quote_id": null,
+                "quote_line_index": null,
+                "credited_quote_line_index": null
+            }])
         ));
     }
 

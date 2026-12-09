@@ -283,3 +283,166 @@ async fn a_forgotten_password_request_reaches_ceo_and_managers_until_a_new_passw
     .unwrap();
     assert_eq!(open, 0);
 }
+
+#[tokio::test]
+async fn access_requests_respect_minor_login_converted_scope_and_deleted_child() {
+    let Some(suite) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let pool = &suite.pool;
+    let tag = format!("access-scope-{}", Uuid::new_v4().simple());
+    let assigned_pm = seed_user(pool, &format!("{tag}-assigned"), "patient_manager").await;
+    let unassigned_pm = seed_user(pool, &format!("{tag}-unassigned"), "patient_manager").await;
+    let ceo_id = seed_user(pool, &tag, "ceo").await;
+    let assigned_bearer = bearer(assigned_pm, "patient_manager");
+    let app = gmed_server::build_app_for_role_contract_tests(suite.state.clone()).layer(Extension(
+        ConnectInfo(SocketAddr::from(([127, 0, 0, 2], 41211))),
+    ));
+    let path = "/api/v1/auth/access-request";
+
+    // 1. A minor lead's closed own login must not open an unclosable request or notify staff.
+    let minor_email = format!("{tag}-minor@example.com");
+    let minor_birth = gmed_server::app_time::today() - chrono::Duration::days(365 * 10);
+    let (status, minor_lead) = request(
+        &app,
+        "POST",
+        "/api/v1/leads",
+        Some(&assigned_bearer),
+        Some(json!({
+            "first_name": "Tim",
+            "last_name": "Kind",
+            "email": minor_email,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{minor_lead}");
+    let minor_lead_id: Uuid = minor_lead["id"].as_str().unwrap().parse().unwrap();
+    let minor_user_id: Uuid = minor_lead["portal_account"]["user_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query("UPDATE leads SET date_of_birth = $2 WHERE id = $1")
+        .bind(minor_lead_id)
+        .bind(minor_birth)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, _) = request(
+        &app,
+        "POST",
+        path,
+        None,
+        Some(json!({ "email": minor_email })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let minor_open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM portal_access_requests WHERE user_id = $1 AND resolved_at IS NULL",
+    )
+    .bind(minor_user_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(minor_open, 0);
+    assert_eq!(access_notices(pool, assigned_pm, minor_lead_id).await, 0);
+    assert_eq!(access_notices(pool, unassigned_pm, minor_lead_id).await, 0);
+    assert_eq!(access_notices(pool, ceo_id, minor_lead_id).await, 0);
+
+    // 2. A guardian on a converted child patient notifies only CEO and that
+    //    patient's assigned manager (not unassigned managers), and legacy
+    //    untrimmed user emails still match via lower(btrim(email)).
+    let child_patient_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO patients (
+               patient_id, first_name, last_name, birth_date, gender, lifecycle_status, created_by
+           ) VALUES ($1, 'Tim', 'Kind', $2, 'male', 'active', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("PT-SCOPE-{}", &tag[..12]))
+    .bind(minor_birth)
+    .bind(assigned_pm)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO patient_assignments (patient_id, user_id, assigned_by)
+           VALUES ($1, $2, $2)"#,
+    )
+    .bind(child_patient_id)
+    .bind(assigned_pm)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE leads SET converted_patient_id = $2, qualification_status = 'converted' WHERE id = $1",
+    )
+    .bind(minor_lead_id)
+    .bind(child_patient_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    let guardian_email = format!("{tag}-guardian@example.com");
+    let guardian_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO users (email, password_hash, name, role)
+           VALUES ($1, 'test-password-hash', 'Guardian Scope', 'patient')
+           RETURNING id"#,
+    )
+    .bind(format!("  {}  ", guardian_email.to_uppercase()))
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO lead_portal_access (lead_id, user_id, kind, created_by)
+         VALUES ($1, $2, 'guardian', $3)",
+    )
+    .bind(minor_lead_id)
+    .bind(guardian_id)
+    .bind(assigned_pm)
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, _) = request(
+        &app,
+        "POST",
+        path,
+        None,
+        Some(json!({ "email": guardian_email })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(access_notices(pool, assigned_pm, minor_lead_id).await, 1);
+    assert_eq!(access_notices(pool, ceo_id, minor_lead_id).await, 1);
+    assert_eq!(access_notices(pool, unassigned_pm, minor_lead_id).await, 0);
+
+    // 3. Once the converted child patient is deleted, a new request after
+    //    closing the previous one opens nothing and notifies nobody.
+    sqlx::query("UPDATE users SET password_hash = 'rotated-hash' WHERE id = $1")
+        .bind(guardian_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE patients SET lifecycle_status = 'deleted' WHERE id = $1")
+        .bind(child_patient_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, _) = request(
+        &app,
+        "POST",
+        path,
+        None,
+        Some(json!({ "email": guardian_email })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let guardian_open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM portal_access_requests WHERE user_id = $1 AND resolved_at IS NULL",
+    )
+    .bind(guardian_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(guardian_open, 0);
+    assert_eq!(access_notices(pool, assigned_pm, minor_lead_id).await, 1);
+    assert_eq!(access_notices(pool, ceo_id, minor_lead_id).await, 1);
+}

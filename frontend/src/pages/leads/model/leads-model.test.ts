@@ -8,6 +8,7 @@ import {
   UNCOUNTED_PARENT_UNACKNOWLEDGED_REASON,
   LEAD_QUESTIONNAIRE_SERVICE_OPTIONS,
   LEAD_WIZARD_SERVICE_OPTIONS,
+  buildLeadAccessSearchParams,
   formatDate,
   formatDateTime,
   LEAD_QUALIFICATION_REASON,
@@ -21,6 +22,8 @@ import {
   leadReadinessReasonLabel,
   leadTransitionKindLabel,
   normalizeLeadServiceSelection,
+  prioritizeLeadById,
+  resolveInitialLeadFilters,
   STATUS_OPTIONS,
   statusLabel,
   normalizeLeadServiceValue,
@@ -575,5 +578,53 @@ describe("leadPassportNameError (QA T9-13, T6-19)", () => {
     expect(leadPassportNameError("  ", "", tx)).toBeNull();
     // A name stored before the rule still saves with the rest of the step.
     expect(leadPassportNameError(" T9  Adam ", "T9 Adam", tx)).toBeNull();
+  });
+});
+
+describe("lead access-request deep-link helpers", () => {
+  const persisted = {
+    status: "new",
+    leadType: "medical",
+    source: "website",
+    country: "UA",
+    includeArchived: "false",
+  };
+
+  it("clears conflicting persisted filters and includes archived/converted leads on ?access=<id>", () => {
+    const filters = resolveInitialLeadFilters(new URLSearchParams("access=lead-99"), persisted);
+    expect(filters).toEqual({
+      search: "",
+      status: "",
+      leadType: "",
+      email: "",
+      phone: "",
+      source: "",
+      country: "",
+      includeArchived: "true",
+    });
+  });
+
+  it("preserves remembered filters when neither ?access nor dashboard counter params are present", () => {
+    const filters = resolveInitialLeadFilters(new URLSearchParams(""), persisted);
+    expect(filters).toMatchObject(persisted);
+  });
+
+  it("removes ?access and conflicting URL filter params in one step", () => {
+    const next = buildLeadAccessSearchParams(
+      new URLSearchParams("access=lead-99&status=new&archived=true&created_within_days=7&foo=bar"),
+    );
+    expect(next.get("access")).toBeNull();
+    expect(next.get("status")).toBeNull();
+    expect(next.get("archived")).toBeNull();
+    expect(next.get("created_within_days")).toBeNull();
+    expect(next.get("foo")).toBe("bar");
+  });
+
+  it("moves the target lead to index 0 so it renders expanded on page 1", () => {
+    const rows = [{ id: "lead-1" }, { id: "lead-2" }, { id: "lead-99" }];
+    expect(prioritizeLeadById(rows, "lead-99").map((row) => row.id)).toEqual(["lead-99", "lead-1", "lead-2"]);
+    expect(prioritizeLeadById(rows, "lead-1").map((row) => row.id)).toEqual(["lead-1", "lead-2", "lead-99"]);
+    expect(prioritizeLeadById(rows, "missing").map((row) => row.id)).toEqual(["lead-1", "lead-2", "lead-99"]);
+    expect(prioritizeLeadById(rows, null).map((row) => row.id)).toEqual(["lead-1", "lead-2", "lead-99"]);
   });
 });

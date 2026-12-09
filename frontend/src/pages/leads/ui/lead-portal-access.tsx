@@ -639,9 +639,9 @@ export function PortalCredentialsDialog({
           </DialogTitle>
         </DialogHeader>
         {credentials ? (
-          // A new password starts with a fresh state (language, copy and e-mail status).
+          // A new account/target starts with fresh state without placing the password in React keys.
           <PortalCredentialsContent
-            key={`${credentials.userId ?? credentials.email}:${credentials.password}`}
+            key={`${credentials.leadId ?? ""}:${credentials.patientId ?? ""}:${credentials.userId ?? credentials.email}`}
             credentials={credentials}
             lang={lang}
             defaultLanguage={defaultLanguage}
@@ -655,8 +655,49 @@ export function PortalCredentialsDialog({
   );
 }
 
-/** Passwords already e-mailed on a «Passwort vergessen?» request (`autoSend`). */
-const AUTO_SENT_PASSWORDS = new Set<string>();
+/** Non-secret key scoped to an open credentials dialog (never contains the password). */
+export function portalCredentialsAutoSendKey(
+  targetKind: "lead" | "patient",
+  targetId: string,
+  userId: string,
+): string {
+  return `${targetKind}:${targetId}:${userId}`;
+}
+
+/**
+ * Runs a portal-credentials e-mail send with dialog-scoped concurrency,
+ * failure-reset, and unmount guards so a failed auto-send can be retried
+ * cleanly and unmounted dialogs never call state setters.
+ */
+export async function runPortalCredentialsEmailSend<TResult>(options: {
+  inFlightRef: { current: boolean };
+  mountedRef: { current: boolean };
+  autoSentKeyRef: { current: string | null };
+  autoAttemptKey?: string;
+  send: () => Promise<TResult>;
+  onStart: () => void;
+  onSuccess: (result: TResult) => void;
+  onError: (error: unknown) => void;
+  onFinish: () => void;
+}): Promise<boolean> {
+  if (options.inFlightRef.current) return false;
+  options.inFlightRef.current = true;
+  options.onStart();
+  try {
+    const result = await options.send();
+    if (options.mountedRef.current) options.onSuccess(result);
+    return true;
+  } catch (error) {
+    if (options.autoAttemptKey && options.autoSentKeyRef.current === options.autoAttemptKey) {
+      options.autoSentKeyRef.current = null;
+    }
+    if (options.mountedRef.current) options.onError(error);
+    return false;
+  } finally {
+    options.inFlightRef.current = false;
+    if (options.mountedRef.current) options.onFinish();
+  }
+}
 
 function PortalCredentialsContent({
   credentials,
@@ -678,9 +719,20 @@ function PortalCredentialsContent({
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailSent, setEmailSent] = useState<LeadLoginEmailSent | null>(null);
   const [emailError, setEmailError] = useState("");
+  const mountedRef = useRef(true);
+  const sendInFlightRef = useRef(false);
+  // Scoped to this open dialog mount (no module-level plaintext password retention).
+  const autoSentKeyRef = useRef<string | null>(null);
   const { leadId, patientId, userId } = credentials;
   const targetKind = leadId ? "lead" : patientId ? "patient" : null;
   const targetId = leadId ?? patientId ?? null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!targetKind || !targetId || !userId) return;
@@ -718,39 +770,50 @@ function PortalCredentialsContent({
     selectElementText(source);
   }
 
-  async function sendByEmail() {
+  async function sendByEmail(autoAttemptKey?: string) {
     if (!targetKind || !targetId || !userId) return;
-    setEmailBusy(true);
-    setEmailError("");
-    try {
-      setEmailSent(
-        await sendPortalLoginEmail(
+    await runPortalCredentialsEmailSend({
+      inFlightRef: sendInFlightRef,
+      mountedRef,
+      autoSentKeyRef,
+      autoAttemptKey,
+      send: () =>
+        sendPortalLoginEmail(
           { kind: targetKind, id: targetId },
           { user_id: userId, password: credentials.password, language },
         ),
-      );
-    } catch (error) {
-      setEmailSent(null);
-      setEmailError(
-        loginEmailErrorMessage(error, lang)
-          ?? leadErrorMessage(error, (ru, deText) => (de ? deText : ru)),
-      );
-    } finally {
-      setEmailBusy(false);
-    }
+      onStart: () => {
+        setEmailBusy(true);
+        setEmailError("");
+      },
+      onSuccess: (sent) => {
+        setEmailSent(sent);
+      },
+      onError: (error) => {
+        setEmailSent(null);
+        setEmailError(
+          loginEmailErrorMessage(error, lang)
+            ?? leadErrorMessage(error, (ru, deText) => (de ? deText : ru)),
+        );
+      },
+      onFinish: () => {
+        setEmailBusy(false);
+      },
+    });
   }
 
   const canAutoSend = Boolean(
     credentials.autoSend && targetId && userId && emailInfo?.can_send && emailInfo.available,
   );
   useEffect(() => {
-    // Once per password, also across a remount of the dialog.
-    const key = `${userId}:${credentials.password}`;
-    if (!canAutoSend || AUTO_SENT_PASSWORDS.has(key)) return;
-    AUTO_SENT_PASSWORDS.add(key);
-    void sendByEmail();
-    // sendByEmail reads this render's password and language; it runs once.
-  }, [canAutoSend, userId, credentials.password]);
+    if (!canAutoSend || !targetKind || !targetId || !userId) return;
+    // Once per open credentials dialog, keyed without the plaintext password.
+    const key = portalCredentialsAutoSendKey(targetKind, targetId, userId);
+    if (autoSentKeyRef.current === key) return;
+    autoSentKeyRef.current = key;
+    void sendByEmail(key);
+    // sendByEmail reads this render's credentials and language; it runs once per issuance.
+  }, [canAutoSend, targetKind, targetId, userId]);
 
   const loginUrl = typeof window === "undefined" ? "/login" : `${window.location.origin}/login`;
   const parent = credentials.audience === "parent";

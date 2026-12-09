@@ -48,8 +48,16 @@ const BASKET_ERROR_CODES: Record<string, Pair> = {
     "Выберите вид счёта: счёт пациента или счёт субподрядчика.",
   ],
   basket_outlay_supplier_invoice_settled: [
-    "Die Lieferantenrechnung dieser Kostenübernahme ist bereits freigegeben oder bezahlt. Bitte zuerst die Zahlung in den Eingangsrechnungen zurücknehmen.",
-    "Счёт поставщика по этому возмещению уже утверждён или оплачен. Сначала отмените оплату во входящих счетах.",
+    "Die Lieferantenrechnung dieser Kostenübernahme ist bereits freigegeben oder bezahlt: bitte zuerst in den Eingangsrechnungen ändern.",
+    "Счёт поставщика по этому возмещению уже утверждён или оплачен: сначала измените его во входящих счетах.",
+  ],
+  basket_amount_out_of_range: [
+    "Der Betrag ist zu groß: Er liegt über dem zulässigen Höchstwert.",
+    "Сумма слишком велика: она выходит за допустимый предел.",
+  ],
+  order_service_whole_quantity: [
+    "Für diese Einheit bitte eine ganze Zahl angeben.",
+    "Для этой единицы измерения укажите целое число.",
   ],
   basket_outlay_supplier_invoice_billed: [
     "Die Kostenübernahme zu dieser Lieferantenrechnung steht bereits in einer Patientenrechnung. Bitte zuerst aus dem Entwurf entfernen oder die Rechnung stornieren.",
@@ -172,6 +180,31 @@ const BASKET_ERROR_CODES: Record<string, Pair> = {
   internal_note_too_long: [
     "Die interne Notiz ist zu lang.",
     "Внутреннее примечание слишком длинное.",
+  ],
+  // Upload validation codes (file_sniff.rs, documents.rs)
+  upload_empty: [
+    "Keine Datei hochgeladen.",
+    "Файл не загружен.",
+  ],
+  upload_read_failed: [
+    "Die hochgeladene Datei konnte nicht gelesen werden.",
+    "Не удалось прочитать загруженный файл.",
+  ],
+  upload_type_not_allowed: [
+    "Dieses Dateiformat wird nicht unterstützt.",
+    "Этот формат файла не поддерживается.",
+  ],
+  upload_content_mismatch: [
+    "Der Dateiinhalt entspricht nicht dem Dateiformat.",
+    "Содержимое файла не соответствует его формату.",
+  ],
+  upload_malware_detected: [
+    "Die Datei hat die Sicherheitsprüfung nicht bestanden.",
+    "Файл не прошёл проверку безопасности.",
+  ],
+  invoice_file_type_not_allowed: [
+    "Der Beleg muss eine PDF-, PNG- oder JPEG-Datei sein.",
+    "Документ должен быть в формате PDF, PNG или JPEG.",
   ],
   // Request parsing & client transport codes
   invalid_request: [
@@ -813,7 +846,14 @@ export function localizeBasketError(
     }
   }
 
-  // 3. Basket, order, quote, concierge-billing, and transport error codes.
+  // 3. Basket, order, quote, concierge-billing, upload, and transport error codes.
+  if (codes.includes("upload_too_large")) {
+    const rawMaxMb = body?.max_mb;
+    const maxMb = typeof rawMaxMb === "number" && Number.isFinite(rawMaxMb) && rawMaxMb > 0 ? rawMaxMb : 25;
+    return lang === "de"
+      ? `Die Datei ist zu groß (maximal ${maxMb} MB).`
+      : `Файл слишком большой (максимум ${maxMb} МБ).`;
+  }
   for (const code of codes) {
     const pair = BASKET_ERROR_CODES[code];
     if (pair) return pick(pair, lang);

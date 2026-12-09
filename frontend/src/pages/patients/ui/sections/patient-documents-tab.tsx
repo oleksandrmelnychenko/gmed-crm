@@ -16,6 +16,7 @@ import {
 import type { ColumnDef } from "@/components/data-table/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { StatusChip } from "@/components/ui/status-chip";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   Dialog,
@@ -49,6 +50,10 @@ import {
 } from "@/pages/documents/data/document-api";
 
 import { clinicalImportStartErrorMessage } from "../../data/clinical-document-import";
+import {
+  documentPortalStatusBadge,
+  type PatientDocumentPortalMeta,
+} from "../../model/patient-document-portal-status";
 import type {
   DocumentAlerts,
   DocumentItem,
@@ -358,6 +363,60 @@ export function PatientDocumentsTab({
   // made: a new version from the current data, then the signature dialog
   // (owner request 2026-11-15). The lead wizard is frozen after conversion.
   const canRenewOutdated = useCanRenewOutdatedDocuments() && canManageDocuments;
+  const [portalMetaById, setPortalMetaById] = useState<
+    Record<string, PatientDocumentPortalMeta>
+  >({});
+  useEffect(() => {
+    if (!patientId || documents.length === 0) {
+      setPortalMetaById({});
+      return;
+    }
+    let cancelled = false;
+    void apiFetch<
+      Array<{
+        id: string;
+        visibility?: string | null;
+        status?: string | null;
+        has_active_portal_release?: boolean;
+        has_active_patient_portal_user?: boolean;
+      }>
+    >(`/documents?patient_id=${encodeURIComponent(patientId)}&limit=300`, {
+      forceFresh: true,
+    })
+      .then((rows) => {
+        if (cancelled || !Array.isArray(rows)) return;
+        const next: Record<string, PatientDocumentPortalMeta> = {};
+        for (const row of rows) {
+          next[row.id] = {
+            visibility: row.visibility,
+            status: row.status,
+            has_active_portal_release: Boolean(row.has_active_portal_release),
+            has_active_patient_portal_user: Boolean(row.has_active_patient_portal_user),
+          };
+        }
+        setPortalMetaById(next);
+      })
+      .catch(() => {
+        // The list remains usable without portal metadata; preview still fetches per-document state.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [documents, patientId]);
+  const portalMetaFor = useCallback(
+    (doc: DocumentItem): PatientDocumentPortalMeta => {
+      const fetched = portalMetaById[doc.id];
+      return {
+        visibility: doc.visibility ?? fetched?.visibility ?? null,
+        status: doc.status ?? fetched?.status ?? null,
+        has_active_portal_release:
+          doc.has_active_portal_release ?? fetched?.has_active_portal_release,
+        has_active_patient_portal_user:
+          doc.has_active_patient_portal_user ?? fetched?.has_active_patient_portal_user,
+      };
+    },
+    [portalMetaById],
+  );
   const outdatedIds = useMemo(() => outdatedDocumentIds(documents), [documents]);
   const renewal = useOutdatedDocumentRenewal({
     onRenewed: () => {
@@ -707,32 +766,48 @@ export function PatientDocumentsTab({
           label: statusLabel(status),
         })),
         sortable: true,
-        // Status and the DEMO signature side by side, never clipped.
-        width: 240,
-        render: (doc) => isPreviousVersionRow(doc) ? (
-          <span className="flex min-w-0 items-center gap-1.5">
-            <DocumentStateChip chip={previousVersionChip(doc, lang)} documentId={doc.id} />
-          </span>
-        ) : (
-          <span className="flex min-w-0 items-center gap-1.5">
-            <DocumentStatusBadges
-              documentId={doc.id}
-              statusLabel={doc.status ? statusLabel(doc.status) : commonNotSet}
-              statusClassName={cn(
-                "rounded-full",
-                statusColors[doc.status ?? ""] ??
-                  "border-border/60 bg-muted/25 text-muted-foreground",
-              )}
-            />
-            {isOutdatedCurrentVersion(doc) ? (
-              <OutdatedDocumentChip className="shrink-0 whitespace-nowrap" />
-            ) : null}
-            {/* Not sent / sent / signed (fix-98); only documents made to be signed. */}
-            <DocumentStateChip chip={signatureStateChip(doc, lang)} documentId={doc.id} />
-            {/* Optional validity date (owner 2026-11-15); nothing without one. */}
-            <DocumentValidityChip document={doc} compact className="shrink-0 whitespace-nowrap" />
-          </span>
-        ),
+        // Status, portal release state, and DEMO signature side by side, never clipped.
+        width: 280,
+        render: (doc) => {
+          if (isPreviousVersionRow(doc)) {
+            return (
+              <span className="flex min-w-0 items-center gap-1.5">
+                <DocumentStateChip chip={previousVersionChip(doc, lang)} documentId={doc.id} />
+              </span>
+            );
+          }
+          const portalBadge = documentPortalStatusBadge(portalMetaFor(doc), lang);
+          return (
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <DocumentStatusBadges
+                documentId={doc.id}
+                statusLabel={doc.status ? statusLabel(doc.status) : commonNotSet}
+                statusClassName={cn(
+                  "rounded-full",
+                  statusColors[doc.status ?? ""] ??
+                    "border-border/60 bg-muted/25 text-muted-foreground",
+                )}
+              />
+              {portalBadge ? (
+                <StatusChip
+                  tone={portalBadge.tone}
+                  title={portalBadge.tooltip}
+                  data-testid={`patient-doc-portal-status-${portalBadge.kind}`}
+                  className="shrink-0 whitespace-nowrap"
+                >
+                  {portalBadge.label}
+                </StatusChip>
+              ) : null}
+              {isOutdatedCurrentVersion(doc) ? (
+                <OutdatedDocumentChip className="shrink-0 whitespace-nowrap" />
+              ) : null}
+              {/* Not sent / sent / signed (fix-98); only documents made to be signed. */}
+              <DocumentStateChip chip={signatureStateChip(doc, lang)} documentId={doc.id} />
+              {/* Optional validity date (owner 2026-11-15); nothing without one. */}
+              <DocumentValidityChip document={doc} compact className="shrink-0 whitespace-nowrap" />
+            </span>
+          );
+        },
       },
       {
         id: "created",
@@ -772,6 +847,7 @@ export function PatientDocumentsTab({
       openPatientDocumentPreview,
       onDocumentGenerated,
       patientsAssignedByLabel,
+      portalMetaFor,
       statusColors,
       statusLabel,
       usersCreatedLabel,
@@ -893,6 +969,28 @@ export function PatientDocumentsTab({
                   iconOnly
                 />
               ) : null}
+              {canRenewOutdated && !outdatedIds.includes(doc.id) && patientId ? (() => {
+                const portalMeta = portalMetaFor(doc);
+                const hasPortalMeta =
+                  portalMeta.has_active_patient_portal_user !== undefined ||
+                  portalMeta.has_active_portal_release !== undefined;
+                if (!hasPortalMeta) return null;
+                return (
+                  <DocumentPortalReleaseAction
+                    documentId={doc.id}
+                    compact
+                    initialState={{
+                      patient_id: patientId,
+                      status: doc.status ?? portalMeta.status ?? "active",
+                      has_active_portal_release: Boolean(portalMeta.has_active_portal_release),
+                      has_active_patient_portal_user: Boolean(
+                        portalMeta.has_active_patient_portal_user,
+                      ),
+                    }}
+                    onReleased={onDocumentGenerated}
+                  />
+                );
+              })() : null}
               {canManageDocuments ? (
                 <>
                   {onRecognizeDocument && canRecognizePatientDocument(doc) ? (
@@ -949,7 +1047,7 @@ export function PatientDocumentsTab({
           rowActionsAlwaysVisible
           rowActionsWidth={
             canManageDocuments
-              ? (canRenewOutdated && outdatedIds.length > 0 ? 150 : 118) + (canChangeConsents ? 32 : 0)
+              ? (canRenewOutdated && outdatedIds.length > 0 ? 182 : 150) + (canChangeConsents ? 32 : 0)
               : 46
           }
           emptyState={

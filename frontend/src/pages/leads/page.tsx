@@ -131,6 +131,7 @@ import {
   STATUS_OPTIONS,
   blankFailedLeadResolutionForm,
   blankLeadForm,
+  buildLeadAccessSearchParams,
   buildLeadsPath,
   complianceOptionSelectable,
   complianceSignedWithoutDocument,
@@ -142,11 +143,14 @@ import {
   leadListShowsConverted,
   leadTypeFromLead,
   leadPermissions,
+  prioritizeLeadById,
+  resolveInitialLeadFilters,
   sanctionsConfirmedReasonText,
   leadServerFieldError,
   leadToGateForm,
   nonempty,
   useLeadLabels,
+  type PersistedLeadFilters,
 } from "./model/leads-model";
 import {
   EARLIEST_GATE_BIRTH_DATE,
@@ -518,7 +522,6 @@ function useLeadsPageContent() {
     if (!permissions.canConvert) return;
     preloadLeadWizard();
   }, [permissions.canConvert]);
-  type PersistedLeadFilters = Pick<LeadFilters, "status" | "leadType" | "source" | "country" | "includeArchived">;
   const [persistedLeadFilters, setPersistedLeadFilters] = useSecurePersistedState<PersistedLeadFilters>(
     "leads.filters",
     {
@@ -540,28 +543,15 @@ function useLeadsPageContent() {
         typeof (value as Record<string, unknown>).includeArchived === "string",
     },
   );
-  const [filters, setFiltersState] = useState<LeadFilters>(() => {
-    // A dashboard counter opens the list with its own filters only: a
-    // remembered type or country would change the number (QA 2026-11-12, B S3-4).
-    const linkedStatus = STATUS_OPTIONS.find((status) => status === searchParams.get("status"));
-    if (linkedStatus || searchParams.get("archived") === "true" || leadListPeriodFromSearchParams(searchParams)) {
-      return {
-        ...DEFAULT_FILTERS,
-        status: linkedStatus ?? "",
-        includeArchived: searchParams.get("archived") === "true" ? "true" : "false",
-      };
-    }
-    return {
-      ...DEFAULT_FILTERS,
-      status: persistedLeadFilters.status,
-      leadType: persistedLeadFilters.leadType,
-      source: persistedLeadFilters.source,
-      country: persistedLeadFilters.country,
-      includeArchived: persistedLeadFilters.includeArchived,
-    };
-  });
+  // A «Passwort vergessen?» deep-link (`?access=<id>`) clears remembered filters
+  // and pins the target lead to row #1 until collapsed or filtered away.
+  const [accessTargetLeadId, setAccessTargetLeadId] = useState<string | null>(() => searchParams.get("access"));
+  const [filters, setFiltersState] = useState<LeadFilters>(() =>
+    resolveInitialLeadFilters(searchParams, persistedLeadFilters),
+  );
   const setFilters: typeof setFiltersState = useCallback(
     (value: LeadFilters | ((prev: LeadFilters) => LeadFilters)) => {
+      setAccessTargetLeadId(null);
       setFiltersState((prev) => {
         const next = typeof value === "function" ? (value as (p: LeadFilters) => LeadFilters)(prev) : value;
         setPersistedLeadFilters({
@@ -774,11 +764,15 @@ function useLeadsPageContent() {
   const leadsPath = useMemo(() => buildLeadsPath(effectiveFilters), [effectiveFilters]);
   const listPeriod = useMemo(() => leadListPeriodFromSearchParams(searchParams), [searchParams]);
   const filteredLeads = useMemo(
-    () => filterLeadsByPeriod(
-      filterLeadsByContact(leads, { email: filters.email, phone: filters.phone }),
-      listPeriod,
-    ),
-    [filters.email, filters.phone, leads, listPeriod]
+    () =>
+      prioritizeLeadById(
+        filterLeadsByPeriod(
+          filterLeadsByContact(leads, { email: filters.email, phone: filters.phone }),
+          listPeriod,
+        ),
+        accessTargetLeadId,
+      ),
+    [accessTargetLeadId, filters.email, filters.phone, leads, listPeriod],
   );
   const clearListPeriod = useCallback(() => {
     const params = new URLSearchParams(searchParams);
@@ -799,19 +793,24 @@ function useLeadsPageContent() {
   const toggleLeadExpanded = useCallback((leadId: string) => {
     setExpandedLeadIds((current) => {
       const next = new Set(current);
-      if (next.has(leadId)) next.delete(leadId);
-      else next.add(leadId);
+      if (next.has(leadId)) {
+        next.delete(leadId);
+        setAccessTargetLeadId((target) => (target === leadId ? null : target));
+      } else {
+        next.add(leadId);
+      }
       return next;
     });
   }, []);
-  // A «Passwort vergessen?» notice opens the lead's login row (`?access=`).
+  // A «Passwort vergessen?» notice opens the lead's login row (`?access=`),
+  // clearing conflicting filters and surfacing archived/converted leads too.
   const accessParam = searchParams.get("access");
   useEffect(() => {
     if (!accessParam) return;
+    setFiltersState({ ...DEFAULT_FILTERS, includeArchived: "true" });
+    setAccessTargetLeadId(accessParam);
     setExpandedLeadIds((current) => new Set(current).add(accessParam));
-    const next = new URLSearchParams(searchParams);
-    next.delete("access");
-    setSearchParams(next, { replace: true });
+    setSearchParams(buildLeadAccessSearchParams(searchParams), { replace: true });
   }, [accessParam, searchParams, setSearchParams]);
   const canIssuePortalPassword = canIssueLeadPortalPassword(user?.role);
   // Sanctions / blocked-country badge next to the name.

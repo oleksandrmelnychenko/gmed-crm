@@ -11,6 +11,10 @@ import {
   useLanguageBound,
 } from "@/lib/i18n";
 import { knownDocumentCodeLabel } from "@/lib/required-document-labels";
+import {
+  createPreviewObjectUrlFromFile,
+  type DocumentPreviewObjectUrl,
+} from "@/pages/documents/data/document-api";
 
 export type PortalDocumentItem = {
   id: string;
@@ -1602,6 +1606,20 @@ function openBlobPreview(blob: Blob, previewWindow?: Window | null) {
   const url = URL.createObjectURL(pdfBlob);
   targetWindow.location.href = url;
   window.setTimeout(() => URL.revokeObjectURL(url), BLOB_REVOKE_DELAY_MS);
+}
+
+export async function createPortalDocumentPreview(
+  id: string,
+): Promise<DocumentPreviewObjectUrl> {
+  const file = await apiFetchFile(`/me/documents/${id}/download`, { cache: "no-store" });
+  return createPreviewObjectUrlFromFile(file);
+}
+
+export async function createPortalUploadPreview(
+  id: string,
+): Promise<DocumentPreviewObjectUrl> {
+  const file = await apiFetchFile(`/me/documents/uploads/${id}/download`, { cache: "no-store" });
+  return createPreviewObjectUrlFromFile(file);
 }
 
 export async function downloadPortalDocument(id: string, filename: string) {

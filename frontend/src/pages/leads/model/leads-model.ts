@@ -538,6 +538,66 @@ export function leadListShowsConverted(filters: Pick<LeadFilters, "status" | "se
   return filters.status === "converted" || filters.includeArchived === "true" || filters.search.trim() !== "";
 }
 
+export type PersistedLeadFilters = Pick<
+  LeadFilters,
+  "status" | "leadType" | "source" | "country" | "includeArchived"
+>;
+
+/**
+ * Resolves initial lead list filters from URL deep-links and remembered filters.
+ * A «Passwort vergessen?» deep-link (`?access=<id>`) clears conflicting filters
+ * and includes archived/converted leads so parents of converted children are also listed.
+ */
+export function resolveInitialLeadFilters(
+  searchParams: URLSearchParams,
+  persisted: PersistedLeadFilters,
+): LeadFilters {
+  if (searchParams.get("access")) {
+    return {
+      ...DEFAULT_FILTERS,
+      includeArchived: "true",
+    };
+  }
+  const linkedStatus = STATUS_OPTIONS.find((status) => status === searchParams.get("status"));
+  if (linkedStatus || searchParams.get("archived") === "true" || leadListPeriodFromSearchParams(searchParams)) {
+    return {
+      ...DEFAULT_FILTERS,
+      status: linkedStatus ?? "",
+      includeArchived: searchParams.get("archived") === "true" ? "true" : "false",
+    };
+  }
+  return {
+    ...DEFAULT_FILTERS,
+    status: persisted.status,
+    leadType: persisted.leadType,
+    source: persisted.source,
+    country: persisted.country,
+    includeArchived: persisted.includeArchived,
+  };
+}
+
+/** Removes the one-shot `?access=` flag and conflicting URL list filters. */
+export function buildLeadAccessSearchParams(searchParams: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(searchParams);
+  next.delete("access");
+  next.delete("status");
+  next.delete("archived");
+  next.delete("created_within_days");
+  next.delete("status_within_days");
+  return next;
+}
+
+/** Moves the deep-linked lead to index 0 so it always opens expanded on page 1. */
+export function prioritizeLeadById<T extends { id: string }>(
+  rows: readonly T[],
+  targetId: string | null,
+): T[] {
+  if (!targetId) return rows as T[];
+  const index = rows.findIndex((row) => row.id === targetId);
+  if (index <= 0) return rows as T[];
+  return [rows[index], ...rows.slice(0, index), ...rows.slice(index + 1)];
+}
+
 export const COMPLIANCE_OPTIONS = [
   "pending",
   "documents_sent",

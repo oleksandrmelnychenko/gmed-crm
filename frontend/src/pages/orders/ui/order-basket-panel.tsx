@@ -1394,6 +1394,32 @@ function FieldProblem({ show, testId, children }: { show: boolean; testId: strin
   );
 }
 
+/** Pure field-problem evaluation for `BasketItemDialog` (QA T3-09, T3-12, T2-36). */
+export function basketItemFormProblems(input: {
+  outlay: boolean;
+  editing: boolean;
+  factsEditable: boolean;
+  serviceId: string;
+  quantityProblem: ReturnType<typeof basketQuantityProblem>;
+  description: string;
+  amountValue: number | null;
+  outlayKind: OutlayKind | "";
+  reasonRequired: boolean;
+  billable: boolean;
+  reason: string;
+  fileTooLarge: boolean;
+}) {
+  return {
+    service: !input.outlay && !input.editing && !input.serviceId,
+    quantity: !input.outlay && input.factsEditable && input.quantityProblem !== null,
+    description: input.outlay && !input.description.trim(),
+    amount: input.outlay && (input.amountValue === null || input.amountValue <= 0),
+    kind: input.outlay && !input.outlayKind,
+    reason: input.reasonRequired && !input.billable && !input.reason.trim(),
+    receiptTooLarge: input.outlay && input.factsEditable && input.fileTooLarge,
+  };
+}
+
 /** Add or edit a basket item: a catalogue service or a Kostenübernahme. */
 export function BasketItemDialog({
   mode,
@@ -1480,7 +1506,8 @@ export function BasketItemDialog({
   // A refusal of the server stands only until a field changes (QA T3-12).
   const formSnapshot = [
     serviceId, quantity, unitPrice, discount, from, to, note, performer, String(billable), reason, description,
-    selectedProvider?.id ?? "", amount, outlayKind, file ? `${file.name}:${file.size}:${file.lastModified}` : "", accountId, method,
+    selectedProvider?.id ?? "", amount, outlayKind, file ? `${file.name}:${file.size}:${file.lastModified}` : "",
+    String(fileTooLarge), accountId, method,
   ].join("\u0001");
   const error = failure?.snapshot === formSnapshot ? failure.message : null;
   const recordsPayment = outlay && !editing && canRecordPayment;
@@ -1569,14 +1596,20 @@ export function BasketItemDialog({
   const reasonRequired = !editing || item.patient_billable || Boolean(item.not_billable_reason);
   // Each missing or wrong field is named under itself once saving was tried
   // (QA T3-12: «Добавить» stayed grey without a word).
-  const problems = {
-    service: !outlay && !editing && !serviceId,
-    quantity: !outlay && factsEditable && quantityProblem !== null,
-    description: outlay && !description.trim(),
-    amount: outlay && (amountValue === null || amountValue <= 0),
-    kind: outlay && !outlayKind,
-    reason: reasonRequired && !billable && !reason.trim(),
-  };
+  const problems = basketItemFormProblems({
+    outlay,
+    editing,
+    factsEditable,
+    serviceId,
+    quantityProblem,
+    description,
+    amountValue,
+    outlayKind,
+    reasonRequired,
+    billable,
+    reason,
+    fileTooLarge,
+  });
   const valid =
     !dateRefused &&
     (outlay || Boolean(from)) &&
@@ -1859,7 +1892,7 @@ export function BasketItemDialog({
                       className="min-w-0 flex-1"
                       emptyLabel={editing && item.document_id ? item.document_name || undefined : undefined}
                       onChange={(event) => chooseReceipt(event.target.files?.[0] ?? null)} />
-                    {file ? (
+                    {file || fileTooLarge ? (
                       <Button type="button" variant="ghost" size="icon-sm" className="shrink-0"
                         aria-label={tx("Убрать файл", "Datei entfernen")} title={tx("Убрать файл", "Datei entfernen")}
                         data-testid="basket-outlay-receipt-remove" onClick={removeReceipt}>
@@ -1902,24 +1935,29 @@ export function BasketItemDialog({
                 <Input
                   id={ids.quantity}
                   data-testid="basket-item-quantity"
-                  className={cn(NUMBER, (quantityProblem === "whole_number_required" || shown(problems.quantity)) && "border-destructive")}
+                  className={cn(
+                    NUMBER,
+                    ((factsEditable && quantityProblem === "whole_number_required") || shown(problems.quantity))
+                      && "border-destructive",
+                  )}
                   inputMode={wholeNumberOnly ? "numeric" : "decimal"}
                   step={wholeNumberOnly ? "1" : "any"}
                   min={wholeNumberOnly ? "1" : undefined}
-                  aria-invalid={quantityProblem === "whole_number_required" || shown(problems.quantity) || undefined}
+                  aria-invalid={
+                    (factsEditable && quantityProblem === "whole_number_required")
+                    || shown(problems.quantity)
+                    || undefined
+                  }
                   value={quantity}
                   disabled={!factsEditable}
                   onChange={(event) => setQuantity(event.target.value)}
                 />
-                {quantityProblem === "whole_number_required" ? (
-                  <p role="alert" data-testid="basket-quantity-error" className="mt-1 text-xs text-destructive">
-                    {basketQuantityProblemMessage("whole_number_required", de, unitLabel)}
-                  </p>
-                ) : (
-                  <FieldProblem show={shown(problems.quantity)} testId="basket-item-problem-quantity">
-                    {basketQuantityProblemMessage(quantityProblem ?? "invalid", de, unitLabel)}
-                  </FieldProblem>
-                )}
+                <FieldProblem
+                  show={(factsEditable && quantityProblem === "whole_number_required") || shown(problems.quantity)}
+                  testId="basket-item-problem-quantity"
+                >
+                  {basketQuantityProblemMessage(quantityProblem ?? "invalid", de, unitLabel)}
+                </FieldProblem>
               </Field>
               <Field htmlFor={ids.price} label={tx("Цена за ед.", "Einzelpreis")}>
                 <MoneyInput id={ids.price} className={NUMBER} value={unitPrice} disabled={!factsEditable} allowZero

@@ -48,6 +48,7 @@ import {
   blankCreateForm,
   effectiveAdvanceBasis,
   interimServiceSplits,
+  invoiceDisplayQuoteNumber,
   invoiceLineSelectionPayload,
   invoicesPermissions,
   isClosingFinalPossible,
@@ -1343,14 +1344,17 @@ export function OrderPatientInvoicesPanel({
                           </span>
                         </>
                       ) : null}
-                      {invoice.quote_number ? (
-                        <>
-                          <span aria-hidden="true" className="text-border">·</span>
-                          <span className="font-mono text-[11px]">
-                            {tx("КВ", "KV")}: {invoice.quote_number}
-                          </span>
-                        </>
-                      ) : null}
+                      {(() => {
+                        const displayQuoteNumber = invoiceDisplayQuoteNumber(invoice);
+                        return displayQuoteNumber ? (
+                          <>
+                            <span aria-hidden="true" className="text-border">·</span>
+                            <span className="font-mono text-[11px]">
+                              {tx("КВ", "KV")}: {displayQuoteNumber}
+                            </span>
+                          </>
+                        ) : null;
+                      })()}
                     </div>
                   </div>
 

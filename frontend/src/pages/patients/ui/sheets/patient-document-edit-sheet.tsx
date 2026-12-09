@@ -13,19 +13,23 @@ import {
   selectClass,
   textareaClass,
 } from "@/components/ui-shell";
+import { clearApiCache } from "@/lib/api";
 import { formatDocumentSourceLabel } from "@/lib/document-source-labels";
 import { uiText, useLang } from "@/lib/i18n";
 import {
   localizeDocumentCategory,
   localizeDocumentCode,
 } from "@/lib/required-document-labels";
+import { cn } from "@/lib/utils";
 import {
   fetchDocument,
   fetchDocumentCategories,
   fetchDocumentVersions,
+  releaseDocumentToPortal,
   updateDocument,
 } from "@/pages/documents/data/document-api";
 import { documentTypeOptions } from "@/pages/documents/model/document-type-options";
+import { useCanRenewOutdatedDocuments } from "@/pages/documents/ui/outdated-document-renewal";
 import type {
   CategoryOption,
   DocumentAccessCategory,
@@ -39,6 +43,12 @@ import type {
 } from "@/pages/documents/model/types";
 
 import { orderCategoryTree } from "../../model/document-category-tree";
+import {
+  canOfferImmediatePortalRelease,
+  formatPortalReleaseWarning,
+  immediatePortalReleaseLabel,
+  portalVisibilityHint,
+} from "../../model/patient-document-portal-status";
 import { FormSection } from "../shared/patient-form-primitives";
 import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
@@ -447,7 +457,25 @@ export function PatientDocumentEditSheet({
     followed && documentId && followed.from === documentId ? followed.to : documentId;
   const [form, setForm] = useState<EditForm | null>(null);
   const [initialForm, setInitialForm] = useState<EditForm | null>(null);
+  const [portalMeta, setPortalMeta] = useState<{
+    patientId: string | null;
+    hasActivePortalRelease: boolean;
+    hasActivePortalUser: boolean;
+  } | null>(null);
+  const [releaseToPortalNow, setReleaseToPortalNow] = useState(false);
+  const canReleaseToPortal = useCanRenewOutdatedDocuments();
   const dirty = form !== null && initialForm !== null && hasFormChanges(form, initialForm);
+  const canImmediateRelease =
+    Boolean(portalMeta?.patientId) &&
+    canReleaseToPortal &&
+    form !== null &&
+    canOfferImmediatePortalRelease({
+      visibility: form.visibility,
+      status: form.status,
+      has_active_portal_release: portalMeta?.hasActivePortalRelease,
+      has_active_patient_portal_user: portalMeta?.hasActivePortalUser,
+    });
+  const canSave = dirty || (releaseToPortalNow && canImmediateRelease);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [arts, setArts] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -457,6 +485,8 @@ export function PatientDocumentEditSheet({
   useEffect(() => {
     if (!open || !activeDocumentId) {
       setForm(null);
+      setPortalMeta(null);
+      setReleaseToPortalNow(false);
       setCategories([]);
       setArts([]);
       setError("");
@@ -465,12 +495,18 @@ export function PatientDocumentEditSheet({
     let cancelled = false;
     setLoading(true);
     setError("");
+    setReleaseToPortalNow(false);
     void Promise.all([fetchDocument(activeDocumentId), fetchDocumentCategories()])
       .then(([document, lookups]) => {
         if (cancelled) return;
         const loadedForm = formFromDocument(document);
         setForm(loadedForm);
         setInitialForm(loadedForm);
+        setPortalMeta({
+          patientId: document.patient_id ?? null,
+          hasActivePortalRelease: Boolean(document.has_active_portal_release),
+          hasActivePortalUser: Boolean(document.has_active_patient_portal_user),
+        });
         setCategories(lookups.categories);
         setArts(lookups.arts);
       })
@@ -520,7 +556,7 @@ export function PatientDocumentEditSheet({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!activeDocumentId || !form || !dirty || busy) return;
+    if (!activeDocumentId || !form || !canSave || busy) return;
     if (!form.autoName.trim() || !form.art.trim()) {
       setError(copy.saveFailed);
       return;
@@ -528,32 +564,49 @@ export function PatientDocumentEditSheet({
     setBusy(true);
     setError("");
     try {
-      await updateDocument(activeDocumentId, {
-        auto_name: form.autoName.trim(),
-        art: form.art.trim(),
-        category: form.category || null,
-        status: form.status,
-        visibility: form.visibility,
-        is_medical: form.isMedical,
-        klinik: form.klinik.trim() || null,
-        ursprung: form.ursprung.trim() || null,
-        notes: form.notes.trim() || null,
-        document_direction: form.documentDirection || null,
-        document_variant: form.documentVariant || null,
-        document_language: form.documentLanguage || null,
-        access_category: form.accessCategory || null,
-        document_date: form.documentDate || null,
-        source_person: form.sourcePerson.trim() || null,
-        source_institution: form.sourceInstitution.trim() || null,
-        addressee_person: form.addresseePerson.trim() || null,
-        addressee_institution: form.addresseeInstitution.trim() || null,
-        financial_status: form.financialStatus || null,
-        payment_due_date: form.paymentDueDate || null,
-        payment_date: form.paymentDate || null,
-        payment_method: form.paymentMethod || null,
-        valid_until: form.validUntil || null,
-      });
-      toast.success(copy.saved);
+      if (dirty) {
+        await updateDocument(activeDocumentId, {
+          auto_name: form.autoName.trim(),
+          art: form.art.trim(),
+          category: form.category || null,
+          status: form.status,
+          visibility: form.visibility,
+          is_medical: form.isMedical,
+          klinik: form.klinik.trim() || null,
+          ursprung: form.ursprung.trim() || null,
+          notes: form.notes.trim() || null,
+          document_direction: form.documentDirection || null,
+          document_variant: form.documentVariant || null,
+          document_language: form.documentLanguage || null,
+          access_category: form.accessCategory || null,
+          document_date: form.documentDate || null,
+          source_person: form.sourcePerson.trim() || null,
+          source_institution: form.sourceInstitution.trim() || null,
+          addressee_person: form.addresseePerson.trim() || null,
+          addressee_institution: form.addresseeInstitution.trim() || null,
+          financial_status: form.financialStatus || null,
+          payment_due_date: form.paymentDueDate || null,
+          payment_date: form.paymentDate || null,
+          payment_method: form.paymentMethod || null,
+          valid_until: form.validUntil || null,
+        });
+      }
+      if (releaseToPortalNow && canImmediateRelease) {
+        try {
+          await releaseDocumentToPortal(activeDocumentId);
+          clearApiCache("/documents");
+          clearApiCache("/patients");
+          toast.success(
+            lang === "de"
+              ? "Dokument gespeichert und im Patientenportal freigegeben."
+              : "Документ сохранён и выпущен в портал пациента.",
+          );
+        } catch (releaseError) {
+          toast.warning(formatPortalReleaseWarning(releaseError, lang), 6500);
+        }
+      } else {
+        toast.success(copy.saved);
+      }
       onOpenChange(false);
       onSaved();
     } catch (nextError) {
@@ -567,6 +620,12 @@ export function PatientDocumentEditSheet({
 
   function update<K extends keyof EditForm>(key: K, value: EditForm[K]) {
     setForm((current) => (current ? { ...current, [key]: value } : current));
+    if (key === "visibility" && value !== "patient_visible") {
+      setReleaseToPortalNow(false);
+    }
+    if (key === "status" && value !== "active") {
+      setReleaseToPortalNow(false);
+    }
   }
 
   function handleCategoryChange(value: string) {
@@ -588,8 +647,21 @@ export function PatientDocumentEditSheet({
     );
   }
 
+  const editPortalHint = form
+    ? portalVisibilityHint(
+        {
+          visibility: form.visibility,
+          status: form.status,
+          has_active_portal_release: portalMeta?.hasActivePortalRelease,
+          has_active_patient_portal_user: portalMeta?.hasActivePortalUser,
+        },
+        lang,
+        { canRelease: canReleaseToPortal && Boolean(portalMeta?.patientId) },
+      )
+    : null;
+
   return (
-    <PatientSheetScaffold icon={FilePenLine} requireChanges dirty={dirty}
+    <PatientSheetScaffold icon={FilePenLine} requireChanges dirty={canSave}
       open={open}
       onOpenChange={onOpenChange}
       width="detail-wide"
@@ -711,6 +783,35 @@ export function PatientDocumentEditSheet({
                 }
                 options={accessOptions(lang, copy.notSet)}
               />
+            </div>
+            {editPortalHint ? (
+              <div
+                data-testid="edit-portal-visibility-hint"
+                className={cn(
+                  "space-y-2 rounded-lg border px-3 py-2 text-xs",
+                  editPortalHint.tone === "success"
+                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+                    : editPortalHint.tone === "warning"
+                      ? "border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+                      : "border-sky-200 bg-sky-50/70 text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200",
+                )}
+              >
+                <p>{editPortalHint.text}</p>
+                {canImmediateRelease ? (
+                  <label className="flex items-center gap-2 font-medium text-foreground">
+                    <input
+                      type="checkbox"
+                      data-testid="edit-release-to-portal-checkbox"
+                      className={checkboxClass}
+                      checked={releaseToPortalNow}
+                      onChange={(event) => setReleaseToPortalNow(event.target.checked)}
+                    />
+                    {immediatePortalReleaseLabel(lang)}
+                  </label>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="grid gap-3 md:grid-cols-3">
               <SelectField
                 id="patient-document-edit-direction"
                 label={copy.direction}

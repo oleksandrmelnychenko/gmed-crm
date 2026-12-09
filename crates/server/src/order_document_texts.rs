@@ -49,17 +49,23 @@ pub(crate) fn german_unit_label(unit: &str) -> String {
     let trimmed = unit.trim();
     let german = match trimmed.to_lowercase().as_str() {
         "unit" | "units" | "einheit" | "ед." | "ед" | "единица" => "Einheit",
-        "item" | "items" | "piece" | "pieces" | "pcs" | "pc" | "stk." | "stk" | "stück" | "шт."
-        | "шт" | "штука" => "Stück",
+        "item" | "items" | "piece" | "pieces" | "pcs" | "pcs." | "pc" | "pc." | "stk." | "stk"
+        | "stück" | "stuck" | "pro stück" | "шт." | "шт" | "штука" | "штуки" | "штук" => {
+            "Stück"
+        }
         "hour" | "hours" | "h" | "std." | "std" | "stunde" | "stunden" | "час" | "ч." | "ч"
         | "часы" => "Std.",
-        "ride" | "rides" | "trip" | "fahrt" | "поездка" => "Fahrt",
+        "ride" | "rides" | "trip" | "trips" | "fahrt" | "fahrten" | "transfer" | "transfers"
+        | "поездка" | "поездки" | "поездок" | "трансфер" | "трансферы" => {
+            "Fahrt"
+        }
         "day" | "days" | "tag" | "tage" | "день" | "дн." => "Tag",
         "night" | "nights" | "nacht" | "ночь" => "Nacht",
         "week" | "weeks" | "woche" | "неделя" => "Woche",
         "month" | "months" | "monat" | "месяц" => "Monat",
         "package" | "packages" | "paket" | "пакет" => "Paket",
-        "appointment" | "appointments" | "termin" | "приём" | "прием" => "Termin",
+        "appointment" | "appointments" | "termin" | "termine" | "приём" | "прием" | "приёмы"
+        | "приемы" | "приёмов" | "приемов" => "Termin",
         _ => return trimmed.to_string(),
     };
     german.to_string()
@@ -361,16 +367,40 @@ mod tests {
     fn only_piece_units_refuse_fractions() {
         for unit in [
             "ride",
+            "rides",
+            "trip",
+            "trips",
+            "Fahrt",
+            "Fahrten",
+            "transfer",
             "Поездка",
+            "поездки",
             "item",
+            "piece",
+            "pieces",
+            "pcs",
             "шт.",
             "Stück",
+            "Pro Stück",
             "appointment",
+            "appointments",
+            "Termin",
+            "Termine",
             "приём",
+            "приёмы",
         ] {
             assert!(is_whole_piece_unit(unit), "{unit}");
         }
-        for unit in ["unit", "hour", "day", "package", "Paket", "Sitzung", ""] {
+        for unit in [
+            "unit",
+            "hour",
+            "day",
+            "package",
+            "Paket",
+            "Pauschale",
+            "Sitzung",
+            "",
+        ] {
             assert!(!is_whole_piece_unit(unit), "{unit}");
         }
     }
@@ -378,9 +408,17 @@ mod tests {
     #[test]
     fn units_are_printed_in_german() {
         assert_eq!(german_unit_label("item"), "Stück");
+        assert_eq!(german_unit_label("pro stück"), "Stück");
+        assert_eq!(german_unit_label("pcs"), "Stück");
         assert_eq!(german_unit_label(" hour "), "Std.");
         assert_eq!(german_unit_label("шт."), "Stück");
         assert_eq!(german_unit_label("поездка"), "Fahrt");
+        assert_eq!(german_unit_label("поездки"), "Fahrt");
+        assert_eq!(german_unit_label("Fahrten"), "Fahrt");
+        assert_eq!(german_unit_label("trips"), "Fahrt");
+        assert_eq!(german_unit_label("transfer"), "Fahrt");
+        assert_eq!(german_unit_label("Termine"), "Termin");
+        assert_eq!(german_unit_label("приёмы"), "Termin");
         assert_eq!(german_unit_label("Paket"), "Paket");
         assert_eq!(german_unit_label("Sitzung"), "Sitzung");
         assert_eq!(

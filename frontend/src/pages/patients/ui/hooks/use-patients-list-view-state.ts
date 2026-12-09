@@ -18,8 +18,12 @@ import {
   DEFAULT_PATIENT_FILTERS as DEFAULT_FILTERS,
   type PatientFilters,
 } from "../../model/list-model";
+import {
+  DEFAULT_PATIENT_FROZEN_COLUMNS,
+  DEFAULT_PATIENT_HIDDEN_COLUMNS,
+} from "../patients-columns";
 
-type PersistedPatientFilters = Pick<PatientFilters, "activeOnly" | "providerId" | "doctorId">;
+export type PersistedPatientFilters = Pick<PatientFilters, "activeOnly" | "providerId" | "doctorId">;
 
 function isValidPersistedFilters(value: unknown): value is PersistedPatientFilters {
   if (!value || typeof value !== "object") return false;
@@ -30,10 +34,59 @@ function isValidPersistedFilters(value: unknown): value is PersistedPatientFilte
     typeof v.doctorId === "string"
   );
 }
-import {
-  DEFAULT_PATIENT_FROZEN_COLUMNS,
-  DEFAULT_PATIENT_HIDDEN_COLUMNS,
-} from "../patients-columns";
+
+/**
+ * Initial patient list filters from URL params and remembered filters.
+ * A «Passwort vergessen?» deep-link (`?access=<id>&q=<number>`) clears conflicting
+ * remembered filters and switches status to All (`""`) so both active and inactive
+ * patients remain visible.
+ */
+export function resolveInitialPatientFilters(
+  params: URLSearchParams,
+  persisted: PersistedPatientFilters,
+): PatientFilters {
+  const tableState = readDataTableState(params);
+  if (params.has("access")) {
+    return {
+      ...DEFAULT_FILTERS,
+      search: tableState.search ?? "",
+      activeOnly: "",
+      providerId: "",
+      doctorId: "",
+      insuranceProvider: "",
+    };
+  }
+  const activeParam = params.get("active");
+  const providerParam = params.get("provider");
+  const doctorParam = params.get("doctor");
+  return {
+    ...DEFAULT_FILTERS,
+    search: tableState.search ?? "",
+    activeOnly:
+      activeParam === ""
+      || activeParam === "false"
+      || activeParam === "true"
+      || activeParam === "prospective"
+        ? activeParam
+        : persisted.activeOnly,
+    providerId: providerParam ?? persisted.providerId,
+    doctorId: doctorParam ?? persisted.doctorId,
+  };
+}
+
+/**
+ * Normalizes URL params for a `?access=<id>` deep-link in a single `setSearchParams`
+ * write: removes the one-shot `access` flag and conflicting filter params, and sets
+ * `active=` ("All") so the URL reflects the unfiltered list (QA T6-15).
+ */
+export function buildPatientAccessSearchParams(params: URLSearchParams): URLSearchParams {
+  const next = writeDataTableState(new URLSearchParams(params), { filters: [] });
+  next.delete("access");
+  next.delete("provider");
+  next.delete("doctor");
+  next.set("active", "");
+  return next;
+}
 
 type QueryPatch = Record<string, string | null>;
 type QuerySyncOptions = {
@@ -51,27 +104,9 @@ export function usePatientsListViewState() {
     },
     { schemaVersion: 1, validate: isValidPersistedFilters },
   );
-  const [filters, setFiltersState] = useState<PatientFilters>(() => {
-    if (typeof window === "undefined") return DEFAULT_FILTERS;
-    const params = new URLSearchParams(window.location.search);
-    const tableState = readDataTableState(params);
-    const activeParam = params.get("active");
-    const providerParam = params.get("provider");
-    const doctorParam = params.get("doctor");
-    return {
-      ...DEFAULT_FILTERS,
-      search: tableState.search ?? "",
-      activeOnly:
-        activeParam === ""
-        || activeParam === "false"
-        || activeParam === "true"
-        || activeParam === "prospective"
-          ? activeParam
-          : persistedFilters.activeOnly,
-      providerId: providerParam ?? persistedFilters.providerId,
-      doctorId: doctorParam ?? persistedFilters.doctorId,
-    };
-  });
+  const [filters, setFiltersState] = useState<PatientFilters>(() =>
+    resolveInitialPatientFilters(searchParams, persistedFilters),
+  );
   const setFilters: typeof setFiltersState = useCallback(
     (value) => {
       setFiltersState((prev) => {
@@ -94,13 +129,11 @@ export function usePatientsListViewState() {
   const [, startFilterTransition] = useTransition();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [filterPredicates, setFilterPredicatesState] = useState<FilterPredicate[]>(() => {
-    if (typeof window === "undefined") return [];
-    return readDataTableState(new URLSearchParams(window.location.search)).filters ?? [];
-  });
+  const [filterPredicates, setFilterPredicatesState] = useState<FilterPredicate[]>(() =>
+    searchParams.has("access") ? [] : (readDataTableState(searchParams).filters ?? []),
+  );
   const [sortStack, setSortStackState] = useState<SortStack>(() => {
-    if (typeof window === "undefined") return [{ field: "created_at", dir: "desc" }];
-    const url = readDataTableState(new URLSearchParams(window.location.search));
+    const url = readDataTableState(searchParams);
     return url.sort ?? [{ field: "created_at", dir: "desc" }];
   });
   const [hiddenColumns, setHiddenColumns] = useVersionedLocalStorage<string[]>(
@@ -135,11 +168,29 @@ export function usePatientsListViewState() {
     [searchParams, setSearchParams],
   );
 
-  // A filter remembered from the last visit shows in the address as well, so
-  // the list never filters by something the URL does not say (QA T6-15:
-  // «/patients» opened with «Заявители» and «Пациенты не найдены»).
+  // A «Passwort vergessen?» notice (`?access=<id>&q=<number>`) clears conflicting
+  // filters and normalizes the URL in a single write; otherwise remembered filters
+  // from the last visit are synced into the address bar (QA T6-15).
+  const accessParam = searchParams.get("access");
+  const [accessTarget, setAccessTarget] = useState<{ id: string; seq: number } | null>(null);
   const restoredFiltersSynced = useRef(false);
   useEffect(() => {
+    if (accessParam) {
+      restoredFiltersSynced.current = true;
+      const number = searchParams.get("q") ?? "";
+      setFiltersState({
+        ...DEFAULT_FILTERS,
+        search: number,
+        activeOnly: "",
+        providerId: "",
+        doctorId: "",
+        insuranceProvider: "",
+      });
+      setFilterPredicatesState([]);
+      setAccessTarget((current) => ({ id: accessParam, seq: (current?.seq ?? 0) + 1 }));
+      setSearchParams(buildPatientAccessSearchParams(searchParams), { replace: true });
+      return;
+    }
     if (restoredFiltersSynced.current) return;
     restoredFiltersSynced.current = true;
     const params = new URLSearchParams(searchParams);
@@ -153,7 +204,7 @@ export function usePatientsListViewState() {
     restore("provider", filters.providerId, filters.providerId === "");
     restore("doctor", filters.doctorId, filters.doctorId === "");
     if (changed) setSearchParams(params, { replace: true });
-  }, [filters.activeOnly, filters.doctorId, filters.providerId, searchParams, setSearchParams]);
+  }, [accessParam, filters.activeOnly, filters.doctorId, filters.providerId, searchParams, setSearchParams]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -223,6 +274,7 @@ export function usePatientsListViewState() {
   }, [searchParams, setFilters, setSearchParams]);
 
   return {
+    accessTarget,
     clearAllFilters,
     createOpen,
     deferredSearch,

@@ -1,14 +1,17 @@
 import { portalFilterClass } from "@/components/ui/portal-tab-style";
 import { HeadingMarker, SectionHeading } from "@/components/ui/section-heading";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { startTransition, useCallback, useEffect, useMemo, useReducer, useRef, type FormEvent } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import {
   ClipboardCheck,
   ClipboardList,
   Download,
+  Eye,
   Files,
+  FileSearch,
   FileText,
   FileUp,
+  FileWarning,
   FlaskConical,
   FolderOpen,
   IdCard,
@@ -25,7 +28,13 @@ import { PortalSection as Section, PortalComplete, PortalDateChip } from "./ui/p
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/components/ui/status-chip";
 import { FilePicker } from "@/components/ui/file-picker";
-import { Dialog } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Banner,
   CountBadge,
@@ -70,6 +79,13 @@ import {
   type PortalDocumentCategoryKey,
 } from "@/pages/patients/model/portal-document-categories";
 import {
+  revokeDocumentPreviewObjectUrl,
+  supportsInlineDocumentPreview,
+} from "@/pages/documents/data/document-api";
+import { DocumentPreviewSurface } from "@/pages/documents/ui/document-preview-surface";
+import {
+  createPortalDocumentPreview,
+  createPortalUploadPreview,
   documentTone,
   downloadPortalDocument,
   downloadPortalUpload,
@@ -134,6 +150,18 @@ const IDENTITY_RULE_KEYS = new Set([
 function isIdentityRuleKey(key: string) {
   return IDENTITY_RULE_KEYS.has(key.trim().toLowerCase().replace(/[\s-]+/g, "_"));
 }
+
+type PortalDocumentPreview = {
+  kind: "released" | "upload";
+  id: string;
+  title: string;
+  filename: string;
+  contentType?: string;
+  url?: string;
+  pdfData?: ArrayBuffer;
+  releasedItem?: PortalDocumentItem;
+  uploadItem?: PortalUploadedDocumentItem;
+};
 
 interface PatientDocumentsState {
   documents: PortalDocumentItem[];
@@ -202,7 +230,12 @@ function patientDocumentsReducer(
   };
 }
 
-function usePatientDocumentsPageContent() {
+type PatientDocumentsPageProps = {
+  /** Optional preloaded workspace (used by tests to render the loaded view). */
+  initialWorkspace?: Awaited<ReturnType<typeof fetchPortalDocumentsWorkspace>>;
+};
+
+function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPageProps = {}) {
   const {
     formatPortalFileSize,
     portalDocumentTypeLabels,
@@ -216,6 +249,11 @@ function usePatientDocumentsPageContent() {
   const ownTranslationLanguage = portalTranslationDefaultLanguage(user?.preferred_language, lang);
   const uploadFileInputRef = useRef<HTMLInputElement>(null);
   const renameTimersRef = useRef<number[]>([]);
+  const previewUrlRef = useRef<string | null>(null);
+  const previewRequestRef = useRef(0);
+  const [preview, setPreview] = useState<PortalDocumentPreview | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewError, setPreviewError] = useState("");
   // Every read of the documents workspace takes a number; only the newest
   // answer is shown. A list request that started before an upload and answers
   // after it no longer replaces the list with the new file by the old one
@@ -227,11 +265,27 @@ function usePatientDocumentsPageContent() {
         window.clearTimeout(timerId);
       }
       renameTimersRef.current = [];
+      previewRequestRef.current += 1;
+      if (previewUrlRef.current) {
+        revokeDocumentPreviewObjectUrl(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
     };
   }, []);
   const [documentsState, dispatchDocumentsState] = useReducer(
     patientDocumentsReducer,
-    INITIAL_PATIENT_DOCUMENTS_STATE,
+    initialWorkspace,
+    (workspace) =>
+      workspace
+        ? {
+            ...INITIAL_PATIENT_DOCUMENTS_STATE,
+            documents: workspace.releasedDocuments,
+            documentAlerts: workspace.documentAlerts,
+            uploads: workspace.uploadedDocuments,
+            translationRequests: workspace.translationRequests,
+            loading: false,
+          }
+        : INITIAL_PATIENT_DOCUMENTS_STATE,
   );
   const {
     activeCategory,
@@ -491,6 +545,91 @@ function usePatientDocumentsPageContent() {
     }
   }
 
+  function closePreview() {
+    previewRequestRef.current += 1;
+    if (previewUrlRef.current) {
+      revokeDocumentPreviewObjectUrl(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreview(null);
+    setPreviewBusy(false);
+    setPreviewError("");
+  }
+
+  async function openPreview(
+    target:
+      | { kind: "released"; item: PortalDocumentItem }
+      | { kind: "upload"; item: PortalUploadedDocumentItem },
+  ) {
+    const requestId = previewRequestRef.current + 1;
+    previewRequestRef.current = requestId;
+    if (previewUrlRef.current) {
+      revokeDocumentPreviewObjectUrl(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+
+    const filename = target.item.original_filename ?? target.item.auto_name;
+    const basePreview: PortalDocumentPreview =
+      target.kind === "released"
+        ? {
+            kind: "released",
+            id: target.item.id,
+            title: target.item.auto_name,
+            filename,
+            releasedItem: target.item,
+          }
+        : {
+            kind: "upload",
+            id: target.item.id,
+            title: target.item.auto_name,
+            filename,
+            uploadItem: target.item,
+          };
+
+    setPreview(basePreview);
+    setPreviewBusy(true);
+    setPreviewError("");
+
+    try {
+      const loaded =
+        target.kind === "released"
+          ? await createPortalDocumentPreview(target.item.id)
+          : await createPortalUploadPreview(target.item.id);
+      if (previewRequestRef.current !== requestId) {
+        revokeDocumentPreviewObjectUrl(loaded.url);
+        return;
+      }
+      previewUrlRef.current = loaded.url;
+      setPreview({
+        ...basePreview,
+        contentType: loaded.contentType,
+        url: loaded.url,
+        pdfData: loaded.pdfData,
+      });
+    } catch (err) {
+      if (previewRequestRef.current === requestId) {
+        setPreviewError(
+          err instanceof Error && err.message
+            ? err.message
+            : t.documents_failed_open_preview,
+        );
+      }
+    } finally {
+      if (previewRequestRef.current === requestId) {
+        setPreviewBusy(false);
+      }
+    }
+  }
+
+  const activePreviewReleasedItem =
+    preview?.kind === "released"
+      ? (documents.find((doc) => doc.id === preview.id) ?? preview.releasedItem ?? null)
+      : null;
+  const activePreviewUploadItem =
+    preview?.kind === "upload"
+      ? (uploads.find((upload) => upload.id === preview.id) ?? preview.uploadItem ?? null)
+      : null;
+
   async function handleUploadDownload(item: PortalUploadedDocumentItem) {
     dispatchDocumentsState({ busyId: item.id, notice: "", error: "" });
 
@@ -713,35 +852,54 @@ function usePatientDocumentsPageContent() {
                   return (
                     <ListItem key={item.id} className="min-w-0 space-y-2 rounded-none border-0 border-b border-border/60 bg-transparent px-0 py-2 shadow-none last:border-b-0">
                       <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-start">
-                        <FileText aria-hidden="true" className="hidden size-5 shrink-0 text-muted-foreground lg:mt-0.5 lg:block" />
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <h3 className="text-sm font-semibold leading-5 text-foreground [overflow-wrap:anywhere]">{item.auto_name}</h3>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <StatusBadge className={documentTone(item)}>
-                              {item.confirmed ? t.portal_documents_confirmed : item.requires_confirmation ? t.portal_documents_needs_confirmation : t.portal_documents_released}
-                            </StatusBadge>
-                            {item.outdated ? (
-                              // QA 2026-11-11, F4: an estimate the order no longer matches read «Aktiv».
-                              <StatusBadge tone="neutral">{t.portal_documents_outdated}</StatusBadge>
-                            ) : item.status === "draft" ? null : (
-                              // «Черновик» is GMED's internal working state, never the client's (QA 2026-11-16 S3-9).
-                              <StatusBadge status={item.status}>{portalStatusLabel(item.status)}</StatusBadge>
-                            )}
-                            <PortalDateChip title={t.portal_documents_released_at} timestamp={item.shared_at} />
-                            <span className="text-xs text-muted-foreground">{formatPortalFileSize(item.file_size)}</span>
+                        <button
+                          type="button"
+                          data-testid="portal-document-preview-trigger"
+                          aria-label={`${t.documents_preview}: ${item.auto_name}`}
+                          onClick={() => void openPreview({ kind: "released", item })}
+                          className="group flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-lg p-1 -m-1 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <FileText aria-hidden="true" className="hidden size-5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary lg:mt-0.5 lg:block" />
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <h3 className="text-sm font-semibold leading-5 text-foreground transition-colors group-hover:text-primary group-hover:underline [overflow-wrap:anywhere]">{item.auto_name}</h3>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <StatusBadge className={documentTone(item)}>
+                                {item.confirmed ? t.portal_documents_confirmed : item.requires_confirmation ? t.portal_documents_needs_confirmation : t.portal_documents_released}
+                              </StatusBadge>
+                              {item.outdated ? (
+                                // QA 2026-11-11, F4: an estimate the order no longer matches read «Aktiv».
+                                <StatusBadge tone="neutral">{t.portal_documents_outdated}</StatusBadge>
+                              ) : item.status === "draft" ? null : (
+                                // «Черновик» is GMED's internal working state, never the client's (QA 2026-11-16 S3-9).
+                                <StatusBadge status={item.status}>{portalStatusLabel(item.status)}</StatusBadge>
+                              )}
+                              <PortalDateChip title={t.portal_documents_released_at} timestamp={item.shared_at} />
+                              <span className="text-xs text-muted-foreground">{formatPortalFileSize(item.file_size)}</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                              <span>{portalDocumentTypeLabels(item.art, item.category).join(" · ")}</span>
+                              <span><span className="font-mono">{t.portal_documents_source}: </span>{portalDocumentSourceLabel(item.ursprung, item.klinik)}</span>
+                            </div>
+                            {item.original_filename && item.original_filename !== item.auto_name ? (
+                              <StatusChip title={t.portal_documents_filename} tone="neutral" className="max-w-full items-start">
+                                <FileText aria-hidden="true" className="mt-0.5" />
+                                <span className="min-w-0 [overflow-wrap:anywhere]">{item.original_filename}</span>
+                              </StatusChip>
+                            ) : null}
                           </div>
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                            <span>{portalDocumentTypeLabels(item.art, item.category).join(" · ")}</span>
-                            <span><span className="font-mono">{t.portal_documents_source}: </span>{portalDocumentSourceLabel(item.ursprung, item.klinik)}</span>
-                          </div>
-                          {item.original_filename && item.original_filename !== item.auto_name ? (
-                            <StatusChip title={t.portal_documents_filename} tone="neutral" className="max-w-full items-start">
-                              <FileText aria-hidden="true" className="mt-0.5" />
-                              <span className="min-w-0 [overflow-wrap:anywhere]">{item.original_filename}</span>
-                            </StatusChip>
-                          ) : null}
-                        </div>
-                      <div className="grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-1.5 lg:max-w-64 lg:justify-end">
+                        </button>
+                      <div className="grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-1.5 lg:max-w-72 lg:justify-end">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          data-testid="portal-document-preview-button"
+                          className="h-auto min-h-11 w-full max-w-full whitespace-normal rounded-lg px-3 py-2 text-xs sm:min-h-8 sm:w-auto sm:px-2.5 sm:py-1 pointer-coarse:min-h-11"
+                          disabled={busy}
+                          onClick={() => void openPreview({ kind: "released", item })}
+                        >
+                          <Eye aria-hidden="true" className="size-4 shrink-0" />
+                          {t.documents_preview}
+                        </Button>
                         <Button
                           variant="outline"
                           className="h-auto min-h-11 w-full max-w-full whitespace-normal rounded-lg px-3 py-2 text-xs sm:min-h-8 sm:w-auto sm:px-2.5 sm:py-1 pointer-coarse:min-h-11"
@@ -914,37 +1072,58 @@ function usePatientDocumentsPageContent() {
                   return (
                     <ListItem key={item.id} className="min-w-0 space-y-2 rounded-none border-0 border-b border-border/60 bg-transparent px-0 py-2 shadow-none last:border-b-0">
                       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
-                        <FileText aria-hidden="true" className="hidden size-5 shrink-0 text-muted-foreground sm:mt-0.5 sm:block" />
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <h3 className="text-sm font-semibold leading-5 text-foreground [overflow-wrap:anywhere]">{item.auto_name}</h3>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <StatusBadge className={uploadedDocumentTone(item)}>
-                              {portalDocumentValueLabel(item.art)}
-                            </StatusBadge>
-                            <PortalDateChip title={t.portal_documents_uploaded} timestamp={item.created_at} />
-                            <span className="text-xs text-muted-foreground">{formatPortalFileSize(item.file_size)}</span>
-                          </div>
-                          {uploadMeta ? (
-                            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                              {uploadMeta}
-                            </p>
-                          ) : null}
-                          {item.original_filename && item.original_filename !== item.auto_name ? (
-                            <StatusChip title={t.portal_documents_filename} tone="neutral" className="max-w-full items-start">
-                              <FileText aria-hidden="true" className="mt-0.5" />
-                              <span className="min-w-0 [overflow-wrap:anywhere]">{item.original_filename}</span>
-                            </StatusChip>
-                          ) : null}
-                        </div>
-                        <Button
-                          variant="outline"
-                          className="min-h-11 w-full shrink-0 rounded-lg text-xs sm:h-8 sm:min-h-0 sm:w-fit pointer-coarse:h-auto pointer-coarse:min-h-11"
-                          disabled={busy}
-                          onClick={() => void handleUploadDownload(item)}
+                        <button
+                          type="button"
+                          data-testid="portal-upload-preview-trigger"
+                          aria-label={`${t.documents_preview}: ${item.auto_name}`}
+                          onClick={() => void openPreview({ kind: "upload", item })}
+                          className="group flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-lg p-1 -m-1 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
-                          {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Download className="size-4" />}
-                          {t.portal_documents_download}
-                        </Button>
+                          <FileText aria-hidden="true" className="hidden size-5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary sm:mt-0.5 sm:block" />
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <h3 className="text-sm font-semibold leading-5 text-foreground transition-colors group-hover:text-primary group-hover:underline [overflow-wrap:anywhere]">{item.auto_name}</h3>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <StatusBadge className={uploadedDocumentTone(item)}>
+                                {portalDocumentValueLabel(item.art)}
+                              </StatusBadge>
+                              <PortalDateChip title={t.portal_documents_uploaded} timestamp={item.created_at} />
+                              <span className="text-xs text-muted-foreground">{formatPortalFileSize(item.file_size)}</span>
+                            </div>
+                            {uploadMeta ? (
+                              <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                                {uploadMeta}
+                              </p>
+                            ) : null}
+                            {item.original_filename && item.original_filename !== item.auto_name ? (
+                              <StatusChip title={t.portal_documents_filename} tone="neutral" className="max-w-full items-start">
+                                <FileText aria-hidden="true" className="mt-0.5" />
+                                <span className="min-w-0 [overflow-wrap:anywhere]">{item.original_filename}</span>
+                              </StatusChip>
+                            ) : null}
+                          </div>
+                        </button>
+                        <div className="grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            data-testid="portal-upload-preview-button"
+                            className="min-h-11 w-full shrink-0 rounded-lg text-xs sm:h-8 sm:min-h-0 sm:w-fit pointer-coarse:h-auto pointer-coarse:min-h-11"
+                            disabled={busy}
+                            onClick={() => void openPreview({ kind: "upload", item })}
+                          >
+                            <Eye aria-hidden="true" className="size-4" />
+                            {t.documents_preview}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            className="min-h-11 w-full shrink-0 rounded-lg text-xs sm:h-8 sm:min-h-0 sm:w-fit pointer-coarse:h-auto pointer-coarse:min-h-11"
+                            disabled={busy}
+                            onClick={() => void handleUploadDownload(item)}
+                          >
+                            {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Download className="size-4" />}
+                            {t.portal_documents_download}
+                          </Button>
+                        </div>
                       </div>
                     </ListItem>
                   );
@@ -1007,6 +1186,152 @@ function usePatientDocumentsPageContent() {
             </Field>
             {translationError ? <Banner tone="error">{translationError}</Banner> : null}
         </AdminDialogScaffold>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(preview)}
+        onOpenChange={(open) => {
+          if (!open) closePreview();
+        }}
+      >
+        <DialogContent
+          data-testid="portal-document-preview-dialog"
+          className="flex h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] w-auto max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1200px]"
+        >
+          <DialogHeader className="border-b border-border/70 px-4 py-3 sm:px-5 sm:py-4">
+            <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 pr-10">
+              <div className="min-w-0">
+                <DialogTitle className="truncate text-base">
+                  <SectionHeading icon={FileSearch}>{preview?.title ?? t.documents_preview}</SectionHeading>
+                </DialogTitle>
+                <DialogDescription className="truncate">
+                  {previewBusy
+                    ? t.documents_loading_document
+                    : preview?.contentType || t.documents_preview}
+                </DialogDescription>
+              </div>
+              {preview ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {activePreviewReleasedItem &&
+                  activePreviewReleasedItem.requires_confirmation &&
+                  !activePreviewReleasedItem.confirmed ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="min-h-10 rounded-lg sm:h-8 sm:min-h-0 pointer-coarse:min-h-11"
+                      disabled={busyId === activePreviewReleasedItem.id}
+                      onClick={() => void handleConfirm(activePreviewReleasedItem.id)}
+                    >
+                      {busyId === activePreviewReleasedItem.id ? (
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                      ) : null}
+                      {t.portal_documents_confirm_receipt}
+                    </Button>
+                  ) : null}
+                  {activePreviewReleasedItem ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="min-h-10 gap-1.5 rounded-lg sm:h-8 sm:min-h-0 pointer-coarse:min-h-11"
+                      disabled={busyId === activePreviewReleasedItem.id}
+                      onClick={() => {
+                        closePreview();
+                        openTranslationDialog(activePreviewReleasedItem);
+                      }}
+                    >
+                      <Languages aria-hidden="true" className="size-3.5" />
+                      {t.portal_documents_request_translation}
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="min-h-10 shrink-0 gap-1.5 rounded-lg sm:h-8 sm:min-h-0 pointer-coarse:min-h-11"
+                    disabled={busyId === preview.id}
+                    onClick={() => {
+                      if (activePreviewReleasedItem) {
+                        void handleDownload(activePreviewReleasedItem);
+                      } else if (activePreviewUploadItem) {
+                        void handleUploadDownload(activePreviewUploadItem);
+                      }
+                    }}
+                  >
+                    {busyId === preview.id ? (
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                    ) : (
+                      <Download className="size-3.5" />
+                    )}
+                    {t.portal_documents_download}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]">
+            {previewBusy ? (
+              <div className="flex h-full min-h-72 items-center justify-center rounded-lg border border-border bg-card text-sm text-muted-foreground">
+                <LoaderCircle className="mr-2 size-4 animate-spin" />
+                {t.documents_loading_document}
+              </div>
+            ) : previewError ? (
+              <div className="flex h-full min-h-72 flex-col items-center justify-center gap-3 rounded-lg border border-destructive/30 bg-card p-6 text-center text-sm text-destructive">
+                <p>{previewError}</p>
+                {preview ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      if (activePreviewReleasedItem) {
+                        void handleDownload(activePreviewReleasedItem);
+                      } else if (activePreviewUploadItem) {
+                        void handleUploadDownload(activePreviewUploadItem);
+                      }
+                    }}
+                  >
+                    <Download className="size-3.5" />
+                    {t.portal_documents_download}
+                  </Button>
+                ) : null}
+              </div>
+            ) : preview?.url && supportsInlineDocumentPreview(preview.contentType) ? (
+              <DocumentPreviewSurface
+                preview={preview}
+                title={preview.title || t.documents_preview}
+                className="h-full min-h-0 w-full lg:min-h-[560px]"
+              />
+            ) : preview?.url ? (
+              <div
+                data-testid="portal-document-preview-unsupported"
+                className="flex h-full min-h-72 flex-col items-center justify-center gap-4 rounded-lg border border-border bg-card p-8 text-center"
+              >
+                <FileWarning className="size-8 text-muted-foreground" />
+                <p className="max-w-md text-sm text-muted-foreground">
+                  {lang === "de"
+                    ? "Dieses Dateiformat kann nicht direkt im Browser angezeigt werden. Laden Sie die Datei herunter, um sie zu öffnen."
+                    : "Этот формат нельзя показать прямо в браузере. Скачайте файл, чтобы открыть его."}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="min-h-10 gap-1.5 rounded-lg sm:h-8 sm:min-h-0 pointer-coarse:min-h-11"
+                  disabled={busyId === preview.id}
+                  onClick={() => {
+                    if (activePreviewReleasedItem) {
+                      void handleDownload(activePreviewReleasedItem);
+                    } else if (activePreviewUploadItem) {
+                      void handleUploadDownload(activePreviewUploadItem);
+                    }
+                  }}
+                >
+                  <Download className="size-3.5" />
+                  {t.portal_documents_download}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </DialogContent>
       </Dialog>
     </TabShell>
   );

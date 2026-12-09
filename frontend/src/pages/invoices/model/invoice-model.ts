@@ -1334,11 +1334,21 @@ export function invoiceBillsEstimate(invoice: Pick<InvoiceItem, "invoice_type" |
     const raw = line as unknown as Record<string, unknown>;
     const source = typeof raw.source === "string" ? raw.source.trim() : "";
     const billsEstimate =
-      "quote_line_index" in raw ||
-      "credited_quote_line_index" in raw ||
-      "quote_id" in raw ||
+      raw.quote_line_index != null ||
+      raw.credited_quote_line_index != null ||
+      raw.quote_id != null ||
       source === "final_closing" ||
       source.startsWith("advance");
     return !billsEstimate && source !== "";
   });
+}
+
+/**
+ * The estimate number to display for an invoice, or `null` when it has none or
+ * only bills lines outside the estimate (QA 2026-12-08 T3-18).
+ */
+export function invoiceDisplayQuoteNumber(
+  invoice: Pick<InvoiceItem, "invoice_type" | "line_items" | "quote_number">,
+): string | null {
+  return invoice.quote_number && invoiceBillsEstimate(invoice) ? invoice.quote_number : null;
 }

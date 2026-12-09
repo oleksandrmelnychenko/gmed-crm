@@ -311,8 +311,10 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
   const interimOnly = (quote: QuoteOption) => form.invoiceType === "interim"
     && !isQuoteAvailableForInvoice(quote, "final") && !isQuoteAvailableForInvoice(quote, "advance");
 
+  const anyDirty = (quoteEnabled && dirty) || (counterpartyEnabled && counterpartyDirty);
+
   return (
-    <Dialog dirty={mode === "quote" ? dirty : counterpartyDirty} open={open} onOpenChange={(nextOpen) => { if (!activeBusy) onOpenChange(nextOpen); }}>
+    <Dialog dirty={anyDirty} open={open} onOpenChange={(nextOpen) => { if (!activeBusy) onOpenChange(nextOpen); }}>
       <DialogContent
         showCloseButton={!activeBusy}
         overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"

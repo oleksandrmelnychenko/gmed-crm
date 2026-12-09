@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { ApiRequestError, apiFetch, clearApiCache } from "@/lib/api";
+import { ApiRequestError, apiFetch, clearApiCache, isLocalizedApiError } from "@/lib/api";
 import { berlinLocalInputToIso, isoToBerlinLocalInput } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import type { Lang } from "@/lib/i18n";
@@ -216,6 +216,9 @@ export function conciergeBookingErrorMessage(error: unknown, lang: Lang): string
   const message = typeof serverMessage === "string" ? serverMessage : error instanceof Error ? error.message : "";
   const key = SERVER_ERROR_KEYS[message];
   if (key) return errors[key];
+  if (isLocalizedApiError(error) && error.message.trim()) {
+    return error.message.trim();
+  }
   const status = error instanceof ApiRequestError ? error.status : undefined;
   if (status === 403) return errors.forbidden;
   if (status === 404) return errors.notFound;

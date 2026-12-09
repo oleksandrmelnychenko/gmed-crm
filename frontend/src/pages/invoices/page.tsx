@@ -260,6 +260,7 @@ import {
   invoiceToPayerForm,
   invoiceToVisibilityForm,
   invoiceDisplayNumber,
+  invoiceDisplayQuoteNumber,
   invoiceIssuedAt,
   invoiceStatusFormProblem,
   canStornoInvoice,
@@ -1153,14 +1154,30 @@ function useStaffInvoicesPageContent() {
     setInvoiceUiField("statusBusy", value);
   const setStatusError = (value: SetStateAction<string | null>) =>
     setInvoiceUiField("statusError", value);
-  const setStatusDialogOpen = (value: SetStateAction<boolean>) => {
-    // A pending confirmation belongs to the attempt in the open dialog.
-    setStatusConfirmation(null);
-    setInvoiceUiField("statusDialogOpen", value);
-  };
+  // Cancelling an issued invoice asks once more before the Storno document
+  // is made (QA 2026-11-10, D-13).
+  const [stornoConfirmOpen, setStornoConfirmOpen] = useState(false);
   // The status form as the dialog opened with it (QA T4-13, T5-30).
   const [statusOpenedForm, setStatusOpenedForm] = useState<StatusForm | null>(null);
+  const setStatusDialogOpen = (value: SetStateAction<boolean>) => {
+    const nextOpen = typeof value === "function" ? value(statusDialogOpen) : value;
+    // A pending confirmation belongs to the attempt in the open dialog.
+    setStatusConfirmation(null);
+    if (!nextOpen) {
+      // Discarded edits must not survive across close/reopen or bypass statusFormEdited.
+      setStornoConfirmOpen(false);
+      setStatusError(null);
+      setStatusOpenedForm(null);
+      if (detail) {
+        setStatusForm(invoiceToStatusForm(detail));
+      }
+    }
+    setInvoiceUiField("statusDialogOpen", nextOpen);
+  };
   const openStatusDialog = (form: StatusForm) => {
+    setStatusError(null);
+    setStatusConfirmation(null);
+    setStornoConfirmOpen(false);
     setStatusForm(form);
     setStatusOpenedForm(form);
     setStatusDialogOpen(true);
@@ -1250,9 +1267,6 @@ function useStaffInvoicesPageContent() {
   // day): nothing is recorded until it is corrected (QA 2026-11-10, D-05).
   const [paymentDateRefused, setPaymentDateRefused] = useState(false);
   const [refundDateRefused, setRefundDateRefused] = useState(false);
-  // Cancelling an issued invoice asks once more before the Storno document
-  // is made (QA 2026-11-10, D-13).
-  const [stornoConfirmOpen, setStornoConfirmOpen] = useState(false);
   const [reversingPaymentId, setReversingPaymentId] = useState("");
   const [editingPaymentId, setEditingPaymentId] = useState("");
   const [paymentCorrectionDirty, setPaymentCorrectionDirty] = useState(false);
@@ -1653,13 +1667,13 @@ function useStaffInvoicesPageContent() {
       {
         id: "quote_number",
         label: text.createQuoteSection,
-        accessor: (row) => row.quote_number ?? "",
+        accessor: (row) => invoiceDisplayQuoteNumber(row) ?? "",
         filterType: "text",
         group: "context",
         sortable: true,
         searchable: true,
         width: 160,
-        render: (row) => row.quote_number ?? t.common_not_set,
+        render: (row) => invoiceDisplayQuoteNumber(row) ?? t.common_not_set,
       },
       {
         id: "invoice_type",
@@ -3654,7 +3668,7 @@ function useStaffInvoicesPageContent() {
                           {[
                             detail.invoice_number?.trim(),
                             detail.order_number,
-                            detail.quote_number,
+                            invoiceDisplayQuoteNumber(detail),
                           ]
                             .filter(Boolean)
                             .join(" - ")}
@@ -3748,10 +3762,7 @@ function useStaffInvoicesPageContent() {
                           data-action="write"
                           data-testid="invoice-issue-draft"
                           onClick={() => {
-                            setStatusError(null);
-                            setStatusConfirmation(null);
-                            setStornoConfirmOpen(false);
-                            openStatusDialog({ ...statusForm, status: "sent" });
+                            openStatusDialog({ ...invoiceToStatusForm(detail), status: "sent" });
                           }}
                         >
                           <Send className="size-3.5" />
@@ -3802,10 +3813,7 @@ function useStaffInvoicesPageContent() {
                               className="h-8 gap-1.5 rounded-lg text-destructive hover:text-destructive"
                               data-testid="invoice-storno"
                               onClick={() => {
-                                setStatusError(null);
-                                setStatusConfirmation(null);
-                                setStornoConfirmOpen(false);
-                                openStatusDialog({ ...statusForm, status: "cancelled" });
+                                openStatusDialog({ ...invoiceToStatusForm(detail), status: "cancelled" });
                               }}
                             >
                               <Ban className="size-3.5" />
@@ -3818,11 +3826,8 @@ function useStaffInvoicesPageContent() {
                             size="icon"
                             className="size-8 rounded-lg"
                             onClick={() => {
-                              setStatusError(null);
-                              setStatusConfirmation(null);
-                              setStornoConfirmOpen(false);
-                              // A status preset by «Выставить» and then dismissed is not kept.
-                              openStatusDialog({ ...statusForm, status: invoiceToStatusForm(detail).status });
+                              // Always start from the saved invoice state (never stale discarded input).
+                              openStatusDialog(invoiceToStatusForm(detail));
                             }}
                             disabled={!access.canManage}
                             aria-label={t.common_edit}
@@ -3901,7 +3906,10 @@ function useStaffInvoicesPageContent() {
                         <>
                           <SummaryLine label={t.invoices_patient} value={detail.patient_pid ?? t.common_not_set} />
                           <SummaryLine label={t.orders_title} value={detail.order_number ?? text.noOrder} />
-                          <SummaryLine label={text.createQuoteSection} value={detail.quote_number ?? t.common_not_set} />
+                          <SummaryLine
+                            label={text.createQuoteSection}
+                            value={invoiceDisplayQuoteNumber(detail) ?? t.common_not_set}
+                          />
                         </>
                       ) : (
                         <>

@@ -19,7 +19,6 @@ import {
   patientColumnGroupLabels,
 } from "./ui/patients-columns";
 
-import { useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Banner, PageHeader, tokens } from "@/components/ui-shell";
 import { clearApiCache } from "@/lib/api";
@@ -215,6 +214,7 @@ function PatientsPageContent() {
   const groupLabels = useMemo(() => patientColumnGroupLabels(tr), [tr]);
   const taxonomyNodes = useProviderTaxonomyNodes();
   const {
+    accessTarget,
     clearAllFilters,
     createOpen,
     deferredSearch,
@@ -293,18 +293,12 @@ function PatientsPageContent() {
     });
   }, []);
   // A «Passwort vergessen?» notice opens the patient's login row
-  // (`?access=<id>&q=<patient number>`), not the card.
-  const [searchParams, setSearchParams] = useSearchParams();
-  const accessParam = searchParams.get("access");
+  // (`?access=<id>&q=<patient number>`), not the card. URL normalization and
+  // filter clearing live in `usePatientsListViewState` so mount writes never race.
   useEffect(() => {
-    if (!accessParam) return;
-    const number = searchParams.get("q") ?? "";
-    if (number) setFilters((current) => (current.search === number ? current : { ...current, search: number }));
-    setExpandedPatientIds((current) => new Set(current).add(accessParam));
-    const next = new URLSearchParams(searchParams);
-    next.delete("access");
-    setSearchParams(next, { replace: true });
-  }, [accessParam, searchParams, setFilters, setSearchParams]);
+    if (!accessTarget) return;
+    setExpandedPatientIds((current) => new Set(current).add(accessTarget.id));
+  }, [accessTarget]);
   const rowExpansion = useMemo(
     () => ({
       isExpanded: (patientId: string) => expandedPatientIds.has(patientId),

@@ -23,7 +23,17 @@ import {
   selectClass,
 } from "@/components/ui-shell";
 
+import { clearApiCache } from "@/lib/api";
+import { releaseDocumentToPortal } from "@/pages/documents/data/document-api";
+import { useCanRenewOutdatedDocuments } from "@/pages/documents/ui/outdated-document-renewal";
+import { cn } from "@/lib/utils";
 import { uploadPatientDocument } from "../../data/patient-detail-mutations";
+import {
+  canOfferImmediatePortalRelease,
+  formatPortalReleaseWarning,
+  immediatePortalReleaseLabel,
+  portalVisibilityHint,
+} from "../../model/patient-document-portal-status";
 import type {
   AppointmentItem,
   DocumentStatus,
@@ -124,17 +134,21 @@ function PatientDocumentUploadDialog({
   initialForm,
 }: PatientDocumentUploadDialogProps) {
   const [form, setForm] = useState<DocumentUploadFormState>(() => initialForm ?? blankDocumentUploadForm());
+  const [releaseToPortalNow, setReleaseToPortalNow] = useState(false);
   const [busy, setBusy] = useState(false);
   const submitInFlightRef = useRef(false);
+  const canReleaseToPortal = useCanRenewOutdatedDocuments();
   const recognitionCopy = documentRecognitionCopy(lang);
   const replacing = Boolean(form.replacesDocumentId);
 
   useEffect(() => {
     if (!open) {
       setForm(blankDocumentUploadForm());
+      setReleaseToPortalNow(false);
       setBusy(false);
     } else if (initialForm) {
       setForm(initialForm);
+      setReleaseToPortalNow(false);
     }
   }, [open, initialForm]);
 
@@ -158,8 +172,33 @@ function PatientDocumentUploadDialog({
       setBusy(true);
       onError("");
       try {
-        await uploadPatientDocument(buildPatientDocumentUploadFormData(form, patientId, form.file));
-        toast.success(dictionary.common_active);
+        const created = await uploadPatientDocument(
+          buildPatientDocumentUploadFormData(form, patientId, form.file),
+        );
+        const shouldReleaseNow =
+          releaseToPortalNow &&
+          canReleaseToPortal &&
+          canOfferImmediatePortalRelease({
+            visibility: form.visibility,
+            status: form.status,
+          }) &&
+          Boolean(created?.id);
+        if (shouldReleaseNow && created?.id) {
+          try {
+            await releaseDocumentToPortal(created.id);
+            clearApiCache("/documents");
+            clearApiCache("/patients");
+            toast.success(
+              lang === "de"
+                ? "Dokument hochgeladen und im Patientenportal freigegeben."
+                : "Документ загружен и выпущен в портал пациента.",
+            );
+          } catch (releaseError) {
+            toast.warning(formatPortalReleaseWarning(releaseError, lang), 6500);
+          }
+        } else {
+          toast.success(dictionary.common_active);
+        }
         onOpenChange(false);
         onSaved();
         window.setTimeout(onSaved, 3_500);
@@ -175,13 +214,16 @@ function PatientDocumentUploadDialog({
     },
     [
       busy,
+      canReleaseToPortal,
       dictionary.common_active,
       dictionary.common_failed_create,
       form,
+      lang,
       onError,
       onOpenChange,
       onSaved,
       patientId,
+      releaseToPortalNow,
     ]
   );
 
@@ -212,10 +254,13 @@ function PatientDocumentUploadDialog({
         setForm={setForm}
       />
       <DocumentDetailsSection
+        canReleaseToPortal={canReleaseToPortal}
         form={form}
         l={l}
         lang={lang}
+        releaseToPortalNow={releaseToPortalNow}
         setForm={setForm}
+        setReleaseToPortalNow={setReleaseToPortalNow}
         statusLabel={statusLabel}
       />
       <DocumentContextSection
@@ -313,10 +358,13 @@ function DocumentFileSection({
 }
 
 type DocumentDetailsSectionProps = {
+  canReleaseToPortal: boolean;
   form: DocumentUploadFormState;
   l: Localize;
   lang: string;
+  releaseToPortalNow: boolean;
   setForm: DocumentUploadFormSetter;
+  setReleaseToPortalNow: Dispatch<SetStateAction<boolean>>;
   statusLabel: (status: string) => string;
 };
 
@@ -337,12 +385,23 @@ function documentVisibilityLabel(
 }
 
 function DocumentDetailsSection({
+  canReleaseToPortal,
   form,
   l,
   lang,
+  releaseToPortalNow,
   setForm,
+  setReleaseToPortalNow,
   statusLabel,
 }: DocumentDetailsSectionProps) {
+  const hint = portalVisibilityHint(
+    { visibility: form.visibility, status: form.status },
+    lang,
+    { canRelease: canReleaseToPortal },
+  );
+  const canImmediateRelease =
+    canReleaseToPortal &&
+    canOfferImmediatePortalRelease({ visibility: form.visibility, status: form.status });
   return (
     <FormSection icon={FileText} title={l("patients_document")}>
       <div className="grid gap-3 md:grid-cols-2">
@@ -387,12 +446,14 @@ function DocumentDetailsSection({
             id="document-status"
             className={selectClass}
             value={form.status}
-            onChange={(event) =>
+            onChange={(event) => {
+              const nextStatus = event.target.value as DocumentStatus;
               setForm((current) => ({
                 ...current,
-                status: event.target.value as DocumentStatus,
-              }))
-            }
+                status: nextStatus,
+              }));
+              if (nextStatus !== "active") setReleaseToPortalNow(false);
+            }}
           >
             {DOCUMENT_STATUS_OPTIONS.map((status) => (
               <option key={status} value={status}>
@@ -409,12 +470,14 @@ function DocumentDetailsSection({
             id="document-visibility"
             className={selectClass}
             value={form.visibility}
-            onChange={(event) =>
+            onChange={(event) => {
+              const nextVisibility = event.target.value as DocumentVisibility;
               setForm((current) => ({
                 ...current,
-                visibility: event.target.value as DocumentVisibility,
-              }))
-            }
+                visibility: nextVisibility,
+              }));
+              if (nextVisibility !== "patient_visible") setReleaseToPortalNow(false);
+            }}
           >
             {DOCUMENT_VISIBILITY_OPTIONS.map((visibility) => (
               <option key={visibility} value={visibility}>
@@ -424,6 +487,32 @@ function DocumentDetailsSection({
           </NativeComboboxSelect>
         </FormField>
       </div>
+
+      {hint ? (
+        <div
+          data-testid="upload-portal-visibility-hint"
+          className={cn(
+            "space-y-2 rounded-lg border px-3 py-2 text-xs",
+            hint.tone === "warning"
+              ? "border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+              : "border-sky-200 bg-sky-50/70 text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200",
+          )}
+        >
+          <p>{hint.text}</p>
+          {canImmediateRelease ? (
+            <label className="flex items-center gap-2 font-medium text-foreground">
+              <input
+                type="checkbox"
+                data-testid="upload-release-to-portal-checkbox"
+                className={checkboxClass}
+                checked={releaseToPortalNow}
+                onChange={(event) => setReleaseToPortalNow(event.target.checked)}
+              />
+              {immediatePortalReleaseLabel(lang)}
+            </label>
+          ) : null}
+        </div>
+      ) : null}
 
       <label className="flex min-h-9 items-center gap-3 rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground">
         <input

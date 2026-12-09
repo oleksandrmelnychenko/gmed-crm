@@ -29,6 +29,8 @@ describe("localizeBasketError", () => {
       ["basket_item_quoted_terms", /входит в смету/i, /Kostenvoranschlag/i],
       ["outlay_kind_required", /Выберите вид счёта/i, /Art der Rechnung/i],
       ["basket_outlay_supplier_invoice_settled", /уже утверждён или оплачен/i, /bereits freigegeben oder bezahlt/i],
+      ["basket_amount_out_of_range", /Сумма слишком велика/i, /Betrag ist zu groß/i],
+      ["order_service_whole_quantity", /целое число/i, /ganze Zahl/i],
       ["basket_outlay_supplier_invoice_billed", /уже в счёте пациенту/i, /bereits in einer Patientenrechnung/i],
       ["basket_outlay_cancel_in_basket", /удаляется в корзине/i, /im Leistungskorb/i],
       ["agency_service_no_active_price", /неактивна|действующей цены/i, /nicht aktiv|gültigen Preis/i],
@@ -197,12 +199,28 @@ describe("localizeBasketError", () => {
     expect(localizeBasketError(forbidden, "de", "Nicht gespeichert")).toBe("Keine Berechtigung für diese Aktion.");
   });
 
-  it("keeps messages already localized by apiFetch for other global server codes", () => {
+  it("keeps messages already localized by apiFetch for other global server codes and formats dynamic upload limits", () => {
     const sanctionsErr = new ApiRequestError("Пациент в санкционном списке.", {
       status: 403,
       code: "sanctions_confirmed",
       body: { error: "sanctions_confirmed", message: "Blocked by sanctions" },
     });
     expect(localizeBasketError(sanctionsErr, "ru", "Не сохранено")).toBe("Пациент в санкционном списке.");
+
+    const tooLargeErr = new ApiRequestError("File too large", {
+      status: 413,
+      code: "upload_too_large",
+      body: { error: "upload_too_large", max_mb: 10, message: "File too large (max 25MB)" },
+    });
+    expect(localizeBasketError(tooLargeErr, "ru", "Не сохранено")).toBe("Файл слишком большой (максимум 10 МБ).");
+    expect(localizeBasketError(tooLargeErr, "de", "Nicht gespeichert")).toBe("Die Datei ist zu groß (maximal 10 MB).");
+
+    const settledGeneric = apiError("Supplier invoice is already approved", {
+      status: 409,
+      code: "basket_outlay_supplier_invoice_settled",
+      body: { error: "basket_outlay_supplier_invoice_settled", message: "Supplier invoice is already approved" },
+    });
+    expect(localizeBasketError(settledGeneric, "ru", "Не сохранено")).not.toContain("отмените оплату");
+    expect(localizeBasketError(settledGeneric, "de", "Nicht gespeichert")).not.toContain("Zahlung");
   });
 });

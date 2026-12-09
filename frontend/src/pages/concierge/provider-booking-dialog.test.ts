@@ -58,4 +58,29 @@ describe("concierge partner booking", () => {
     });
     expect(conciergeBookingErrorMessage(coded, "ru")).toBe("Окончание должно быть позже начала.");
   });
+
+  it("preserves localized coded API errors outside SERVER_ERROR_KEYS instead of falling back to generic errors", () => {
+    const sanctions = new ApiRequestError("Пациент в санкционном списке.", {
+      status: 403,
+      code: "sanctions_confirmed",
+      body: { error: "sanctions_confirmed", message: "Blocked by sanctions" },
+    });
+    expect(conciergeBookingErrorMessage(sanctions, "ru")).toBe("Пациент в санкционном списке.");
+
+    const paused = new ApiRequestError("Der Auftrag ist pausiert.", {
+      status: 409,
+      code: "order_paused",
+      body: { error: "order_paused", message: "Order is paused" },
+    });
+    expect(conciergeBookingErrorMessage(paused, "de")).toBe("Der Auftrag ist pausiert.");
+
+    const closed = new ApiRequestError("В завершённый или отменённый заказ нельзя добавлять новые услуги.", {
+      status: 409,
+      code: "order_closed_for_new_services",
+      body: { error: "order_closed_for_new_services", message: "Order is closed for new services" },
+    });
+    expect(conciergeBookingErrorMessage(closed, "ru")).toBe(
+      "В завершённый или отменённый заказ нельзя добавлять новые услуги.",
+    );
+  });
 });

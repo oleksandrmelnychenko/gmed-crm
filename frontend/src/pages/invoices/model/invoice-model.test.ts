@@ -56,6 +56,7 @@ import {
   INVOICE_TYPES,
   NEW_INVOICE_TYPES,
   invoiceBillsEstimate,
+  invoiceDisplayQuoteNumber,
 } from "./invoice-model";
 import type { InvoiceItem, InvoiceLineItem, QuoteOption } from "./types";
 
@@ -964,5 +965,34 @@ describe("invoiceBillsEstimate (QA T3-18)", () => {
         line_items: [{ description: "MRT", quote_line_index: 0 }] as unknown as InvoiceItem["line_items"],
       }),
     ).toBe(true);
+    // Explicit null estimate keys do not count as billing the estimate.
+    expect(
+      invoiceBillsEstimate({
+        invoice_type: "interim",
+        line_items: [
+          {
+            description: "Labor",
+            source: "final_order_service",
+            quote_id: null,
+            quote_line_index: null,
+            credited_quote_line_index: null,
+          },
+        ] as unknown as InvoiceItem["line_items"],
+      }),
+    ).toBe(false);
+    expect(
+      invoiceDisplayQuoteNumber({
+        invoice_type: "interim",
+        quote_number: "KV-2026-0001",
+        line_items: basket,
+      }),
+    ).toBeNull();
+    expect(
+      invoiceDisplayQuoteNumber({
+        invoice_type: "interim",
+        quote_number: "KV-2026-0001",
+        line_items: [{ description: "MRT", quote_line_index: 0 }] as unknown as InvoiceItem["line_items"],
+      }),
+    ).toBe("KV-2026-0001");
   });
 });

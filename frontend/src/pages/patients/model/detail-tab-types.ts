@@ -120,6 +120,9 @@ export type DocumentItem = {
   auto_name?: string | null;
   category?: string | null;
   status?: string | null;
+  visibility?: DocumentVisibility | null;
+  has_active_portal_release?: boolean;
+  has_active_patient_portal_user?: boolean;
   uploaded_by_name?: string | null;
   document_direction?: string | null;
   document_variant?: string | null;

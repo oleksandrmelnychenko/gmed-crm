@@ -127,20 +127,12 @@ export type InvoiceDraftLine = {
 type BilledState = Pick<BasketItem, "quantity" | "on_invoice" | "open_quantity">;
 
 const WHOLE_NUMBER_UNIT_PATTERNS: readonly RegExp[] = [
-  // Piece / item («Stück», «Stk.», «шт.», «item», «piece», «pcs»)
+  // Piece / item («Stück», «Stk.», «шт.», «item», «piece», «pieces», «pcs»)
   /^(?:item|items|piece|pieces|pcs|pc|stk|st[uü]ck|stueck|шт|штук[аи]?)$/u,
-  // Unit («Einheit», «ед.», «единица», «unit»)
-  /^(?:unit|units|einheit(?:en)?|einh|ед|единиц[аы]?)$/u,
-  // Package / flat fee («Paket», «Pauschale», «пакет», «паушаль»)
-  /^(?:package|packages|paket(?:e|en)?|пакет(?:а|ов)?|pauschale(?:n)?|flat|паушал[ь]?)$/u,
-  // Ride / transfer («Fahrt», «Transfer», «поездка», «трансфер»)
-  /^(?:ride|rides|trip|trips|fahrt(?:en)?|transfer(?:s)?|поездк[аи]|поездок|трансфер(?:а|ов)?)$/u,
-  // Appointment / visit / session («Termin», «Sitzung», «приём», «визит», «сеанс»)
-  /^(?:appointment|appointments|termin(?:e|en)?|visit(?:s)?|sitzung(?:en)?|при[её]м(?:а|ов)?|визит(?:а|ов)?|сеанс(?:а|ов)?)$/u,
-  // Hotel night («Nacht», «Übernachtung», «ночь»)
-  /^(?:night|nights|nacht|n[äa]chte(?:n)?|ноч[ьи]|ночей|[üu]bernachtung(?:en)?)$/u,
-  // Invoice / document / person («Rechnung», «Dokument», «Person», «счёт», «документ», «чел.»)
-  /^(?:invoice|invoices|rechnung(?:en)?|сч[её]т(?:а|ов)?|document|documents|dokument(?:e|en)?|документ(?:а|ов)?|person(?:en)?|чел|человек(?:а)?)$/u,
+  // Ride / trip / transfer («Fahrt», «Fahrten», «ride», «rides», «trip», «trips», «Transfer», «поездка», «поездки»)
+  /^(?:ride|rides|trip|trips|fahrt(?:en)?|transfer(?:s)?|поездк[аи]|поездок|трансфер(?:а|ов|ы)?)$/u,
+  // Appointment («Termin», «Termine», «appointment», «appointments», «приём», «приёмы»)
+  /^(?:appointment|appointments|termin(?:e|en)?|при[её]м(?:а|ов|ы)?)$/u,
 ];
 
 function normalizedBasketUnit(unitLabel: string | null | undefined): string {
@@ -154,10 +146,10 @@ function normalizedBasketUnit(unitLabel: string | null | undefined): string {
 }
 
 /**
- * Whether quantities for this catalogue unit must be whole numbers (integers).
- * Continuous units (hours, minutes, days, weeks, months, etc.) allow decimals;
- * discrete/piece units (Stück/шт., Einheit/ед., Paket, Fahrt, Termin, Nacht,
- * etc.) require whole numbers.
+ * Whether quantities for this catalogue unit must be whole numbers (integers),
+ * aligned with backend `order_document_texts::is_whole_piece_unit` (QA T2-36):
+ * Stück/шт., Fahrt/поездка, and Termin/приём require whole numbers; divisible
+ * units (unit, package/Paket/Pauschale, Sitzung, hour, day, etc.) allow decimals.
  */
 export function basketUnitRequiresWholeNumber(unitLabel: string | null | undefined): boolean {
   const normalized = normalizedBasketUnit(unitLabel);
