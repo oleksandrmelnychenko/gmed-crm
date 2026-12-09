@@ -213,6 +213,10 @@ pub(super) struct UpdateBasketItemRequest {
     /// Explicit `null` unlinks the system provider on a Kostenübernahme.
     #[serde(default, deserialize_with = "double_option")]
     provider_id: Option<Option<Uuid>>,
+    /// The original invoice of a Kostenübernahme added or replaced later
+    /// (`/invoices/import-document`; QA 2026-12-08, T3-09).
+    #[serde(default)]
+    document_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -413,6 +417,7 @@ pub(super) async fn list_basket(
                   profile.vat_category,
                   doc.original_filename AS document_filename,
                   doc.auto_name AS document_auto_name,
+                  doc.mime_type AS document_mime_type,
                   added_by.name AS added_by_name,
                   line.performed_by, performer.name AS performed_by_name,
                   line.provider_id, provider.name AS provider_name,
@@ -571,6 +576,8 @@ pub(super) async fn list_basket(
             "document_id": row.try_get::<Option<Uuid>, _>("external_document_id").unwrap_or_default(),
             "document_name": row.try_get::<Option<String>, _>("document_auto_name").unwrap_or_default()
                 .or_else(|| row.try_get::<Option<String>, _>("document_filename").unwrap_or_default()),
+            // The receipt's kind: a photo of a receipt is no «PDF» (QA T3-09).
+            "document_mime_type": row.try_get::<Option<String>, _>("document_mime_type").unwrap_or_default(),
             "external_invoice_id": row.try_get::<Option<Uuid>, _>("external_invoice_id").unwrap_or_default(),
             "provider_id": row.try_get::<Option<Uuid>, _>("provider_id").unwrap_or_default(),
             "provider_name": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
@@ -1715,6 +1722,7 @@ struct CurrentLine {
     description: String,
     performed_by: Option<Uuid>,
     provider_id: Option<Uuid>,
+    document_id: Option<Uuid>,
     /// An open estimate line bills it: its terms are the estimate's.
     quoted: bool,
 }
@@ -1730,7 +1738,7 @@ async fn lock_line(
                   line.quantity, line.unit_price, line.discount_percent,
                   line.service_date, line.service_date_to, line.invoice_note, line.outlay_kind,
                   line.patient_billable, line.not_billable_reason, line.description,
-                  line.performed_by, line.provider_id,
+                  line.performed_by, line.provider_id, line.external_document_id,
                   EXISTS (
                       SELECT 1 FROM quotes quote
                       WHERE quote.order_id = line.order_id
@@ -1774,6 +1782,7 @@ async fn lock_line(
         description: row.try_get("description").unwrap_or_default(),
         performed_by: row.try_get("performed_by").unwrap_or_default(),
         provider_id: row.try_get("provider_id").unwrap_or_default(),
+        document_id: row.try_get("external_document_id").unwrap_or_default(),
         quoted: row.try_get("quoted").unwrap_or(false),
     })
 }
@@ -1887,8 +1896,15 @@ pub(super) async fn update_basket_item(
         || body.amount_gross.is_some()
         || body.description.is_some()
         || body.outlay_kind.is_some()
-        || body.provider_id.is_some();
-    if let Err(response) = writable_order(&state, &auth, order_id).await {
+        || body.provider_id.is_some()
+        || body.document_id.is_some();
+    let patient_id = match writable_order(&state, &auth, order_id).await {
+        Ok((patient_id, _)) => patient_id,
+        Err(response) => return response,
+    };
+    if let Some(document_id) = body.document_id
+        && let Err(response) = check_document(&state, document_id, patient_id, order_id).await
+    {
         return response;
     }
     let today = crate::app_time::today();
@@ -1913,6 +1929,10 @@ pub(super) async fn update_basket_item(
             StatusCode::CONFLICT,
             "Day, quantity and amount change only on items added through the basket",
         );
+    }
+
+    if body.document_id.is_some() && !current.pass_through {
+        return unprocessable("Only a Kostenübernahme carries the original invoice");
     }
 
     // Day and period. The payment day of a Kostenübernahme is optional: a
@@ -1948,6 +1968,7 @@ pub(super) async fn update_basket_item(
     } else {
         (current.service_date, current.service_date_to)
     };
+    let document_id = body.document_id.or(current.document_id);
     // Quantity and price; a Kostenübernahme has one unit at its amount.
     let mut quantity = current.quantity;
     let mut unit_price = current.unit_price;
@@ -2139,7 +2160,7 @@ pub(super) async fn update_basket_item(
            SET service_date = $2, service_date_to = $3, quantity = $4, unit_price = $5,
                discount_percent = $6, invoice_note = $7, outlay_kind = $8,
                patient_billable = $9, not_billable_reason = $10, description = $11,
-               performed_by = $12, provider_id = $13
+               performed_by = $12, provider_id = $13, external_document_id = $14
            WHERE id = $1"#,
     )
     .bind(line_id)
@@ -2155,6 +2176,7 @@ pub(super) async fn update_basket_item(
     .bind(&description)
     .bind(performed_by)
     .bind(provider_id)
+    .bind(document_id)
     .execute(&mut *tx)
     .await
     {
@@ -2179,6 +2201,34 @@ pub(super) async fn update_basket_item(
         .await
     {
         return failed(error, "move the Kostenübernahme supplier invoice date");
+    }
+    // A receipt added or replaced later is the open supplier invoice's
+    // source document too, and the first one of a settled invoice without one.
+    if current.pass_through && document_id != current.document_id {
+        let moved = sqlx::query(
+            r#"UPDATE external_invoices
+               SET source_document_id = $2
+               WHERE order_leistung_id = $1
+                 AND status <> 'cancelled'
+                 AND (status IN ('expected', 'received') OR source_document_id IS NULL)
+                 AND source_document_id IS DISTINCT FROM $2"#,
+        )
+        .bind(line_id)
+        .bind(document_id)
+        .execute(&mut *tx)
+        .await;
+        if let Err(error) = moved {
+            if error
+                .as_database_error()
+                .is_some_and(|error| error.is_unique_violation())
+            {
+                return err(
+                    StatusCode::CONFLICT,
+                    "This invoice number or source document has already been imported",
+                );
+            }
+            return failed(error, "attach the Kostenübernahme receipt");
+        }
     }
     // The supplier invoice of a Kostenübernahme follows its amount and linked
     // provider while nothing was paid or approved on it.
@@ -2273,6 +2323,7 @@ pub(super) async fn update_basket_item(
                     "description": current.description,
                     "performed_by": current.performed_by,
                     "provider_id": current.provider_id,
+                    "document_id": current.document_id,
                 },
                 "service_date": service_date.map(|day| day.to_string()),
                 "service_date_to": service_date_to.map(|day| day.to_string()),
@@ -2287,6 +2338,7 @@ pub(super) async fn update_basket_item(
                 "performed_by": performed_by,
                 // A provider switch is traceable (QA 2026-12-08, T3-07).
                 "provider_id": provider_id,
+                "document_id": document_id,
             }),
         ),
     )

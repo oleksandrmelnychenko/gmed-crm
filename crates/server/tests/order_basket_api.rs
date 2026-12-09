@@ -4070,3 +4070,74 @@ async fn an_item_on_a_draft_invoice_leaves_the_basket_sums() {
     assert_eq!(money(&after["sums"]["services"]["gross"]), hours_gross);
     assert_eq!(money(&after["sums"]["total_gross"]), hours_gross);
 }
+
+async fn outlay_documents(case: &Case, line: Uuid) -> (Option<Uuid>, Option<Uuid>) {
+    sqlx::query_as(
+        r#"SELECT line.external_document_id, external.source_document_id
+           FROM order_leistungen line
+           JOIN external_invoices external ON external.order_leistung_id = line.id
+           WHERE line.id = $1"#,
+    )
+    .bind(line)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap()
+}
+
+/// The original invoice of a Kostenübernahme can be added or replaced after
+/// the outlay was recorded (QA 2026-12-08, T3-09: the edit dialog had no
+/// receipt field): it is the line's and its supplier invoice's document.
+#[tokio::test]
+async fn a_receipt_added_later_is_the_outlays_and_its_supplier_invoices_document() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let outlay = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "kostenuebernahme",
+                "description": "Apotheke am Dom, Rezept 10",
+                "amount_gross": "12.40",
+                "paid_on": days_ago(1),
+                "outlay_kind": "patient_invoice",
+            }),
+        )
+        .await;
+    assert_eq!(outlay_documents(&case, outlay).await, (None, None));
+    let receipt = case.seed_document("Rezept 10").await;
+    let (status, body) = case
+        .patch(&case.manager, outlay, json!({ "document_id": receipt }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(
+        outlay_documents(&case, outlay).await,
+        (Some(receipt), Some(receipt))
+    );
+    let basket = case.basket(&case.manager).await;
+    assert_eq!(item(&basket, outlay)["document_id"], receipt.to_string());
+    // A better scan replaces it on both.
+    let better = case.seed_document("Rezept 10 (Scan)").await;
+    let (status, body) = case
+        .patch(&case.manager, outlay, json!({ "document_id": better }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(
+        outlay_documents(&case, outlay).await,
+        (Some(better), Some(better))
+    );
+
+    // A service carries no receipt.
+    let hours = case
+        .add_ok(
+            &case.manager,
+            json!({ "kind": "service", "agency_service_id": case.interpreter_hours,
+                    "quantity": 1, "service_date": days_ago(1) }),
+        )
+        .await;
+    let other = case.seed_document("Kein Beleg").await;
+    let (status, body) = case
+        .patch(&case.manager, hours, json!({ "document_id": other }))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+}

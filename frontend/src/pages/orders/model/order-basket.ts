@@ -36,6 +36,8 @@ export type BasketItem = {
   not_billable_reason: string | null;
   document_id: string | null;
   document_name: string | null;
+  /** The receipt's file type: a photo of a receipt is no «PDF» (QA T3-09). */
+  document_mime_type?: string | null;
   external_invoice_id: string | null;
   provider_id?: string | null;
   provider_name?: string | null;
@@ -164,6 +166,17 @@ export function basketDateLabel(item: Pick<BasketItem, "service_date" | "service
   return item.service_date_to && item.service_date_to !== item.service_date
     ? `${from}–${formatAppDate(item.service_date_to)}`
     : from;
+}
+
+/** «PDF», «JPG» or «PNG»: what the receipt of an item is (QA T3-09: a photo read «PDF»). */
+export function receiptKindLabel(item: Pick<BasketItem, "document_mime_type" | "document_name">): string {
+  const mime = (item.document_mime_type ?? "").toLowerCase();
+  if (mime === "application/pdf") return "PDF";
+  if (mime === "image/jpeg" || mime === "image/jpg") return "JPG";
+  if (mime === "image/png") return "PNG";
+  const extension = /\.([a-z0-9]{2,4})$/i.exec(item.document_name ?? "")?.[1]?.toUpperCase();
+  if (extension === "JPEG") return "JPG";
+  return extension && ["PDF", "JPG", "PNG"].includes(extension) ? extension : "PDF";
 }
 
 export function outlayKindLabel(kind: OutlayKind | null, de: boolean): string {

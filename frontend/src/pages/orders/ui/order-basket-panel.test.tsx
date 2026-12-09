@@ -10,6 +10,7 @@ import {
   BasketTable,
   IssueBasketInvoiceDialog,
   OUTLAY_RECEIPT_ACCEPT,
+  OUTLAY_RECEIPT_MAX_BYTES,
   RemoveBasketItemDialog,
 } from "./order-basket-panel";
 
@@ -384,5 +385,38 @@ describe("OrderBasketPanel removal actions", () => {
     expect(html).toContain(`accept="${OUTLAY_RECEIPT_ACCEPT}"`);
     expect(html).toContain('data-testid="basket-outlay-provider"');
     expect(html).toContain("Wittelsbacher-Apotheke");
+  });
+
+  it("offers the receipt of a basket outlay while editing, naming the one it has (QA T3-09)", () => {
+    const outlay = makeItem({
+      id: "outlay-1",
+      kind: "kostenuebernahme",
+      description: "Kostenübernahme: Apotheke am Markt",
+      is_cost_passthrough: true,
+      outlay_kind: "subcontractor",
+      unit_price: "45.10",
+      document_id: "doc-1",
+      document_name: "Kassenbon Apotheke",
+      document_mime_type: "image/jpeg",
+    });
+    const html = renderToStaticMarkup(
+      <BasketItemDialog
+        mode="outlay"
+        item={outlay}
+        basket={makeBasket([outlay])}
+        orderId="order-1"
+        patientId="patient-1"
+        currentUserId="user-1"
+        tx={tx}
+        de={false}
+        onClose={() => undefined}
+        onSaved={() => undefined}
+      />,
+    );
+
+    expect(html).toContain("Счёт / чек (PDF, JPG, PNG)");
+    expect(html).toContain(`accept="${OUTLAY_RECEIPT_ACCEPT}"`);
+    expect(html).toContain("Kassenbon Apotheke");
+    expect(OUTLAY_RECEIPT_MAX_BYTES).toBe(25 * 1024 * 1024);
   });
 });

@@ -5,6 +5,7 @@ import {
   Ban,
   CheckCircle2,
   Columns2,
+  Download,
   FileText,
   LoaderCircle,
   Pencil,
@@ -14,6 +15,7 @@ import {
   ShoppingBasket,
   Table2,
   Trash2,
+  X,
 } from "lucide-react";
 
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -39,6 +41,7 @@ import { approveProviderInvoice, createCompanyProviderPayment, fetchCompanyFinan
 import type { CompanyFinancialAccount } from "@/pages/company-finance/types";
 import { fetchAgencyServices } from "@/pages/contracts/data/contracts-api";
 import type { AgencyServiceItem } from "@/pages/contracts/model/types";
+import { downloadDocumentFile } from "@/pages/documents/data/document-api";
 import { openDetachedDocument } from "@/pages/documents/ui/floating-viewer/detached-document-store";
 import { updateInvoiceStatus } from "@/pages/invoices/data/invoice-api";
 import { conciergeServiceHref } from "@/pages/invoices/concierge-billing/model";
@@ -73,6 +76,7 @@ import {
   openBasketItems,
   outlayKindLabel,
   parseBasketAmount,
+  receiptKindLabel,
   type BasketConciergeReceipt,
   type BasketItem,
   type InvoiceDraftLine,
@@ -90,6 +94,8 @@ function errorText(reason: unknown, fallback: string) {
 
 /** Accepted original invoice / receipt formats for Kostenübernahme uploads. */
 export const OUTLAY_RECEIPT_ACCEPT = "application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png";
+/** The server's upload limit (`documents::MAX_FILE_SIZE`): a larger file is named before it is sent (QA T3-09). */
+export const OUTLAY_RECEIPT_MAX_BYTES = 25 * 1024 * 1024;
 
 type BasketProviderOption = {
   id: string;
@@ -389,20 +395,38 @@ function ItemChips({ item, tx, de }: { item: BasketItem; tx: Tx; de: boolean }) 
   );
 }
 
+/** The receipt of an item: its kind opens the viewer, the arrow downloads it (QA T3-09). */
 function DocumentLink({ item, tx }: { item: BasketItem; tx: Tx }) {
   if (!item.document_id) return <span className="text-muted-foreground">—</span>;
+  const documentId = item.document_id;
   const title = item.document_name || tx("Счёт", "Rechnung");
+  const downloadLabel = `${tx("Скачать", "Herunterladen")}: ${title}`;
   return (
-    <button
-      type="button"
-      className="inline-flex items-center gap-1 text-sky-700 hover:text-sky-800"
-      onClick={() => openDetachedDocument({ documentId: item.document_id as string, title })}
-      aria-label={title}
-      title={title}
-    >
-      <FileText className="size-3.5" />
-      PDF
-    </button>
+    <span className="inline-flex items-center gap-1.5">
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 text-sky-700 hover:text-sky-800"
+        onClick={() => openDetachedDocument({ documentId, title })}
+        aria-label={title}
+        title={title}
+      >
+        <FileText className="size-3.5" />
+        {receiptKindLabel(item)}
+      </button>
+      <button
+        type="button"
+        className="inline-flex items-center text-muted-foreground hover:text-foreground"
+        onClick={() => {
+          void downloadDocumentFile(documentId, title).catch(() =>
+            toast.error(tx("Файл не скачан", "Datei nicht heruntergeladen")),
+          );
+        }}
+        aria-label={downloadLabel}
+        title={downloadLabel}
+      >
+        <Download className="size-3.5" />
+      </button>
+    </span>
   );
 }
 
@@ -590,9 +614,9 @@ export function BasketTable({
     },
     {
       id: "document",
-      label: "PDF",
+      label: tx("Документ", "Beleg"),
       accessor: (item) => item.document_name ?? "",
-      width: 70,
+      width: 96,
       render: (item) => <DocumentLink item={item} tx={tx} />,
     },
   ];
@@ -1358,6 +1382,9 @@ export function BasketItemDialog({
   const [amount, setAmount] = useState(item && outlay ? item.unit_price.replace(".", ",") : draft?.amount ?? "");
   const [outlayKind, setOutlayKind] = useState<OutlayKind | "">(item?.outlay_kind ?? "");
   const [file, setFile] = useState<File | null>(null);
+  const [fileTooLarge, setFileTooLarge] = useState(false);
+  // Remounts the picker when the chosen file is removed, so the same file can be chosen again.
+  const [filePickerKey, setFilePickerKey] = useState(0);
   // The original receipt file is filed once: a retry after a refused item reuses the upload.
   const uploadedFile = useRef<{ file: File; id: string } | null>(null);
   const [dateRefused, setDateRefused] = useState(false);
@@ -1456,6 +1483,29 @@ export function BasketItemDialog({
       ? Boolean(description.trim()) && amountValue !== null && amountValue > 0 && Boolean(outlayKind)
       : (editing || Boolean(serviceId)) && quantityValue !== null && quantityValue > 0 && unitPriceValid);
 
+  /** Files the chosen receipt once; a retry after a refused item reuses the upload. */
+  async function uploadedReceiptId(): Promise<string | null> {
+    if (!file || !patientId) return null;
+    if (uploadedFile.current?.file !== file) {
+      const uploaded = await uploadOutlayDocument(file, patientId, orderId, description, from);
+      uploadedFile.current = { file, id: uploaded.id };
+    }
+    return uploadedFile.current.id;
+  }
+
+  function chooseReceipt(chosen: File | null) {
+    const tooLarge = chosen !== null && chosen.size > OUTLAY_RECEIPT_MAX_BYTES;
+    setFileTooLarge(tooLarge);
+    setFile(tooLarge ? null : chosen);
+    if (tooLarge) setFilePickerKey((key) => key + 1);
+  }
+
+  function removeReceipt() {
+    setFile(null);
+    setFileTooLarge(false);
+    setFilePickerKey((key) => key + 1);
+  }
+
   async function submit() {
     if (!valid || busy) return;
     setBusy(true);
@@ -1472,14 +1522,7 @@ export function BasketItemDialog({
           // Supplier, number and date of the supplier invoice form belong to
           // the invoice it named: another one typed here takes none of them.
           const handedOver = draft && description.trim() === draft.description.trim() ? draft : null;
-          let documentId: string | null = null;
-          if (file && patientId) {
-            if (uploadedFile.current?.file !== file) {
-              const uploaded = await uploadOutlayDocument(file, patientId, orderId, description, from);
-              uploadedFile.current = { file, id: uploaded.id };
-            }
-            documentId = uploadedFile.current.id;
-          }
+          const documentId = await uploadedReceiptId();
           const created = await addOrderBasketItem(orderId, {
             request_id: requestId,
             kind: "kostenuebernahme",
@@ -1529,11 +1572,14 @@ export function BasketItemDialog({
           });
         }
       } else {
+        // A receipt chosen while editing is added or replaces the old one (QA T3-09).
+        const receiptId = outlay && factsEditable ? await uploadedReceiptId() : null;
         const facts = factsEditable
           ? outlay
             ? {
                 description: description.trim(),
                 amount_gross: amountValue,
+                ...(receiptId ? { document_id: receiptId } : {}),
                 // A cleared payment day is sent blank: it stays unknown (QA T3-10).
                 ...(from !== (item.service_date ?? "") ? { service_date: from } : {}),
                 outlay_kind: outlayKind || undefined,
@@ -1675,10 +1721,26 @@ export function BasketItemDialog({
                   </Field>
                 </>
               ) : null}
-              {!editing ? (
+              {factsEditable ? (
                 <Field htmlFor={ids.file} label={tx("Счёт / чек (PDF, JPG, PNG)", "Rechnung / Beleg (PDF, JPG, PNG)")} className="sm:col-span-2">
-                  <FilePicker id={ids.file} accept={OUTLAY_RECEIPT_ACCEPT} selected={file}
-                    onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <FilePicker key={filePickerKey} id={ids.file} accept={OUTLAY_RECEIPT_ACCEPT} selected={file}
+                      className="min-w-0 flex-1"
+                      emptyLabel={editing && item.document_id ? item.document_name || undefined : undefined}
+                      onChange={(event) => chooseReceipt(event.target.files?.[0] ?? null)} />
+                    {file ? (
+                      <Button type="button" variant="ghost" size="icon-sm" className="shrink-0"
+                        aria-label={tx("Убрать файл", "Datei entfernen")} title={tx("Убрать файл", "Datei entfernen")}
+                        data-testid="basket-outlay-receipt-remove" onClick={removeReceipt}>
+                        <X className="size-3.5" />
+                      </Button>
+                    ) : null}
+                  </div>
+                  {fileTooLarge ? (
+                    <p role="alert" className="mt-1 text-xs text-destructive" data-testid="basket-outlay-receipt-too-large">
+                      {tx("Файл больше 25 МБ.", "Die Datei ist größer als 25 MB.")}
+                    </p>
+                  ) : null}
                 </Field>
               ) : null}
             </>

@@ -15,6 +15,7 @@ import {
   openBasketItems,
   outlayKindLabel,
   parseBasketAmount,
+  receiptKindLabel,
   type BasketConciergeReceipt,
   type BasketItem,
 } from "./order-basket";
@@ -65,6 +66,14 @@ describe("order basket", () => {
     expect(basketDateLabel({ service_date: "2026-11-30", service_date_to: null })).toBe("30.11.2026");
     expect(basketDateLabel({ service_date: "2026-11-30", service_date_to: "2026-12-08" })).toBe("30.11.2026–08.12.2026");
     expect(basketDateLabel({ service_date: null, service_date_to: null })).toBe("—");
+  });
+
+  it("names a receipt by its file type, a photo is no PDF (QA T3-09)", () => {
+    expect(receiptKindLabel({ document_mime_type: "image/jpeg", document_name: "Kassenbon" })).toBe("JPG");
+    expect(receiptKindLabel({ document_mime_type: "image/png", document_name: null })).toBe("PNG");
+    expect(receiptKindLabel({ document_mime_type: "application/pdf", document_name: "Rechnung.jpg" })).toBe("PDF");
+    expect(receiptKindLabel({ document_mime_type: null, document_name: "Beleg.jpeg" })).toBe("JPG");
+    expect(receiptKindLabel({ document_mime_type: null, document_name: "Rechnung 12" })).toBe("PDF");
   });
 
   it("names the kind of a Kostenübernahme in both languages", () => {
