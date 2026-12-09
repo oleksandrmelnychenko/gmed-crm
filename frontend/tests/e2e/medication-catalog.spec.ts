@@ -80,7 +80,12 @@ test("catalog adds a pair, cancels drafts and keeps rejected edits", async ({ pa
   await page.getByRole("button", { name: "Добавить медикамент", exact: true }).click();
   const brand = page.getByRole("textbox", { name: "Торговое название", exact: true });
   const substance = page.getByRole("textbox", { name: "ACT-значение", exact: true });
-  await expect(page.getByRole("button", { name: "Сохранить", exact: true })).toBeDisabled();
+  // The empty field is not red before input; a press names it and sends nothing (QA T3-20).
+  await expect(substance).not.toHaveAttribute("aria-invalid", "true");
+  await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await expect(page.getByTestId("medication-wirkstoff-missing")).toContainText("Укажите ACT-значение.");
+  await expect(substance).toHaveAttribute("aria-invalid", "true");
+  expect(writes).toHaveLength(0);
   await brand.fill("Cancel me");
   await page.getByRole("button", { name: "Отмена", exact: true }).click();
   expect(writes).toHaveLength(0);

@@ -44,6 +44,8 @@ export function MedicationsPage() {
   const [saveError, setSaveError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<MedicationCatalogItem | null>(null);
   const [deleteError, setDeleteError] = useState("");
+  // The empty ACT field turns red once it was left or saving was tried, not before input (QA T3-20).
+  const [showInvalid, setShowInvalid] = useState(false);
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const pending = useRef(false);
 
@@ -76,6 +78,7 @@ export function MedicationsPage() {
   function edit(item: MedicationCatalogItem) {
     if (draft || loading) return;
     setSaveError("");
+    setShowInvalid(false);
     setDraft({ ...item });
   }
 
@@ -83,10 +86,15 @@ export function MedicationsPage() {
     if (pending.current) return;
     setDraft(null);
     setSaveError("");
+    setShowInvalid(false);
   }
 
   async function save() {
-    if (!draft || !valid || !changed || pending.current) return;
+    if (!draft || !changed || pending.current) return;
+    if (!valid) {
+      setShowInvalid(true);
+      return;
+    }
     pending.current = true;
     setBusy(true);
     setSaveError("");
@@ -153,7 +161,8 @@ export function MedicationsPage() {
           required={field === "wirkstoff"}
           maxLength={500}
           disabled={busy}
-          aria-invalid={field === "wirkstoff" && !draft.wirkstoff.trim()}
+          aria-invalid={field === "wirkstoff" && showInvalid && !draft.wirkstoff.trim()}
+          onBlur={field === "wirkstoff" ? () => setShowInvalid(true) : undefined}
           className={cn(inputClass, "h-8 w-full min-w-0 rounded-md text-xs")}
           onChange={(event) => setDraft((current) => current ? { ...current, [field]: event.target.value } : null)}
           onKeyDown={(event) => {
@@ -191,6 +200,7 @@ export function MedicationsPage() {
         <Button type="button" variant="outline" size="icon" className="rounded-md" aria-label={t.common_refresh} title={t.common_refresh} disabled={loading || Boolean(draft)} onClick={() => setReload((value) => value + 1)}><RefreshCw className={cn("size-3.5", loading && "animate-spin")} /></Button>
       </div>
       {saveError ? <div className="border-b border-border/70 p-3"><Banner tone="error" withIcon>{saveError}</Banner></div> : null}
+      {showInvalid && draft && !draft.wirkstoff.trim() ? <div className="border-b border-border/70 p-3" data-testid="medication-wirkstoff-missing"><Banner tone="error" withIcon>{tx("Укажите ACT-значение.", "Bitte die ACT-Bedeutung angeben.")}</Banner></div> : null}
       {loadError ? <div className="p-3"><Banner tone="error" withIcon>{tx("Не удалось загрузить медикаменты. Обновите таблицу.", "Medikamente konnten nicht geladen werden. Aktualisieren Sie die Tabelle.")}</Banner></div> : <>
         <div className={draft || loading ? "pointer-events-none opacity-50" : undefined} inert={Boolean(draft) || loading}>
           <DataTablePager pageIndex={data.page - 1} pageSize={data.page_size} totalRows={data.total} totalPages={Math.max(1, Math.ceil(data.total / data.page_size))} previousLabel={tx("Предыдущая страница", "Vorherige Seite")} nextLabel={tx("Следующая страница", "Nächste Seite")} onPageChange={(index) => setQuery((current) => ({ ...current, page: index + 1 }))} />
@@ -210,7 +220,7 @@ export function MedicationsPage() {
           mobileDetailColumnIds={["wirkstoff"]}
           rowActionsLabel={tx("Действия", "Aktionen")}
           rowActions={(item) => draft?.id === item.id ? <div className="flex items-center gap-1.5">
-            <Button type="button" size="icon-sm" aria-label={tx("Сохранить", "Speichern")} title={tx("Сохранить", "Speichern")} disabled={busy || !valid || !changed} onClick={() => void save()}>{busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}</Button>
+            <Button type="button" size="icon-sm" aria-label={tx("Сохранить", "Speichern")} title={tx("Сохранить", "Speichern")} disabled={busy || !changed} onClick={() => void save()}>{busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}</Button>
             <Button type="button" size="icon-sm" variant="outline" aria-label={tx("Отмена", "Abbrechen")} title={tx("Отмена", "Abbrechen")} disabled={busy} onClick={cancel}><X className="size-3.5" /></Button>
           </div> : <div className="flex items-center gap-1.5"><Button type="button" size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground" aria-label={tx("Редактировать", "Bearbeiten")} title={tx("Редактировать", "Bearbeiten")} disabled={Boolean(draft) || loading || busy} onClick={() => edit(item)}><Pencil className="size-3.5" /></Button><Button type="button" size="icon-sm" variant="ghost" className="text-destructive hover:bg-destructive/10 hover:text-destructive" aria-label={tx("Удалить", "Löschen")} title={tx("Удалить", "Löschen")} disabled={Boolean(draft) || loading || busy} onClick={() => { setDeleteError(""); setDeleteTarget(item); }}><Trash2 className="size-3.5" /></Button></div>}
           emptyState={<div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
