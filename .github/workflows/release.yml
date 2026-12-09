@@ -37,10 +37,97 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # CI (ci.yml) runs the same checks as most gates below, with the same
+  # commands, on every push to main. When CI already passed on this exact
+  # commit, those gates are not run a second time: the CI run is the gate.
+  # This job confirms such a run: a push to main of this commit, concluded
+  # success, and every CI job listed below green in its latest attempt.
+  # Anything else (CI still running, cancelled by a newer push, failed, a job
+  # renamed, an API error) leaves `passed` false, and every gate runs here as
+  # before. The sign job accepts a skipped gate only when `passed` is true.
+  # Not covered by CI and always run here: the image builds and scans, the
+  # dependency audits (cargo deny, npm audit: their advisory data changes
+  # over time) and the frontend quality gate's script checks.
+  ci-status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.check.outputs.passed }}
+    steps:
+      - name: Find a green CI run of this commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          # The CI jobs running the checks of the gates that may be skipped:
+          # application-quality-gate = rust-lint; application-test-gate =
+          # rust-tests; frontend-quality-gate's release check = frontend-checks;
+          # frontend-browser-gate = frontend-browser; frontend-live-gate =
+          # operations-live-e2e; einvoice-validation-gate = einvoice-validation;
+          # parser-quality-gate = clinical-document-parser;
+          # invoice-parser-quality-gate = invoice-parser.
+          REQUIRED_JOBS: |
+            rust-lint
+            rust-tests (1/3)
+            rust-tests (2/3)
+            rust-tests (3/3)
+            frontend-checks
+            frontend-browser (1/4)
+            frontend-browser (2/4)
+            frontend-browser (3/4)
+            frontend-browser (4/4)
+            operations-live-e2e
+            einvoice-validation
+            clinical-document-parser
+            invoice-parser
+        run: |
+          set -uo pipefail
+          verify() {
+            local runs run_id run_url jobs missing=0 name conclusion
+            runs="$(gh api "repos/${REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=push&status=success&per_page=20")" || return 1
+            run_id="$(jq -r --arg repo "$REPOSITORY" --arg sha "$SHA" '
+              [.workflow_runs[]
+               | select(.head_sha == $sha and .event == "push" and .head_branch == "main"
+                        and .conclusion == "success"
+                        and .path == ".github/workflows/ci.yml"
+                        and .head_repository.full_name == $repo)]
+              | sort_by(.run_started_at) | last | .id // empty' <<<"$runs")" || return 1
+            if [ -z "$run_id" ]; then
+              echo "No successful CI run of ${SHA} on main: every gate runs here."
+              return 1
+            fi
+            run_url="https://github.com/${REPOSITORY}/actions/runs/${run_id}"
+            jobs="$(gh api "repos/${REPOSITORY}/actions/runs/${run_id}/jobs?filter=latest&per_page=100")" || return 1
+            while IFS= read -r name; do
+              [ -n "$name" ] || continue
+              conclusion="$(jq -r --arg name "$name" '[.jobs[] | select(.name == $name) | .conclusion] | if length == 1 then .[0] else "missing" end' <<<"$jobs")" || return 1
+              if [ "$conclusion" != success ]; then
+                echo "::warning::CI run ${run_url}: job '${name}' is ${conclusion}; every gate runs here."
+                missing=1
+              fi
+            done <<<"$REQUIRED_JOBS"
+            [ "$missing" -eq 0 ] || return 1
+            echo "CI run ${run_url} passed on ${SHA}."
+            {
+              echo "## Gates passed in CI"
+              echo "CI run ${run_url} passed every gate it shares with this workflow on \`${SHA}\`; those gates are skipped here."
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          if verify; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # The full workspace gate: fmt and clippy here, every test in the three
   # application-test-gate shards beside it. All gates and the image builds
   # run at the same time; nothing is tagged or signed before all gates pass.
   application-quality-gate:
+    needs: ci-status
+    if: needs.ci-status.outputs.passed != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -73,6 +160,8 @@ jobs:
   # `cargo test --workspace --locked --no-fail-fast` split over three runners,
   # each with its own throwaway PostgreSQL (scripts/ci-rust-tests.sh).
   application-test-gate:
+    needs: ci-status
+    if: needs.ci-status.outputs.passed != 'true'
     name: application-test-gate (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -109,7 +198,10 @@ jobs:
 
   # Static frontend checks and the repository checks. The browser gates run
   # beside it: mocked specs in four shards, the live backend gate on its own.
+  # Always runs: only the release check (lint, unit tests, build; the same as
+  # CI's frontend-checks) is left out after a green CI run of this commit.
   frontend-quality-gate:
+    needs: ci-status
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -132,6 +224,7 @@ jobs:
         run: npm --prefix frontend audit --audit-level=high --omit=dev
 
       - name: Frontend release check
+        if: needs.ci-status.outputs.passed != 'true'
         run: npm --prefix frontend run release:check:full
 
       - name: Setup Python
@@ -149,6 +242,7 @@ jobs:
         run: |
           bash -n scripts/deploy-prod.sh
           bash -n scripts/ci-rust-tests.sh
+          bash -n scripts/ci-install-playwright-chromium.sh
           python -m unittest discover -s scripts -p test_release_image_coverage.py -v
           python -m unittest discover -s scripts -p test_generate_api_contracts.py -v
 
@@ -159,6 +253,8 @@ jobs:
         run: python scripts/check_repo_hygiene.py
 
   frontend-browser-gate:
+    needs: ci-status
+    if: needs.ci-status.outputs.passed != 'true'
     name: frontend-browser-gate (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -182,9 +278,25 @@ jobs:
       - name: Install frontend dependencies
         run: npm --prefix frontend ci
 
+      # The Ubuntu packages Playwright needs, as ci.yml saves them on main
+      # (a tag run saves none).
+      - name: Playwright package cache key
+        id: playwright-apt
+        run: |
+          version="$(jq -r '.packages["node_modules/playwright-core"].version' frontend/package-lock.json)"
+          echo "prefix=playwright-apt-${ImageOS}-" >> "$GITHUB_OUTPUT"
+          echo "key=playwright-apt-${ImageOS}-${ImageVersion}-${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Playwright packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-apt
+          key: ${{ steps.playwright-apt.outputs.key }}
+          restore-keys: ${{ steps.playwright-apt.outputs.prefix }}
+
       - name: Install Playwright Chromium
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: PLAYWRIGHT_APT_CACHE="$HOME/.cache/playwright-apt" bash ../scripts/ci-install-playwright-chromium.sh
 
       - name: Secure chat, clinical import, lead cabinet and payer browser gate
         working-directory: frontend
@@ -205,6 +317,8 @@ jobs:
           retention-days: 7
 
   frontend-live-gate:
+    needs: ci-status
+    if: needs.ci-status.outputs.passed != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -238,9 +352,23 @@ jobs:
       - name: Install frontend dependencies
         run: npm --prefix frontend ci
 
+      - name: Playwright package cache key
+        id: playwright-apt
+        run: |
+          version="$(jq -r '.packages["node_modules/playwright-core"].version' frontend/package-lock.json)"
+          echo "prefix=playwright-apt-${ImageOS}-" >> "$GITHUB_OUTPUT"
+          echo "key=playwright-apt-${ImageOS}-${ImageVersion}-${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Playwright packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-apt
+          key: ${{ steps.playwright-apt.outputs.key }}
+          restore-keys: ${{ steps.playwright-apt.outputs.prefix }}
+
       - name: Install Playwright Chromium
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: PLAYWRIGHT_APT_CACHE="$HOME/.cache/playwright-apt" bash ../scripts/ci-install-playwright-chromium.sh
 
       - name: Operations P0, RBAC, chat, realtime and cabinet live gate
         working-directory: frontend
@@ -263,6 +391,8 @@ jobs:
           retention-days: 7
 
   parser-quality-gate:
+    needs: ci-status
+    if: needs.ci-status.outputs.passed != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -308,6 +438,8 @@ jobs:
           --minimum-required-cohort-cases 1
 
   invoice-parser-quality-gate:
+    needs: ci-status
+    if: needs.ci-status.outputs.passed != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -348,6 +480,8 @@ jobs:
           command: check
 
   einvoice-validation-gate:
+    needs: ci-status
+    if: needs.ci-status.outputs.passed != 'true'
     # Outgoing e-invoices must pass the official EN 16931 / ZUGFeRD and PDF/A-3
     # rules before any production release is signed.
     runs-on: ubuntu-latest
@@ -512,9 +646,17 @@ jobs:
           # (dev.yml, same Dockerfiles) keeps those warm. A cache written
           # here would be visible to this tag only and would push the main
           # caches out of the repository's cache quota, so none is written.
+          # The last scope is the backend builder stage that ci.yml keeps
+          # for each commit on main (server-builder-<sha>): a tag on a commit
+          # CI built takes its compiled release-profile gmed-server from there
+          # instead of compiling for about 15 min. Same Dockerfile, build
+          # arguments of that stage and platform, so the same cache keys; on
+          # a miss the stage is compiled here as before. The other images have
+          # no such scope.
           cache-from: |
             type=gha,scope=dev-${{ matrix.name }}
             type=gha,scope=${{ matrix.name }}
+            type=gha,scope=${{ matrix.name }}-builder-${{ github.sha }}
 
       - name: Verify parser runtime before signing
         if: matrix.name == 'clinical-document-parser'
@@ -597,8 +739,23 @@ jobs:
 
   # Runs only when every gate and every image build/scan passed: tags the
   # images, signs each digest once and verifies the signature as PROD does.
+  # A gate counts as passed when it succeeded here, or when it was skipped
+  # because ci-status confirmed the green CI run of this commit. The image
+  # builds, the audits and the frontend quality gate must always succeed.
   sign:
+    if: >-
+      ${{
+        !cancelled()
+        && needs.ci-status.result == 'success'
+        && needs.build-and-scan.result == 'success'
+        && needs.rust-security-gate.result == 'success'
+        && needs.frontend-quality-gate.result == 'success'
+        && !contains(needs.*.result, 'failure')
+        && !contains(needs.*.result, 'cancelled')
+        && (needs.ci-status.outputs.passed == 'true' || !contains(needs.*.result, 'skipped'))
+      }}
     needs:
+      - ci-status
       - application-quality-gate
       - application-test-gate
       - rust-security-gate

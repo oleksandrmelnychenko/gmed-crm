@@ -30,6 +30,7 @@ jobs:
           bash -n scripts/deploy-dev.sh
           bash -n scripts/deploy-prod.sh
           bash -n scripts/ci-rust-tests.sh
+          bash -n scripts/ci-install-playwright-chromium.sh
           python3 -m unittest discover -s scripts -p test_deploy_dev_current.py -v
           python3 -m unittest discover -s scripts -p test_preflight_prod_migrations.py -v
           python3 -m unittest discover -s scripts -p test_release_image_coverage.py -v
@@ -179,9 +180,35 @@ jobs:
       - name: Install dependencies
         run: npm --prefix frontend ci
 
+      # The Ubuntu packages Playwright needs, kept between runs: the runner's
+      # mirror sometimes takes minutes for them (scripts/ci-install-playwright-chromium.sh).
+      - name: Playwright package cache key
+        id: playwright-apt
+        run: |
+          version="$(jq -r '.packages["node_modules/playwright-core"].version' frontend/package-lock.json)"
+          echo "prefix=playwright-apt-${ImageOS}-" >> "$GITHUB_OUTPUT"
+          echo "key=playwright-apt-${ImageOS}-${ImageVersion}-${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Playwright packages
+        id: playwright-apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-apt
+          key: ${{ steps.playwright-apt.outputs.key }}
+          restore-keys: ${{ steps.playwright-apt.outputs.prefix }}
+
       - name: Install Playwright Chromium
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: PLAYWRIGHT_APT_CACHE="$HOME/.cache/playwright-apt" bash ../scripts/ci-install-playwright-chromium.sh
+
+      # Saved from main only: a tag or pull request run can read main's caches,
+      # but its own would only take room in the repository's cache quota.
+      - name: Save Playwright packages
+        if: github.ref == 'refs/heads/main' && steps.playwright-apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-apt
+          key: ${{ steps.playwright-apt.outputs.key }}
 
       - name: Secure chat, clinical import, lead cabinet and payer browser gate
         working-directory: frontend
@@ -273,9 +300,31 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Playwright package cache key
+        id: playwright-apt
+        run: |
+          version="$(jq -r '.packages["node_modules/playwright-core"].version' frontend/package-lock.json)"
+          echo "prefix=playwright-apt-${ImageOS}-" >> "$GITHUB_OUTPUT"
+          echo "key=playwright-apt-${ImageOS}-${ImageVersion}-${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Playwright packages
+        id: playwright-apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-apt
+          key: ${{ steps.playwright-apt.outputs.key }}
+          restore-keys: ${{ steps.playwright-apt.outputs.prefix }}
+
       - name: Install Playwright browser
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: PLAYWRIGHT_APT_CACHE="$HOME/.cache/playwright-apt" bash ../scripts/ci-install-playwright-chromium.sh
+
+      - name: Save Playwright packages
+        if: github.ref == 'refs/heads/main' && steps.playwright-apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/playwright-apt
+          key: ${{ steps.playwright-apt.outputs.key }}
 
       - name: Run P0 operations browser regression
         working-directory: frontend
@@ -381,22 +430,45 @@ jobs:
 
       # BuildKit reading the DEV build caches (dev.yml, same Dockerfiles, saved
       # on main): unchanged layers such as the npm install and the parser's
-      # model stage are reused. Nothing is written: the repository cache
-      # quota is full and the DEV and Rust caches must not be evicted.
+      # model stage are reused. The repository cache quota is full and the
+      # DEV and Rust caches must not be evicted, so the only thing written is
+      # the backend builder stage for the release build (below, about 100 MB).
       - name: Set up Buildx
         if: matrix.image != 'compose'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+      # The platform as release.yml and dev.yml give it, so the cache keys of
+      # the stages match theirs.
       - name: Build backend image
         if: matrix.image == 'backend'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: Dockerfile.backend
+          platforms: linux/amd64
           tags: gmed-backend:ci
           load: true
           provenance: false
           cache-from: type=gha,scope=dev-server
+
+      # Compiling the release-profile gmed-server (one codegen unit, fat LTO)
+      # is most of this build and of the release image build. The builder
+      # stage of this commit is kept under its own scope, and release.yml
+      # reads it for a tag on the same commit instead of compiling again.
+      # This step is a cache hit of the build above and only uploads the
+      # stage (the binary and the sources, not the large runtime layer).
+      # Written from main only, the one branch a tag run can read caches of.
+      - name: Keep the backend builder stage for the release build
+        if: matrix.image == 'backend' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: Dockerfile.backend
+          target: builder
+          platforms: linux/amd64
+          provenance: false
+          outputs: type=cacheonly
+          cache-to: type=gha,scope=server-builder-${{ github.sha }},mode=max,ignore-error=true
 
       - name: Smoke test backend OCR languages
         if: matrix.image == 'backend'

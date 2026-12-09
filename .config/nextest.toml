@@ -14,5 +14,12 @@ slow-timeout = { period = "120s" }
 failure-output = "immediate-final"
 final-status-level = "slow"
 
+# The slowest test (about 6 min on a runner, the next one under a minute)
+# starts first in its shard, so the shard's other tests run beside it rather
+# than after it. Its shard used to finish 3-4 min after the other two.
+[[profile.ci.overrides]]
+filter = 'binary(documents_clinical_suite) & test(=documents_api::minor_lead_contract_documents_use_the_current_legal_representatives)'
+priority = 100
+
 [profile.ci.junit]
 path = "junit.xml"
