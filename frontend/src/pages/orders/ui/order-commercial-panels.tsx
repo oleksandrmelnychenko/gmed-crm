@@ -272,6 +272,21 @@ function quoteDeleteErrorMessage(message: string, de: boolean): string {
   return de ? "KV konnte nicht gelöscht werden." : "Не удалось удалить смету.";
 }
 
+/**
+ * The refusal of «Создать смету» in RU/DE: an order without services (or with
+ * every service billed) got the raw 422 «No order services available for
+ * quote» (QA 2026-12-08, T1-17). Coded refusals come translated from `apiFetch`.
+ */
+function quoteCreateErrorMessage(cause: unknown, de: boolean): string {
+  const message = cause instanceof Error ? cause.message : "";
+  if (message.includes("No order services available for quote")) {
+    return de
+      ? "Der Auftrag hat keine Leistungen für einen neuen KV."
+      : "В заказе нет услуг для новой сметы.";
+  }
+  return message || (de ? "Kostenvoranschlag konnte nicht erstellt werden." : "Не удалось создать смету.");
+}
+
 function invoiceTypeLabel(type: string, de: boolean): string {
   switch (type) {
     case "advance":
@@ -393,11 +408,7 @@ export function OrderQuotesEmbeddedPanel({
       );
       notifyChanged();
     } catch (cause: unknown) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : tx("Не удалось создать смету.", "Kostenvoranschlag konnte nicht erstellt werden."),
-      );
+      setError(quoteCreateErrorMessage(cause, de));
     } finally {
       setCreating(false);
     }
