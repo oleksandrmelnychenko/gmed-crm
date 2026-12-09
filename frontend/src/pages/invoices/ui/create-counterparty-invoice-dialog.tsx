@@ -822,7 +822,8 @@ export function CreateCounterpartyInvoiceDialog({
 
                     {extrasOpen ? (
                       <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-[9.5rem_6rem_6rem_minmax(0,1fr)]" data-testid={`counterparty-line-extras-${index}`}>
-                        <Field className="min-w-0" htmlFor={`counterparty-${line.key}-serviceDate`} label={de ? "Leistungsdatum" : "Дата услуги"}>
+                        {/* Full width on a phone: in half a row the date read «08.12.202» (QA 2026-12-08 T8-12). */}
+                        <Field className="col-span-2 min-w-0 sm:col-span-1" htmlFor={`counterparty-${line.key}-serviceDate`} label={de ? "Leistungsdatum" : "Дата услуги"}>
                           <Input
                             id={`counterparty-${line.key}-serviceDate`}
                             type="date"
@@ -848,7 +849,7 @@ export function CreateCounterpartyInvoiceDialog({
                             onChange={(event) => setLine(index, { discountPercent: event.target.value })}
                           />
                         </Field>
-                        <Field className="min-w-0" htmlFor={`counterparty-${line.key}-comment`} label={de ? "Anmerkung zur Position" : "Примечание к позиции"}>
+                        <Field className="col-span-2 min-w-0 sm:col-span-1" htmlFor={`counterparty-${line.key}-comment`} label={de ? "Anmerkung zur Position" : "Примечание к позиции"}>
                           <Input
                             id={`counterparty-${line.key}-comment`}
                             className={inputClass}
