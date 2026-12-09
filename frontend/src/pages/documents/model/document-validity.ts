@@ -15,6 +15,8 @@ export type DocumentValidity = {
   validity_days_left?: number | null;
   status?: string | null;
   is_latest_version?: boolean | null;
+  generated_template_id?: string | null;
+  signed_at?: string | null;
 };
 
 /** The list filter (`GET /documents?validity=`). */
@@ -22,9 +24,18 @@ export type DocumentValidityFilter = "" | "attention" | "expired" | "expiring";
 
 type Tx = (ru: string, de: string) => string;
 
+/**
+ * A signed Kostenvoranschlag is an accepted offer: its «Gültig bis» no longer
+ * runs out (accepted quotes never expire, `run_quote_expiry_once`), so it is
+ * not tracked (QA 2026-12-08 T1-12).
+ */
+function isSignedCostEstimate(document: DocumentValidity): boolean {
+  return document.generated_template_id === "order_cost_estimate" && Boolean(document.signed_at);
+}
+
 /** «Действует» / «Истекает через N дн.» / «Просрочен»; null without a date. */
 export function validityStatusText(document: DocumentValidity, tx: Tx): string | null {
-  if (!document.valid_until || !document.validity_status) return null;
+  if (!document.valid_until || !document.validity_status || isSignedCostEstimate(document)) return null;
   if (document.validity_status === "expired") return tx("Просрочен", "Abgelaufen");
   if (document.validity_status === "expiring") {
     const days = Math.max(0, document.validity_days_left ?? 0);
@@ -47,6 +58,7 @@ export function validUntilText(document: DocumentValidity, tx: Tx): string | nul
  */
 export function needsValidityAttention(document: DocumentValidity): boolean {
   return Boolean(document.valid_until)
+    && !isSignedCostEstimate(document)
     && (document.validity_status === "expiring" || document.validity_status === "expired")
     && document.is_latest_version !== false
     && document.status !== "archived";

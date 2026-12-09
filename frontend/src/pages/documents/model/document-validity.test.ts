@@ -24,6 +24,19 @@ describe("validityRenewalKind", () => {
     expect(validityRenewalKind({ ...expiring, is_latest_version: false })).toBeNull();
     expect(validityRenewalKind({ ...expiring, status: "archived" })).toBeNull();
   });
+  it("does not track a signed Kostenvoranschlag, an accepted offer (QA T1-12)", () => {
+    const signed = {
+      ...expiring,
+      generated_template_id: "order_cost_estimate",
+      order_id: "o",
+      signed_at: "2026-12-08T10:00:00Z",
+    };
+    expect(needsValidityAttention(signed)).toBe(false);
+    expect(validityRenewalKind(signed)).toBeNull();
+    expect(validityStatusText(signed, (ru) => ru)).toBeNull();
+    // Another signed document keeps its date.
+    expect(needsValidityAttention({ ...signed, generated_template_id: "single_order" })).toBe(true);
+  });
 });
 
 const ru = (ruText: string) => ruText;

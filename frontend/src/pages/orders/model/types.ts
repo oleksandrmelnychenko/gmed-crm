@@ -981,6 +981,8 @@ export type SupportingDocumentOption = {
   valid_until?: string | null;
   validity_status?: "valid" | "expiring" | "expired" | null;
   validity_days_left?: number | null;
+  /** Set on a signed version: a signed Kostenvoranschlag no longer expires. */
+  signed_at?: string | null;
 };
 
 export type ExternalInvoiceFormState = {
