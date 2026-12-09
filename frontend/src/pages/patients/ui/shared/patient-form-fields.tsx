@@ -30,6 +30,7 @@ import {
   makePatientContactFormId,
   makePatientTrustedContactForm,
   normalizePatientContactForms,
+  patientTitleOptions,
 } from "../../model/list-model";
 import { newPatientFieldKey } from "../../model/profile-validation";
 import {
@@ -554,12 +555,17 @@ function PatientPersonalDataSection({
     <FormSection icon={ContactRound} title={l("patients_personal_data")}>
       <div className="grid gap-3 md:grid-cols-3">
         <Field label={t.patients_title_field}>
-          <Input
+          <NativeComboboxSelect
             value={form.title}
-            onChange={(event) => onChange("title", event.target.value)}
-            className={formInputClassName}
+            onChange={(event) => onChange("title", event.target.value ?? "")}
+            className={cn("w-full", formInputClassName)}
             disabled={readOnly}
-          />
+          >
+            <option value="">{t.common_not_set}</option>
+            {patientTitleOptions(form.title).map((title) => (
+              <option key={title} value={title}>{title}</option>
+            ))}
+          </NativeComboboxSelect>
         </Field>
         <Field label={t.patients_first_name} required htmlFor={fieldDomId(newPatientFieldKey.firstName, fieldErrors)}>
           <Input

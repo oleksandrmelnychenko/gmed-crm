@@ -76,6 +76,15 @@ export function usePatientsListTableModel({
     return map;
   }, [columns]);
 
+  // A column may sort by another value than it filters by (the patient by name, without the title).
+  const sortAccessors = useMemo(() => {
+    const map: Record<string, ColumnDef<PatientSummary>["accessor"]> = {};
+    for (const column of columns) {
+      map[column.id] = column.sortAccessor ?? column.accessor;
+    }
+    return map;
+  }, [columns]);
+
   const searchAccessors = useMemo(() => {
     const searchableAccessors: Array<ColumnDef<PatientSummary>["accessor"]> = [];
     for (const column of columns) {
@@ -92,8 +101,8 @@ export function usePatientsListTableModel({
       ? searchWithIndex(buildSearchIndex(filtered, { fields: searchAccessors }), deferredSearch)
       : filtered;
 
-    return applySort(searched, sortStack, { accessors });
-  }, [accessors, deferredSearch, filterPredicates, patients, searchAccessors, sortStack]);
+    return applySort(searched, sortStack, { accessors: sortAccessors });
+  }, [accessors, deferredSearch, filterPredicates, patients, searchAccessors, sortAccessors, sortStack]);
 
   return {
     columns,

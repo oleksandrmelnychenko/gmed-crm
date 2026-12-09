@@ -590,7 +590,8 @@ test.describe("patient profile live workflows", () => {
       await field.fill(value);
     };
 
-    await fillField("Anrede", "Dr.");
+    // The title is picked from a list (QA T6-10).
+    await chooseField("Titel", /^Dr\.$/);
     await fillField("Vorname", firstName);
     await fillField("Nachname", lastName);
     await fillMuiDate(sheet, "1992-04-15");

@@ -78,6 +78,7 @@ import {
   normalizePatientTrustedContactRelation,
   parseLanguages,
   patientContactFormsToPayload,
+  patientTitleOptions,
   patientTrustedContactIdentityPayload,
   patientTrustedContactsFromRelations,
   type PatientContactFormState,
@@ -508,11 +509,16 @@ function PatientProfileEditorFormSections({
               <FormSection icon={ContactRound} title={dictionary.patient_profile_editor_personal_data}>
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
                   <FormField label={dictionary.patient_profile_editor_title} className="lg:col-span-2">
-                    <Input
+                    <NativeComboboxSelect
                       value={form.title}
-                      onChange={(event) => updateField("title", event.target.value)}
-                      className={formInputClassName}
-                    />
+                      onChange={(event) => updateField("title", event.target.value ?? "")}
+                      className={cn("w-full", formInputClassName)}
+                    >
+                      <option value="">{dictionary.common_not_set}</option>
+                      {patientTitleOptions(form.title).map((title) => (
+                        <option key={title} value={title}>{title}</option>
+                      ))}
+                    </NativeComboboxSelect>
                   </FormField>
                   <FormField label={dictionary.patient_profile_editor_first_name} htmlFor={profileFieldDomId(patientProfileFieldKey.firstName)} required className="lg:col-span-2">
                     <Input

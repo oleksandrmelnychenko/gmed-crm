@@ -1690,7 +1690,7 @@ export const patientsPortalRu: PatientsPortalTranslations = {
   patients_list_count_few: "{count} пациента",
   patients_list_count_many: "{count} пациентов",
   patient_profile_editor_personal_data: "Личные данные",
-  patient_profile_editor_title: "Обращение",
+  patient_profile_editor_title: "Титул",
   patient_profile_editor_first_name: "Имя",
   patient_profile_editor_last_name: "Фамилия",
   patient_profile_editor_nationality: "Гражданство",

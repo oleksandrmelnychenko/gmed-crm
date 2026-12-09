@@ -12,6 +12,7 @@ import {
   toOptional,
   type PatientDetail,
 } from "./patients.helpers";
+import { patientInitials, patientSortName, patientTitleOptions } from "../model/list-model";
 
 describe("patientPermissions", () => {
   it("ceo has full access", () => {
@@ -117,6 +118,29 @@ describe("patientDisplayName", () => {
   });
   it("handles all nulls", () => {
     expect(patientDisplayName({ title: null, first_name: null, last_name: null })).toBe("");
+  });
+});
+
+describe("the title is not part of the name (QA T6-10)", () => {
+  it("takes the avatar letters from first and last name", () => {
+    expect(patientInitials({ first_name: "Anna", last_name: "Portal", patient_id: "PT-1" })).toBe("AP");
+    expect(patientInitials({ first_name: "anna maria", last_name: "Łukasz", patient_id: "PT-1" })).toBe("AŁ");
+    expect(patientInitials({ first_name: null, last_name: null, patient_id: "PT-1" })).toBe("P");
+  });
+
+  it("sorts by the name as shown, without the title", () => {
+    const rows = [
+      { title: "Ms.", first_name: "Zoe", last_name: "Adler" },
+      { title: "Frau", first_name: "Anna", last_name: "Portal b" },
+      { title: null, first_name: "Anna", last_name: "Portal a" },
+    ];
+    expect(rows.map(patientSortName).toSorted()).toEqual(["anna portal a", "anna portal b", "zoe adler"]);
+  });
+
+  it("offers the titles as a list and keeps a stored title from before", () => {
+    expect(patientTitleOptions("")).toEqual(["Dr.", "Prof.", "Prof. Dr."]);
+    expect(patientTitleOptions("Dr.")).toEqual(["Dr.", "Prof.", "Prof. Dr."]);
+    expect(patientTitleOptions(" Frau ")).toEqual(["Dr.", "Prof.", "Prof. Dr.", "Frau"]);
   });
 });
 

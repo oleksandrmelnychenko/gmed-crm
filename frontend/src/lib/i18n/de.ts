@@ -491,7 +491,7 @@ export const de = {
   patients_emergency_phone: "Notfallkontakt Telefon",
   patients_emergency_relation: "Notfallkontakt Beziehung",
   patients_notes: "Notizen",
-  patients_title_field: "Anrede",
+  patients_title_field: "Titel",
   patients_legal_status: "Rechtsstatus",
   patients_profile: "Patientenprofil",
   patients_relations: "Beziehungen",

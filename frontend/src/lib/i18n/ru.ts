@@ -489,7 +489,7 @@ export const ru = {
   patients_emergency_phone: "Телефон экстренного контакта",
   patients_emergency_relation: "Отношение экстренного контакта",
   patients_notes: "Заметки",
-  patients_title_field: "Обращение",
+  patients_title_field: "Титул",
   patients_legal_status: "Правовой статус",
   patients_profile: "Профиль пациента",
   patients_relations: "Связи",

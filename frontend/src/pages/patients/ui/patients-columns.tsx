@@ -20,7 +20,7 @@ import { formatMoneyAmount } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
 import { patientListBalance } from "../model/account-balance";
-import { computeAge, patientDisplayName, type PatientSummary } from "../model/list-model";
+import { computeAge, patientDisplayName, patientSortName, type PatientSummary } from "../model/list-model";
 import { nationalityNameForDisplay } from "../model/nationalities";
 
 function formatShortDate(value?: string | null): string {
@@ -227,6 +227,7 @@ export function buildPatientColumns(
       id: "patient",
       label: translatedOrUiText(tr, "patients_col_patient"),
       accessor: (p: PatientSummary) => patientDisplayName(p),
+      sortAccessor: (p: PatientSummary) => patientSortName(p),
       filterType: "text",
       sortable: true,
       searchable: true,

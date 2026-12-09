@@ -650,6 +650,41 @@ export function patientDisplayName(patient: Pick<PatientSummary, "first_name" | 
   return parts.join(" ").trim();
 }
 
+/**
+ * The list's order by patient: first and last name as shown, without the
+ * title, so «Dr.» or an old «Frau» does not group the rows (QA T6-10).
+ */
+export function patientSortName(patient: Pick<PatientSummary, "first_name" | "last_name">): string {
+  return [patient.first_name, patient.last_name]
+    .map((part) => part?.trim() ?? "")
+    .filter(Boolean)
+    .join(" ")
+    .toLocaleLowerCase();
+}
+
+/** The avatar's letters: first and last name, never the title (QA T6-10). */
+export function patientInitials(
+  patient: Pick<PatientSummary, "first_name" | "last_name"> & { patient_id?: string | null },
+): string {
+  const first = Array.from(patient.first_name?.trim() ?? "")[0] ?? "";
+  const last = Array.from(patient.last_name?.trim() ?? "")[0] ?? "";
+  const letters = `${first}${last}` || (Array.from(patient.patient_id?.trim() ?? "")[0] ?? "");
+  return letters.toLocaleUpperCase();
+}
+
+/**
+ * The titles printed before the name (the patient's `title`; the gendered
+ * «Herr»/«Frau» comes from the gender, documents.rs). A list instead of free
+ * text (QA T6-10); a title stored before stays offered as its own option.
+ */
+export const PATIENT_TITLE_OPTIONS = ["Dr.", "Prof.", "Prof. Dr."] as const;
+
+export function patientTitleOptions(current: string | null | undefined): string[] {
+  const value = current?.trim() ?? "";
+  const options: string[] = [...PATIENT_TITLE_OPTIONS];
+  return value && !options.includes(value) ? [...options, value] : options;
+}
+
 export function buildPatientsPath(filters: PatientFilters) {
   const params = new URLSearchParams();
   if (filters.search.trim()) params.set("search", filters.search.trim());

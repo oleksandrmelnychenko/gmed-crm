@@ -97,6 +97,7 @@ import {
   patientRelationTypeLabel,
 } from "./model/detail-model";
 import {
+  patientInitials,
   patientPermissions,
   type PatientAssignment,
   type PatientDetail,
@@ -2209,7 +2210,7 @@ function usePatientDetailPageContent() {
     );
   }
 
-  const initials = patientName(detail).split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
+  const initials = patientInitials(detail);
   const workflowItemCount = workflowChecklist?.items.length ?? 0;
   const handleTogglePatientActivation = async () => {
     try {
