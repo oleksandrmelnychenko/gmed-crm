@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
 import { amountInputText, amountInputValue, normalizeAmountInput } from "./amount-input";
 import { localizeCompanyFinanceError } from "./errors";
+import { payoutMethodForAccount } from "./payment-account";
 import { useFinanceAutoRefresh } from "./use-finance-auto-refresh";
 import { UnassignedInvoiceCorrection } from "./unassigned-invoice-correction";
 import { canCorrectUnassignedInvoice } from "./unassigned-invoice-model";
@@ -229,7 +230,7 @@ export function ProviderSettlementDialog({
     if (defaultAccount) {
       setPaymentForm(current => current.accountId && activeAccounts.some(account => account.id === current.accountId)
         ? current
-        : { ...current, accountId: defaultAccount.id });
+        : { ...current, accountId: defaultAccount.id, method: payoutMethodForAccount(defaultAccount.account_type, current.method) });
     }
   }, [activeAccounts]);
   const initializedIdRef = useRef<string | null>(null);
@@ -312,7 +313,7 @@ export function ProviderSettlementDialog({
           accountId: defaultAccount?.id ?? "",
           amount: amountInputText(result.remaining_provider_liability_gross),
           paidOn: todayIso(),
-          method: "bank_transfer",
+          method: payoutMethodForAccount(defaultAccount?.account_type, "bank_transfer"),
           reference: result.external_invoice_number,
           note: "",
         });
@@ -477,7 +478,10 @@ export function ProviderSettlementDialog({
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className={paymentFieldClassName}>
                     <span>{text.account}</span>
-                    <NativeComboboxSelect className={cn(shellSelectClassName, paymentInputClassName, "w-full text-sm")} required value={paymentForm.accountId} selectedLabel={paymentAccount ? accountLabel(paymentAccount) : undefined} onChange={(event) => editPaymentForm({ accountId: event.target.value })}>
+                    <NativeComboboxSelect className={cn(shellSelectClassName, paymentInputClassName, "w-full text-sm")} required value={paymentForm.accountId} selectedLabel={paymentAccount ? accountLabel(paymentAccount) : undefined} onChange={(event) => editPaymentForm({
+                      accountId: event.target.value,
+                      method: payoutMethodForAccount(activeAccounts.find((account) => account.id === event.target.value)?.account_type, paymentForm.method),
+                    })}>
                       {activeAccounts.map((account) => <option key={account.id} value={account.id}>{accountLabel(account)}</option>)}
                     </NativeComboboxSelect>
                   </label>

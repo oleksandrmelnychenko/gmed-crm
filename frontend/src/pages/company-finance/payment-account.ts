@@ -41,6 +41,22 @@ export function suggestedReceiptAccountId(
   return offered[0]?.id ?? "";
 }
 
+/**
+ * The payout method that goes with the GMED account it is paid from (QA
+ * 2026-12-08 T5-31): a cash box pays in cash, a card account by card; a cash
+ * method left over from a cash box becomes a bank transfer on any other
+ * account. Any other method staff chose stays.
+ */
+export function payoutMethodForAccount(
+  accountType: CompanyFinancialAccount["account_type"] | undefined,
+  currentMethod: string,
+): string {
+  if (accountType === "cash") return "cash";
+  if (accountType === "card") return "card";
+  if (accountType && currentMethod === "cash") return "bank_transfer";
+  return currentMethod;
+}
+
 type Pair = [de: string, ru: string];
 
 const RECEIPT_ACCOUNT_ERRORS: Record<string, Pair> = {

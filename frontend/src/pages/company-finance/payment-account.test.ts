@@ -4,6 +4,7 @@ import { ApiRequestError } from "@/lib/api";
 
 import {
   localizeReceiptAccountError,
+  payoutMethodForAccount,
   receiptAccounts,
   suggestedReceiptAccountId,
 } from "./payment-account";
@@ -64,5 +65,20 @@ describe("localizeReceiptAccountError", () => {
   it("leaves other errors to the invoice error texts", () => {
     expect(localizeReceiptAccountError(new ApiRequestError("Invalid payment date"), "ru")).toBeNull();
     expect(localizeReceiptAccountError(null, "de")).toBeNull();
+  });
+});
+
+// QA 2026-12-08 T5-31: a payout from the cash box kept «Банковский перевод».
+describe("payoutMethodForAccount", () => {
+  it("pays from a cash box in cash and from a card account by card", () => {
+    expect(payoutMethodForAccount("cash", "bank_transfer")).toBe("cash");
+    expect(payoutMethodForAccount("card", "bank_transfer")).toBe("card");
+  });
+
+  it("turns a cash method into a bank transfer on another account and keeps any other choice", () => {
+    expect(payoutMethodForAccount("bank", "cash")).toBe("bank_transfer");
+    expect(payoutMethodForAccount("other", "cash")).toBe("bank_transfer");
+    expect(payoutMethodForAccount("bank", "other")).toBe("other");
+    expect(payoutMethodForAccount(undefined, "cash")).toBe("cash");
   });
 });
