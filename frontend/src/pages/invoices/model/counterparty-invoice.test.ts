@@ -25,6 +25,7 @@ import {
   blankCounterpartyInvoiceForm,
   buildCounterpartyInvoicePayload,
   clearCounterpartyRecipient,
+  counterpartyFormDirty,
   counterpartyInvoiceFormProblem,
   counterpartyLineHasExtras,
   counterpartyRecipientAddressIncomplete,
@@ -341,6 +342,21 @@ describe("counterparty outgoing invoices model", () => {
       address_country: null,
     });
     expect(counterpartyRecipientAddressIncomplete(noCountry)).toBe(true);
+  });
+
+  // QA 2026-12-08 T5-26: «Отмена» closed a filled dialog without asking.
+  it("asks before closing once something was chosen or typed", () => {
+    const blank = blankCounterpartyInvoiceForm();
+    expect(counterpartyFormDirty(blank)).toBe(false);
+    // The standard VAT profile set on open is no entry of its own.
+    expect(counterpartyFormDirty({ ...blank, lines: [{ ...blank.lines[0], taxProfileId: "tp-19" }] })).toBe(false);
+    expect(counterpartyFormDirty(applyDirectoryRecordToForm(blank, clinicRecord))).toBe(true);
+    expect(counterpartyFormDirty({ ...blank, contactName: "Partner GmbH" })).toBe(true);
+    expect(counterpartyFormDirty({ ...blank, internalNote: "Rückfrage" })).toBe(true);
+    expect(counterpartyFormDirty({ ...blank, currency: "CHF" })).toBe(true);
+    expect(counterpartyFormDirty({ ...blank, lines: [{ ...blank.lines[0], unitPriceNet: "10" }] })).toBe(true);
+    expect(counterpartyFormDirty({ ...blank, lines: [{ ...blank.lines[0], comment: "Nachtrag" }] })).toBe(true);
+    expect(counterpartyFormDirty({ ...blank, lines: [...blank.lines, blankFreeFormLine("l1")] })).toBe(true);
   });
 
   it("keeps the extra row of a position open while it holds data", () => {

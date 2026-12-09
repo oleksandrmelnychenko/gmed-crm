@@ -174,6 +174,28 @@ export function counterpartyLineHasExtras(line: DraftFreeFormLineForm): boolean 
   return [line.serviceDate, line.unit, line.discountPercent, line.comment].some((value) => value.trim() !== "");
 }
 
+/**
+ * Something was chosen or typed: closing asks before the form is dropped
+ * («Отмена» closed a filled dialog silently, QA 2026-12-08 T5-26). The VAT
+ * choice of an otherwise empty position does not count.
+ */
+export function counterpartyFormDirty(form: CounterpartyInvoiceFormState): boolean {
+  const blank = blankCounterpartyInvoiceForm();
+  const typed = [
+    form.contactName, form.email, form.phone, form.addressSupplement, form.street, form.zip, form.city,
+    form.vatId, form.taxNumber, form.buyerReference, form.dueDate, form.serviceDateFrom, form.serviceDateTo,
+    form.notes, form.internalNote,
+  ].some((value) => value.trim() !== "");
+  return typed
+    || Boolean(form.selectedRecord || form.relatedOrder)
+    || form.country !== blank.country
+    || form.currency !== blank.currency
+    || form.recipientLanguage !== blank.recipientLanguage
+    || form.lines.length !== 1
+    || form.lines.some((line) => line.description.trim() !== "" || line.unitPriceNet.trim() !== ""
+      || line.quantity.trim() !== "1" || counterpartyLineHasExtras(line));
+}
+
 export function counterpartyInvoiceFormProblem(
   form: CounterpartyInvoiceFormState,
   lang: "de" | "ru",
@@ -306,6 +328,8 @@ type Props = {
   /** Renders only the scrollable form body + footer inside a parent unified dialog. */
   embedded?: boolean;
   onBusyChange?: (busy: boolean) => void;
+  /** Something was entered: the hosting dialog asks before closing. */
+  onDirtyChange?: (dirty: boolean) => void;
 };
 
 /** How the recipient is being named while no directory record is chosen. */
@@ -332,6 +356,7 @@ export function CreateCounterpartyInvoiceDialog({
   onCreated,
   embedded = false,
   onBusyChange,
+  onDirtyChange,
 }: Props) {
   const uiLang: "de" | "ru" = lang === "de" ? "de" : "ru";
   const de = uiLang === "de";
@@ -355,6 +380,11 @@ export function CreateCounterpartyInvoiceDialog({
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
+
+  const dirty = counterpartyFormDirty(form);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   const { selectedRecord } = form;
   const directoryQuery = searchQuery.trim();
@@ -1112,7 +1142,7 @@ export function CreateCounterpartyInvoiceDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+    <Dialog open={open} dirty={dirty} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent
         data-testid="create-counterparty-invoice-dialog"
         showCloseButton={!busy}
