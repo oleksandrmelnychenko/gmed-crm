@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  billedOutsideOrderTotalGross,
   blankOrderPrepaymentTerms,
   orderNotYetBilledGross,
   orderPrepaymentError,
@@ -17,6 +18,22 @@ describe("orderNotYetBilledGross", () => {
     expect(orderNotYetBilledGross(undefined, undefined)).toBe(0);
     // An issued final invoice settles the order with what was delivered.
     expect(orderNotYetBilledGross("788", "550", true)).toBe(0);
+  });
+
+  it("leaves out what was billed for services outside the order total (QA T1-27)", () => {
+    // Order total 4.062,51 without the basket item; billed 2.776,71 with the
+    // basket item's 226,10. Before: 1.285,80; after: 1.511,90.
+    const services = [
+      { planned_revenue_gross: "4062.51", actual_revenue_gross: "1000.00" },
+      { planned_revenue_gross: null, actual_revenue_gross: "226.10" },
+      { planned_revenue_gross: null, actual_revenue_gross: "0.00" },
+    ];
+    expect(orderNotYetBilledGross("4062.51", "2776.71")).toBe(1285.8);
+    expect(billedOutsideOrderTotalGross(services)).toBe(226.1);
+    expect(orderNotYetBilledGross("4062.51", "2776.71", false, billedOutsideOrderTotalGross(services))).toBe(1511.9);
+    expect(billedOutsideOrderTotalGross(undefined)).toBe(0);
+    // A basket-only order counts its items in the total: nothing is left out.
+    expect(billedOutsideOrderTotalGross([{ planned_revenue_gross: "88.06", actual_revenue_gross: "88.06" }])).toBe(0);
   });
 });
 

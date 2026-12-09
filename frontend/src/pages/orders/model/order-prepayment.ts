@@ -87,9 +87,36 @@ export function orderPrepaymentPayload(terms: OrderPrepaymentTerms) {
  * counts issued invoices only, so 788 ordered and 550 billed read as settled
  * (QA 2026-11-01, X3 A-0011).
  */
-export function orderNotYetBilledGross(orderTotal: unknown, billedGross: string | undefined, finalInvoiceIssued = false) {
+export function orderNotYetBilledGross(
+  orderTotal: unknown,
+  billedGross: string | undefined,
+  finalInvoiceIssued = false,
+  /** Billed for services outside the order total (`billedOutsideOrderTotalGross`). */
+  billedOutsideOrderTotal = 0,
+) {
   // The final invoice bills what was delivered; estimate lines it left out are not owed (owner 2026-11-17).
   if (finalInvoiceIssued) return 0;
-  const rest = Number(orderTotal ?? 0) - Number(billedGross ?? 0);
+  const billedOnTotal = Number(billedGross ?? 0) - (Number.isFinite(billedOutsideOrderTotal) ? billedOutsideOrderTotal : 0);
+  const rest = Number(orderTotal ?? 0) - billedOnTotal;
   return Number.isFinite(rest) && rest >= 0.005 ? Math.round(rest * 100) / 100 : 0;
+}
+
+/**
+ * What the patient's invoices billed for services the order total leaves
+ * out (`planned_revenue_gross` null: an order-basket item beside planned
+ * services, a cancelled or not billable line): «Ещё не выставлено счётом»
+ * subtracted it from a total without it, 4.062,51 − 2.776,71 = 1.285,80
+ * instead of 1.511,90 with a billed basket item of 226,10 (QA 2026-12-08,
+ * T1-27). Settlement invoices only, as `actual_revenue_gross` counts them.
+ */
+export function billedOutsideOrderTotalGross(
+  services: ReadonlyArray<{ planned_revenue_gross: string | null; actual_revenue_gross: string }> | null | undefined,
+): number {
+  const cents = (services ?? [])
+    .filter((service) => service.planned_revenue_gross === null)
+    .reduce((sum, service) => {
+      const amount = Number(service.actual_revenue_gross ?? 0);
+      return Number.isFinite(amount) ? sum + toCents(amount) : sum;
+    }, 0);
+  return cents / 100;
 }

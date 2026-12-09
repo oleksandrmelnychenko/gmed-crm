@@ -6,7 +6,7 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import type { Lang } from "@/lib/i18n";
 
 import { counterpartyIncomeNet } from "../model/order-counterparty-income";
-import { orderNotYetBilledGross } from "../model/order-prepayment";
+import { billedOutsideOrderTotalGross, orderNotYetBilledGross } from "../model/order-prepayment";
 import type { OrderDetail, OrderEconomics } from "../model/types";
 import { OrderConciergeSales } from "./order-concierge-sales";
 import { OrderCounterpartyIncome } from "./order-counterparty-income";
@@ -126,18 +126,24 @@ export function OrderFullEconomicsCard({
               />
             </dl>
 
-            {orderNotYetBilledGross(
-              orderDetail.total_estimated,
-              orderEconomics.actual.billed_to_patient_gross,
-              orderEconomics.actual.final_invoice_issued,
-            ) > 0 ? (
-              <StatusChip tone="warning" className="w-fit whitespace-normal" data-testid="order-not-yet-billed">
-                <Info aria-hidden="true" className="size-3.5 shrink-0" />
-                {de
-                  ? `Noch nicht in Rechnung gestellt: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued), orderEconomics.currency)}`
-                  : `Ещё не выставлено счётом: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued), orderEconomics.currency)}`}
-              </StatusChip>
-            ) : null}
+            {(() => {
+              // Billed basket items beside planned services are not in the
+              // order total (QA 2026-12-08, T1-27).
+              const notYetBilled = orderNotYetBilledGross(
+                orderDetail.total_estimated,
+                orderEconomics.actual.billed_to_patient_gross,
+                orderEconomics.actual.final_invoice_issued,
+                billedOutsideOrderTotalGross(orderEconomics.services),
+              );
+              return notYetBilled > 0 ? (
+                <StatusChip tone="warning" className="w-fit whitespace-normal" data-testid="order-not-yet-billed">
+                  <Info aria-hidden="true" className="size-3.5 shrink-0" />
+                  {de
+                    ? `Noch nicht in Rechnung gestellt: ${formatMoney(notYetBilled, orderEconomics.currency)}`
+                    : `Ещё не выставлено счётом: ${formatMoney(notYetBilled, orderEconomics.currency)}`}
+                </StatusChip>
+              ) : null;
+            })()}
 
             <OrderConciergeSales
               economics={orderEconomics}
