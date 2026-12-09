@@ -59,8 +59,11 @@ export TEST_DATABASE_SHARED_TEMPLATE="gmed_ci_template"
 
 annotate_failure() {
   local log="$1" details
+  # A log without any of these lines (psql output) must still be annotated:
+  # under `set -e` and pipefail a grep without a match used to end the script
+  # here, so the job failed with nothing but "exit code 1".
   details="$(sed -E 's/\x1b\[[0-9;]*m//g' "$log" \
-    | grep -E '^ *(FAIL|SIGSEGV|SIGABRT|SIGKILL|TIMEOUT|LEAK) |^---- |panicked at|assertion|^  left:|^ right:|^failures:$|^test result: FAILED|^error: ' \
+    | { grep -E '^ *(FAIL|SIGSEGV|SIGABRT|SIGKILL|TIMEOUT|LEAK) |^---- |panicked at|assertion|^  left:|^ right:|^failures:$|^test result: FAILED|^error: |ERROR: ' || true; } \
     | tail -n 80)"
   if [ -z "$details" ]; then
     details="$(tail -c 8000 "$log")"
@@ -128,7 +131,7 @@ SELECT id, storage_key FROM documents LIMIT 1;
 SELECT id, first_name, last_name, patient_id FROM patients LIMIT 1;
 DO $$
 DECLARE
-  denied_tables text[] := ARRAY['users', 'refresh_tokens', 'audit_log', 'invoices', 'messages', 'leads'];
+  denied_tables text[] := ARRAY['users', 'refresh_tokens', 'audit_log', 'invoices', 'direct_messages', 'leads'];
   tbl text;
 BEGIN
   FOREACH tbl IN ARRAY denied_tables LOOP
