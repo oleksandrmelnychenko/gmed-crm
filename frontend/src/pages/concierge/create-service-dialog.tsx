@@ -33,6 +33,7 @@ import {
   type ServiceDetailsKey,
 } from "@/pages/concierge/service-details";
 import { ServiceDetailsFields } from "@/pages/concierge/service-details-fields";
+import { SERVICE_TEXT_MAX_LENGTH } from "@/pages/concierge/model";
 import {
   PatientVisibilityMark,
   SERVICE_KIND_OPTIONS,
@@ -750,6 +751,7 @@ export function CreateConciergeServiceDialog({
                         </span>
                         <Input
                           value={form.bookingReference}
+                          maxLength={SERVICE_TEXT_MAX_LENGTH.bookingReference}
                           onChange={(event) =>
                             setForm((current) => ({
                               ...current,
@@ -766,6 +768,7 @@ export function CreateConciergeServiceDialog({
                         </span>
                         <Input
                           value={form.vendorName}
+                          maxLength={SERVICE_TEXT_MAX_LENGTH.vendor}
                           onChange={(event) =>
                             setForm((current) => ({ ...current, vendorName: event.target.value }))
                           }
@@ -781,6 +784,7 @@ export function CreateConciergeServiceDialog({
                       </span>
                       <Input
                         value={form.vendorContact}
+                        maxLength={SERVICE_TEXT_MAX_LENGTH.vendor}
                         onChange={(event) =>
                           setForm((current) => ({ ...current, vendorContact: event.target.value }))
                         }
@@ -796,6 +800,7 @@ export function CreateConciergeServiceDialog({
                         </span>
                         <textarea
                           value={form.serviceNotes}
+                          maxLength={SERVICE_TEXT_MAX_LENGTH.serviceNotes}
                           onChange={(event) =>
                             setForm((current) => ({ ...current, serviceNotes: event.target.value }))
                           }
@@ -811,6 +816,7 @@ export function CreateConciergeServiceDialog({
                         </span>
                         <textarea
                           value={form.patientVisibleNote}
+                          maxLength={SERVICE_TEXT_MAX_LENGTH.patientVisibleNote}
                           onChange={(event) =>
                             setForm((current) => ({ ...current, patientVisibleNote: event.target.value }))
                           }
@@ -825,6 +831,7 @@ export function CreateConciergeServiceDialog({
                         </span>
                         <textarea
                           value={form.billingNotes}
+                          maxLength={SERVICE_TEXT_MAX_LENGTH.billingNotes}
                           onChange={(event) =>
                             setForm((current) => ({ ...current, billingNotes: event.target.value }))
                           }

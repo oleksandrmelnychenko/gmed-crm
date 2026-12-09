@@ -35,6 +35,8 @@ export const ORDER_API_ERROR_KEYS: Record<string, string> = {
   agency_service_no_active_price: "api_orders_agency_service_no_active_price",
   // A service counted in rides, pieces or appointments takes a whole quantity (QA T2-36).
   order_service_whole_quantity: "api_orders_service_whole_quantity",
+  // A concierge service text longer than its limit (concierge_services.rs, QA T7-16).
+  concierge_service_text_too_long: "api_concierge_service_text_too_long",
   // The client signed other terms: confirm the reset (QA C3-01, catalogs/orders-round3-ui.ts).
   order_signed_terms_change: "api_orders_signed_terms_change",
   // Keeping the signature for an added service before execution (QA 2026-12-08, T1-06).

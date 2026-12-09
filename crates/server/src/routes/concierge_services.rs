@@ -626,6 +626,28 @@ async fn create_my_concierge_service(
     if !is_valid_service_kind(&service_kind) {
         return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid service_kind");
     }
+    if let Some(resp) = overlong_service_text(&[
+        (
+            "vendor_name",
+            body.vendor_name.as_deref(),
+            None,
+            VENDOR_TEXT_MAX_CHARS,
+        ),
+        (
+            "vendor_contact",
+            body.vendor_contact.as_deref(),
+            None,
+            VENDOR_TEXT_MAX_CHARS,
+        ),
+        (
+            "patient_note",
+            body.patient_note.as_deref(),
+            None,
+            PATIENT_NOTE_MAX_CHARS,
+        ),
+    ]) {
+        return resp;
+    }
 
     let patient_id = match resolve_self_patient_id(&state, &auth).await {
         Ok(value) => value,
@@ -4911,6 +4933,46 @@ async fn create_concierge_service(
             "Service title is required (max 255)",
         );
     }
+    if let Some(resp) = overlong_service_text(&[
+        (
+            "booking_reference",
+            body.booking_reference.as_deref(),
+            None,
+            BOOKING_REFERENCE_MAX_CHARS,
+        ),
+        (
+            "vendor_name",
+            body.vendor_name.as_deref(),
+            None,
+            VENDOR_TEXT_MAX_CHARS,
+        ),
+        (
+            "vendor_contact",
+            body.vendor_contact.as_deref(),
+            None,
+            VENDOR_TEXT_MAX_CHARS,
+        ),
+        (
+            "service_notes",
+            body.service_notes.as_deref(),
+            None,
+            SERVICE_NOTE_MAX_CHARS,
+        ),
+        (
+            "patient_visible_note",
+            body.patient_visible_note.as_deref(),
+            None,
+            NOTE_FOR_PATIENT_MAX_CHARS,
+        ),
+        (
+            "billing_notes",
+            body.billing_notes.as_deref(),
+            None,
+            BILLING_NOTE_MAX_CHARS,
+        ),
+    ]) {
+        return resp;
+    }
 
     let appointment_ctx = match body.appointment_id {
         Some(appointment_id) => {
@@ -5678,6 +5740,57 @@ async fn update_concierge_service(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
+    // Only a text the save changes meets the limits (QA T7-16).
+    let stored_text = |column: &str| {
+        existing
+            .try_get::<Option<String>, _>(column)
+            .unwrap_or_default()
+    };
+    let stored_booking_reference = stored_text("booking_reference");
+    let stored_vendor_name = stored_text("vendor_name");
+    let stored_vendor_contact = stored_text("vendor_contact");
+    let stored_service_notes = stored_text("service_notes");
+    let stored_billing_notes = stored_text("billing_notes");
+    if let Some(resp) = overlong_service_text(&[
+        (
+            "booking_reference",
+            booking_reference.as_deref(),
+            stored_booking_reference.as_deref(),
+            BOOKING_REFERENCE_MAX_CHARS,
+        ),
+        (
+            "vendor_name",
+            vendor_name.as_deref(),
+            stored_vendor_name.as_deref(),
+            VENDOR_TEXT_MAX_CHARS,
+        ),
+        (
+            "vendor_contact",
+            vendor_contact.as_deref(),
+            stored_vendor_contact.as_deref(),
+            VENDOR_TEXT_MAX_CHARS,
+        ),
+        (
+            "service_notes",
+            service_notes.as_deref(),
+            stored_service_notes.as_deref(),
+            SERVICE_NOTE_MAX_CHARS,
+        ),
+        (
+            "patient_visible_note",
+            patient_visible_note.as_deref(),
+            existing_patient_visible_note.as_deref(),
+            NOTE_FOR_PATIENT_MAX_CHARS,
+        ),
+        (
+            "billing_notes",
+            billing_notes.as_deref(),
+            stored_billing_notes.as_deref(),
+            BILLING_NOTE_MAX_CHARS,
+        ),
+    ]) {
+        return resp;
+    }
 
     if let (Some(starts_at), Some(ends_at)) = (starts_at, ends_at)
         && ends_at <= starts_at
@@ -7960,6 +8073,43 @@ fn parse_optional_datetime(
             .map_err(|_| "Invalid datetime (RFC3339)"),
         _ => Ok(None),
     }
+}
+
+/// Longest texts of a concierge service (QA T7-16: a 20 000-character note
+/// reached the patient portal). A booking number and a partner's name or
+/// contact are one line, as in the partner booking; notes stay generous.
+const BOOKING_REFERENCE_MAX_CHARS: usize = 160;
+const VENDOR_TEXT_MAX_CHARS: usize = 255;
+const SERVICE_NOTE_MAX_CHARS: usize = 10_000;
+const NOTE_FOR_PATIENT_MAX_CHARS: usize = 4_000;
+const BILLING_NOTE_MAX_CHARS: usize = 4_000;
+const PATIENT_NOTE_MAX_CHARS: usize = 4_000;
+
+/// The error for the first text of a save longer than its limit: `(field,
+/// value, stored value, limit)`. A stored text passes while the save keeps
+/// it, so a service saved before the limits stays editable.
+fn overlong_service_text(
+    texts: &[(&'static str, Option<&str>, Option<&str>, usize)],
+) -> Option<axum::response::Response> {
+    texts.iter().find_map(|&(field, value, stored, max_chars)| {
+        let value = value?.trim();
+        if stored.is_some_and(|stored| stored.trim() == value) || value.chars().count() <= max_chars
+        {
+            return None;
+        }
+        Some(
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({
+                    "error": "concierge_service_text_too_long",
+                    "message": format!("{field} must not exceed {max_chars} characters"),
+                    "field": field,
+                    "max_length": max_chars,
+                })),
+            )
+                .into_response(),
+        )
+    })
 }
 
 fn parse_optional_text_patch(

@@ -1022,3 +1022,104 @@ async fn a_transfer_task_shows_the_pickup_place() {
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(location(&list), json!("Hotel Bayerischer Hof, Lobby"));
 }
+
+/// QA T7-16: service texts have length limits generous enough for real
+/// notes; a text stored before the limits stays while a save keeps it.
+#[tokio::test]
+async fn service_texts_have_length_limits_but_stored_texts_stay_editable() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let fx = fixture(&ctx.pool, ctx.admin_id, &tag).await;
+    let pm = auth_header_for(fx.pm_id, "patient_manager");
+    let base = json!({
+        "patient_id": fx.patient_id,
+        "assigned_concierge_id": fx.concierge_id,
+        "service_kind": "transfer",
+        "title": "Transfer with notes",
+    });
+
+    let mut too_long = base.clone();
+    too_long["service_notes"] = json!("x".repeat(10_001));
+    let (status, body) = json_request(
+        &ctx.app,
+        "POST",
+        "/api/v1/concierge-services",
+        &pm,
+        Some(too_long),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "concierge_service_text_too_long", "{body}");
+    assert_eq!(body["field"], "service_notes", "{body}");
+    assert_eq!(body["max_length"], 10_000, "{body}");
+
+    // The limit counts characters, not bytes: 4 000 Cyrillic letters pass.
+    let mut at_limit = base.clone();
+    at_limit["patient_visible_note"] = json!("ж".repeat(4_000));
+    at_limit["service_notes"] = json!("x".repeat(10_000));
+    let (status, body) = json_request(
+        &ctx.app,
+        "POST",
+        "/api/v1/concierge-services",
+        &pm,
+        Some(at_limit),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let service_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
+
+    let (status, body) = update_service(
+        &ctx.app,
+        &pm,
+        service_id,
+        json!({ "booking_reference": "B".repeat(161) }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["field"], "booking_reference", "{body}");
+
+    // A note saved before the limits: an unrelated save keeps it, also when
+    // the form sends it back unchanged.
+    let stored_note = "y".repeat(20_000);
+    sqlx::query("UPDATE concierge_services SET patient_visible_note = $2 WHERE id = $1")
+        .bind(service_id)
+        .bind(&stored_note)
+        .execute(&ctx.pool)
+        .await
+        .unwrap();
+    let (status, body) = update_service(
+        &ctx.app,
+        &pm,
+        service_id,
+        json!({ "title": "Renamed transfer" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = update_service(
+        &ctx.app,
+        &pm,
+        service_id,
+        json!({ "title": "Renamed again", "patient_visible_note": stored_note }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Changing it means meeting the limit.
+    let (status, body) = update_service(
+        &ctx.app,
+        &pm,
+        service_id,
+        json!({ "patient_visible_note": "z".repeat(20_001) }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["field"], "patient_visible_note", "{body}");
+    let stored: String =
+        sqlx::query_scalar("SELECT patient_visible_note FROM concierge_services WHERE id = $1")
+            .bind(service_id)
+            .fetch_one(&ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.chars().count(), 20_000);
+}

@@ -81,6 +81,7 @@ import {
   conciergeBillingStatusOptions,
   conciergeServiceStatusOptions,
   isConciergeServiceFinancialLocked,
+  SERVICE_TEXT_MAX_LENGTH,
 } from "@/pages/concierge/model";
 import {
   serviceDetailsError,
@@ -2202,6 +2203,7 @@ function useStaffServicesPageContent() {
                         </span>
                         <Input
                           value={editForm.bookingReference}
+                          maxLength={SERVICE_TEXT_MAX_LENGTH.bookingReference}
                           onChange={(event) =>
                             setEditForm((current) =>
                               current
@@ -2219,6 +2221,7 @@ function useStaffServicesPageContent() {
                         </span>
                         <Input
                           value={editForm.vendorName}
+                          maxLength={SERVICE_TEXT_MAX_LENGTH.vendor}
                           onChange={(event) =>
                             setEditForm((current) =>
                               current ? { ...current, vendorName: event.target.value } : current,
@@ -2234,6 +2237,7 @@ function useStaffServicesPageContent() {
                         </span>
                         <Input
                           value={editForm.vendorContact}
+                          maxLength={SERVICE_TEXT_MAX_LENGTH.vendor}
                           onChange={(event) =>
                             setEditForm((current) =>
                               current
@@ -2272,6 +2276,7 @@ function useStaffServicesPageContent() {
                         </span>
                         <textarea
                           value={editForm.serviceNotes}
+                          maxLength={SERVICE_TEXT_MAX_LENGTH.serviceNotes}
                           onChange={(event) =>
                             setEditForm((current) =>
                               current
@@ -2290,6 +2295,7 @@ function useStaffServicesPageContent() {
                         </span>
                         <textarea
                           value={editForm.patientVisibleNote}
+                          maxLength={SERVICE_TEXT_MAX_LENGTH.patientVisibleNote}
                           onChange={(event) =>
                             setEditForm((current) =>
                               current
@@ -2308,6 +2314,7 @@ function useStaffServicesPageContent() {
                           </span>
                           <textarea
                             value={editForm.billingNotes}
+                            maxLength={SERVICE_TEXT_MAX_LENGTH.billingNotes}
                             onChange={(event) =>
                               setEditForm((current) =>
                                 current

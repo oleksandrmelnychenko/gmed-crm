@@ -865,6 +865,15 @@ export function conciergeBillingStatusOptions(
   return allowed.includes(current) ? [...allowed] : [current, ...allowed];
 }
 
+/** Longest service texts, as the server takes them (concierge_services.rs, QA T7-16). */
+export const SERVICE_TEXT_MAX_LENGTH = {
+  bookingReference: 160,
+  vendor: 255,
+  serviceNotes: 10_000,
+  patientVisibleNote: 4_000,
+  billingNotes: 4_000,
+} as const;
+
 /** The amounts of a billed or settled service are locked. */
 export function isConciergeServiceFinancialLocked(
   service: Pick<ConciergeService, "billing_status"> & Partial<Pick<ConciergeService, "financial_locked">>,

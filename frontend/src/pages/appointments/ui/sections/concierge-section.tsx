@@ -49,6 +49,7 @@ import {
   conciergeBillingStatusOptions,
   conciergeServiceStatusOptions,
   isConciergeServiceFinancialLocked,
+  SERVICE_TEXT_MAX_LENGTH,
 } from "@/pages/concierge/model";
 import {
   ConciergeKeepBookingAction,
@@ -541,6 +542,7 @@ function useAppointmentConciergeSectionContent({
                     <Field label={t.staff_services_form_booking_reference}>
                       <Input
                         value={draft.bookingReference}
+                        maxLength={SERVICE_TEXT_MAX_LENGTH.bookingReference}
                         onChange={(event) =>
                           updateDraft(service.id, {
                             bookingReference: event.target.value,
@@ -565,6 +567,7 @@ function useAppointmentConciergeSectionContent({
                     <Field label={t.staff_services_form_vendor}>
                       <Input
                         value={draft.vendorName}
+                        maxLength={SERVICE_TEXT_MAX_LENGTH.vendor}
                         onChange={(event) =>
                           updateDraft(service.id, { vendorName: event.target.value })
                         }
@@ -574,6 +577,7 @@ function useAppointmentConciergeSectionContent({
                     <Field label={t.staff_services_form_vendor_contact}>
                       <Input
                         value={draft.vendorContact}
+                        maxLength={SERVICE_TEXT_MAX_LENGTH.vendor}
                         onChange={(event) =>
                           updateDraft(service.id, {
                             vendorContact: event.target.value,
@@ -638,6 +642,7 @@ function useAppointmentConciergeSectionContent({
                     <Field label={t.staff_services_form_service_notes}>
                       <textarea
                         value={draft.serviceNotes}
+                        maxLength={SERVICE_TEXT_MAX_LENGTH.serviceNotes}
                         onChange={(event) =>
                           updateDraft(service.id, {
                             serviceNotes: event.target.value,
@@ -799,6 +804,7 @@ function useAppointmentConciergeSectionContent({
           <Field label={t.staff_services_form_vendor}>
             <Input
               value={form.vendorName}
+              maxLength={SERVICE_TEXT_MAX_LENGTH.vendor}
               onChange={(event) =>
                 setForm((current) => ({
                   ...current,
@@ -811,6 +817,7 @@ function useAppointmentConciergeSectionContent({
           <Field label={t.staff_services_form_vendor_contact}>
             <Input
               value={form.vendorContact}
+              maxLength={SERVICE_TEXT_MAX_LENGTH.vendor}
               onChange={(event) =>
                 setForm((current) => ({
                   ...current,
@@ -851,6 +858,7 @@ function useAppointmentConciergeSectionContent({
           <Field label={t.staff_services_form_service_notes}>
             <textarea
               value={form.serviceNotes}
+              maxLength={SERVICE_TEXT_MAX_LENGTH.serviceNotes}
               onChange={(event) =>
                 setForm((current) => ({
                   ...current,
