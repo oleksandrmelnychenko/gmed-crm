@@ -1183,7 +1183,7 @@ export function OrderPatientInvoicesPanel({
                 disabled={createPendingType !== null}
                 onClick={() => void openCreateDialog("final")}
               >
-                {createPendingType === "final" ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />
+                {createPendingType === "final" ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
                 {tx("Итоговый счёт", "Schlussrechnung")}
               </Button>
             </>
