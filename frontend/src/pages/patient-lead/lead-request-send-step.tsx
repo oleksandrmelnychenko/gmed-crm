@@ -1,6 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -79,6 +79,15 @@ export function SendStep({
   // button (QA 2026-11-10, A-3: a disabled button at the end of a long page said nothing).
   const [declarationAsked, setDeclarationAsked] = useState(false);
   const declarationRef = useRef<HTMLDivElement | null>(null);
+  // A send made here leads to the thank-you at the top of the step: on a phone the press
+  // happened 2000+ px below it (QA 2026-12-08, T9-02). A request opened already sent stays put.
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const sentHere = useRef(false);
+  useEffect(() => {
+    if (!request.submitted_at || !sentHere.current) return;
+    sentHere.current = false;
+    if (sectionRef.current) revealCabinetTarget({ element: sectionRef.current, field: false });
+  }, [request.submitted_at]);
   // Staff say how the client confirmed the details before they send for the client.
   const [sendHow, setSendHow] = useState<StaffConsentChannel | "">("");
   const [sendNote, setSendNote] = useState("");
@@ -143,7 +152,9 @@ export function SendStep({
     setError("");
     try {
       // After the last entry of step "data", which is saved when that step is left.
-      onChange(await enqueue(() => submitLeadRequest(request.lead_id, needsDeclaration, recorded)));
+      const submitted = await enqueue(() => submitLeadRequest(request.lead_id, needsDeclaration, recorded));
+      sentHere.current = Boolean(submitted.submitted_at);
+      onChange(submitted);
       // The confirmation belongs to what was sent; a later change is confirmed anew.
       setConfirmed(false);
     } catch (cause) {
@@ -175,7 +186,7 @@ export function SendStep({
   }
 
   return (
-    <section className="flex flex-col gap-3" data-testid="lead-request-send">
+    <section ref={sectionRef} className="flex scroll-mt-4 flex-col gap-3" data-testid="lead-request-send">
       {request.submitted_at ? (
         <>
           <SuccessBanner>
