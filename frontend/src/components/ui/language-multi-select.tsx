@@ -13,15 +13,22 @@ type LanguageOption = {
   labelRu: string;
 };
 
-function displayLanguageLabel(value: string, lang: "de" | "ru") {
+function displayLanguageName(value: string, lang: "de" | "ru" | "en"): string | null {
   const display = cachedLanguageDisplayNames(lang);
-  if (!display) return value.toUpperCase();
+  if (!display) return null;
   try {
-    const label = display.of(value) ?? value.toUpperCase();
+    const label = display.of(value);
+    // Without a name the runtime echoes the code back («aa»): that is no name.
+    if (!label || label.toLowerCase() === value.toLowerCase()) return null;
     return label.charAt(0).toLocaleUpperCase(lang) + label.slice(1);
   } catch {
-    return value.toUpperCase();
+    return null;
   }
+}
+
+/** The language's name in the UI language, else in English, else its code in capitals (QA T3-19: «Aa (aa)»). */
+function displayLanguageLabel(value: string, lang: "de" | "ru") {
+  return displayLanguageName(value, lang) ?? displayLanguageName(value, "en") ?? value.toUpperCase();
 }
 
 /** Comprehensive ISO 639-1 language codes. */
@@ -104,8 +111,8 @@ export function languageLabel(value: string, lang: "de" | "ru") {
   const key = normalizeLanguageKey(value);
   const option = LANGUAGE_OPTIONS.find((item) => normalizeLanguageKey(item.value) === key);
   if (!option) return value;
-
-  return `${languageOptionLabel(option, lang)} (${option.value})`;
+  const label = languageOptionLabel(option, lang);
+  return label.toLowerCase() === option.value.toLowerCase() ? label : `${label} (${option.value})`;
 }
 
 export function LanguageMultiSelect({

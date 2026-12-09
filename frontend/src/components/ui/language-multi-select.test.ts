@@ -14,4 +14,13 @@ describe("patient language dictionary", () => {
     expect(languageLabel("de", "de")).toMatch(/\(de\)$/);
     expect(languageLabel("legacy-language", "ru")).toBe("legacy-language");
   });
+
+  it("never shows a code as its own name, «Aa (aa)» (QA T3-19)", () => {
+    for (const option of LANGUAGE_OPTIONS) {
+      for (const label of [option.labelRu, option.labelDe]) {
+        expect(label.toLowerCase() === option.value && label !== option.value.toUpperCase()).toBe(false);
+      }
+      expect(languageLabel(option.value, "ru")).not.toMatch(new RegExp(`^${option.value} \\(${option.value}\\)$`, "i"));
+    }
+  });
 });

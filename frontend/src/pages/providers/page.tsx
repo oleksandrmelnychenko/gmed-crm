@@ -4697,13 +4697,30 @@ function contactAddLabel(
     : `${addLabel} телефон`;
 }
 
+/** A contact's own label and department, each once («Empfang», «Kardiologie»). */
+function providerContactNames(contact: { label?: string | null; department?: string | null }): string[] {
+  const names: string[] = [];
+  for (const value of [contact.department, contact.label]) {
+    const name = value?.trim();
+    if (name && !names.some((known) => known.toLocaleLowerCase("de-DE") === name.toLocaleLowerCase("de-DE"))) names.push(name);
+  }
+  return names;
+}
+
 function ReadOnlyContacts({
   contacts,
   fallbackPhone,
   fallbackEmail,
   columns = 1,
 }: {
-  contacts: { contact_kind: string; contact_type: string; value: string; is_primary?: boolean }[] | undefined;
+  contacts: {
+    contact_kind: string;
+    contact_type: string;
+    value: string;
+    is_primary?: boolean;
+    label?: string | null;
+    department?: string | null;
+  }[] | undefined;
   fallbackPhone?: string | null;
   fallbackEmail?: string | null;
   columns?: 1 | 2;
@@ -4736,6 +4753,8 @@ function ReadOnlyContacts({
           label={[
             contact.contact_kind === "email" ? t.field_email : t.field_phone,
             contactTypeDisplay(contact.contact_type, t),
+            // The saved label and department name the contact (QA T3-19: saved, never shown).
+            ...providerContactNames(contact),
           ].join(" / ")}
           value={contact.value}
         />
