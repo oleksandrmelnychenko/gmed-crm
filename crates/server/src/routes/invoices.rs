@@ -3195,6 +3195,38 @@ impl InvoicePdfLayout {
         self.y_mm -= amount_mm;
     }
 
+    /// The height `render` takes, drawn on a page without an end.
+    fn measured_height(&self, render: impl FnOnce(&mut Self)) -> f32 {
+        const PROBE_TOP_MM: f32 = 10_000.0;
+        let mut probe = Self {
+            pages: Vec::new(),
+            page_ops: Vec::new(),
+            y_mm: PROBE_TOP_MM,
+            document_reference: String::new(),
+            brand: self.brand.clone(),
+            page_label: String::new(),
+            regular_font: self.regular_font.clone(),
+            bold_font: self.bold_font.clone(),
+            footer_side_lines: Vec::new(),
+        };
+        render(&mut probe);
+        PROBE_TOP_MM - probe.y_mm
+    }
+
+    /// Starts the next page when a block of `height_mm` does not fit below
+    /// but fits on an empty page, so the block is not split.
+    fn keep_together(&mut self, height_mm: f32) {
+        let page_top_mm = INVOICE_PDF_PAGE_HEIGHT_MM - INVOICE_PDF_TOP_MARGIN_MM;
+        // A row asks for 0.4 mm below it (see `table_row`).
+        let needed_mm = height_mm + 0.4;
+        if self.y_mm < page_top_mm
+            && self.y_mm - needed_mm < INVOICE_PDF_CONTENT_BOTTOM_MM
+            && needed_mm <= page_top_mm - INVOICE_PDF_CONTENT_BOTTOM_MM
+        {
+            self.finish_page();
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn text_block(
         &mut self,
@@ -8374,6 +8406,133 @@ fn render_invoice_pdf_pay_qr(layout: &mut InvoicePdfLayout, language: &str, url:
 /// Width of «Datum» in the positions table: `dd.mm.yyyy` on one line.
 const INVOICE_PDF_DATE_COLUMN_MM: f32 = 21.0;
 
+/// The VAT summary per rate, the credited advances and the amount to pay.
+fn render_invoice_pdf_totals(layout: &mut InvoicePdfLayout, context: &InvoicePdfContext) {
+    let language = context.language.as_str();
+    // Net, VAT and gross per rate (§ 14 Abs. 4 Nr. 7 und 8 UStG).
+    let breakdown = document::vat_breakdown(&context.line_items);
+    if !breakdown.is_empty() {
+        layout.table_row(
+            &[
+                (
+                    invoice_pdf_label(language, "item_vat_rate"),
+                    72.0,
+                    InvoicePdfCellAlign::Left,
+                ),
+                (
+                    invoice_pdf_label(language, "column_net"),
+                    34.0,
+                    InvoicePdfCellAlign::Right,
+                ),
+                (
+                    invoice_pdf_label(language, "column_vat"),
+                    34.0,
+                    InvoicePdfCellAlign::Right,
+                ),
+                (
+                    invoice_pdf_label(language, "column_gross"),
+                    34.0,
+                    InvoicePdfCellAlign::Right,
+                ),
+            ],
+            true,
+            true,
+            false,
+        );
+        for row in &breakdown {
+            let label = invoice_pdf_vat_group_label(language, row);
+            let net = format_invoice_pdf_money(&row.net.to_string(), &context.currency);
+            let vat = format_invoice_pdf_money(&row.vat.to_string(), &context.currency);
+            let gross = format_invoice_pdf_money(&row.gross.to_string(), &context.currency);
+            layout.table_row(
+                &[
+                    (&label, 72.0, InvoicePdfCellAlign::Left),
+                    (&net, 34.0, InvoicePdfCellAlign::Right),
+                    (&vat, 34.0, InvoicePdfCellAlign::Right),
+                    (&gross, 34.0, InvoicePdfCellAlign::Right),
+                ],
+                false,
+                false,
+                false,
+            );
+        }
+    }
+    let total_net = format_invoice_pdf_money(&context.total_net, &context.currency);
+    let total_vat = format_invoice_pdf_money(&context.total_vat, &context.currency);
+    let total_gross = format_invoice_pdf_money(&context.total_gross, &context.currency);
+    layout.table_row(
+        &[
+            (
+                invoice_pdf_label(language, "vat_total_row"),
+                72.0,
+                InvoicePdfCellAlign::Left,
+            ),
+            (&total_net, 34.0, InvoicePdfCellAlign::Right),
+            (&total_vat, 34.0, InvoicePdfCellAlign::Right),
+            (&total_gross, 34.0, InvoicePdfCellAlign::Right),
+        ],
+        true,
+        false,
+        false,
+    );
+    render_invoice_pdf_deducted_advances(layout, context);
+    layout.spacer(3.0);
+
+    // Credited advances reduce what is still to pay (§ 14 Abs. 5 UStG), so
+    // the document shows them for the arithmetic to add up. Payments and
+    // credit notes recorded later are not part of the issued invoice; money
+    // received before the release is (owner 2026-11-17).
+    if context.received_payment.is_some() {
+        render_invoice_pdf_received_payment(layout, context, &total_gross);
+    } else if invoice_pdf_amount_is_zero(&context.prepayment_applied_amount)
+        && context.advance_rests.is_empty()
+    {
+        layout.summary_row(
+            invoice_pdf_label(language, "invoice_amount"),
+            &total_gross,
+            true,
+            true,
+        );
+    } else {
+        layout.summary_row(
+            invoice_pdf_label(language, "invoice_amount"),
+            &total_gross,
+            true,
+            false,
+        );
+        if !invoice_pdf_amount_is_zero(&context.prepayment_applied_amount) {
+            layout.summary_row(
+                invoice_pdf_label(language, "prepayment_applied"),
+                &format_invoice_pdf_deduction(
+                    &context.prepayment_applied_amount,
+                    &context.currency,
+                ),
+                false,
+                false,
+            );
+        }
+        // The paid advance money no VAT category took is set off as a
+        // payment: one amount to pay (owner 2026-11-17).
+        render_invoice_pdf_advance_rests(layout, context);
+        layout.summary_row(
+            invoice_pdf_label(
+                language,
+                if context.deducted_advances.is_empty() {
+                    "amount_payable"
+                } else {
+                    "remaining_payable"
+                },
+            ),
+            &format_invoice_pdf_money(
+                &invoice_pdf_payable_after_advances(context).to_string(),
+                &context.currency,
+            ),
+            true,
+            true,
+        );
+    }
+}
+
 fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static str> {
     let language = context.language.as_str();
     // A draft has no number and no invoice date yet: it is printed as a
@@ -8790,128 +8949,11 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
         layout.spacer(6.0);
     }
 
-    // Net, VAT and gross per rate (§ 14 Abs. 4 Nr. 7 und 8 UStG).
-    let breakdown = document::vat_breakdown(&context.line_items);
-    if !breakdown.is_empty() {
-        layout.table_row(
-            &[
-                (
-                    invoice_pdf_label(language, "item_vat_rate"),
-                    72.0,
-                    InvoicePdfCellAlign::Left,
-                ),
-                (
-                    invoice_pdf_label(language, "column_net"),
-                    34.0,
-                    InvoicePdfCellAlign::Right,
-                ),
-                (
-                    invoice_pdf_label(language, "column_vat"),
-                    34.0,
-                    InvoicePdfCellAlign::Right,
-                ),
-                (
-                    invoice_pdf_label(language, "column_gross"),
-                    34.0,
-                    InvoicePdfCellAlign::Right,
-                ),
-            ],
-            true,
-            true,
-            false,
-        );
-        for row in &breakdown {
-            let label = invoice_pdf_vat_group_label(language, row);
-            let net = format_invoice_pdf_money(&row.net.to_string(), &context.currency);
-            let vat = format_invoice_pdf_money(&row.vat.to_string(), &context.currency);
-            let gross = format_invoice_pdf_money(&row.gross.to_string(), &context.currency);
-            layout.table_row(
-                &[
-                    (&label, 72.0, InvoicePdfCellAlign::Left),
-                    (&net, 34.0, InvoicePdfCellAlign::Right),
-                    (&vat, 34.0, InvoicePdfCellAlign::Right),
-                    (&gross, 34.0, InvoicePdfCellAlign::Right),
-                ],
-                false,
-                false,
-                false,
-            );
-        }
-    }
-    let total_net = format_invoice_pdf_money(&context.total_net, &context.currency);
-    let total_vat = format_invoice_pdf_money(&context.total_vat, &context.currency);
-    let total_gross = format_invoice_pdf_money(&context.total_gross, &context.currency);
-    layout.table_row(
-        &[
-            (
-                invoice_pdf_label(language, "vat_total_row"),
-                72.0,
-                InvoicePdfCellAlign::Left,
-            ),
-            (&total_net, 34.0, InvoicePdfCellAlign::Right),
-            (&total_vat, 34.0, InvoicePdfCellAlign::Right),
-            (&total_gross, 34.0, InvoicePdfCellAlign::Right),
-        ],
-        true,
-        false,
-        false,
-    );
-    render_invoice_pdf_deducted_advances(&mut layout, context);
-    layout.spacer(3.0);
-
-    // Credited advances reduce what is still to pay (§ 14 Abs. 5 UStG), so
-    // the document shows them for the arithmetic to add up. Payments and
-    // credit notes recorded later are not part of the issued invoice; money
-    // received before the release is (owner 2026-11-17).
-    if context.received_payment.is_some() {
-        render_invoice_pdf_received_payment(&mut layout, context, &total_gross);
-    } else if invoice_pdf_amount_is_zero(&context.prepayment_applied_amount)
-        && context.advance_rests.is_empty()
-    {
-        layout.summary_row(
-            invoice_pdf_label(language, "invoice_amount"),
-            &total_gross,
-            true,
-            true,
-        );
-    } else {
-        layout.summary_row(
-            invoice_pdf_label(language, "invoice_amount"),
-            &total_gross,
-            true,
-            false,
-        );
-        if !invoice_pdf_amount_is_zero(&context.prepayment_applied_amount) {
-            layout.summary_row(
-                invoice_pdf_label(language, "prepayment_applied"),
-                &format_invoice_pdf_deduction(
-                    &context.prepayment_applied_amount,
-                    &context.currency,
-                ),
-                false,
-                false,
-            );
-        }
-        // The paid advance money no VAT category took is set off as a
-        // payment: one amount to pay (owner 2026-11-17).
-        render_invoice_pdf_advance_rests(&mut layout, context);
-        layout.summary_row(
-            invoice_pdf_label(
-                language,
-                if context.deducted_advances.is_empty() {
-                    "amount_payable"
-                } else {
-                    "remaining_payable"
-                },
-            ),
-            &format_invoice_pdf_money(
-                &invoice_pdf_payable_after_advances(context).to_string(),
-                &context.currency,
-            ),
-            true,
-            true,
-        );
-    }
+    // The VAT summary and the amount to pay stay on one page: a total alone
+    // on the next page reads as a separate document (QA 2026-12-08 T5-22).
+    let totals_height = layout.measured_height(|probe| render_invoice_pdf_totals(probe, context));
+    layout.keep_together(totals_height);
+    render_invoice_pdf_totals(&mut layout, context);
 
     if let Some(text) =
         previous_interims_text(language, &context.previous_interims, &context.currency)
@@ -8957,7 +8999,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             true,
             0.0,
             InvoicePdfColor::Body,
-            0.0,
+            6.0,
             3.0,
         );
         layout.text_block(notes, 10.5, false, 0.0, InvoicePdfColor::Body, 0.0, 0.0);
@@ -21312,6 +21354,36 @@ mod tests {
                     index + 1
                 );
             }
+        }
+    }
+
+    /// QA 2026-12-08 T5-22: «Rechnungsbetrag» went alone onto the next page,
+    /// away from the VAT summary above it. The totals stay on one page.
+    #[test]
+    fn the_amount_to_pay_stays_on_the_page_of_the_vat_summary() {
+        let mut context = sample_context();
+        context.language = "de".to_string();
+        let line = serde_json::json!({
+            "description": "Kardiologische Untersuchung", "quantity": "1",
+            "unit_price": "100.00", "vat_rate": "0", "is_cost_passthrough": false,
+            "line_gross": "100.00"
+        });
+        for count in 1..=24 {
+            context.line_items =
+                super::parse_invoice_pdf_line_items(&serde_json::Value::Array(vec![
+                    line.clone();
+                    count
+                ]));
+            let bytes = build_invoice_pdf(&context).unwrap();
+            let pages = pdf_extract::extract_text_from_mem_by_pages(&bytes).unwrap();
+            let total_page = pages
+                .iter()
+                .position(|page| page.contains("Rechnungsbetrag"))
+                .unwrap_or_else(|| panic!("{count} lines: no invoice amount: {pages:?}"));
+            assert!(
+                pages[total_page].contains("Summe"),
+                "{count} lines: the invoice amount is apart from the VAT summary: {pages:?}"
+            );
         }
     }
 
