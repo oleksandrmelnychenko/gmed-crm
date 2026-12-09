@@ -1322,6 +1322,7 @@ export interface Translations
   invoices_workspace_no_line_items: string;
   invoices_workspace_no_line_items_description: string;
   invoices_workspace_quantity: string;
+  invoices_workspace_unit_price: string;
   invoices_workspace_unit: string;
   invoices_workspace_supporting_documents: string;
   invoices_workspace_supporting_documents_description: string;

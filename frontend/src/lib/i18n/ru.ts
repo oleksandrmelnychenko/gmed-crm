@@ -1388,6 +1388,7 @@ export const ru = {
   invoices_workspace_no_line_items: "Нет позиций",
   invoices_workspace_no_line_items_description: "В этом счёте пока нет материализованных позиций.",
   invoices_workspace_quantity: "Кол-во",
+  invoices_workspace_unit_price: "Цена за ед.",
   invoices_workspace_unit: "Единица",
   invoices_workspace_supporting_documents: "Подтверждающие документы",
   invoices_workspace_supporting_documents_description: "Чеки и счета провайдеров, связанные со строками проходных расходов.",

@@ -96,7 +96,7 @@ import {
   textareaClass as shellTextareaClass,
   tokens,
 } from "@/components/ui-shell";
-import { agencyServiceNameLabel } from "@/lib/agency-service-labels";
+import { agencyServiceNameLabel, agencyServiceUnitShortCount } from "@/lib/agency-service-labels";
 import { appDateKey, appDateKeyOf } from "@/lib/app-time-zone";
 import { clearApiCache } from "@/lib/api";
 import { PaymentMethodWithMark } from "@/components/mollie-mark";
@@ -140,7 +140,7 @@ import {
 import { CREDIT_TRANSFER_METHOD, creditablePrepayments, overpaymentConfirmed, paymentOverpayment } from "./model/overpayment";
 import { CreditBalancePanel } from "./ui/credit-balance-panel";
 import { CreateInvoiceDialog } from "./ui/create-invoice-dialog";
-import { finalOrderServicesPayload } from "./model/final-invoice";
+import { finalOrderServicesPayload, formatQuantity } from "./model/final-invoice";
 import { InvoiceLineComment } from "./ui/invoice-line-comment";
 import { DatevWorkspace } from "./datev/workspace";
 import { invoiceCreationErrorMessage } from "./model/billing-release";
@@ -5503,7 +5503,7 @@ function useStaffInvoicesPageContent() {
                           : 72,
                     }}
                     mobilePrimaryColumnId="description"
-                    mobileDetailColumnIds={["vat_source", "vat_rate", "net", "vat", "gross"]}
+                    mobileDetailColumnIds={["quantity", "unit_price", "vat_source", "vat_rate", "net", "vat", "gross"]}
                     columns={
                       [
                         {
@@ -5580,6 +5580,39 @@ function useStaffInvoicesPageContent() {
                               </div>
                             );
                           },
+                        },
+                        // Quantity and unit price as the invoice prints them (QA T5-19).
+                        {
+                          id: "quantity",
+                          label: t.invoices_workspace_quantity,
+                          accessor: (row) => Number(row.line.quantity),
+                          filterType: "number",
+                          sortable: true,
+                          width: 96,
+                          align: "right",
+                          cellClassName: "h-full py-2",
+                          render: (row) => (
+                            <span className="whitespace-nowrap font-mono text-xs leading-4 tabular-nums text-foreground">
+                              {Number.isFinite(Number(row.line.quantity)) && String(row.line.quantity ?? "").trim() !== ""
+                                ? agencyServiceUnitShortCount(formatQuantity(Number(row.line.quantity)), row.line.unit, t, lang)
+                                : "—"}
+                            </span>
+                          ),
+                        },
+                        {
+                          id: "unit_price",
+                          label: t.invoices_workspace_unit_price,
+                          accessor: (row) => Number(row.line.unit_price),
+                          filterType: "number",
+                          sortable: true,
+                          width: 120,
+                          align: "right",
+                          cellClassName: "h-full py-2",
+                          render: (row) => (
+                            <span className="whitespace-nowrap text-right font-mono text-xs leading-4 tabular-nums text-foreground">
+                              {formatMoney(row.line.unit_price, detail?.currency)}
+                            </span>
+                          ),
                         },
                         {
                           id: "vat_source",

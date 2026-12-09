@@ -4428,6 +4428,15 @@ fn fallback_vat_source(line: &serde_json::Map<String, Value>) -> &'static str {
     if line.get("source").and_then(Value::as_str) == Some("external_invoice") {
         return "pass_through";
     }
+    // A line typed on a counterparty invoice takes the VAT of the tax profile
+    // picked for it, else the rate typed in; it is no legacy snapshot (QA
+    // T5-19).
+    if line.get("source").and_then(Value::as_str) == Some(counterparty::COUNTERPARTY_LINE_SOURCE) {
+        let has_profile = line
+            .get("tax_profile_id")
+            .is_some_and(|value| !value.is_null());
+        return if has_profile { "tax_profile" } else { "manual" };
+    }
     // The closing line of a final and the credit of a never delivered
     // quantity take the VAT of the estimate line they stand for (QA3 D S3-8).
     let from_quote = line.contains_key("quote_id")

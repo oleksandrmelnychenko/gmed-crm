@@ -1393,6 +1393,7 @@ export const de = {
   invoices_workspace_no_line_items: "Keine Positionen",
   invoices_workspace_no_line_items_description: "Diese Rechnung enthält noch keine materialisierten Positionen.",
   invoices_workspace_quantity: "Menge",
+  invoices_workspace_unit_price: "Einzelpreis",
   invoices_workspace_unit: "Einheit",
   invoices_workspace_supporting_documents: "Belege",
   invoices_workspace_supporting_documents_description: "Belege und Provider-Rechnungen, die mit Durchlaufkosten-Positionen verknüpft sind.",

@@ -358,7 +358,7 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
         "PatientManager must not see counterparty invoices in list"
     );
 
-    let (ceo_get_status, _) = json_request(
+    let (ceo_get_status, ceo_detail) = json_request(
         &app,
         "GET",
         &format!("/api/v1/invoices/{clinic_invoice_id}"),
@@ -367,6 +367,12 @@ async fn counterparty_clinic_doctor_and_custom_invoices_full_lifecycle() {
     )
     .await;
     assert_eq!(ceo_get_status, StatusCode::OK);
+    // A typed counterparty line without a tax profile is a manual VAT rate,
+    // not «Исторические данные» (QA T5-19).
+    assert_eq!(
+        ceo_detail["line_items"][0]["vat_source"], "manual",
+        "{ceo_detail}"
+    );
 
     let (scope_list_status, scope_list) = json_request(
         &app,
