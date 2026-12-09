@@ -2228,6 +2228,7 @@ pub(super) async fn update_basket_item(
                     "not_billable_reason": current.not_billable_reason,
                     "description": current.description,
                     "performed_by": current.performed_by,
+                    "provider_id": current.provider_id,
                 },
                 "service_date": service_date.map(|day| day.to_string()),
                 "service_date_to": service_date_to.map(|day| day.to_string()),
@@ -2240,6 +2241,8 @@ pub(super) async fn update_basket_item(
                 "not_billable_reason": not_billable_reason,
                 "description": description,
                 "performed_by": performed_by,
+                // A provider switch is traceable (QA 2026-12-08, T3-07).
+                "provider_id": provider_id,
             }),
         ),
     )

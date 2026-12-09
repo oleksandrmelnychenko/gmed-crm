@@ -3782,6 +3782,21 @@ async fn outlay_with_system_provider_links_external_invoice_and_allows_updating_
             .unwrap();
     assert_eq!(ext_provider_after, Some(other_provider_id));
     assert_eq!(ext_supplier_after.as_deref(), Some("Sonnen-Apotheke"));
+    // The switch is in the audit trail (QA 2026-12-08, T3-07: the update
+    // event named no provider).
+    let switches: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM audit_log
+           WHERE action = 'update_order_basket_item' AND entity_id = $1
+             AND context -> 'previous' ->> 'provider_id' = $2
+             AND context ->> 'provider_id' = $3"#,
+    )
+    .bind(line_id)
+    .bind(pharmacy_id.to_string())
+    .bind(other_provider_id.to_string())
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(switches, 1);
 
     // Explicit null unlinks the provider while keeping the outlay intact.
     let (status, unlinked) = call(
