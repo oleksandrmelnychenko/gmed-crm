@@ -446,7 +446,7 @@ function ServiceMiniMetric({
   const displayValue = serviceDetailValue(value);
 
   return (
-    <div className="flex min-w-[210px] flex-1 items-center justify-between gap-3 rounded-full border border-border bg-muted/20 px-4 py-2">
+    <div className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-full border border-border bg-muted/20 px-4 py-2">
       <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
         {label}
       </span>
@@ -2417,7 +2417,9 @@ function useStaffServicesPageContent() {
                   </Section>
 
                   <Section icon={WalletCards} title={t.staff_services_create_section_finance}>
-                    <div className="grid gap-1.5 md:grid-cols-3">
+                    {/* As many columns as the panel has room for: three fixed
+                        columns overlapped at 1024 px (QA T7-10). */}
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-1.5">
                       <ServiceMiniMetric label={t.providers_services} value={selectedService.provider_service_name} />
                       <ServiceMiniMetric label={t.invoices_workspace_quantity} value={selectedService.quantity} />
                       <ServiceMiniMetric label={t.providers_service_price} value={selectedService.unit_price ? formatPortalCurrency(selectedService.unit_price) : null} />
