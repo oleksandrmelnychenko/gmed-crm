@@ -381,7 +381,11 @@ import {
   OrderCancellationDialog,
 } from "./ui/order-cancellation";
 import { OrderPauseDialog } from "./ui/order-pause-dialog";
-import { normalizeOrderCancellationSettlement } from "./model/order-cancellation";
+import {
+  normalizeOrderCancellationSettlement,
+  orderCancellationReasonLabel,
+} from "./model/order-cancellation";
+import { mergedOrderHistory } from "./model/order-status-history";
 import { debtRecheckCopy } from "./model/debt-recheck";
 import { OrderFollowupMilestones } from "./ui/order-followup-milestones";
 import { readableServiceLineNotes } from "./model/service-line-notes";
@@ -1708,6 +1712,11 @@ function useOrdersPageContent() {
   const orderNeedSummary = useMemo(
     () => summarizeOrderNeeds(orderDetail?.needs_description),
     [orderDetail?.needs_description],
+  );
+  // Phase and status changes (pause, completion, cancellation) in one history (QA T2-33).
+  const orderHistoryEntries = useMemo(
+    () => mergedOrderHistory(orderDetail?.lifecycle?.history, orderDetail?.lifecycle?.status_history),
+    [orderDetail?.lifecycle?.history, orderDetail?.lifecycle?.status_history],
   );
   const serviceGroupMetrics = useMemo(
     () => ({
@@ -5653,49 +5662,83 @@ function useOrdersPageContent() {
 
                 {shouldRenderOrderSection("followup") &&
                 activeFollowupSubTab === "tasks" &&
-                (orderDetail.lifecycle?.history?.length ?? 0) > 0 ? (
+                orderHistoryEntries.length > 0 ? (
                   <details className="group overflow-hidden rounded-xl border border-border/70 bg-card">
                     <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
                       <SectionHeading icon={History}>
-                        {l("orders_historie")} ({orderDetail.lifecycle?.history?.length ?? 0})
+                        {l("orders_historie")} ({orderHistoryEntries.length})
                       </SectionHeading>
                       <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
                     </summary>
                     <div className="space-y-3 border-t border-border/60 p-4 pl-8">
-                      {(orderDetail.lifecycle?.history ?? []).map((event, index) => (
+                      {orderHistoryEntries.map((entry, index) => (
                         <div
-                          key={[
-                            event.created_at,
-                            event.from_stage ?? "",
-                            event.to_stage,
-                            event.transition_kind,
-                            event.note ?? "",
-                          ].join("|")}
+                          key={
+                            entry.kind === "phase"
+                              ? [
+                                  entry.at,
+                                  entry.event.from_stage ?? "",
+                                  entry.event.to_stage,
+                                  entry.event.transition_kind,
+                                  entry.event.note ?? "",
+                                ].join("|")
+                              : [entry.at, "status", entry.change.status].join("|")
+                          }
+                          data-testid={entry.kind === "status" ? "order-history-status-change" : undefined}
                           className={cn(
                             "relative",
-                            index < (orderDetail.lifecycle?.history?.length ?? 0) - 1 &&
+                            index < orderHistoryEntries.length - 1 &&
                               "before:absolute before:-bottom-5 before:-left-4 before:top-3 before:w-px before:bg-border",
                           )}
                         >
                           <span className="absolute -left-[1.125rem] top-1.5 z-10 size-2 rounded-full bg-muted-foreground ring-4 ring-background" />
                           <div className="flex flex-wrap items-center gap-2">
                             <div className={tokens.text.sectionTitle}>
-                              {event.from_stage
-                                ? `${phaseLabel(event.from_stage)} → ${phaseLabel(event.to_stage)}`
-                                : phaseLabel(event.to_stage)}
+                              {entry.kind === "status"
+                                ? entry.change.from_status
+                                  ? `${orderStatusLabel(entry.change.from_status)} → ${orderStatusLabel(entry.change.status)}`
+                                  : orderStatusLabel(entry.change.status)
+                                : entry.event.from_stage
+                                  ? `${phaseLabel(entry.event.from_stage)} → ${phaseLabel(entry.event.to_stage)}`
+                                  : phaseLabel(entry.event.to_stage)}
                             </div>
                             <span className="text-xs text-muted-foreground">
-                              {formatDateTimeLabel(event.created_at)}
+                              {formatDateTimeLabel(entry.at)}
                             </span>
                           </div>
-                          <div className="mt-1.5 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                            <span className="font-medium text-foreground">
-                              {transitionKindLabel(event.transition_kind)}
-                            </span>
-                            {event.note ? (
-                              <p className="mt-1 leading-snug">{event.note}</p>
-                            ) : null}
-                          </div>
+                          {entry.kind === "status" ? (
+                            entry.change.changed_by_name ||
+                            entry.change.note ||
+                            entry.change.contract_terminated ? (
+                              <div className="mt-1.5 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                                {entry.change.changed_by_name ? (
+                                  <span className="font-medium text-foreground">
+                                    {entry.change.changed_by_name}
+                                  </span>
+                                ) : null}
+                                {entry.change.contract_terminated ? (
+                                  <p className="mt-1 leading-snug">
+                                    {lang === "de"
+                                      ? "Rahmenvertrag gekündigt"
+                                      : "Рамочный договор расторгнут"}
+                                  </p>
+                                ) : entry.change.note ? (
+                                  <p className="mt-1 whitespace-pre-line break-words leading-snug">
+                                    {orderCancellationReasonLabel(entry.change.note, lang)}
+                                  </p>
+                                ) : null}
+                              </div>
+                            ) : null
+                          ) : (
+                            <div className="mt-1.5 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                              <span className="font-medium text-foreground">
+                                {transitionKindLabel(entry.event.transition_kind)}
+                              </span>
+                              {entry.event.note ? (
+                                <p className="mt-1 leading-snug">{entry.event.note}</p>
+                              ) : null}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>

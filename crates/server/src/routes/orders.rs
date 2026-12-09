@@ -2038,6 +2038,8 @@ async fn load_order_lifecycle(
         }));
     }
 
+    let status_history = load_order_status_history(state, order_id).await?;
+
     let next_phase = next_order_phase(current_phase);
     let mut transition_gate =
         load_order_transition_gate(state, order_id, current_phase, process_gates).await?;
@@ -2085,7 +2087,68 @@ async fn load_order_lifecycle(
         "allowed_transitions": allowed_transitions,
         "allowed_status_transitions": status_transitions,
         "history": history,
+        "status_history": status_history,
     }))
+}
+
+/// The status changes of an order (pause, resumption, completion,
+/// cancellation), newest first, from the audit rows written with them: who
+/// changed the status, when, and the reason given. The phase history above
+/// holds phase changes only (QA T2-33); a pause reason is the note of its
+/// status change (QA T2-34). Audit rows of orders are kept for the configured
+/// retention (`cleanup_audit_log_days`, 365 days by default).
+async fn load_order_status_history(
+    state: &AppState,
+    order_id: Uuid,
+) -> Result<Vec<serde_json::Value>, axum::response::Response> {
+    let rows = sqlx::query(
+        r#"SELECT log.context ->> 'from_status' AS from_status,
+                  COALESCE(log.context ->> 'status', 'cancelled') AS status,
+                  CASE log.action
+                      WHEN 'update_order_status' THEN log.context ->> 'note'
+                      WHEN 'cancel_order' THEN log.context ->> 'reason'
+                  END AS note,
+                  log.action = 'terminate_order_for_contract' AS contract_terminated,
+                  log.user_id AS changed_by,
+                  actor.name AS changed_by_name,
+                  log.created_at
+           FROM audit_log log
+           LEFT JOIN users actor ON actor.id = log.user_id
+           WHERE log.entity_type = 'order'
+             AND log.entity_id = $1
+             AND log.action IN (
+                 'update_order_status', 'cancel_order', 'terminate_order_for_contract'
+             )
+           ORDER BY log.created_at DESC
+           LIMIT 50"#,
+    )
+    .bind(order_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, order_id = %order_id, "load order status history");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load order lifecycle",
+        )
+    })?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            serde_json::json!({
+                "from_status": row.try_get::<Option<String>, _>("from_status").unwrap_or_default(),
+                "status": row.try_get::<String, _>("status").unwrap_or_default(),
+                "note": row.try_get::<Option<String>, _>("note").unwrap_or_default(),
+                "contract_terminated": row.try_get::<bool, _>("contract_terminated").unwrap_or(false),
+                "changed_by": row.try_get::<Option<Uuid>, _>("changed_by").unwrap_or_default(),
+                "changed_by_name": row.try_get::<Option<String>, _>("changed_by_name").unwrap_or_default(),
+                "created_at": row
+                    .try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")
+                    .map(|value| value.to_rfc3339())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect())
 }
 
 fn lifecycle_gate_err(phase: &str, reasons: &[String]) -> axum::response::Response {

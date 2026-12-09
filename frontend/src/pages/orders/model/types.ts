@@ -645,7 +645,7 @@ export type OrderFollowupFlow = {
   blocking_reasons: string[];
 };
 
-type LifecycleEvent = {
+export type LifecycleEvent = {
   from_stage: string | null;
   to_stage: string;
   transition_kind: string;
@@ -665,6 +665,19 @@ export type OrderStatusTransition = {
   reasons: string[];
 };
 
+/** A status change of the order (pause, resumption, completion, cancellation) from its audit trail. */
+export type OrderStatusChange = {
+  from_status: OrderStatus | null;
+  status: OrderStatus;
+  /** The pause reason, or the reason of a cancellation. */
+  note: string | null;
+  /** Stopped by the termination of its framework contract. */
+  contract_terminated?: boolean;
+  changed_by: string | null;
+  changed_by_name: string | null;
+  created_at: string;
+};
+
 type OrderLifecycle = {
   current_stage: OrderPhase;
   stage_entered_at: string | null;
@@ -672,6 +685,8 @@ type OrderLifecycle = {
   allowed_transitions: OrderLifecycleTransition[];
   allowed_status_transitions: OrderStatusTransition[];
   history: LifecycleEvent[];
+  /** Newest first (QA T2-33). Absent in older payloads. */
+  status_history?: OrderStatusChange[];
 };
 
 export type WorkflowChecklistItem = {

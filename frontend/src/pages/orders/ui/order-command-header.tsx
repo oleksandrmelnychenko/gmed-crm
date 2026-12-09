@@ -42,6 +42,7 @@ import {
 import { joinBlockingReasons } from "../model/blocking-reasons";
 import { estimateOutdatedMessage } from "../model/estimate-outdated";
 import type { OrderNextStep } from "../model/order-next-step";
+import { currentStatusChange } from "../model/order-status-history";
 import type {
   OrderDetail,
   OrderStatus,
@@ -280,6 +281,8 @@ export function OrderCommandHeader({
   const accentStatus = orderDetail.status === "paused" || orderDetail.status === "cancelled";
   const currentPhaseBlocked =
     orderNextStepBlocked && orderNextStep?.kind !== "terminal" && orderNextStepReasons.length > 0;
+  // Who paused, completed or cancelled the order, when, and the pause reason (QA T2-33).
+  const statusChange = currentStatusChange(orderDetail.status, orderDetail.lifecycle?.status_history);
 
   return (
     <section
@@ -334,6 +337,28 @@ export function OrderCommandHeader({
                 {tx("Обновлено", "Aktualisiert")} {formatDateTimeLabel(orderDetail.updated_at)}
               </span>
             </p>
+            {statusChange ? (
+              <p
+                data-testid="order-status-change"
+                className={cn(
+                  "mt-0.5 break-words text-[12px]",
+                  orderDetail.status === "paused"
+                    ? "font-medium text-amber-800 dark:text-amber-300"
+                    : "text-muted-foreground",
+                )}
+              >
+                {orderDetail.status === "paused"
+                  ? tx("На паузе с", "Pausiert seit")
+                  : orderDetail.status === "completed"
+                    ? tx("Завершён", "Abgeschlossen am")
+                    : tx("Отменён", "Storniert am")}{" "}
+                {formatDateTimeLabel(statusChange.created_at)}
+                {statusChange.changed_by_name ? ` · ${statusChange.changed_by_name}` : ""}
+                {orderDetail.status === "paused" && statusChange.note
+                  ? ` · ${tx("Причина", "Grund")}: ${statusChange.note}`
+                  : ""}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2">

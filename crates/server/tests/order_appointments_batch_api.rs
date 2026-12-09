@@ -932,6 +932,31 @@ async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open(
     .await
     .unwrap();
     assert_eq!(note.as_deref(), Some("Patient travels later"));
+    // The order shows who paused it, when and why (QA T2-33).
+    let (status, body) = json_request(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/orders/{}", fx.order_id),
+        &fx.pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let latest = &body["lifecycle"]["status_history"][0];
+    assert_eq!(latest["status"], "paused", "{body}");
+    assert_eq!(latest["from_status"], "active");
+    assert_eq!(latest["note"], "Patient travels later");
+    assert!(
+        latest["changed_by_name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("patient_manager ")),
+        "{latest}"
+    );
+    assert!(
+        latest["created_at"]
+            .as_str()
+            .is_some_and(|at| !at.is_empty())
+    );
 
     // No visits from the grid, not even as a dry run, and no single visit.
     let (status, body) = post_batch(
@@ -1020,6 +1045,19 @@ async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open(
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/orders/{}", fx.order_id),
+        &fx.pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let history = &body["lifecycle"]["status_history"];
+    assert_eq!(history[0]["status"], "active", "{body}");
+    assert_eq!(history[0]["note"], Value::Null);
+    assert_eq!(history[1]["status"], "paused");
     let (status, body) = post_batch(
         &fx,
         &fx.pm,
