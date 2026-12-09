@@ -65,7 +65,8 @@ test.describe("lead wizard: who pays (live QA 2026-10-24)", () => {
     await page.goto("/leads");
     await page.getByRole("button", { name: /Новый лид/ }).first().click();
     let wizard = page.getByRole("dialog").last();
-    const suffix = Date.now().toString(36);
+    // Letters only: a name takes Latin letters as in the passport (QA T9-13).
+    const suffix = Date.now().toString(36).replace(/\d/g, (digit) => "abcdefghij"[Number(digit)]);
     await wizard.getByLabel(/^Имя\s*\*?$/).fill("Lina");
     await wizard.getByLabel(/^Фамилия\s*\*?$/).fill(`Elternzahlt ${suffix}`);
     await wizard.getByRole("spinbutton", { name: pickerSection.year }).first().fill("2016");

@@ -11,6 +11,7 @@ import {
   useLanguageBound,
 } from "@/lib/i18n";
 import { actorRole, hasCapability, type Actor } from "@/lib/permissions";
+import { nameNeedsLatinSpelling } from "@/pages/patient-lead/name-transliteration";
 
 import type {
   FailedLeadResolutionForm,
@@ -289,6 +290,22 @@ export function isTrustedContactNameInvalidError(error: unknown): boolean {
 /** The passport-name rule of the lead cabinet, in the wizard's words. */
 export function passportNameRuleText(tx: LeadErrorTranslator): string {
   return tx("Только латинские буквы, как в загранпаспорте.", "Nur lateinische Buchstaben wie im Reisepass.");
+}
+
+/**
+ * The lead's own name under the cabinet's rule (QA T9-13, T6-19): Latin
+ * letters as in the passport, as for a parent. Only a new or changed value is
+ * checked, so a stored name does not hold the rest of the step.
+ */
+export function leadPassportNameError(
+  value: string,
+  stored: string | null | undefined,
+  tx: LeadErrorTranslator,
+): string | null {
+  const oneLine = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
+  const next = oneLine(value);
+  if (!next || next === oneLine(stored)) return null;
+  return nameNeedsLatinSpelling(next) ? passportNameRuleText(tx) : null;
 }
 
 /**

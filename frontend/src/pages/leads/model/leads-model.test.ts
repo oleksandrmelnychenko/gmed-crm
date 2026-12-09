@@ -15,6 +15,7 @@ import {
   leadOpenBlockingReasons,
   leadErrorBlockingReasons,
   leadErrorMessage,
+  leadPassportNameError,
   leadPermissions,
   leadReadinessCheckLabel,
   leadReadinessReasonLabel,
@@ -557,5 +558,22 @@ describe("readiness check payer_identified (backend 2026-10-25)", () => {
       body: { error: "Unprocessable Entity", code: "payer_not_identified", blocking_reasons: ["Third-party payer is not identified"] },
     });
     expect(leadErrorMessage(refused, tx)).toBe("Заполните анкету плательщика по ссылке или загрузите подписанную на бумаге Selbstauskunft и документ плательщика");
+  });
+});
+
+describe("leadPassportNameError (QA T9-13, T6-19)", () => {
+  const tx = (ru: string) => ru;
+
+  it("refuses a new name the lead cabinet would not take, as for a parent", () => {
+    expect(leadPassportNameError("T9 Adam", "", tx)).toBe("Только латинские буквы, как в загранпаспорте.");
+    expect(leadPassportNameError("Олександра", null, tx)).toBe("Только латинские буквы, как в загранпаспорте.");
+    expect(leadPassportNameError("Adam2", "Adam", tx)).toBe("Только латинские буквы, как в загранпаспорте.");
+  });
+
+  it("takes passport spellings and leaves an empty or unchanged stored name alone", () => {
+    expect(leadPassportNameError("Zoë Müller-Łukasz O'Neil", "", tx)).toBeNull();
+    expect(leadPassportNameError("  ", "", tx)).toBeNull();
+    // A name stored before the rule still saves with the rest of the step.
+    expect(leadPassportNameError(" T9  Adam ", "T9 Adam", tx)).toBeNull();
   });
 });

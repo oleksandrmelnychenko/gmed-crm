@@ -451,6 +451,7 @@ import {
   leadServerFieldError,
   normalizeLeadServiceSelection,
   normalizeLeadServiceValue,
+  leadPassportNameError,
   passportNameRuleText,
   updateLeadServiceSelection,
   useLeadLabels,
@@ -999,6 +1000,7 @@ type MasterFieldKey =
   | "guardian"
   | "firstName"
   | "lastName"
+  | "middleName"
   | "birthDate"
   | "legalSex"
   | "email"
@@ -1129,6 +1131,7 @@ const MASTER_FIELD_ORDER: MasterFieldKey[] = [
   "guardian",
   "firstName",
   "lastName",
+  "middleName",
   "birthDate",
   "legalSex",
   "email",
@@ -1149,6 +1152,7 @@ const MASTER_FIELD_IDS: Record<MasterFieldKey, string> = {
   guardian: "lead-wizard-guardian",
   firstName: "lead-wizard-first-name",
   lastName: "lead-wizard-last-name",
+  middleName: "lead-wizard-middle-name",
   birthDate: "lead-wizard-birth-date",
   legalSex: "lead-wizard-legal-sex",
   email: "lead-wizard-email",
@@ -3088,6 +3092,7 @@ function masterValidationIssues(errors: MasterValidationErrors, tx: Tx): Validat
     guardian: tx("Родитель или законный представитель", "Elternteil oder gesetzlicher Vertreter"),
     firstName: tx("Имя", "Vorname"),
     lastName: tx("Фамилия", "Nachname"),
+    middleName: tx("Отчество / второе имя", "Zweiter Vorname"),
     birthDate: tx("Дата рождения", "Geburtsdatum"),
     legalSex: tx("Пол согласно документам", "Geschlecht laut Ausweisdokument"),
     email: tx("Электронная почта", "E-Mail-Adresse"),
@@ -3306,7 +3311,7 @@ function minorEmailOptional(draft: Pick<Draft, "birthDate">): boolean {
 }
 
 /** The stored names, city and phone of the lead (shared rules: a change only). */
-type StoredPersonFields = { firstName?: string | null; lastName?: string | null; city?: string | null; phone?: string | null; email?: string | null };
+type StoredPersonFields = { firstName?: string | null; lastName?: string | null; middleName?: string | null; city?: string | null; phone?: string | null; email?: string | null };
 
 function validateMasterDraft(
   draft: Draft | null,
@@ -3332,6 +3337,19 @@ function validateMasterDraft(
   else if (changedValue(draft.firstName, stored.firstName) && oneLine(draft.firstName).length > PERSON_NAME_MAX) errors.firstName = nameTooLong;
   if (!draft.lastName.trim()) errors.lastName = required;
   else if (changedValue(draft.lastName, stored.lastName) && oneLine(draft.lastName).length > PERSON_NAME_MAX) errors.lastName = nameTooLong;
+  // The names as the lead cabinet takes them: Latin letters as in the passport,
+  // like a parent's name in this wizard (QA T9-13, T6-19). A repeat request
+  // keeps the name of the patient record it continues.
+  if (!repeatIntake) {
+    const passportName = {
+      firstName: leadPassportNameError(draft.firstName, stored.firstName, tx),
+      lastName: leadPassportNameError(draft.lastName, stored.lastName, tx),
+      middleName: leadPassportNameError(draft.middleName, stored.middleName, tx),
+    };
+    if (!errors.firstName && passportName.firstName) errors.firstName = passportName.firstName;
+    if (!errors.lastName && passportName.lastName) errors.lastName = passportName.lastName;
+    if (passportName.middleName) errors.middleName = passportName.middleName;
+  }
   if (changedValue(draft.city, stored.city) && oneLine(draft.city).length > PERSON_CITY_MAX) {
     errors.city = tx(`Не более ${PERSON_CITY_MAX} символов`, `Höchstens ${PERSON_CITY_MAX} Zeichen`);
   }
@@ -5911,8 +5929,8 @@ export function LeadWizard({
   const masterEmailNoMail = useEmailDomainStatus(draft?.email ?? "") === "no_mail";
   const cabinetConsents = useMemo(() => cabinetConsentsOf(lead?.readiness), [lead?.readiness]);
   const storedPerson = useMemo<StoredPersonFields>(
-    () => ({ firstName: lead?.first_name, lastName: lead?.last_name, city: lead?.city, phone: lead?.phone, email: lead?.email }),
-    [lead?.first_name, lead?.last_name, lead?.city, lead?.phone, lead?.email],
+    () => ({ firstName: lead?.first_name, lastName: lead?.last_name, middleName: lead?.middle_name, city: lead?.city, phone: lead?.phone, email: lead?.email }),
+    [lead?.first_name, lead?.last_name, lead?.middle_name, lead?.city, lead?.phone, lead?.email],
   );
   const strictMasterErrors = useMemo(
     () => validateMasterDraft(draft, tx, isRepeatIntake, masterEmailNoMail, cabinetConsents.healthcare, storedPerson),
@@ -10131,13 +10149,23 @@ ${serviceCommentLines.join("\n")}`
                     onChange={(event) => patch("lastName", event.target.value)}
                   />
                 </Field>
-                <Field label={tx("Отчество / второе имя", "Zweiter Vorname")} note={clientVisibleNote} portalField="middle_name" htmlFor={STEP1_CONTROL_IDS.middleName}>
+                <Field
+                  label={tx("Отчество / второе имя", "Zweiter Vorname")}
+                  note={clientVisibleNote}
+                  portalField="middle_name"
+                  error={visibleMasterError("middleName")}
+                  errorId={`${MASTER_FIELD_IDS.middleName}-error`}
+                  htmlFor={STEP1_CONTROL_IDS.middleName}
+                >
                   <Input
                     id={STEP1_CONTROL_IDS.middleName}
                     className={inputClass}
                     name="middle_name"
                     autoComplete="additional-name"
+                    aria-invalid={Boolean(visibleMasterError("middleName"))}
+                    aria-describedby={visibleMasterError("middleName") ? `${MASTER_FIELD_IDS.middleName}-error` : undefined}
                     value={draft.middleName}
+                    onBlur={() => touchMasterField("middleName")}
                     onChange={(event) => patch("middleName", event.target.value)}
                   />
                 </Field>
