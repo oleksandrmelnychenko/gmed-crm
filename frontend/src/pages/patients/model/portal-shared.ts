@@ -1350,6 +1350,20 @@ export const PORTAL_REQUEST_DATE_PROBLEM_KEYS: Record<PortalRequestDateProblem, 
   past: "api_appointment_request_date_in_past",
 };
 
+/**
+ * Neither a preferred date nor a reason: the server refuses the request
+ * (`appointment_request_date_or_reason_required`, blank text counts as none).
+ */
+export function portalRequestNeedsDateOrReason(
+  from: string | null | undefined,
+  to: string | null | undefined,
+  reason: string | null | undefined,
+): boolean {
+  return !from?.trim() && !to?.trim() && !reason?.trim();
+}
+
+export const PORTAL_REQUEST_DATE_OR_REASON_KEY = "api_appointment_request_date_or_reason_required";
+
 export function formatPortalFileSize(value?: number | null) {
   if (!value || value <= 0) return portalNotSetLabel();
   if (value < 1024) return `${value} B`;

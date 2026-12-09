@@ -9,12 +9,14 @@ import {
   feedbackStatusLabel,
   formatPortalAverage,
   isOpenOwnServiceRequest,
+  PORTAL_REQUEST_DATE_OR_REASON_KEY,
   PORTAL_REQUEST_DATE_PROBLEM_KEYS,
   portalUpcomingServices,
   portalAppointmentPlaceLabel,
   portalDocumentTypeLabels,
   portalDocumentValueLabel,
   portalRequestDateProblem,
+  portalRequestNeedsDateOrReason,
   portalServiceStatus,
 } from "./portal-shared";
 
@@ -41,6 +43,16 @@ describe("appointment request dates (global QA 2026-11-10)", () => {
       expect(t("de").uiText[key], key).toBeTruthy();
       expect(t("ru").uiText[key]).not.toMatch(/preferred_date|must be/);
     }
+  });
+
+  it("asks for a date or a reason before sending, as the server does (QA 2026-12-08, T9-09)", () => {
+    expect(portalRequestNeedsDateOrReason("", "", "")).toBe(true);
+    expect(portalRequestNeedsDateOrReason(null, undefined, "   ")).toBe(true);
+    expect(portalRequestNeedsDateOrReason("2031-05-10", "", "")).toBe(false);
+    expect(portalRequestNeedsDateOrReason("", "2031-05-12", "")).toBe(false);
+    expect(portalRequestNeedsDateOrReason("", "", "Kontrolle")).toBe(false);
+    expect(t("ru").uiText[PORTAL_REQUEST_DATE_OR_REASON_KEY]).toBe("Укажите желаемую дату или причину визита.");
+    expect(t("de").uiText[PORTAL_REQUEST_DATE_OR_REASON_KEY]).toBeTruthy();
   });
 });
 

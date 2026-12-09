@@ -65,10 +65,12 @@ import {
   appointmentRequestStatusTone,
   appointmentStatusTone,
   followupStatusTone,
+  PORTAL_REQUEST_DATE_OR_REASON_KEY,
   PORTAL_REQUEST_DATE_PROBLEM_KEYS,
   portalPreferredDateRange,
   portalOrderPhaseLabel as sharedPortalOrderPhaseLabel,
   portalRequestDateProblem,
+  portalRequestNeedsDateOrReason,
   usePortalLabels,
 } from "@/pages/patients/model/portal-shared";
 import {
@@ -389,6 +391,19 @@ function usePatientAppointmentsPageContent() {
   );
 
   const submitRequestInFlightRef = useRef(false);
+  // The message stands at the end of the form, right above the buttons: a refused send
+  // brings it into view (QA 2026-12-08, T9-09: on a phone it stayed 300 px below the fold).
+  const requestErrorRef = useRef<HTMLDivElement | null>(null);
+  const [requestErrorReveal, setRequestErrorReveal] = useState(0);
+  useEffect(() => {
+    if (!requestErrorReveal) return;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    requestErrorRef.current?.scrollIntoView?.({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  }, [requestErrorReveal]);
+  const showRequestError = (message: string) => {
+    dispatchPageState({ requestError: message, requestBusy: false });
+    setRequestErrorReveal((value) => value + 1);
+  };
 
   async function handleSubmitRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -402,7 +417,12 @@ function usePatientAppointmentsPageContent() {
       appDateKey(),
     );
     if (dateProblem) {
-      dispatchPageState({ requestError: uiText(PORTAL_REQUEST_DATE_PROBLEM_KEYS[dateProblem], lang) });
+      showRequestError(uiText(PORTAL_REQUEST_DATE_PROBLEM_KEYS[dateProblem], lang));
+      return;
+    }
+    // Said here, as the server would (QA 2026-12-08, T9-09).
+    if (portalRequestNeedsDateOrReason(requestForm.preferredDateFrom, requestForm.preferredDateTo, requestForm.reason)) {
+      showRequestError(uiText(PORTAL_REQUEST_DATE_OR_REASON_KEY, lang));
       return;
     }
     submitRequestInFlightRef.current = true;
@@ -436,13 +456,11 @@ function usePatientAppointmentsPageContent() {
         requestBusy: false,
       }));
     } catch (err) {
-      dispatchPageState({
-        requestError:
-          err instanceof Error
-            ? err.message
-            : t.portal_appointments_failed_to_send_appointment_request,
-        requestBusy: false,
-      });
+      showRequestError(
+        err instanceof Error
+          ? err.message
+          : t.portal_appointments_failed_to_send_appointment_request,
+      );
     } finally {
       submitRequestInFlightRef.current = false;
     }
@@ -964,7 +982,7 @@ function usePatientAppointmentsPageContent() {
               </Field>
             </div>
           </Section>
-            {requestError ? <Banner tone="error">{requestError}</Banner> : null}
+            {requestError ? <div ref={requestErrorRef} className="scroll-my-3"><Banner tone="error">{requestError}</Banner></div> : null}
         </PatientSheetScaffold>
       </section>
     </TabShell>
