@@ -467,6 +467,7 @@ export function BasketTable({
         item.provider_name ?? "",
         item.performed_by_name ?? "",
         item.invoice_note ?? "",
+        item.not_billable_reason ?? "",
         item.document_name ?? "",
         basketDateLabel(item),
         basketItemStatusLabel(item, tx),
@@ -534,10 +535,18 @@ export function BasketTable({
       width: 155,
       render: (item) => {
         if (!item.patient_billable) {
+          // The reason is read in the row, not only on hover (QA T3-14).
           return (
-            <StatusChip tone="neutral" className="py-0 text-[11px] leading-5" title={item.not_billable_reason ?? undefined}>
-              {tx("Не выставляется", "Nicht an Patient")}
-            </StatusChip>
+            <div className="min-w-0 space-y-0.5">
+              <StatusChip tone="neutral" className="py-0 text-[11px] leading-5">
+                {tx("Не выставляется", "Nicht an Patient")}
+              </StatusChip>
+              {item.not_billable_reason ? (
+                <div className="line-clamp-2 text-[11px] leading-4 text-muted-foreground" title={item.not_billable_reason}>
+                  {item.not_billable_reason}
+                </div>
+              ) : null}
+            </div>
           );
         }
         if (basketItemPartlyBilled(item)) {
@@ -1513,6 +1522,9 @@ export function BasketItemDialog({
   // GMED's payment needs its day: an empty optional payment day stays empty
   // and is never recorded as today (QA T3-10).
   const paymentDayMissing = recordsPayment && Boolean(accountId) && !from;
+  // Why the patient is not billed is stated when it is set here (QA T3-14);
+  // an item marked «Учтено, не выставлять» without one may stay so.
+  const reasonRequired = !editing || item.patient_billable || Boolean(item.not_billable_reason);
   // Each missing or wrong field is named under itself once saving was tried
   // (QA T3-12: «Добавить» stayed grey without a word).
   const problems = {
@@ -1521,6 +1533,7 @@ export function BasketItemDialog({
     description: outlay && !description.trim(),
     amount: outlay && (amountValue === null || amountValue <= 0),
     kind: outlay && !outlayKind,
+    reason: reasonRequired && !billable && !reason.trim(),
   };
   const valid =
     !dateRefused &&
@@ -1880,8 +1893,12 @@ export function BasketItemDialog({
             {tx("Не выставлять пациенту", "Nicht an Patient berechnen")}
           </label>
           {!billable ? (
-            <Field htmlFor={ids.reason} label={tx("Причина", "Grund")} className="sm:col-span-2">
-              <Input id={ids.reason} value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} />
+            <Field htmlFor={ids.reason} label={tx("Причина", "Grund")} required={reasonRequired} className="sm:col-span-2">
+              <Input id={ids.reason} value={reason} maxLength={300} aria-invalid={shown(problems.reason) || undefined}
+                onChange={(event) => setReason(event.target.value)} />
+              <FieldProblem show={shown(problems.reason)} testId="basket-item-problem-reason">
+                {tx("Укажите причину.", "Bitte den Grund angeben.")}
+              </FieldProblem>
             </Field>
           ) : null}
         </div>

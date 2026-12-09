@@ -78,15 +78,20 @@ vi.mock("@/components/staff-link", () => ({
 vi.mock("@/components/data-table/data-table-surface", () => ({
   DataTableSurface: ({
     rows,
+    columns,
     rowActions,
   }: {
     rows: BasketItem[];
+    columns?: Array<{ id: string; render?: (row: BasketItem) => ReactNode }>;
     rowActions?: (row: BasketItem) => ReactNode;
   }) => (
     <div data-testid="mock-data-table">
       {rows.map((row) => (
         <div key={row.id} data-row-id={row.id}>
           <span>{row.description}</span>
+          {columns?.filter((column) => column.id === "status").map((column) => (
+            <span key={column.id} data-column={column.id}>{column.render?.(row)}</span>
+          ))}
           {rowActions?.(row)}
         </div>
       ))}
@@ -246,6 +251,16 @@ describe("OrderBasketPanel removal actions", () => {
     expect(html).toContain('href="/providers/prov-2"');
     expect(html).toContain("Stadt-Apotheke Nord");
     expect(html).not.toContain("Freitext Lieferant");
+  });
+
+  it("reads the reason an item is not billed in the table row, not only on hover (QA T3-14)", () => {
+    const kulanz = makeItem({ id: "kulanz", patient_billable: false, not_billable_reason: "Kulanz nach Beschwerde" });
+    const html = renderToStaticMarkup(
+      <BasketTable items={[kulanz]} tx={tx} de={false} money={money} canEdit onEdit={() => undefined} onRemove={() => undefined} />,
+    );
+
+    expect(html).toContain("Не выставляется");
+    expect(html).toMatch(/<div[^>]*>Kulanz nach Beschwerde<\/div>/);
   });
 
   it("shows remove button in table view («Таблица») only for removable unbilled basket items", () => {
