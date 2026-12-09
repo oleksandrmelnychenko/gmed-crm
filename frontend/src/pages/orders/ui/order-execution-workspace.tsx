@@ -118,9 +118,12 @@ export function OrderExecutionWorkspace({
     Boolean(onAdvancePhase);
 
   const medicalOpen = flow.medical_open ?? 0;
-  const medicalTotal = flow.medical_completed + medicalOpen;
+  const medicalTotal = (flow.medical_completed ?? 0) + medicalOpen;
   const nonMedicalOpen = (flow.non_medical_open ?? 0) + (flow.concierge_open ?? 0);
   const nonMedicalCompleted = flow.non_medical_completed + flow.concierge_completed;
+  // The server leaves the medical visit counts out for roles without medical
+  // access (billing): no «null» in the tile (QA T2-17).
+  const medicalCountsHidden = flow.medical_completed == null;
   const hasActiveDeviation =
     flow.issue_status === "monitoring" || executionForm.issueStatus === "monitoring";
   const showDeviationPanel =
@@ -311,7 +314,9 @@ export function OrderExecutionWorkspace({
             </dt>
             <dd className="mt-0.5 flex items-center justify-between gap-2 font-mono text-sm font-semibold text-foreground">
               <span>
-                {flow.medical_required === false && medicalTotal === 0
+                {medicalCountsHidden
+                  ? "—"
+                  : flow.medical_required === false && medicalTotal === 0
                   ? l("orders_nicht_erforderlich")
                   : medicalTotal > 0
                     ? `${flow.medical_completed} / ${medicalTotal}`

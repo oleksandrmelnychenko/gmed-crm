@@ -280,22 +280,33 @@ export function OrderPlanningWorkspace({
       planningForm.interpreterBriefingStatus !==
         (planning.interpreter_briefing_status ?? "pending"));
 
-  // Compute step badges using the backend's exact readiness flags
+  // Compute step badges using the backend's exact readiness flags. Roles
+  // without medical access get no medical counts (null): the server's own
+  // flag says whether the bookings are ready, and the badge shows no
+  // «null/null» (QA T2-17).
+  const medicalCountsHidden =
+    planning.medical_total == null || planning.medical_confirmed == null;
   const step1Ready =
     (!medicalRequired ||
-      (planning.medical_total > 0 &&
-        planning.medical_confirmed === planning.medical_total)) &&
+      (medicalCountsHidden
+        ? planning.medical_bookings_ready
+        : (planning.medical_total ?? 0) > 0 &&
+          planning.medical_confirmed === planning.medical_total)) &&
     (!planning.non_medical_required || planning.non_medical_confirmed > 0);
-  const step1MedicalPart = medicalRequired
-    ? `${planning.medical_confirmed}/${planning.medical_total} ${planning.non_medical_required ? tx("мед.", "med.") : tx("подтв.", "best.")}`
-    : tx("не треб.", "n. erf.");
+  const step1MedicalPart = !medicalRequired
+    ? tx("не треб.", "n. erf.")
+    : medicalCountsHidden
+      ? planning.non_medical_required
+        ? tx("мед. —", "med. —")
+        : "—"
+      : `${planning.medical_confirmed}/${planning.medical_total} ${planning.non_medical_required ? tx("мед.", "med.") : tx("подтв.", "best.")}`;
   const step1Badge = planning.non_medical_required
     ? `${step1MedicalPart} · ${tx("немед.", "n.-med.")} ${planning.non_medical_confirmed}`
     : step1MedicalPart;
 
   const planDone = planning.treatment_plan_status === "finalized";
   const hasAnyAppointments =
-    planning.medical_total + planning.non_medical_total > 0 ||
+    (planning.medical_total ?? 0) + planning.non_medical_total > 0 ||
     effectivePortalState.unreleased > 0;
   const step2Ready = planDone && effectivePortalState.unreleased === 0;
   const step2Badge =

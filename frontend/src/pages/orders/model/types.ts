@@ -511,8 +511,9 @@ export type OrderPlanningPreparation = {
   interpreter_briefing_status: InterpreterBriefingStatus;
   treatment_plan_ready: boolean;
   medical_bookings_ready: boolean;
-  medical_total: number;
-  medical_confirmed: number;
+  /** Null for roles without medical access (the server leaves the counts out). */
+  medical_total: number | null;
+  medical_confirmed: number | null;
   non_medical_bookings_ready: boolean;
   non_medical_total: number;
   non_medical_confirmed: number;
@@ -562,7 +563,8 @@ export type OrderExecutionFlow = {
   interpreter_execution_ready: boolean;
   issue_ready: boolean;
   execution_checklist_ready: boolean;
-  medical_completed: number;
+  /** Null for roles without medical access (the server leaves the count out). */
+  medical_completed: number | null;
   medical_open?: number;
   non_medical_completed: number;
   non_medical_open?: number;
