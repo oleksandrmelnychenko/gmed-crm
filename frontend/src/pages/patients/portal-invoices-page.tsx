@@ -1160,9 +1160,9 @@ function usePatientInvoicesPageContent() {
                       {portalInvoiceIsThirdParty(invoice) ? (
                         <p className="mt-1 text-xs text-muted-foreground">{thirdPartyPaidByText(invoice)}</p>
                       ) : null}
-                    </div>
-                    <div className="flex shrink-0 items-start gap-1.5">
-                      <div className="flex flex-wrap justify-end gap-1.5">
+                      {/* Under the number, not beside it: beside it the two badges left the order
+                          number and the date a 78 px column on a phone (QA 2026-12-08, T9-08). */}
+                      <div className="mt-2 flex flex-wrap gap-1.5">
                         <StatusBadge status={portalInvoiceShownStatus(invoice)}>
                           {portalStatusLabel(portalInvoiceShownStatus(invoice))}
                         </StatusBadge>
@@ -1170,8 +1170,8 @@ function usePatientInvoicesPageContent() {
                           {invoiceTypeLabel(invoice.invoice_type)}
                         </StatusBadge>
                       </div>
-                      <ChevronRight aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground/70" />
                     </div>
+                    <ChevronRight aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground/70" />
                   </div>
                   <div className="space-y-2">
                     <div className="grid grid-cols-2 gap-2">
