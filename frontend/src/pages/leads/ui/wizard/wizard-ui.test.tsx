@@ -313,6 +313,10 @@ describe("Lead Wizard 5-step shell components", () => {
     expect(parentPos).toBeGreaterThan(-1);
     expect(childDisclosurePos).toBeGreaterThan(parentPos);
     expect(html).not.toContain('data-testid="lead-minor-child-id-disclosure" open');
+    // The cabinet sends the request only with the child's scan (QA T9-14).
+    expect(html).not.toContain("необязательно");
+    expect(html).toContain('data-testid="lead-minor-child-id-required"');
+    expect(html).toContain("Обязательно");
   });
 
   it("offers 1-click copy child address in PendingRepresentativeDetailsForm when child address exists", () => {

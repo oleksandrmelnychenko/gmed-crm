@@ -841,7 +841,7 @@ export function LeadIdentityDocumentData({
   onApplyPatientHolder?: (patch: RecognitionHolderPatch) => void;
   /** Takes a representative's data staff ticked in the scan's proposal (owner 2026-11-10). */
   onApplyRepresentativeHolder?: (person: LeadRepresentative, patch: RecognitionHolderPatch) => void;
-  /** Minor leads are identified via their legal representatives; put representatives first and fold the optional child ID. */
+  /** Minor leads are identified via their legal representatives; put representatives first and fold the child ID. */
   minor?: boolean;
   /** A representative's own uploads of a kind, under that person's card. */
   representativeFiles?: (person: LeadRepresentative, kind: RepresentativeUploadKind) => ReactNode;
@@ -940,6 +940,11 @@ export function LeadIdentityDocumentData({
       || intake?.identification?.id_document_number?.trim()
       || intake?.identification?.id_document_type?.trim(),
     );
+    // The cabinet sends the child's request only with the child's scan
+    // (`id_document_upload`): the same word here (QA T9-14).
+    const childScanMissing = patientScanCount !== null
+      ? patientScanCount === 0
+      : (intake?.identity_documents ?? []).length === 0;
     return (
       <div className="space-y-3" data-testid="lead-identity-document-data">
         {representativesSection}
@@ -957,10 +962,12 @@ export function LeadIdentityDocumentData({
           data-testid="lead-minor-child-id-disclosure"
         >
           <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground hover:text-foreground">
-            {tx(
-              "Документ ребёнка (необязательно)",
-              "Ausweisdokument des Kindes (optional)",
-            )}
+            {tx("Документ ребёнка", "Ausweisdokument des Kindes")}
+            {childScanMissing ? (
+              <StatusChip tone="warning" className="ml-2 align-middle" data-testid="lead-minor-child-id-required">
+                {tx("Обязательно", "Erforderlich")}
+              </StatusChip>
+            ) : null}
           </summary>
           <div className="mt-3">{patientSection}</div>
         </details>
