@@ -755,8 +755,10 @@ export function CreateCounterpartyInvoiceDialog({
                     className="space-y-2 rounded-lg border border-border/70 p-3"
                     data-testid={`counterparty-line-${index}`}
                   >
-                    <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_4.5rem_7.5rem_minmax(7rem,10rem)]">
-                      <Field className="col-span-2 min-w-0 sm:col-span-1" htmlFor={`counterparty-${line.key}-description`} label={de ? "Leistung *" : "Услуга / позиция *"}>
+                    {/* The description has a row of its own: beside quantity, price and
+                        VAT it was ~140 px wide at 1024 px (QA 2026-12-08 T5-18). */}
+                    <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-[4.5rem_7.5rem_minmax(0,1fr)]">
+                      <Field className="col-span-2 min-w-0 sm:col-span-3" htmlFor={`counterparty-${line.key}-description`} label={de ? "Leistung *" : "Услуга / позиция *"}>
                         <Input
                           id={`counterparty-${line.key}-description`}
                           className={inputClass}
