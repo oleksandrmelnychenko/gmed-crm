@@ -250,6 +250,9 @@ async fn changing_the_services_of_a_signed_order_needs_a_confirmed_signature_res
     assert_eq!(refused["error"], "order_signed_terms_change");
     assert_eq!(refused["signed_total_label"], "339,15 €");
     assert_eq!(refused["new_total_label"], "452,20 €");
+    // The budget deviation counts GMED's own services (QA 2026-12-08 T1-23).
+    assert_eq!(refused["signed_own_total"], "339.15");
+    assert_eq!(refused["new_own_total"], "452.2");
     let quantity: rust_decimal::Decimal = sqlx::query_scalar(
         "SELECT quantity FROM order_leistungen WHERE order_id = $1 AND client_reference = 'terms-test:interpreter'",
     )
@@ -276,6 +279,27 @@ async fn changing_the_services_of_a_signed_order_needs_a_confirmed_signature_res
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert_eq!(refused["error"], "order_signed_terms_change");
+    assert_eq!(refused["new_own_total"], "481.95");
+
+    // A pass-through cost raises the total, not GMED's own services (T1-23).
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen"),
+        &ceo,
+        Some(json!({
+            "description": "Klinikrechnung (durchlaufender Posten)",
+            "quantity": 1.0,
+            "unit_price": 500.0,
+            "vat_rate": 0.0,
+            "is_cost_passthrough": true,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["new_total_label"], "839,15 €");
+    assert_eq!(refused["signed_own_total"], "339.15");
+    assert_eq!(refused["new_own_total"], "339.15");
 
     // Confirmed: the change is saved and the order signatures are reset.
     let (status, changed) = add_interpreter_hours(&app, &ceo, order_id, 4.0, true).await;

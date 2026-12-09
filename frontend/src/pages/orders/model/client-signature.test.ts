@@ -9,6 +9,7 @@ import {
   clientSignatureNote,
   documentMatchesOrderTerms,
   isSignedTermsChange,
+  signedTermsBudgetBufferNote,
   signedTermsChangeConfirmText,
   withSignedTermsConfirmation,
 } from "./client-signature";
@@ -141,5 +142,41 @@ describe("the client's signature covers the signed terms (QA C3-01)", () => {
     expect(note?.text).toMatch(/1\.786,99/);
     expect(note?.text).toMatch(/1\.374,49/);
     expect(note?.text.indexOf("1.374,49")).toBeGreaterThan(note?.text.indexOf("1.786,99") ?? -1);
+  });
+});
+
+describe("signedTermsBudgetBufferNote", () => {
+  const refusalWith = (body: Record<string, unknown>) =>
+    new ApiRequestError("refused", { status: 409, code: "order_signed_terms_change", body });
+
+  it("counts only GMED's own services, not pass-through costs (QA T1-23)", () => {
+    // Gross 2.662,51 → 5.162,51 because of a 2.500 pass-through line: +93,9 %;
+    // the own services grew from 2.662,51 to 2.800,00 only.
+    const note = signedTermsBudgetBufferNote(refusalWith({
+      signed_total: "2662.51",
+      new_total: "5162.51",
+      signed_own_total: "2662.51",
+      new_own_total: "2800.00",
+    }), "ru");
+    expect(note).toContain("Отклонение +5,2 %");
+    expect(note).toContain("в пределах буфера");
+  });
+
+  it("falls back to the gross totals of an older refusal", () => {
+    const note = signedTermsBudgetBufferNote(refusalWith({
+      signed_total: "1000",
+      new_total: "1300",
+    }), "de");
+    expect(note).toContain("Abweichung +30,0 %");
+    expect(note).toContain("über dem Budgetpuffer");
+  });
+
+  it("gives no note without own services signed", () => {
+    expect(signedTermsBudgetBufferNote(refusalWith({
+      signed_total: "2500",
+      new_total: "2700",
+      signed_own_total: "0",
+      new_own_total: "200",
+    }), "ru")).toBeNull();
   });
 });

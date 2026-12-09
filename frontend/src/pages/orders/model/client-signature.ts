@@ -61,6 +61,9 @@ export async function withSignedTermsChoice<T>(
 /**
  * Returns a short note about whether the new total stays within the standard
  * +20 % budget buffer over the signed total (or null if totals cannot be parsed).
+ * Only GMED's own services count: the server's `signed_own_total` /
+ * `new_own_total` leave out pass-through costs (QA 2026-12-08, T1-23); an
+ * older refusal without them falls back to the gross totals.
  */
 export function signedTermsBudgetBufferNote(
   refusal: ApiRequestError,
@@ -68,8 +71,11 @@ export function signedTermsBudgetBufferNote(
   bufferPercent = 20,
 ): string | null {
   const body = (refusal.body ?? {}) as Record<string, unknown>;
-  const signed = Number(String(body.signed_total ?? "").replace(",", "."));
-  const next = Number(String(body.new_total ?? "").replace(",", "."));
+  const ownTotals = body.signed_own_total != null || body.new_own_total != null;
+  const amount = (key: string) =>
+    body[key] == null ? Number.NaN : Number(String(body[key]).replace(",", "."));
+  const signed = amount(ownTotals ? "signed_own_total" : "signed_total");
+  const next = amount(ownTotals ? "new_own_total" : "new_total");
   if (!Number.isFinite(signed) || !Number.isFinite(next) || signed <= 0) return null;
   const pct = ((next - signed) / signed) * 100;
   const formattedPct = `${pct >= 0 ? "+" : ""}${pct.toFixed(1).replace(".", ",")} %`;

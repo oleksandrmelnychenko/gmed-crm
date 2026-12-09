@@ -221,6 +221,89 @@ fn total_of(terms: Option<&Value>) -> Option<Decimal> {
     amount_of(terms?, "total_gross")
 }
 
+/// The gross of GMED's own services in a signed version: its lines without
+/// the pass-through costs (durchlaufende Posten), which the contract sum does
+/// not limit (owner 2026-11-17), summed like the budget's contract sum
+/// (`budget.rs`). The budget deviation of a signed order counts only these
+/// (QA 2026-12-08, T1-23). `None` without lines or with an unreadable
+/// quantity or price.
+fn own_total_of(terms: Option<&Value>) -> Option<Decimal> {
+    let lines = terms?.get("lines")?.as_array()?;
+    let number = |line: &Value, key: &str| -> Option<Decimal> {
+        match line.get(key)? {
+            Value::Number(number) => number.to_string().parse().ok(),
+            Value::String(text) => text.trim().replace(',', ".").parse().ok(),
+            _ => None,
+        }
+    };
+    let mut total = Decimal::ZERO;
+    for line in lines {
+        if crate::money::json_line_pass_through(line) {
+            continue;
+        }
+        total += crate::money::line_amounts(
+            number(line, "quantity")?,
+            number(line, "unit_price")?,
+            number(line, "vat_rate").unwrap_or_default(),
+            crate::money::json_discount_percent(line),
+        )
+        .gross;
+    }
+    Some(total.normalize())
+}
+
+/// The own-services gross of the signed version: the recorded one, or (an
+/// order signed before the rule) the terms before this change without the
+/// billing actuals.
+fn signed_own_total(before: &TermsBefore) -> Option<Decimal> {
+    own_total_of(Some(
+        before
+            .signed_terms
+            .as_ref()
+            .unwrap_or(&before.recorded_terms),
+    ))
+}
+
+/// The own-services gross of the order as it stands: `order_service_total_gross`
+/// without the pass-through lines — the services billed to the patient, basket
+/// items only on an order without planned services — so it never exceeds the
+/// new total next to it (QA 2026-12-08, T1-23). `None` without a line.
+async fn current_own_total(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<Decimal>, sqlx::Error> {
+    sqlx::query_scalar::<_, Option<Decimal>>(
+        r#"SELECT CASE
+                      WHEN COUNT(*) = 0 THEN NULL
+                      ELSE COALESCE(SUM(
+                          order_line_net(service.quantity, service.unit_price_snapshot,
+                                         service.discount_percent)
+                          + ROUND(order_line_net(service.quantity, service.unit_price_snapshot,
+                                                 service.discount_percent)
+                                  * service.vat_rate_snapshot / 100, 2)
+                      ) FILTER (WHERE NOT service.is_cost_passthrough), 0)
+                  END
+           FROM order_leistungen service
+           WHERE service.order_id = $1
+             AND service.status <> 'cancelled'
+             AND service.patient_billable
+             AND (
+                 service.basket_added_at IS NULL
+                 OR NOT EXISTS (
+                     SELECT 1 FROM order_leistungen planned
+                     WHERE planned.order_id = $1
+                       AND planned.basket_added_at IS NULL
+                       AND planned.status <> 'cancelled'
+                       AND planned.patient_billable
+                 )
+             )"#,
+    )
+    .bind(order_id)
+    .fetch_one(conn)
+    .await
+    .map(|total| total.map(|value| value.normalize()))
+}
+
 fn money_label(value: Option<Decimal>, currency: &str) -> String {
     value
         .map(|amount| crate::order_document_texts::format_money_de(amount, currency))
@@ -232,6 +315,7 @@ fn money_label(value: Option<Decimal>, currency: &str) -> String {
 fn signed_terms_change_refusal(
     signed_total: Option<Decimal>,
     new_total: Option<Decimal>,
+    own_totals: (Option<Decimal>, Option<Decimal>),
     currency: &str,
     signed_at: Option<&Value>,
     difference: &TermsDifference,
@@ -243,6 +327,8 @@ fn signed_terms_change_refusal(
             "message": "The client signed this order; changing its services, period or prepayment resets the signature and needs a new signed order document. Confirm with confirm_signature_reset",
             "signed_total": signed_total.map(|value| value.to_string()),
             "new_total": new_total.map(|value| value.to_string()),
+            "signed_own_total": own_totals.0.map(|value| value.to_string()),
+            "new_own_total": own_totals.1.map(|value| value.to_string()),
             "signed_total_label": money_label(signed_total, currency),
             "new_total_label": money_label(new_total, currency),
             "signed_at": signed_at.cloned().unwrap_or(Value::Null),
@@ -395,6 +481,12 @@ pub(crate) async fn settle(
         return Err(TermsError::Refused(signed_terms_change_refusal(
             signed_total,
             new_total,
+            (
+                signed_own_total(before),
+                current_own_total(conn, order_id)
+                    .await
+                    .map_err(TermsError::Database)?,
+            ),
             &before.currency,
             before
                 .signed_terms
@@ -631,11 +723,39 @@ mod tests {
         let response = signed_terms_change_refusal(
             Some(Decimal::new(88915, 2)),
             Some(Decimal::new(100220, 2)),
+            (None, None),
             "EUR",
             None,
             &TermsDifference::default(),
         );
         assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn own_total_leaves_out_pass_through_lines() {
+        // QA 2026-12-08 T1-23: 1,5 × 133,33 −12,5 % at 19 %, a pass-through
+        // 2.500 and a 0 % line; only GMED's own services count.
+        let terms = json!({
+            "total_gross": 2808.20,
+            "lines": [
+                {"quantity": 1.5, "unit_price": 133.33, "vat_rate": 19, "discount_percent": 12.5, "is_cost_passthrough": false},
+                {"quantity": 1, "unit_price": "2500.00", "vat_rate": "19", "is_cost_passthrough": true},
+                {"quantity": "1", "unit_price": "99.99", "vat_rate": "0", "is_cost_passthrough": false}
+            ]
+        });
+        // 199,995 → 200,00 − 25,00 = 175,00 + 33,25 VAT = 208,25; + 99,99.
+        assert_eq!(own_total_of(Some(&terms)), Some(Decimal::new(30824, 2)));
+        assert_eq!(own_total_of(Some(&json!({"total_gross": 10}))), None);
+        assert_eq!(
+            own_total_of(Some(&json!({"lines": []}))),
+            Some(Decimal::ZERO)
+        );
+        assert_eq!(
+            own_total_of(Some(
+                &json!({"lines": [{"quantity": "x", "unit_price": 1}]})
+            )),
+            None
+        );
     }
 
     #[test]
