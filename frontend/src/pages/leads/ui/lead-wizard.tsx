@@ -563,6 +563,7 @@ import {
   intakeAsksDiscoverySource,
   isMinor,
   isRepeatIntakeLead,
+  offeredPreferredLanguage,
   preferredLanguageOptions,
   patientInsuranceCoversGermany,
   prepaymentDueAtPatch,
@@ -2148,7 +2149,8 @@ function draftFromLead(lead: LeadDetail): Draft {
       : normalizeCitizenships([countryCodeFromStoredValue(inputString(lead.wizard_state?.["registration_country"]))]),
     passportExpiry: inputString(lead.wizard_state?.["passport_expiry"]),
     amlEnhancedDueDiligence: amlEnhancedDueDiligenceFromLead(lead),
-    language: normalizedLanguageCode(lead.primary_language) || normalizedLanguageCode(lead.locale),
+    // A Ukrainian one counts as none (owner 2026-12-09, QA T9-15).
+    language: offeredPreferredLanguage(normalizedLanguageCode(lead.primary_language)) || offeredPreferredLanguage(normalizedLanguageCode(lead.locale)),
     whatsappNumber: lead.whatsapp_number ?? "",
     hasInsurance: insuranceAnswerFromStored({
       hasInsurance: lead.has_insurance,
@@ -2304,7 +2306,7 @@ export function draftFromExistingPatient(patient: PatientDetail): Draft {
     // Not taken from the patient card any more: staff enter "valid until"
     // with the document data from the scan (2026-10-24).
     passportExpiry: "",
-    language: normalizedLanguageCode(patient.languages?.[0]),
+    language: offeredPreferredLanguage(normalizedLanguageCode(patient.languages?.[0])),
     hasInsurance: insuranceAnswerFromStored({
       hasInsurance: null,
       insuranceType,

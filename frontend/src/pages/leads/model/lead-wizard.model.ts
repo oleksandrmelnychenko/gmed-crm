@@ -90,7 +90,7 @@ export function draftFromLead(lead: LeadDetail): WizardDraft {
     streetAddress: lead.street_address ?? "",
     city: lead.city ?? "",
     zipCode: lead.zip_code ?? "",
-    primaryLanguage: lead.primary_language ?? "",
+    primaryLanguage: offeredPreferredLanguage(lead.primary_language),
     needsInterpreter: lead.needs_interpreter ?? false,
     primaryConcernText: lead.primary_concern_text ?? "",
     additionalConcerns: lead.additional_concerns ?? "",
@@ -814,16 +814,27 @@ export function clinicalWarningPayload(
 export const PREFERRED_LANGUAGE_CODES = ["de", "ru", "es", "en"] as const;
 
 /**
+ * A stored preferred language as the choice of the form: a Ukrainian one
+ * ("uk", "uk-UA", "ua") counts as none (owner 2026-12-09, QA T9-15).
+ */
+export function offeredPreferredLanguage(code: string | null | undefined): string {
+  const value = code?.trim() ?? "";
+  const key = value.toLowerCase().replaceAll("_", "-");
+  return key === "ua" || key.split("-")[0] === "uk" ? "" : value;
+}
+
+/**
  * The options of «Предпочитаемый язык» in the wizard, the new-lead form and
  * the cabinet: [`PREFERRED_LANGUAGE_CODES`] in their order; a stored language
- * outside them (an older lead) is kept as the last option.
+ * outside them (an older lead) is kept as the last option, a Ukrainian one not.
  */
 export function preferredLanguageOptions<Option extends { value: string }>(
   options: readonly Option[],
   current = "",
 ): Option[] {
   const codes: string[] = [...PREFERRED_LANGUAGE_CODES];
-  if (current && !codes.includes(current)) codes.push(current);
+  const kept = offeredPreferredLanguage(current);
+  if (kept && !codes.includes(kept)) codes.push(kept);
   return codes.flatMap((code) => options.find((option) => option.value === code) ?? []);
 }
 

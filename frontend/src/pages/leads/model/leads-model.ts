@@ -22,6 +22,7 @@ import type {
   LeadPermissions,
 } from "./types";
 import { portalEmailOwnerFromError, portalEmailOwnerLabel } from "./lead-portal-access";
+import { offeredPreferredLanguage } from "./lead-wizard.model";
 
 type LeadErrorTranslator = (ru: string, de: string) => string;
 type LeadErrorTranslation = readonly [ru: string, de: string];
@@ -1041,7 +1042,7 @@ export function leadToGateForm(detail: LeadDetail): LeadGateForm {
     email: detail.email ?? "",
     phone: detail.phone ?? "",
     country: detail.country ?? "",
-    primaryLanguage: detail.primary_language ?? "",
+    primaryLanguage: offeredPreferredLanguage(detail.primary_language),
     dateOfBirth: detail.date_of_birth ?? "",
     legalSex: detail.legal_sex ?? "",
     complianceStatus: detail.compliance_status ?? "pending",

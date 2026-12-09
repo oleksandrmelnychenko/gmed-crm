@@ -50,7 +50,7 @@ import {
   type WizardDraft,
   type WizardOrderLine,
 } from "./lead-wizard.model";
-import { insuranceAnswerFromStored, validCostThresholdInput } from "./lead-wizard.model";
+import { insuranceAnswerFromStored, offeredPreferredLanguage, preferredLanguageOptions, validCostThresholdInput } from "./lead-wizard.model";
 
 describe("validCostThresholdInput (QA 2026-11-11 V-13)", () => {
   it("takes empty and amounts of at least 0 as people type them", () => {
@@ -705,5 +705,25 @@ describe("F-W7: a self payer has no insurance", () => {
     expect(insuranceAnswerFromStored({ hasInsurance: false, insuranceType: "" })).toBe("no");
     expect(insuranceAnswerFromStored({ hasInsurance: null, insuranceType: "", insuranceProvider: "AOK" })).toBe("yes");
     expect(insuranceAnswerFromStored({ hasInsurance: undefined, insuranceType: null })).toBe("");
+  });
+});
+
+describe("preferred language without Ukrainian (owner 2026-12-09, QA T9-15)", () => {
+  const options = ["de", "ru", "es", "en", "fr", "uk"].map((value) => ({ value }));
+
+  it("keeps another stored language as the last option, a Ukrainian one not", () => {
+    expect(preferredLanguageOptions(options).map((option) => option.value)).toEqual(["de", "ru", "es", "en"]);
+    expect(preferredLanguageOptions(options, "fr").map((option) => option.value)).toEqual(["de", "ru", "es", "en", "fr"]);
+    for (const stored of ["uk", "UA", "uk-UA", "uk_UA"]) {
+      expect(preferredLanguageOptions(options, stored).map((option) => option.value)).toEqual(["de", "ru", "es", "en"]);
+      expect(offeredPreferredLanguage(stored)).toBe("");
+    }
+    expect(offeredPreferredLanguage(null)).toBe("");
+    expect(offeredPreferredLanguage("fr")).toBe("fr");
+  });
+
+  it("loads a Ukrainian preferred language as none", () => {
+    expect(draftFromLead(lead({ primary_language: "uk" })).primaryLanguage).toBe("");
+    expect(draftFromLead(lead({ primary_language: "ru" })).primaryLanguage).toBe("ru");
   });
 });

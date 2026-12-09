@@ -24,6 +24,7 @@ import {
 import { REPRESENTATION_SUBMIT_FIELDS, type RepresentationSubmitField } from "./lead-request-representation-model";
 import { followUpBeforeSubmit, followUpMissingAll } from "./lead-request-follow-up-model";
 import { actsAsGuardian, staffForChild } from "./lead-request-access";
+import { offeredPreferredLanguage } from "@/pages/leads/model/lead-wizard.model";
 
 /** The step-1 form as the patient types it (strings, citizenships as codes). */
 export type PersonalDraft = {
@@ -85,7 +86,8 @@ export function draftFromPersonalData(data: LeadRequestPersonalData): PersonalDr
     city: data.city ?? "",
     country: data.country ?? "",
     phone: data.phone ?? "",
-    primary_language: data.primary_language ?? "",
+    // A Ukrainian one counts as none (owner 2026-12-09, QA T9-15).
+    primary_language: offeredPreferredLanguage(data.primary_language),
     has_insurance: data.has_insurance == null ? "" : data.has_insurance ? "yes" : "no",
     insurance_type: data.insurance_type ?? "",
     insurance_provider: data.insurance_provider ?? "",
