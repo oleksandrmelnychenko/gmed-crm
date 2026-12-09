@@ -78,6 +78,11 @@ export function blankImportFields(): InvoiceImportFields {
     amount_net: "", amount_vat: "", amount_gross: "", currency: "" };
 }
 
+/** The review form starts with EUR when the document names no currency (QA 2026-12-08 T5-33). */
+export function importFieldsWithDefaultCurrency(fields: InvoiceImportFields): InvoiceImportFields {
+  return fields.currency.trim() ? fields : { ...fields, currency: "EUR" };
+}
+
 /** Whether a form field still holds what was recognized (amounts compared by value, "42.50" = "42,50"). */
 export function importFieldIsRecognized(key: keyof InvoiceImportFields, value: string, preview: InvoiceImportPreview): boolean {
   const recognized = preview.fields[key];

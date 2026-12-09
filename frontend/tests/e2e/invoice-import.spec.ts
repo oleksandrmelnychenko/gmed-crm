@@ -117,7 +117,8 @@ if (process.env.PARSER_CORPUS_DIR) {
           [grossAmountLabel, "amount_gross"], [/Валюта|Währung/, "currency"],
         ] as const) {
           const input = field === "invoice_date" || field === "due_date" ? pickerValueInput(dialog, label) : dialog.getByLabel(label);
-          await expect(input).toHaveValue(preview.fields[field] ?? "");
+          // A document without a currency starts the form with EUR (QA T5-33).
+          await expect(input).toHaveValue(field === "currency" ? preview.fields.currency || "EUR" : preview.fields[field] ?? "");
         }
         const positions = dialog.locator("div.rounded-xl").filter({ has: page.getByRole("heading", { name: /Позиции в документе|Positionen im Dokument/ }) }).last();
         for (const line of preview.line_items ?? []) {

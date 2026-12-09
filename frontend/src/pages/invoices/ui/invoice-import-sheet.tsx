@@ -13,7 +13,7 @@ import { useLang } from "@/lib/i18n";
 import { ApiRequestError } from "@/lib/api";
 import { formatRecognizedMoney } from "@/lib/money";
 import type { OrderOption, PatientOption } from "../model/types";
-import { blankImportFields, importFieldIsRecognized, importFieldsFromPreview, importInvoiceDateInFuture, importTotalsMatch, invoiceSourceCanSave, isInvoiceXml, normalizeInvoiceFile, type InvoiceImportFields, type InvoiceImportPreview, type InvoiceImportScope } from "../model/import-model";
+import { blankImportFields, importFieldIsRecognized, importFieldsFromPreview, importFieldsWithDefaultCurrency, importInvoiceDateInFuture, importTotalsMatch, invoiceSourceCanSave, isInvoiceXml, normalizeInvoiceFile, type InvoiceImportFields, type InvoiceImportPreview, type InvoiceImportScope } from "../model/import-model";
 import { translatedInvoiceRefusal } from "../model/invoice-errors";
 import { appDateKey } from "@/lib/app-time-zone";
 import { confirmCompanyInvoiceImport, confirmInvoiceImport, discardInvoiceImportSource, parseInvoiceFile, uploadInvoiceSource } from "../data/invoice-import-api";
@@ -51,7 +51,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
   const [orderServices, setOrderServices] = useState<{ orderId: string; services: Leistung[] } | null>(null);
   // Bumped when the server asks for a service the loaded list did not require.
   const [orderServicesReload, setOrderServicesReload] = useState(0);
-  const [fields, setFields] = useState(blankImportFields);
+  const [fields, setFields] = useState(() => importFieldsWithDefaultCurrency(blankImportFields()));
   const [vatCalculation, setVatCalculation] = useState(defaultInvoiceVatCalculation);
   const [systemSupplier, setSystemSupplier] = useState(false);
   const [supplierProvider, setSupplierProvider] = useState<InvoiceSupplierProvider | null>(null);
@@ -155,7 +155,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       const result = await parseInvoiceFile(nextFile, controller.signal);
       if (version !== generation.current) return;
       setPreview(result);
-      setFields(importFieldsFromPreview(result));
+      setFields(importFieldsWithDefaultCurrency(importFieldsFromPreview(result)));
       setConfirmed(false);
     } catch (error) {
       if (version !== generation.current || controller.signal.aborted) return;
@@ -201,7 +201,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     setPreviewUrl(currentUrl.current);
     setFile(nextFile);
     if (manualPatientId === null) setOrderId("");
-    setFields(blankImportFields());
+    setFields(importFieldsWithDefaultCurrency(blankImportFields()));
     setPreview(null);
     setNotes("");
     setConfirmed(false);

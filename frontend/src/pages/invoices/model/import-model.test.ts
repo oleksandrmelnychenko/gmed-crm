@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blankImportFields, importFieldIsRecognized, importFieldsFromPreview, importInvoiceDateInFuture, importMoneyCents, importTotalsMatch, invoiceSourceCanSave, normalizeInvoiceFile, type InvoiceImportPreview } from "./import-model";
+import { blankImportFields, importFieldIsRecognized, importFieldsFromPreview, importFieldsWithDefaultCurrency, importInvoiceDateInFuture, importMoneyCents, importTotalsMatch, invoiceSourceCanSave, normalizeInvoiceFile, type InvoiceImportPreview } from "./import-model";
 
 // QA 2026-12-08, T5-05: a future invoice date read «готов к сохранению».
 describe("incoming invoice date", () => {
@@ -61,5 +61,14 @@ describe("reviewed invoice amounts", () => {
     expect(importFieldIsRecognized("amount_net", "1.234,50", preview)).toBe(true);
     expect(importFieldIsRecognized("amount_vat", "1.00", preview)).toBe(false);
     expect(importFieldIsRecognized("supplier_name", "Shop", preview)).toBe(true);
+  });
+});
+
+// QA 2026-12-08, T5-33: the currency was an empty mandatory field.
+describe("incoming invoice currency", () => {
+  it("starts with EUR when the document names none and keeps a recognized one", () => {
+    expect(importFieldsWithDefaultCurrency(blankImportFields()).currency).toBe("EUR");
+    expect(importFieldsWithDefaultCurrency({ ...blankImportFields(), currency: " " }).currency).toBe("EUR");
+    expect(importFieldsWithDefaultCurrency({ ...blankImportFields(), currency: "CHF" }).currency).toBe("CHF");
   });
 });
