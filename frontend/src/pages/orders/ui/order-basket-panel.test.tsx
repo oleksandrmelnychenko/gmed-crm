@@ -387,6 +387,31 @@ describe("OrderBasketPanel removal actions", () => {
     expect(html).toContain("Wittelsbacher-Apotheke");
   });
 
+  it("warns about a day long before the order and still lets it be saved (QA T3-11)", () => {
+    const old = makeItem({ service_date: "2019-01-01" });
+    const render = (orderCreatedOn: string) =>
+      renderToStaticMarkup(
+        <BasketItemDialog
+          mode="service"
+          item={old}
+          basket={{ ...makeBasket([old]), order_created_on: orderCreatedOn }}
+          orderId="order-1"
+          patientId="patient-1"
+          currentUserId="user-1"
+          tx={tx}
+          de={false}
+          onClose={() => undefined}
+          onSaved={() => undefined}
+        />,
+      );
+
+    const html = render("2026-12-08");
+    expect(html).toContain('data-testid="basket-item-day-before-order"');
+    expect(html).toContain("08.12.2026");
+    expect(html.match(/<button[^>]*data-testid="basket-item-save"[^>]*>/)?.[0] ?? "").not.toContain("disabled");
+    expect(render("2019-01-15")).not.toContain('data-testid="basket-item-day-before-order"');
+  });
+
   it("offers the receipt of a basket outlay while editing, naming the one it has (QA T3-09)", () => {
     const outlay = makeItem({
       id: "outlay-1",

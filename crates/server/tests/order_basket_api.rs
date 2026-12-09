@@ -4028,6 +4028,16 @@ async fn an_item_on_a_draft_invoice_leaves_the_basket_sums() {
         )
         .await;
     let before = case.basket(&case.billing).await;
+    // The day the order was created, for the warning about a day long before
+    // it (QA 2026-12-08, T3-11).
+    let created_on: chrono::NaiveDate = sqlx::query_scalar(
+        "SELECT (created_at AT TIME ZONE 'Europe/Berlin')::date FROM orders WHERE id = $1",
+    )
+    .bind(case.order_id)
+    .fetch_one(&case.ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(before["order_created_on"], created_on.to_string());
     let hours_gross = money(&item(&before, hours)["gross"]);
     assert_eq!(money(&before["sums"]["services"]["gross"]), hours_gross);
     assert_eq!(

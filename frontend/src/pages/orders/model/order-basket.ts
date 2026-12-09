@@ -97,6 +97,8 @@ export type BasketConciergeAwaitingPrice = {
 export type OrderBasket = {
   order_id: string;
   currency: string;
+  /** The day the order was created (YYYY-MM-DD): a day far before it is flagged (QA T3-11). */
+  order_created_on?: string | null;
   items: BasketItem[];
   concierge_receipts?: BasketConciergeReceipt[];
   concierge_awaiting_price?: BasketConciergeAwaitingPrice[];
@@ -177,6 +179,21 @@ export function receiptKindLabel(item: Pick<BasketItem, "document_mime_type" | "
   const extension = /\.([a-z0-9]{2,4})$/i.exec(item.document_name ?? "")?.[1]?.toUpperCase();
   if (extension === "JPEG") return "JPG";
   return extension && ["PDF", "JPG", "PNG"].includes(extension) ? extension : "PDF";
+}
+
+/** How many days before the order a stated day is flagged: backdated outlays are real, a typo years back is not. */
+export const DAY_BEFORE_ORDER_WARNING_DAYS = 30;
+
+/**
+ * A day more than {@link DAY_BEFORE_ORDER_WARNING_DAYS} days before the order
+ * was created (QA T3-11: 01.01.2019 on an order of 08.12.2026). Warns only.
+ */
+export function dayFarBeforeOrder(day: string | null | undefined, orderCreatedOn: string | null | undefined): boolean {
+  if (!day || !orderCreatedOn) return false;
+  const stated = Date.parse(`${day}T00:00:00Z`);
+  const created = Date.parse(`${orderCreatedOn}T00:00:00Z`);
+  if (!Number.isFinite(stated) || !Number.isFinite(created)) return false;
+  return created - stated > DAY_BEFORE_ORDER_WARNING_DAYS * 86_400_000;
 }
 
 export function outlayKindLabel(kind: OutlayKind | null, de: boolean): string {

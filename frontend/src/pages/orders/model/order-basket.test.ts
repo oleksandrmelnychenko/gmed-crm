@@ -7,6 +7,7 @@ import {
   basketItemRemovable,
   basketOpenQuantity,
   conciergeReceiptStateLabel,
+  dayFarBeforeOrder,
   invoiceableQuoteId,
   invoiceDraftLine,
   invoiceDraftLineProblem,
@@ -74,6 +75,15 @@ describe("order basket", () => {
     expect(receiptKindLabel({ document_mime_type: "application/pdf", document_name: "Rechnung.jpg" })).toBe("PDF");
     expect(receiptKindLabel({ document_mime_type: null, document_name: "Beleg.jpeg" })).toBe("JPG");
     expect(receiptKindLabel({ document_mime_type: null, document_name: "Rechnung 12" })).toBe("PDF");
+  });
+
+  it("flags a day more than 30 days before the order, never a later one (QA T3-11)", () => {
+    expect(dayFarBeforeOrder("2019-01-01", "2026-12-08")).toBe(true);
+    expect(dayFarBeforeOrder("2026-11-08", "2026-12-08")).toBe(false);
+    expect(dayFarBeforeOrder("2026-11-07", "2026-12-08")).toBe(true);
+    expect(dayFarBeforeOrder("2026-12-09", "2026-12-08")).toBe(false);
+    expect(dayFarBeforeOrder("", "2026-12-08")).toBe(false);
+    expect(dayFarBeforeOrder("2019-01-01", null)).toBe(false);
   });
 
   it("names the kind of a Kostenübernahme in both languages", () => {

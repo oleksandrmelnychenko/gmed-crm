@@ -33,7 +33,7 @@ import { StatusChip, type StatusChipTone } from "@/components/ui/status-chip";
 import { toast } from "@/components/ui/toast";
 import { Field } from "@/components/ui-shell";
 import { apiFetch, clearApiCache } from "@/lib/api";
-import { appDateKey } from "@/lib/app-time-zone";
+import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount, moneyInputProblem, parseMoneyInput } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -68,6 +68,8 @@ import {
   basketItemRemovable,
   basketOpenQuantity,
   conciergeReceiptStateLabel,
+  dayFarBeforeOrder,
+  DAY_BEFORE_ORDER_WARNING_DAYS,
   invoiceableQuoteId,
   invoiceDraftLine,
   invoiceDraftLineProblem,
@@ -1805,6 +1807,15 @@ export function BasketItemDialog({
           ) : null}
         </div>
         {from > today ? <p role="alert" className="text-xs text-destructive">{tx("Дата не может быть в будущем.", "Das Datum darf nicht in der Zukunft liegen.")}</p> : null}
+        {/* A day long before the order is named, never refused: backdated outlays are real (QA T3-11). */}
+        {factsEditable && basket.order_created_on && dayFarBeforeOrder(from, basket.order_created_on) ? (
+          <p className="text-xs text-amber-700 dark:text-amber-400" data-testid="basket-item-day-before-order">
+            {tx(
+              `Дата более чем на ${DAY_BEFORE_ORDER_WARNING_DAYS} дней раньше заказа от ${formatAppDate(basket.order_created_on)}.`,
+              `Das Datum liegt über ${DAY_BEFORE_ORDER_WARNING_DAYS} Tage vor dem Auftrag vom ${formatAppDate(basket.order_created_on)}.`,
+            )}
+          </p>
+        ) : null}
         {paymentDayMissing ? (
           <p role="alert" className="text-xs text-destructive" data-testid="basket-outlay-payment-day-missing">
             {tx("Укажите дату оплаты.", "Bitte das Zahlungsdatum angeben.")}

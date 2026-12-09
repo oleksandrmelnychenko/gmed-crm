@@ -456,16 +456,20 @@ pub(super) async fn list_basket(
         Ok(rows) => rows,
         Err(error) => return failed(error, "list order basket"),
     };
-    let order_currency =
-        match sqlx::query_scalar::<_, String>("SELECT UPPER(currency) FROM orders WHERE id = $1")
-            .bind(order_id)
-            .fetch_optional(&state.db)
-            .await
-        {
-            Ok(Some(value)) => value,
-            Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
-            Err(error) => return failed(error, "load order currency for basket"),
-        };
+    // The day the order was created: the dialogs warn about a day far before
+    // it (QA 2026-12-08, T3-11), never refuse it (backdated outlays are real).
+    let (order_currency, order_created_on) = match sqlx::query_as::<_, (String, NaiveDate)>(
+        r#"SELECT UPPER(currency), (created_at AT TIME ZONE 'Europe/Berlin')::date
+           FROM orders WHERE id = $1"#,
+    )
+    .bind(order_id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(Some(value)) => value,
+        Ok(None) => return err(StatusCode::NOT_FOUND, "Order not found"),
+        Err(error) => return failed(error, "load order currency for basket"),
+    };
     let mut items = Vec::with_capacity(rows.len());
     let mut services = Sums::default();
     let mut outlays = Sums::default();
@@ -903,6 +907,7 @@ pub(super) async fn list_basket(
     Json(json!({
         "order_id": order_id,
         "currency": currency,
+        "order_created_on": order_created_on.to_string(),
         "items": items,
         "concierge_receipts": concierge_receipts,
         "concierge_awaiting_price": concierge_awaiting_price,
