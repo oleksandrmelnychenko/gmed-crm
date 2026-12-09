@@ -1602,3 +1602,88 @@ async fn recipient_search_finds_doctors_and_patients_by_title() {
         );
     }
 }
+
+/// QA 2026-12-08 T5-29: an invoice to a doctor printed the clinic's street
+/// but not the clinic. The directory hands the clinic name over in the
+/// address supplement the dialog sends, so the released invoice names it.
+#[tokio::test]
+async fn doctor_recipient_is_addressed_at_the_clinic() {
+    let Some((app, pool, _admin_id)) = test_context().await else {
+        return;
+    };
+    ensure_issuer_tax_registration(&pool).await;
+    let tag = unique_tag("cp-clinic");
+    let billing_auth = bearer(seed_user(&pool, &tag, "billing").await, "billing");
+    let provider_id = seed_provider(&pool, &tag).await;
+    let doctor_id = seed_provider_doctor(&pool, provider_id, &tag).await;
+    let clinic = format!("Universitätsklinikum {tag} GmbH");
+
+    let (dir_status, dir_body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/invoices/recipients/directory?search=Hans%20Arzt%20{tag}&entity_type=provider_doctor"),
+        &billing_auth,
+        None,
+    )
+    .await;
+    assert_eq!(dir_status, StatusCode::OK, "{dir_body}");
+    let doctor = dir_body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["provider_doctor_id"] == json!(doctor_id))
+        .unwrap_or_else(|| panic!("doctor not listed: {dir_body}"))
+        .clone();
+    assert_eq!(
+        doctor["address_supplement"],
+        json!(format!("{clinic}, Haus 3, Verwaltung"))
+    );
+
+    // What the dialog sends for an unchanged directory pick.
+    let (create_status, created) = json_request(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        &billing_auth,
+        Some(json!({
+            "provider_doctor_id": doctor_id,
+            "entity_type": "provider_doctor",
+            "entity_id": doctor_id,
+            "payer_contact_name": doctor["display_name"],
+            "payer_contact_is_organisation": false,
+            "payer_address_supplement": doctor["address_supplement"],
+            "payer_address_street": doctor["address_street"],
+            "payer_address_zip": doctor["address_zip"],
+            "payer_address_city": doctor["address_city"],
+            "payer_address_country": doctor["address_country"],
+            "currency": "EUR",
+            "line_items": [{
+                "description": "Gutachten-Organisation",
+                "quantity": "1",
+                "unit_price_net": "300.00",
+                "vat_rate": "19",
+                "vat_category": "standard"
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::CREATED, "{created}");
+    let (release_status, released) = json_request(
+        &app,
+        "POST",
+        &format!(
+            "/api/v1/invoices/{}/status",
+            created["id"].as_str().unwrap()
+        ),
+        &billing_auth,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(release_status, StatusCode::OK, "{released}");
+    assert_eq!(
+        released["recipient"]["address_supplement"],
+        json!(format!("{clinic}, Haus 3, Verwaltung")),
+        "{released}"
+    );
+    assert_eq!(released["recipient"]["street"], "Klinikstraße 10");
+}

@@ -1141,6 +1141,25 @@ pub(super) async fn update_counterparty_related_order(
 /// `GET /api/v1/invoices/recipients/directory`: searches clinics/providers,
 /// doctors, provider staff, patients, leads, interpreters, and insurance
 /// providers so billing staff can issue an invoice to anyone in the system.
+/// A person at a clinic is written to at the clinic: its name leads the
+/// address supplement the dialog prints (QA 2026-12-08 T5-29: a doctor's
+/// address «Charitéplatz 1» named no clinic). A supplement that already
+/// names the clinic stays as it is.
+fn clinic_address_supplement(clinic: Option<&str>, supplement: Option<&str>) -> Option<String> {
+    let clinic = clinic.map(str::trim).filter(|value| !value.is_empty());
+    let supplement = supplement.map(str::trim).filter(|value| !value.is_empty());
+    match (clinic, supplement) {
+        (Some(clinic), Some(supplement))
+            if supplement.to_lowercase().contains(&clinic.to_lowercase()) =>
+        {
+            Some(supplement.to_string())
+        }
+        (Some(clinic), Some(supplement)) => Some(format!("{clinic}, {supplement}")),
+        (Some(clinic), None) => Some(clinic.to_string()),
+        (None, supplement) => supplement.map(str::to_string),
+    }
+}
+
 pub(super) async fn search_recipient_directory(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1231,7 +1250,8 @@ pub(super) async fn search_recipient_directory(
         let rows = match sqlx::query(
             r#"SELECT pd.id, pd.provider_id, pd.title, pd.name, pd.display_name, pd.email, pd.phone,
                       pr.name AS provider_name,
-                      pr.address_supplement,
+                      COALESCE(NULLIF(BTRIM(pd.address_supplement), ''), pr.address_supplement)
+                          AS address_supplement,
                       pr.address_street, pr.address_zip, pr.address_city, pr.address_country
                FROM provider_doctors pd
                JOIN providers pr ON pr.id = pd.provider_id
@@ -1281,16 +1301,25 @@ pub(super) async fn search_recipient_directory(
                 _ => raw_name,
             };
             let doctor_id = row.try_get::<Uuid, _>("id").unwrap_or_default();
+            let provider_name = row
+                .try_get::<Option<String>, _>("provider_name")
+                .unwrap_or_default();
+            let address_supplement = clinic_address_supplement(
+                provider_name.as_deref(),
+                row.try_get::<Option<String>, _>("address_supplement")
+                    .unwrap_or_default()
+                    .as_deref(),
+            );
             results.push(json!({
                 "entity_type": "provider_doctor",
                 "entity_id": doctor_id,
                 "provider_doctor_id": doctor_id,
                 "provider_id": row.try_get::<Uuid, _>("provider_id").unwrap_or_default(),
                 "display_name": display_name,
-                "subtitle": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
+                "subtitle": provider_name,
                 "email": row.try_get::<Option<String>, _>("email").unwrap_or_default(),
                 "phone": row.try_get::<Option<String>, _>("phone").unwrap_or_default(),
-                "address_supplement": row.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
+                "address_supplement": address_supplement,
                 "address_street": row.try_get::<Option<String>, _>("address_street").unwrap_or_default(),
                 "address_zip": row.try_get::<Option<String>, _>("address_zip").unwrap_or_default(),
                 "address_city": row.try_get::<Option<String>, _>("address_city").unwrap_or_default(),
@@ -1484,13 +1513,22 @@ pub(super) async fn search_recipient_directory(
             }
         };
         for row in rows {
+            let provider_name = row
+                .try_get::<Option<String>, _>("provider_name")
+                .unwrap_or_default();
+            let address_supplement = clinic_address_supplement(
+                provider_name.as_deref(),
+                row.try_get::<Option<String>, _>("address_supplement")
+                    .unwrap_or_default()
+                    .as_deref(),
+            );
             results.push(json!({
                 "entity_type": "provider_staff",
                 "entity_id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
                 "display_name": row.try_get::<String, _>("display_name").unwrap_or_default(),
-                "subtitle": row.try_get::<Option<String>, _>("provider_name").unwrap_or_default(),
+                "subtitle": provider_name,
                 "email": row.try_get::<Option<String>, _>("email").unwrap_or_default(),
-                "address_supplement": row.try_get::<Option<String>, _>("address_supplement").unwrap_or_default(),
+                "address_supplement": address_supplement,
                 "address_street": row.try_get::<Option<String>, _>("address_street").unwrap_or_default(),
                 "address_zip": row.try_get::<Option<String>, _>("address_zip").unwrap_or_default(),
                 "address_city": row.try_get::<Option<String>, _>("address_city").unwrap_or_default(),
@@ -1534,4 +1572,31 @@ pub(super) async fn search_recipient_directory(
     }
 
     Json(json!({ "items": results })).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clinic_address_supplement;
+
+    #[test]
+    fn a_person_at_a_clinic_is_addressed_at_the_clinic() {
+        assert_eq!(
+            clinic_address_supplement(Some("Charité"), Some("Haus 3")).as_deref(),
+            Some("Charité, Haus 3")
+        );
+        assert_eq!(
+            clinic_address_supplement(Some("Charité "), None).as_deref(),
+            Some("Charité")
+        );
+        // A supplement that names the clinic already is kept as it is.
+        assert_eq!(
+            clinic_address_supplement(Some("Charité"), Some("c/o CHARITÉ, Haus 3")).as_deref(),
+            Some("c/o CHARITÉ, Haus 3")
+        );
+        assert_eq!(
+            clinic_address_supplement(None, Some(" Haus 3 ")).as_deref(),
+            Some("Haus 3")
+        );
+        assert_eq!(clinic_address_supplement(Some(" "), Some("")), None);
+    }
 }
