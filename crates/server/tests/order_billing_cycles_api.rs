@@ -1151,6 +1151,91 @@ async fn a_final_invoice_bills_delivered_services_outside_the_quote() {
     assert_eq!(service_status(&ctx.pool, transfer_id).await, "approved");
 }
 
+/// QA 2026-12-08 T4-10: a manual line (no catalogue service) of 4 h
+/// delivered on two days, 3 h + 1 h. The second day is offered under its
+/// estimate line, and the line cannot bill the day a second time.
+#[tokio::test]
+async fn split_delivery_of_a_manual_line_counts_against_its_estimate_line() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let ceo = bearer(ctx.admin_id, "ceo");
+    let (_patient_id, order_id, service_id, quote_id) =
+        seed_quoted_order(&ctx.app, &ctx.pool, ctx.admin_id, &ceo).await;
+    let today = gmed_server::app_time::today();
+    let (status, delivered) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen/{service_id}/deliver"),
+        &ceo,
+        Some(json!({
+            "deliveries": [
+                { "service_date": (today - chrono::Duration::days(2)).to_string(), "quantity": "3" },
+                { "service_date": (today - chrono::Duration::days(1)).to_string(), "quantity": "1" },
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{delivered:?}");
+    let (second_day, catalogue): (Uuid, Option<Uuid>) = sqlx::query_as(
+        "SELECT id, agency_service_id FROM order_leistungen WHERE split_from_leistung_id = $1",
+    )
+    .bind(service_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(catalogue, None, "a manual line has no catalogue service");
+
+    let quote = get_quote(&ctx, &ceo, &quote_id).await;
+    assert_eq!(
+        money(&quote["line_items"][0]["final_quantity"]),
+        Decimal::from(3)
+    );
+    let extras = quote["delivered_services_outside_quote"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(extras.len(), 1, "{extras:?}");
+    assert_eq!(extras[0]["order_leistung_id"], second_day.to_string());
+    assert_eq!(extras[0]["quote_line_index"], 0, "{extras:?}");
+
+    // The whole 4 h on the estimate line beside the day on its own row would
+    // bill 5 h: refused.
+    let (status, refused) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/quotes/{quote_id}/invoices"),
+        &ceo,
+        Some(json!({
+            "invoice_type": "final",
+            "line_items": [{ "line_index": 0, "quantity": 4 }],
+            "order_services": [{ "order_leistung_id": second_day, "quantity": 1 }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+    assert_eq!(refused["error"], "final_line_counts_separate_service");
+
+    // The proposal bills the 4 h delivered, each day once.
+    let (status, invoice) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/quotes/{quote_id}/invoices"),
+        &ceo,
+        Some(json!({
+            "invoice_type": "final",
+            "line_items": [{ "line_index": 0, "quantity": 3 }],
+            "order_services": [{ "order_leistung_id": second_day, "quantity": 1 }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    assert_eq!(
+        money(&invoice["total_gross"]),
+        gross_of(Decimal::from(3), Decimal::from(95)) + gross_of(Decimal::ONE, Decimal::from(95))
+    );
+}
+
 #[tokio::test]
 async fn advances_above_a_smaller_final_invoice_are_previewed_and_the_rest_stays_credit() {
     let Some(ctx) = support::suite_context(TEST_SECRET).await else {

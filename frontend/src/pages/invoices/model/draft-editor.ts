@@ -682,13 +682,17 @@ export function isFinalDraft(payload: DraftEditorPayload): boolean {
 
 /** An estimate line against what the draft bills of it: «по смете X · фактически Y» and the difference. */
 export function draftFinalLineComparison(payload: DraftEditorPayload, line: DraftEditorQuoteLine, form: DraftForm) {
-  // A service added during the order is a line of its own: its quantity is not
-  // the estimate line's actual, matching `finalLineComparison` (QA 2026-11-19).
-  void payload;
   const entry = form.lines[line.line_index];
   const own = entry?.selected ? readQuantity(entry.quantity) : 0;
   const estimate = Number(line.quoted_quantity);
-  const actual = roundCents(Number(line.billed_quantity ?? 0) + (Number.isFinite(own) ? own : 0));
+  // The line's own part (QA 2026-11-19), and with the delivery days the draft
+  // keeps on rows of their own the actual against the estimate (owner
+  // 2026-12-09, QA T4-10), matching `finalLineComparison`.
+  const ownActual = roundCents(Number(line.billed_quantity ?? 0) + (Number.isFinite(own) ? own : 0));
+  const days = draftKeptServices(payload)
+    .filter((service) => service.quote_line_index === line.line_index)
+    .reduce((sum, service) => sum + (Number.isFinite(service.quantity) && service.quantity > 0 ? service.quantity : 0), 0);
+  const actual = roundCents(ownActual + days);
   const difference = roundCents(actual - estimate);
   // The difference priced as one line (VAT on its net), not Math.abs(difference) × rounded unit gross.
   const differenceLineGross = moneyLineAmounts(
@@ -701,6 +705,7 @@ export function draftFinalLineComparison(payload: DraftEditorPayload, line: Draf
   return {
     estimate,
     actual,
+    ownActual,
     difference,
     differenceGross: sign * differenceLineGross,
     recorded: line.delivery_basis !== "estimate",

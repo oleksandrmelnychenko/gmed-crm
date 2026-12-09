@@ -122,8 +122,9 @@ export function finalServiceAmounts(service: DeliveredOrderService, quantity: nu
 
 /**
  * One estimate line against what is billed of it now: the estimate, the actual
- * quantity (already invoiced + this invoice + its services outside the
- * estimate) and the difference in quantity and gross.
+ * quantity (already invoiced + this invoice + the delivery days of the line on
+ * rows of their own) and the difference in quantity and gross. `ownActual` is
+ * the line's own part, without those rows.
  */
 export function finalLineComparison(
   line: InvoiceLineItem,
@@ -133,15 +134,24 @@ export function finalLineComparison(
 ) {
   const estimate = numberOf(line.quantity);
   const own = finalLineQuantity(form, index);
-  // A service added during the order is a line of its own («добавлено в ходе
-  // заказа»): its quantity is not the estimate line's actual, or following
-  // the pill bills it twice (QA 2026-11-19, B S2-2 / D S2-3).
-  void extras;
   // What earlier invoices billed and the order never delivered comes off
   // again when the line bills nothing more: eight hours paid ahead, five
   // worked, are five actual hours (owner 2026-11-29).
   const credited = own > 0 ? 0 : numberOf(line.not_delivered_credit_quantity);
-  const actual = roundCents(numberOf(line.invoiced_quantity) + (Number.isFinite(own) ? own : 0) - credited);
+  // «фактически» beside the line's own quantity: its rows of their own are
+  // not counted there, or typing it in bills them twice (QA 2026-11-19,
+  // B S2-2 / D S2-3).
+  const ownActual = roundCents(numberOf(line.invoiced_quantity) + (Number.isFinite(own) ? own : 0) - credited);
+  // Every delivery day of the line counts against its estimate: 2 h + 1 h of
+  // 3 h estimated is the estimate, not «меньше сметы» (owner 2026-12-09, QA
+  // T4-10). Services outside the estimate (no line) are not counted.
+  const days = extras
+    .filter((extra) => extra.quote_line_index === index)
+    .reduce((sum, extra) => {
+      const quantity = finalServiceQuantity(form, extra.order_leistung_id);
+      return sum + (Number.isFinite(quantity) && quantity > 0 ? quantity : 0);
+    }, 0);
+  const actual = roundCents(ownActual + days);
   const difference = roundCents(actual - estimate);
   // The difference priced as one line (VAT on its net), as the invoice prices
   // a line: −2,5 h is −254,36, not 2,5 × a rounded unit gross (QA 2026-11-19).
@@ -150,6 +160,7 @@ export function finalLineComparison(
   return {
     estimate,
     actual,
+    ownActual,
     difference,
     differenceGross: sign * differenceLineGross,
     recorded: line.delivery_basis !== "estimate",

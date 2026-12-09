@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { OrderBudgetIndicator } from "@/components/order-budget/order-budget-indicator";
 import { LoaderCircle, PencilLine, Plus, Trash2, UserRound } from "lucide-react";
 
@@ -294,6 +294,11 @@ export function DraftInvoiceEditorDialog({
   // included (verify2-A S3-9).
   const ownLinesTotal = payload && form ? draftOwnServicesTotal(payload, form) : null;
   const keptServices = payload && finalDraft ? draftKeptServices(payload) : [];
+  // A kept delivery day of an estimate line sits under it; only a service
+  // outside the estimate is listed at the end (owner 2026-12-09, QA T4-10).
+  const quoteLineIndexes = new Set(payload?.quote_lines.map((line) => line.line_index) ?? []);
+  const isDayOfLine = (service: (typeof keptServices)[number]) =>
+    service.quote_line_index != null && quoteLineIndexes.has(service.quote_line_index);
 
   async function save() {
     if (!payload || !form || busyRef.current || problem || !dirty) return;
@@ -328,6 +333,39 @@ export function DraftInvoiceEditorDialog({
           }
         : current,
     );
+
+  const setServiceComment = (serviceId: string, value: string) =>
+    setForm((current) =>
+      current ? { ...current, serviceComments: { ...current.serviceComments, [serviceId]: value } } : current,
+    );
+
+  const keptServiceRow = (service: (typeof keptServices)[number]) => {
+    const day = isDayOfLine(service);
+    return (
+      <div
+        key={service.order_leistung_id}
+        className={`flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2 pr-3 text-sm ${day ? "pl-8" : "pl-3"}`}
+        data-testid="invoice-draft-kept-service"
+      >
+        <span className="min-w-0">
+          <span className="block break-words text-foreground">{lineName(service.description)}</span>
+          <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            {money(service.unit_price)} · {service.is_cost_passthrough ? copy.passthroughGroup : `${service.vat_rate ?? "0"} %`} · {formatQuantity(service.quantity)}
+            {day ? null : <span className="rounded-sm bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">{copy.outsideEstimate}</span>}
+          </span>
+        </span>
+        <span className="whitespace-nowrap font-mono tabular-nums text-foreground">{money(service.amounts.gross)}</span>
+        <Input
+          className={`${inputClass} w-full`}
+          maxLength={300}
+          placeholder={copy.comment}
+          aria-label={`${copy.comment}: ${lineName(service.description)}`}
+          value={form?.serviceComments?.[service.order_leistung_id] ?? ""}
+          onChange={(event) => setServiceComment(service.order_leistung_id, event.target.value)}
+        />
+      </div>
+    );
+  };
 
   return (
     <Dialog dirty={dirty} open={open} onOpenChange={onOpenChange}>
@@ -635,8 +673,8 @@ export function DraftInvoiceEditorDialog({
                       const entry = form.lines[line.line_index];
                       const comparison = finalDraft ? draftFinalLineComparison(payload, line, form) : null;
                       return (
+                        <Fragment key={line.line_index}>
                         <div
-                          key={line.line_index}
                           className="grid gap-2 p-3 sm:grid-cols-[1fr_7rem]"
                           data-testid={`invoice-draft-line-${line.line_index}`}
                         >
@@ -662,7 +700,7 @@ export function DraftInvoiceEditorDialog({
                                 <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs" data-testid="invoice-draft-final-comparison">
                                   <span className="text-muted-foreground">
                                     {copy.estimate} {formatQuantity(comparison.estimate)}
-                                    {comparison.recorded ? ` · ${copy.actual} ${formatQuantity(comparison.actual)}` : ""}
+                                    {comparison.recorded ? ` · ${copy.actual} ${formatQuantity(comparison.ownActual)}` : ""}
                                   </span>
                                   {!comparison.recorded ? <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{copy.estimate}</span> : null}
                                   {comparison.notDelivered || comparison.difference !== 0 ? (
@@ -696,35 +734,11 @@ export function DraftInvoiceEditorDialog({
                             />
                           ) : null}
                         </div>
+                        {keptServices.filter((service) => service.quote_line_index === line.line_index).map(keptServiceRow)}
+                        </Fragment>
                       );
                     })}
-                    {keptServices.map((service) => (
-                      <div
-                        key={service.order_leistung_id}
-                        className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-2 text-sm"
-                        data-testid="invoice-draft-kept-service"
-                      >
-                        <span className="min-w-0">
-                          <span className="block break-words text-foreground">{lineName(service.description)}</span>
-                          <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                            {money(service.unit_price)} · {service.is_cost_passthrough ? copy.passthroughGroup : `${service.vat_rate ?? "0"} %`} · {formatQuantity(service.quantity)}
-                            <span className="rounded-sm bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">{copy.outsideEstimate}</span>
-                          </span>
-                        </span>
-                        <span className="whitespace-nowrap font-mono tabular-nums text-foreground">{money(service.amounts.gross)}</span>
-                        <Input
-                          className={`${inputClass} w-full`}
-                          maxLength={300}
-                          placeholder={copy.comment}
-                          aria-label={`${copy.comment}: ${lineName(service.description)}`}
-                          value={form.serviceComments?.[service.order_leistung_id] ?? ""}
-                          onChange={(event) => setForm({
-                            ...form,
-                            serviceComments: { ...form.serviceComments, [service.order_leistung_id]: event.target.value },
-                          })}
-                        />
-                      </div>
-                    ))}
+                    {keptServices.filter((service) => !isDayOfLine(service)).map(keptServiceRow)}
                   </div>
                   {linesTotal ? (
                     <div

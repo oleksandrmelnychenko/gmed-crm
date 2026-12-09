@@ -240,7 +240,7 @@ describe("final draft against the estimate", () => {
     expect(isFinalDraft(positions)).toBe(false);
   });
 
-  it("keeps linked extra services out of the estimate line actual and prices fractional gross differences as one line", () => {
+  it("counts a kept delivery day against its estimate line and prices fractional gross differences as one line", () => {
     const linkedAndFractional: DraftEditorPayload = {
       ...finalDraft,
       quote_lines: [
@@ -258,14 +258,28 @@ describe("final draft against the estimate", () => {
       ],
     };
     const form = draftFormFrom(linkedAndFractional);
-    // Actual is 0.5 h (not 0.5 + 2); −2.5 h at 85.50 € net + 19% VAT = −254.36 € (not 2.5 × 101.75 = −254.38 €).
+    // The line's own part is 0.5 h; with the kept day of 2 h the actual is
+    // 2.5 h (owner 2026-12-09, QA T4-10): −0.5 h at 85.50 € net + 19% VAT = −50.87 €.
     expect(draftFinalLineComparison(linkedAndFractional, linkedAndFractional.quote_lines[0], form)).toMatchObject({
       estimate: 3,
+      actual: 2.5,
+      ownActual: 0.5,
+      difference: -0.5,
+      differenceGross: -50.87,
+      aboveEstimate: false,
+      notDelivered: false,
+    });
+    // Without the kept day: −2.5 h = −254.36 € (not 2.5 × 101.75 = −254.38 €).
+    const dayDropped: DraftEditorPayload = {
+      ...linkedAndFractional,
+      order_service_lines: [
+        { order_leistung_id: "svc-linked", selected_quantity: null, unit_price: "85.5", vat_rate: "19", quote_line_index: 0 },
+      ],
+    };
+    expect(draftFinalLineComparison(dayDropped, dayDropped.quote_lines[0], draftFormFrom(dayDropped))).toMatchObject({
       actual: 0.5,
       difference: -2.5,
       differenceGross: -254.36,
-      aboveEstimate: false,
-      notDelivered: false,
     });
   });
 });

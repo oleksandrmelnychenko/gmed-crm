@@ -10,8 +10,9 @@
 //! * the linked service, once delivered or approved, gives the actual
 //!   quantity of the line;
 //! * delivered services of the same catalogue service that no estimate line
-//!   links ("siblings": the second report, the appointment units) are
-//!   proposed as lines of their own under that estimate line;
+//!   links ("siblings": the second report, the appointment units, the
+//!   further days of a split delivery; for a manual service the same wording
+//!   and terms) are proposed as lines of their own under that estimate line;
 //! * a line whose service is still planned proposes nothing (not delivered,
 //!   QA 2026-11-19); only a line linking no service keeps the estimate
 //!   («по смете»);
@@ -304,6 +305,26 @@ pub(crate) struct DeliveryPlan {
     pub extras: Vec<ExtraService>,
 }
 
+/// `fact` is the same service as `linked`, the service of an estimate line:
+/// the same catalogue service, or for a service written without one (a
+/// manual line) the same wording and terms, which a split delivery copies to
+/// its further days (QA 2026-12-08 T4-10).
+fn same_service(linked: &OrderServiceFact, fact: &OrderServiceFact) -> bool {
+    match (linked.agency_service_id, fact.agency_service_id) {
+        (Some(catalog), Some(other)) => catalog == other,
+        (None, None) => {
+            let wording = normalize(&linked.description);
+            !wording.is_empty()
+                && wording == normalize(&fact.description)
+                && linked.unit_price.round_cents() == fact.unit_price.round_cents()
+                && linked.vat_rate == fact.vat_rate
+                && linked.discount_percent == fact.discount_percent
+                && linked.is_cost_passthrough == fact.is_cost_passthrough
+        }
+        _ => false,
+    }
+}
+
 /// Reads the delivery of each estimate line and the services outside the
 /// estimate. `editing` is a draft being rebuilt: its own lines do not count
 /// as billing a service.
@@ -343,13 +364,11 @@ pub(crate) fn delivery_plan(
         links.push(linked);
     }
     // The estimate line a service outside the estimate belongs to: the same
-    // catalogue service as the line's own service.
+    // service as the line's own service.
     let sibling_line = |fact: &OrderServiceFact| {
-        fact.agency_service_id.and_then(|catalog| {
-            links.iter().position(|linked| {
-                linked.is_some_and(|linked| linked.agency_service_id == Some(catalog))
-            })
-        })
+        links
+            .iter()
+            .position(|linked| linked.is_some_and(|linked| same_service(linked, fact)))
     };
 
     let mut lines = links
@@ -1112,6 +1131,47 @@ mod tests {
                 .iter()
                 .all(|extra| extra.quote_line_index == Some(0))
         );
+    }
+
+    #[test]
+    fn split_delivery_of_a_manual_line_is_proposed_under_its_line() {
+        // QA 2026-12-08 T4-10: a manual service (no catalogue service)
+        // delivered 2 h + 1 h; the split copies wording and terms to day 2.
+        let mut first = fact(1, "delivered", "2", None);
+        first.description = "T4 Begleitung  Rabatt".to_string();
+        first.discount_percent = dec("10");
+        let mut second = first.clone();
+        second.id = Uuid::from_u128(2);
+        second.quantity = dec("1");
+        second.description = "t4 begleitung rabatt".to_string();
+        // Other wording, or the same wording at another price: a new service.
+        let mut other = second.clone();
+        other.id = Uuid::from_u128(3);
+        other.description = "Begleitung Flughafen".to_string();
+        let mut repriced = second.clone();
+        repriced.id = Uuid::from_u128(4);
+        repriced.unit_price = dec("75");
+        let plan = delivery_plan(&[line(1, "3")], &[first, second, other, repriced], None);
+        assert_eq!(plan.lines[0].linked_actual, Some(dec("2")));
+        assert!(plan.lines[0].tracked_by_siblings);
+        let index_of = |id: u128| {
+            plan.extras
+                .iter()
+                .find(|extra| extra.fact.id == Uuid::from_u128(id))
+                .map(|extra| extra.quote_line_index)
+        };
+        assert_eq!(index_of(2), Some(Some(0)));
+        assert_eq!(index_of(3), Some(None));
+        assert_eq!(index_of(4), Some(None));
+        // A catalogue service never pairs with a manual one of its wording.
+        let mut catalogue = fact(5, "delivered", "1", Some(100));
+        catalogue.description = "T4 Begleitung Rabatt".to_string();
+        catalogue.discount_percent = dec("10");
+        let mut manual = fact(1, "delivered", "2", None);
+        manual.description = "T4 Begleitung Rabatt".to_string();
+        manual.discount_percent = dec("10");
+        let plan = delivery_plan(&[line(1, "3")], &[manual, catalogue], None);
+        assert_eq!(plan.extras[0].quote_line_index, None);
     }
 
     #[test]

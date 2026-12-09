@@ -108,14 +108,36 @@ describe("final invoice proposal", () => {
     expect(finalInvoiceSummary({ line_items: lines }, current)).toEqual({ estimate: 333.2, actual: 142.8, difference: -190.4 });
   });
 
-  it("keeps delivered units outside the estimate on their own line", () => {
-    // QA 2026-11-19 (B S2-2, D S2-3): the separate line is not the estimate
-    // line's actual, or following the pill bills it twice.
+  it("bills delivered units on their own row and counts them against their estimate line", () => {
+    // The units keep their own row (QA 2026-11-19, B S2-2 / D S2-3: «фактически»
+    // beside the line's input stays its own part, or typing it in bills them
+    // twice); against the estimate they count (owner 2026-12-09, QA T4-10).
     const lines = [hours({ final_quantity: "0" })];
     const sibling = { ...extraVisit, unit_price: "60", quantity: "2", quote_line_index: 0 };
     const current = form(lines, [sibling]);
-    expect(finalLineComparison(lines[0], 0, current, [sibling])).toMatchObject({ actual: 0, difference: -3, notDelivered: true });
+    expect(finalLineComparison(lines[0], 0, current, [sibling])).toMatchObject({
+      actual: 2, ownActual: 0, difference: -1, differenceGross: -71.4, notDelivered: false, aboveEstimate: false,
+    });
     expect(finalOrderServicesPayload(current, [sibling])).toEqual([{ order_leistung_id: "svc-1", quantity: 2 }]);
+  });
+
+  it("counts every delivery day of a line against its estimate (QA T4-10)", () => {
+    // Dolmetscher 3 h estimated: 2 h on 07.12 on the line, 1 h on 08.12 on a row of its own.
+    const lines = [hours({ final_quantity: "2" })];
+    const secondDay = { ...extraVisit, order_leistung_id: "day-2", service_date: "2026-12-08", unit_price: "60", quantity: "1", quote_line_index: 0 };
+    const added = { ...extraVisit, quote_line_index: null };
+    const extras = [secondDay, added];
+    const current = form(lines, extras);
+    const exact = finalLineComparison(lines[0], 0, current, extras);
+    expect(exact).toMatchObject({ estimate: 3, actual: 3, ownActual: 2, difference: 0, notDelivered: false, aboveEstimate: false });
+    // A service outside the estimate is not part of the line; a day left out is.
+    current.orderServiceQuantities = { "day-2": "0", "svc-1": "1" };
+    expect(finalLineComparison(lines[0], 0, current, extras)).toMatchObject({ actual: 2, difference: -1, differenceGross: -71.4 });
+    current.orderServiceQuantities = { "day-2": "2", "svc-1": "1" };
+    expect(finalLineComparison(lines[0], 0, current, extras)).toMatchObject({ actual: 4, difference: 1, aboveEstimate: true });
+    // The amounts stay those of the rows: 2 h + 1 h + the added service.
+    current.orderServiceQuantities = { "day-2": "1", "svc-1": "1" };
+    expect(finalInvoiceTotals(lines, current, extras).gross).toBe(333.2);
   });
 
   it("needs a quantity of at least 0 everywhere and something to bill", () => {

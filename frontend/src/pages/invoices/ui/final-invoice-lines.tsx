@@ -209,8 +209,9 @@ export function InvoiceLineRow({ testId, leading, name, serviceDate, pills, deta
 
 /**
  * Final invoice positions (owner 2026-11-17): every estimate line with the
- * delivered quantity proposed and editable (0 = not delivered), the services
- * delivered beyond the estimate under their line or on their own.
+ * delivered quantity proposed and editable (0 = not delivered), its further
+ * delivery days under it, and the services added during the order on their
+ * own (owner 2026-12-09, QA T4-10).
  */
 export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChange }: LinesProps) {
   const { t, lang } = useLang();
@@ -225,10 +226,13 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
     const invalid = !Number.isFinite(quantity) || quantity < 0;
     const name = agencyServiceNameLabel(undefined, extra.description || extra.name, t);
     const amounts = finalServiceAmounts(extra, quantity);
+    // A delivery day under its estimate line is part of the estimate: only a
+    // service outside it was added during the order (owner 2026-12-09).
+    const origin: InvoiceLineOrigin | null = nested ? null : { kind: "added" };
     return (
       <InvoiceLineRow key={extra.order_leistung_id} testId="final-order-service" nested={nested} name={name} serviceDate={extra.service_date}
         muted={!(quantity > 0)}
-        pills={{ unitPrice: extra.unit_price, vatRate: extra.vat_rate, discountPercent: extra.discount_percent, origin: { kind: "added" }, money }}
+        pills={{ unitPrice: extra.unit_price, vatRate: extra.vat_rate, discountPercent: extra.discount_percent, origin, money }}
         quantity={(
           <>
             <Input type="number" min="0" step="0.01" disabled={busy}
@@ -272,7 +276,7 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
         const deviationKind = cancelled ? null : comparison.notDelivered ? "not_delivered" : comparison.aboveEstimate ? "above" : comparison.recorded && comparison.difference < 0 ? "below" : null;
         return (
           <div key={index} data-testid="final-invoice-line" className="divide-y divide-border/60">
-            <InvoiceLineRow name={name} serviceDate={line.service_date} muted={cancelled || comparison.notDelivered}
+            <InvoiceLineRow name={name} serviceDate={line.service_date} muted={cancelled || comparison.ownActual <= 0}
               pills={{
                 unitPrice: line.unit_price, vatRate: line.vat_rate, discountPercent: line.discount_percent,
                 origin: { kind: "estimate", quantity: unitCount(formatQuantity(comparison.estimate), line.unit) },
@@ -286,7 +290,7 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
                     value={cancelled ? "" : (form.lineQuantities[String(index)] ?? "")}
                     className={invoiceLineQuantityInputClass}
                     onChange={(event) => onFormChange((current) => ({ ...current, lineQuantities: { ...current.lineQuantities, [String(index)]: event.target.value } }))} />
-                  {!cancelled && comparison.recorded ? <p data-testid="final-line-comparison">{actualLabel} {unitCount(formatQuantity(comparison.actual), line.unit)}</p> : null}
+                  {!cancelled && comparison.recorded ? <p data-testid="final-line-comparison">{actualLabel} {unitCount(formatQuantity(comparison.ownActual), line.unit)}</p> : null}
                 </>
               )}
               amount={<InvoiceLineAmount gross={amounts.gross} net={amounts.net} discount={invoiceLineDiscountAmount(quantity, line.unit_price, amounts.net)} money={money} />}
