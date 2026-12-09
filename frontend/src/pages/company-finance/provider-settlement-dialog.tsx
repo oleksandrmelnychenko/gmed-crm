@@ -194,6 +194,8 @@ export function ProviderSettlementDialog({
   const [correctionDirty, setCorrectionDirty] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [approvalBusy, setApprovalBusy] = useState(false);
+  // Set before the first await: two clicks in one tick sent two approvals (QA 2026-12-08 T5-38).
+  const approvalBusyRef = useRef(false);
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [paymentForm, setPaymentForm] = useState({
     requestId: crypto.randomUUID(),
@@ -379,7 +381,8 @@ export function ProviderSettlementDialog({
   }
 
   async function handleApproval() {
-    if (!liability || approvalBusy) return;
+    if (!liability || approvalBusyRef.current) return;
+    approvalBusyRef.current = true;
     setApprovalBusy(true);
     setApprovalError(null);
     try {
@@ -389,6 +392,7 @@ export function ProviderSettlementDialog({
     } catch (error) {
       setApprovalError(localizeCompanyFinanceError(error, lang, text.approvalFailed, settlement?.currency ?? "EUR"));
     } finally {
+      approvalBusyRef.current = false;
       setApprovalBusy(false);
     }
   }

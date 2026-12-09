@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { OrderBudgetIndicator } from "@/components/order-budget/order-budget-indicator";
 import { LoaderCircle, PencilLine, Plus, Trash2, UserRound } from "lucide-react";
 
@@ -227,6 +227,8 @@ export function DraftInvoiceEditorDialog({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Set before the first await: two clicks in one tick sent two saves (QA 2026-12-08 T5-38).
+  const busyRef = useRef(false);
   const [receivedDateRefused, setReceivedDateRefused] = useState(false);
   const [taxProfiles, setTaxProfiles] = useState<TaxProfileOption[]>([]);
   const { user } = useAuth();
@@ -292,7 +294,8 @@ export function DraftInvoiceEditorDialog({
   const keptServices = payload && finalDraft ? draftKeptServices(payload) : [];
 
   async function save() {
-    if (!payload || !form || busy || problem || !dirty) return;
+    if (!payload || !form || busyRef.current || problem || !dirty) return;
+    busyRef.current = true;
     setBusy(true);
     setSaveError(null);
     try {
@@ -302,6 +305,7 @@ export function DraftInvoiceEditorDialog({
     } catch (error) {
       setSaveError(localizeInvoiceError(error, lang, copy.loadError));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }

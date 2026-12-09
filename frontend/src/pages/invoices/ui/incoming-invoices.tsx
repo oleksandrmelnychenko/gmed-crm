@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileInput, HandCoins, Building2, Eye, LoaderCircle, RefreshCw, Search, UserRound, UserRoundCheck } from "lucide-react";
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
@@ -77,6 +77,9 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
   const [pendingSettlement, setPendingSettlement] = useState<IncomingInvoice | null>(null);
   const [paymentChoice, setPaymentChoice] = useState<IncomingInvoice | null>(null);
   const [paymentBusy, setPaymentBusy] = useState(false);
+  // Two clicks in the same tick both saw paymentBusy false and sent two
+  // requests (QA 2026-12-08 T5-38); the ref is set before the first await.
+  const paymentBusyRef = useRef(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [paidOn, setPaidOn] = useState(() => appDateKey());
   // The date field shows a day it did not take (a future one): no payment is booked with the old date.
@@ -190,6 +193,8 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
       setPaymentError(paymentErrorLabel("invalid_date"));
       return;
     }
+    if (paymentBusyRef.current) return;
+    paymentBusyRef.current = true;
     setPaymentBusy(true);
     setPaymentError(null);
     setError(null);
@@ -204,10 +209,13 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
     } catch (cause) {
       setError(paymentErrorLabel(patientPaymentErrorReason(cause)));
     } finally {
+      paymentBusyRef.current = false;
       setPaymentBusy(false);
     }
   }
   async function approvePaymentChoice(row: IncomingInvoice) {
+    if (paymentBusyRef.current) return;
+    paymentBusyRef.current = true;
     setPaymentBusy(true);
     setPaymentError(null);
     try {
@@ -218,6 +226,7 @@ export function IncomingInvoices({ canManage, patientId, orderId, reloadToken, o
     } catch {
       setPaymentError(tx("Не удалось подтвердить входящий счёт.", "Die Eingangsrechnung konnte nicht bestätigt werden."));
     } finally {
+      paymentBusyRef.current = false;
       setPaymentBusy(false);
     }
   }
