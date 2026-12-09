@@ -313,10 +313,18 @@ describe("counterparty outgoing invoices model", () => {
   it("summarises the recipient from the form, so an edited address is the one shown", () => {
     const form = { ...applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), clinicRecord), street: "Neuer Wall 1" };
     expect(counterpartyRecipientSummary(form)).toEqual({
-      address: "Haus 2 · Neuer Wall 1 · 20095 Hamburg · DE",
+      address: "Haus 2 · Neuer Wall 1 · 20095 Hamburg · Deutschland",
       contact: "USt-IdNr. DE999888777 · St.-Nr. 22/333/44444 · billing@synth-nord.example · +49 40 000000",
     });
-    expect(counterpartyRecipientSummary(blankCounterpartyInvoiceForm())).toEqual({ address: "DE", contact: "" });
+    expect(counterpartyRecipientSummary(blankCounterpartyInvoiceForm())).toEqual({ address: "Deutschland", contact: "" });
+    expect(counterpartyRecipientSummary(form, "ru").address).toBe("Haus 2 · Neuer Wall 1 · 20095 Hamburg · Германия");
+  });
+
+  // QA 2026-12-08 T5-14: a clinic stored with "Germany" filled the ISO field with the name.
+  it("takes the country of a record as its ISO code", () => {
+    expect(applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), { ...clinicRecord, address_country: "Germany" }).country).toBe("DE");
+    expect(applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), { ...clinicRecord, address_country: "Schweiz" }).country).toBe("CH");
+    expect(applyDirectoryRecordToForm(blankCounterpartyInvoiceForm(), { ...clinicRecord, address_country: null }).country).toBe("");
   });
 
   it("opens the fields of a recipient whose postal address is not complete", () => {

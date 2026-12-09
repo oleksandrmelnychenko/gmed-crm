@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Building2, Calculator, Check, FileText, ListOrdered, LoaderCircle, Pencil, Plus, SlidersHorizontal, Trash2, UsersRound, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { CountrySelect, countryCodeFromStoredValue, countryNameForDisplay } from "@/components/ui/country-select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
@@ -110,7 +111,8 @@ export function applyDirectoryRecordToForm(
     street: item.address_street ?? "",
     zip: item.address_zip ?? "",
     city: item.address_city ?? "",
-    country: item.address_country ?? "",
+    // Clinics store "Germany" as often as "DE": the form holds the ISO code (QA 2026-12-08 T5-14).
+    country: countryCodeFromStoredValue(item.address_country),
     vatId: item.vat_id ?? "",
     taxNumber: item.tax_number ?? "",
   };
@@ -149,14 +151,14 @@ export function counterpartyRecipientAddressIncomplete(form: CounterpartyInvoice
 }
 
 /** The two lines under the recipient's name: what goes on the invoice. */
-export function counterpartyRecipientSummary(form: CounterpartyInvoiceFormState): {
+export function counterpartyRecipientSummary(form: CounterpartyInvoiceFormState, lang: "de" | "ru" = "de"): {
   address: string;
   contact: string;
 } {
   const join = (parts: string[]) => parts.map((part) => part.trim()).filter(Boolean).join(" · ");
   const place = [form.zip.trim(), form.city.trim()].filter(Boolean).join(" ");
   return {
-    address: join([form.addressSupplement, form.street, place, form.country]),
+    address: join([form.addressSupplement, form.street, place, countryNameForDisplay(form.country, lang)]),
     contact: join([
       form.vatId.trim() ? `USt-IdNr. ${form.vatId.trim()}` : "",
       form.taxNumber.trim() ? `St.-Nr. ${form.taxNumber.trim()}` : "",
@@ -359,7 +361,7 @@ export function CreateCounterpartyInvoiceDialog({
   const directoryBusy = !directory || directory.query !== directoryQuery;
   const directoryItems = !directoryBusy && directory ? directory.items : [];
   const showRecipientFields = selectedRecord ? recipientFieldsOpen : recipientEntry === "manual";
-  const summary = counterpartyRecipientSummary(form);
+  const summary = counterpartyRecipientSummary(form, uiLang);
 
   useEffect(() => {
     if (!open) return;
@@ -567,12 +569,12 @@ export function CreateCounterpartyInvoiceDialog({
             onChange={(event) => setField({ city: event.target.value })}
           />
         </Field>
-        <Field htmlFor="counterparty-country" label={de ? "Land (ISO, z. B. DE)" : "Страна (ISO, напр. DE)"}>
-          <Input id="counterparty-country"
-            className={inputClass}
+        <Field htmlFor="counterparty-country" label={de ? "Land" : "Страна"}>
+          <CountrySelect id="counterparty-country"
+            className={selectClass}
+            lang={uiLang}
             value={form.country}
-            data-testid="counterparty-address-country"
-            onChange={(event) => setField({ country: event.target.value })}
+            onChange={(code) => setField({ country: code ?? "" })}
           />
         </Field>
       </div>
