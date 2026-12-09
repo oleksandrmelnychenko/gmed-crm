@@ -1150,6 +1150,97 @@ async fn the_code_email_follows_the_language_of_the_page() {
     assert_eq!(opened["language"], "de", "{opened}");
 }
 
+/// Owner 2026-12-09, QA T9-15 («UA немає бути взагалі»): staff send no link,
+/// and the payer states and reads no notice, in Ukrainian any more. A link
+/// and an answer stored in Ukrainian before still open, save and resend; the
+/// mails then go out in another language.
+#[tokio::test]
+async fn ukrainian_is_no_payer_language_but_a_stored_one_still_works() {
+    let Some(app) = payer_app().await else { return };
+    let pool = app.pool();
+    let (lead_id, _) = lead_with_payer(&app, "no-ukrainian").await;
+    let path = format!("/api/v1/leads/{lead_id}/payer-link");
+    let (status, refused) = with_login(
+        &app,
+        "POST",
+        &path,
+        &app.manager(),
+        Some(json!({ "language": "uk" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(refused["field"], "language", "{refused}");
+
+    // A link sent in Ukrainian before.
+    let (token, _) = send_link(&app, lead_id, json!({ "language": "de" })).await;
+    sqlx::query("UPDATE lead_payer_links SET language = 'uk' WHERE lead_id = $1")
+        .bind(lead_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let link = [("X-Payer-Link", token.as_str())];
+    let (status, opened) = as_payer(&app, "GET", OPEN, &link, None).await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    assert_eq!(opened["language"], "uk", "{opened}");
+    // Its code e-mail goes out in German.
+    let session = open_session(&app, &token).await;
+    assert_eq!(
+        app.fake.received.lock().unwrap().last().unwrap()["subject"],
+        "Ihr Bestätigungscode – GMED"
+    );
+    let headers = [
+        ("X-Payer-Link", token.as_str()),
+        ("X-Payer-Session", session.as_str()),
+    ];
+    // The notice read in Ukrainian is refused; without a language it is
+    // recorded without one, not as the link's Ukrainian.
+    let (status, body) = as_payer(
+        &app,
+        "POST",
+        CONSENT,
+        &headers,
+        Some(json!({ "acknowledged": true, "contact_channels": ["email"], "language": "uk" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    consent(&app, &token, &session).await;
+    let privacy_language: Option<String> =
+        sqlx::query_scalar("SELECT privacy_language FROM lead_payer_statements WHERE lead_id = $1")
+            .bind(lead_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(privacy_language, None);
+
+    // The payer's language: Ukrainian is no answer any more.
+    let (status, body) = patch(&app, &token, &session, json!({ "language": "uk" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["field"], "language", "{body}");
+    // An answer stored in Ukrainian before: the questionnaire loads and saves.
+    sqlx::query("UPDATE lead_payer_statements SET language = 'uk' WHERE lead_id = $1")
+        .bind(lead_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (status, body) = as_payer(&app, "GET", QUESTIONNAIRE, &headers, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = patch(&app, &token, &session, json!({ "occupation": "Kaufmann" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A resend without a language skips the Ukrainian answer: the lead's.
+    sqlx::query("UPDATE leads SET primary_language = 'ru' WHERE id = $1")
+        .bind(lead_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (_, resent) = send_link(&app, lead_id, json!({})).await;
+    assert_eq!(resent["link"]["language"], "ru", "{resent}");
+    assert_eq!(
+        app.fake.received.lock().unwrap().last().unwrap()["subject"],
+        "Данные для оплаты расходов – GMED"
+    );
+}
+
 #[tokio::test]
 async fn the_payer_answers_uploads_and_submits_and_the_identity_is_adopted() {
     let Some(app) = payer_app().await else { return };
