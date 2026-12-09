@@ -2,6 +2,7 @@ import {
   blankCreateForm,
   createInvoiceLineSelection,
   isQuoteAvailableForInvoice,
+  quoteHeldByDraft,
   quoteUnavailableReason,
 } from "@/pages/invoices/model/invoice-model";
 import type { CreateForm, InvoiceType, QuoteOption } from "@/pages/invoices/model/types";
@@ -25,6 +26,9 @@ export function orderInvoiceUnavailableMessage(
   lang: "de" | "ru",
 ): string | null {
   if (quotes.some((quote) => isQuoteAvailableForInvoice(quote, invoiceType))) return null;
+  // A quote held by an unreleased draft: the dialog names that draft and
+  // opens it (owner 2026-11-28), so it still opens.
+  if (quotes.some((quote) => quoteHeldByDraft(quote, invoiceType))) return null;
   const de = lang === "de";
   if (quotes.length === 0) {
     return de ? "Zum Auftrag gibt es noch keinen Kostenvoranschlag." : "По заказу ещё нет сметы.";

@@ -109,4 +109,12 @@ describe("orderInvoiceUnavailableMessage (QA 2026-12-08, T4-09)", () => {
     );
     expect(orderInvoiceUnavailableMessage([advanced], "interim", "ru")).toBeNull();
   });
+
+  it("opens the dialog for a quote held by an unreleased draft, which names that draft", () => {
+    const held = option({
+      draft_invoices: [{ id: "draft-1", invoice_type: "interim", line_indexes: [0] }],
+      line_items: [line({ remaining_quantity: "0", final_quantity: "0" })],
+    });
+    expect(orderInvoiceUnavailableMessage([held], "interim", "ru")).toBeNull();
+  });
 });
