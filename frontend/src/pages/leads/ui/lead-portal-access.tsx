@@ -565,9 +565,11 @@ export function LeadPortalAccessDetail({
         }
         created={issued?.created ?? false}
         lang={lang}
+        // The dialog may have e-mailed the access: the row reloads to show it (QA T6-22).
         onClose={() => {
           setIssued(null);
           setIssuedOnRequest(false);
+          onChanged?.();
         }}
       />
     </div>

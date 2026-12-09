@@ -109,7 +109,7 @@ type PatientFormText = (key: string) => string;
 type PatientFormChange = (field: keyof PatientFormState, value: string) => void;
 
 const contactAddButtonClassName =
-  "h-8 rounded-lg border-[var(--brand)] bg-[var(--brand)] px-3 text-primary-foreground shadow-sm hover:bg-[var(--brand)]/90 hover:text-primary-foreground focus-visible:ring-[var(--brand)]/30";
+  "h-8 rounded-lg px-3 shadow-sm"; // primary «add» buttons (QA T6-22: the outline variant drew them as outline)
 
 function contactAddLabel(
   contactKind: PatientContactFormState["contactKind"],
@@ -371,7 +371,6 @@ export function PatientFormFields({
             <Button
               id={fieldDomId(newPatientFieldKey.guardian, fieldErrors)}
               type="button"
-              variant="outline"
               size="sm"
               className={cn(contactAddButtonClassName, "shrink-0 gap-1.5")}
               onClick={addTrustedContact}
@@ -824,7 +823,6 @@ function PatientContactSection({
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              variant="outline"
               size="sm"
               className={contactAddButtonClassName}
               onClick={() => onAddContact("phone")}
@@ -835,7 +833,6 @@ function PatientContactSection({
             </Button>
             <Button
               type="button"
-              variant="outline"
               size="sm"
               className={contactAddButtonClassName}
               onClick={() => onAddContact("email")}

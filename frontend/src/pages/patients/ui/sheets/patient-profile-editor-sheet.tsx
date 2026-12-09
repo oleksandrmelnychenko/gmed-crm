@@ -142,7 +142,7 @@ function revealProfileEditorFocus(focus: ProfileEditorFocus): boolean {
 }
 
 const contactAddButtonClassName =
-  "h-8 rounded-lg border-[var(--brand)] bg-[var(--brand)] px-3 text-primary-foreground shadow-sm hover:bg-[var(--brand)]/90 hover:text-primary-foreground focus-visible:ring-[var(--brand)]/30";
+  "h-8 rounded-lg px-3 shadow-sm"; // primary «add» buttons (QA T6-22: the outline variant drew them as outline)
 
 function trustedContactRecordString(
   record: Record<string, unknown>,
@@ -757,7 +757,6 @@ function PatientProfileEditorFormSections({
                   <div className="flex flex-wrap gap-2">
                     <Button
                       type="button"
-                      variant="outline"
                       size="sm"
                       className={contactAddButtonClassName}
                       onClick={() => addContact("phone")}
@@ -767,7 +766,6 @@ function PatientProfileEditorFormSections({
                     </Button>
                     <Button
                       type="button"
-                      variant="outline"
                       size="sm"
                       className={contactAddButtonClassName}
                       onClick={() => addContact("email")}
@@ -1037,7 +1035,6 @@ function PatientProfileEditorFormSections({
                 <div className="flex flex-wrap items-center justify-end gap-3">
                   <Button
                     type="button"
-                    variant="outline"
                     size="sm"
                     className={cn(contactAddButtonClassName, "shrink-0 gap-1.5")}
                     onClick={addTrustedContact}
