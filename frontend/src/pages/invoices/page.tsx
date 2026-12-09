@@ -3712,7 +3712,8 @@ function useStaffInvoicesPageContent() {
                 <SectionCard
                   icon={ReceiptText} title={text.invoiceOverview}
                   action={
-                    <div className="flex items-center gap-2">
+                    // At 375 px the draft buttons wrap instead of being cut (QA T8-13).
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                       {/* A draft is issued with a named button, not only the
                           pencil (screens QA 2026-11-12, F-C9). */}
                       {detail.status === "draft" && access.canManage ? (
@@ -6705,7 +6706,8 @@ function SectionCard({ icon, title, description, action, children }: { icon: Luc
           <h2 className={tokens.text.sectionTitle}><SectionHeading icon={icon}>{title}</SectionHeading></h2>
           {description ? <p className={tokens.text.muted}>{description}</p> : null}
         </div>
-        {action ? <div className="shrink-0">{action}</div> : null}
+        {/* The actions take a line of their own and shrink to it on a phone (QA T8-13). */}
+        {action ? <div className="min-w-0 max-w-full">{action}</div> : null}
       </div>
       <div className="p-4">{children}</div>
     </section>
