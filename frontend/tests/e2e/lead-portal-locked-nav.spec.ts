@@ -156,7 +156,10 @@ test.describe("Lead portal locked menu and package interest", () => {
       await expect(dialog.getByTestId("lead-portal-plan-features")).toContainText(lang === "de" ? "Meine Rechnungen" : "Мои счета");
       await expect(dialog).toContainText(lang === "de" ? "Die Anfrage aktiviert kein Paket" : "Запрос не активирует пакет");
       await expect(dialog.getByRole("radio")).toHaveCount(0);
-      await expect(page.getByTestId("lead-portal-plan-submit")).toBeDisabled();
+      // Sending without a chosen request says so next to the button (QA 2026-12-08, T9-04).
+      await expect(page.getByTestId("lead-portal-plan-submit")).toBeEnabled();
+      await page.getByTestId("lead-portal-plan-submit").click();
+      await expect(dialog.getByTestId("lead-portal-plan-pick-error")).toHaveText(lang === "de" ? "Anfrage auswählen" : "Выберите заявку");
       // React StrictMode may replay the opening read in development; no
       // child's catalogue is requested before the explicit choice.
       expect([...new Set(reads)]).toEqual(["/me/lead-requests"]);

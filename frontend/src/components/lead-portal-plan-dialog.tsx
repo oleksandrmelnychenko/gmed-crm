@@ -38,6 +38,17 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
   const [error, setError] = useState<"load" | "submit" | null>(null);
   const [result, setResult] = useState<"sent" | "existing" | null>(null);
   const [retryVersion, setRetryVersion] = useState(0);
+  // «Send» without a request or a package says which, next to the button (QA 2026-12-08, T9-04:
+  // a disabled button said nothing); the packages come into view once a request is chosen.
+  const [pickError, setPickError] = useState<"request" | "package" | null>(null);
+  const packagesRef = useRef<HTMLDivElement | null>(null);
+  const [revealPackages, setRevealPackages] = useState(0);
+
+  useEffect(() => {
+    if (!revealPackages || !packagesRef.current) return;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    packagesRef.current.scrollIntoView?.({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  }, [revealPackages]);
 
   useEffect(() => {
     let active = true;
@@ -75,10 +86,14 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
     setCatalogue(null);
     setResult(null);
     setError(null);
+    setPickError(null);
     setLoading(true);
     try {
       const next = await fetchLeadPortalPlanCatalogue(nextLeadId);
-      if (generation.current === version) setCatalogue(next);
+      if (generation.current === version) {
+        setCatalogue(next);
+        setRevealPackages((value) => value + 1);
+      }
     } catch {
       if (generation.current === version) setError("load");
     } finally {
@@ -91,7 +106,20 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
   ) ?? false;
 
   async function submit() {
-    if (loading || saving || pending || !leadId || !catalogue?.packages.some((plan) => plan.id === packageId)) return;
+    if (loading || saving || pending) return;
+    if (!leadId) {
+      setPickError("request");
+      const select = document.getElementById("lead-portal-plan-request");
+      select?.focus({ preventScroll: true });
+      select?.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+    if (!catalogue?.packages.some((plan) => plan.id === packageId)) {
+      setPickError("package");
+      setRevealPackages((value) => value + 1);
+      return;
+    }
+    setPickError(null);
     const version = generation.current;
     setSaving(true);
     setError(null);
@@ -118,9 +146,14 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
         maxWidthClassName="sm:max-w-[760px]"
         bodyClassName="space-y-3 bg-muted"
         footer={<div className="flex flex-col-reverse gap-2 px-4 pt-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:pt-2.5">
+          {pickError ? <p role="alert" className="order-last text-sm leading-5 text-destructive sm:order-first sm:basis-full sm:text-right sm:text-xs" data-testid="lead-portal-plan-pick-error">
+            {pickError === "request" ? text.request : text.packages}
+          </p> : null}
           <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal py-2.5 sm:min-h-9 sm:w-auto sm:py-1.5 pointer-coarse:min-h-11" onClick={onClose}>{text.close}</Button>
+          {/* Off only while nothing can be sent and the dialog says why: loading, sending, already
+              requested, catalogue not loaded, no request or no package at all. */}
           <Button type="button" className="h-auto min-h-11 w-full whitespace-normal py-2.5 disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 sm:min-h-9 sm:w-auto sm:py-1.5 pointer-coarse:min-h-11" data-testid="lead-portal-plan-submit" onClick={() => void submit()}
-            disabled={loading || saving || !packageId || pending || !catalogue?.packages.length}>
+            disabled={loading || saving || pending || error === "load" || !choices.length || (catalogue !== null && !catalogue.packages.length)}>
             {saving ? <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" /> : <PackageCheck className="size-4 shrink-0" aria-hidden="true" />}
             {pending ? text.pending : text.submit}
           </Button>
@@ -157,7 +190,7 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
           }}>{text.retry}</Button> : null}
         </div> : null}
         {!loading && !error && !choices.length ? <p className="p-2 text-muted-foreground">{text.unavailable}</p> : null}
-        {!loading && catalogue ? <AdminFormSection title={text.packages} className="space-y-2.5 p-3">
+        {!loading && catalogue ? <div ref={packagesRef} className="scroll-my-3"><AdminFormSection title={text.packages} className="space-y-2.5 p-3">
           {catalogue.packages.length ? <fieldset aria-label={text.packages} className="grid min-w-0 gap-2 sm:grid-cols-2">
             {catalogue.packages.map((plan) => <label key={plan.id} className={cn(
               "relative flex min-h-14 min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm leading-5 transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 sm:px-2.5 sm:py-2 sm:text-xs",
@@ -166,14 +199,17 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
             )}>
               <input type="radio" name="lead-portal-plan" value={plan.id} aria-label={plan.name} checked={packageId === plan.id}
                 disabled={saving} className="peer sr-only"
-                onChange={() => { setPackageId(plan.id); setResult(null); setError(null); }} />
+                onChange={() => { setPackageId(plan.id); setResult(null); setError(null); setPickError(null); }} />
               <span aria-hidden="true" className={cn("flex size-4 shrink-0 items-center justify-center rounded-full border", packageId === plan.id ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50 bg-background")}>
                 {packageId === plan.id ? <Check className="size-3" strokeWidth={3} /> : null}
               </span>
-              <span className="min-w-0 break-words font-medium">{plan.name}</span>
+              <span className="min-w-0 break-words">
+                <span className="block font-medium">{plan.name}</span>
+                {plan.description?.trim() ? <span className="mt-0.5 block text-xs leading-4 font-normal text-muted-foreground" data-testid="lead-portal-plan-description">{plan.description.trim()}</span> : null}
+              </span>
             </label>)}
           </fieldset> : <p className="text-muted-foreground">{text.empty}</p>}
-        </AdminFormSection> : null}
+        </AdminFormSection></div> : null}
         {result ? <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs leading-5 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
           <CheckCircle2 aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{result === "sent" ? text.sent : text.existing}
         </div> : null}
