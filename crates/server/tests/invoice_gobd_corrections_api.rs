@@ -1373,7 +1373,9 @@ async fn the_printed_remark_is_no_storno_or_dunning_block_reason() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
 
-    let (status, cancelled) = request_json(
+    // The remark does not stand in for a missing reason: a Storno needs its
+    // own reason (QA T4-14) ...
+    let (status, refused) = request_json(
         &ctx.app,
         "POST",
         &status_path,
@@ -1381,8 +1383,20 @@ async fn the_printed_remark_is_no_storno_or_dunning_block_reason() {
         Some(json!({ "status": "cancelled", "notes": PRINTED_REMARK, "reason": "  " })),
     )
     .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+    assert_eq!(refused["error"], "storno_reason_required");
+
+    // ... and with one, the remark never reaches the cancellation document.
+    let (status, cancelled) = request_json(
+        &ctx.app,
+        "POST",
+        &status_path,
+        &ceo,
+        Some(json!({ "status": "cancelled", "notes": PRINTED_REMARK, "reason": "Doppelt ausgestellt" })),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{cancelled:?}");
     let reason = cancelled["storno_document"]["reason"].as_str().unwrap();
-    assert!(reason.contains(&number), "{reason}");
+    assert_eq!(reason, "Doppelt ausgestellt", "{number}");
     assert!(!reason.contains("überweisen"), "{reason}");
 }
