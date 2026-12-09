@@ -2305,6 +2305,12 @@ function StaffDocumentsPage({
     startTransition(() => setVersion((current) => current + 1));
   }
 
+  /** The list and the open document: a signature adds a version (QA T1-13). */
+  function refreshWithDetail() {
+    refresh();
+    setDetailReloadNonce((value) => value + 1);
+  }
+
   function closeDocumentOverlayLayers() {
     setTemplateOpen(false);
     setUploadOpen(false);
@@ -6724,7 +6730,7 @@ function StaffDocumentsPage({
                       </Button>
                     ) : null}
                     {detail.status !== "archived" ? (
-                      <DocumentSignatureAction documentId={detail.id} title={detail.original_filename || detail.auto_name} />
+                      <DocumentSignatureAction documentId={detail.id} title={detail.original_filename || detail.auto_name} onDone={refreshWithDetail} />
                     ) : null}
                     <DetachDocumentButton
                       className="size-10 rounded-lg pointer-coarse:size-11 lg:pointer-fine:size-8"
@@ -7047,7 +7053,7 @@ function StaffDocumentsPage({
                       ) : null}
                       {/* Nothing to sign without a file or on an archived version. */}
                       {selectedDocumentReleasable ? (
-                        <DocumentSignatureAction documentId={detail.id} title={detail.original_filename || detail.auto_name} onDone={() => refresh()} />
+                        <DocumentSignatureAction documentId={detail.id} title={detail.original_filename || detail.auto_name} onDone={refreshWithDetail} />
                       ) : null}
                       {/* The order changed after this PDF was made: one click makes
                           the new version from the current data (owner 2026-11-15).
