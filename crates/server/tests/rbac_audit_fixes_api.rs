@@ -235,7 +235,13 @@ async fn capability_alignment_blocks_sales_create_order_and_fixes_work_types_tas
     assert_eq!(status, StatusCode::OK);
 
     // Specialization work types follow `providers.view`: ItAdmin denied, Interpreter allowed.
-    let spec_id = Uuid::new_v4();
+    // An existing specialization: an unknown one is 404 for everyone.
+    let spec_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM medical_specializations WHERE deleted_at IS NULL ORDER BY id LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let (status, _) = json_request(
         &app,
         "GET",
@@ -270,7 +276,7 @@ async fn capability_alignment_blocks_sales_create_order_and_fixes_work_types_tas
     let (status, _) = json_request(
         &app,
         "GET",
-        "/api/v1/cases/doctors",
+        "/api/v1/cases/meta/doctors",
         &assistant_bearer,
         None,
     )

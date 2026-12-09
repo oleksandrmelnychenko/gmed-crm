@@ -2856,6 +2856,17 @@ async fn posted_concierge_receipt_links_supplier_document_and_survives_payment_r
         seed_user(pool, "patient_manager", &format!("t717-pm-other-{tag}")).await;
     let (patient_id, _provider_id, service_id, order_id, _order_leistung_id) =
         seed_financial_fixture(pool, context.admin_id, concierge_id, &tag).await;
+    // A released invoice needs the recipient's postal address.
+    sqlx::query(
+        r#"UPDATE patients
+           SET address_street = 'Teststraße 1', address_zip = '10115',
+               address_city = 'Berlin', address_country = 'Deutschland'
+           WHERE id = $1"#,
+    )
+    .bind(patient_id)
+    .execute(pool)
+    .await
+    .unwrap();
 
     for user_id in [manager_id, other_concierge_id] {
         sqlx::query(

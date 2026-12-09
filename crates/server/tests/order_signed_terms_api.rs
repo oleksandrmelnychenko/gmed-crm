@@ -998,6 +998,8 @@ async fn adding_service_keeping_signature_does_not_mark_accepted_estimate_outdat
     .await;
     assert_eq!(status, StatusCode::CREATED, "{quote}");
     let quote_id = quote["id"].as_str().unwrap();
+    // An estimate is accepted by its signature (owner 2026-11-11).
+    support::seed_signed_order_estimate(&pool, order_id).await;
     let (status, accepted) = json_request(
         &app,
         "POST",
