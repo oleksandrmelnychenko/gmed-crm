@@ -4706,6 +4706,20 @@ async fn can_access_patient(
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<bool, axum::response::Response> {
+    // The patient portal reads its own invoices (`/me/invoices…`, payments,
+    // credit notes, Mollie) through its assignment, as before the staff rule
+    // of 750d4035c: a patient has no `PatientsView`, so that rule refused it.
+    if auth.role == Role::Patient {
+        return crate::access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, patient_id = %patient_id, "validate own patient access");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to validate patient access",
+                )
+            });
+    }
     super::patients::has_billing_patient_access(state, auth, patient_id).await
 }
 
