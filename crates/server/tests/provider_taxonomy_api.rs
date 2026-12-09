@@ -468,11 +468,13 @@ async fn provider_lists_leave_out_pharmacies_for_the_visit_picker() {
             .fetch_one(&pool)
             .await
             .unwrap();
+    // Secondary link: the API-created providers already have their
+    // fachbereich as the one primary specialization.
     for provider_id in [clinic_id, pharmacy_id, untyped_id] {
         sqlx::query(
             r#"INSERT INTO provider_specializations (provider_id, specialization_id, is_primary)
-               VALUES ($1, $2, true)
-               ON CONFLICT DO NOTHING"#,
+               VALUES ($1, $2, false)
+               ON CONFLICT (provider_id, specialization_id) DO NOTHING"#,
         )
         .bind(provider_id)
         .bind(specialization_id)
