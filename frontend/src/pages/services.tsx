@@ -71,6 +71,7 @@ import {
 import { ApiRequestError, apiFetch, clearApiCache } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { moneyInputMessage, moneyInputText, roundCents } from "@/lib/money";
+import { numberValidityProps } from "@/lib/number-validity";
 import { hasCapability } from "@/lib/permissions";
 import { ReadOnlyScope } from "@/components/read-only-scope";
 import { servicesPermissions } from "@/pages/services.model";
@@ -2015,6 +2016,7 @@ function useStaffServicesPageContent() {
                               min="1"
                               step="1"
                               inputMode="numeric"
+                              {...numberValidityProps(lang)}
                               value={editForm.quantity}
                               disabled={amountsLocked}
                               onChange={(event) => {

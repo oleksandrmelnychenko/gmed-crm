@@ -17,6 +17,7 @@ import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
+import { numberValidityProps } from "@/lib/number-validity";
 import { cn } from "@/lib/utils";
 import {
   appointmentSelectControlClassName,
@@ -761,6 +762,7 @@ export function OrderNonMedicalAppointmentDialog({
                       type="number"
                       min="0"
                       step="0.01"
+                      {...numberValidityProps(lang)}
                       value={costEstimate}
                       disabled={controlsDisabled}
                       placeholder={tx("Необязательно", "Optional")}

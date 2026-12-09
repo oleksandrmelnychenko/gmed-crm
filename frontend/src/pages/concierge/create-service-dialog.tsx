@@ -20,6 +20,7 @@ import { apiFetch, clearApiCache } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useLang, useLanguageBound } from "@/lib/i18n";
 import { moneyInputMessage, roundCents } from "@/lib/money";
+import { numberValidityProps } from "@/lib/number-validity";
 import { cn } from "@/lib/utils";
 import { providerOptionLabel } from "@/pages/appointments/model/provider-taxonomy";
 import { toRfc3339 } from "@/pages/appointments/model/workflow-helpers";
@@ -470,6 +471,7 @@ export function CreateConciergeServiceDialog({
                       </span>
                       <Input
                         required
+                        {...numberValidityProps(lang)}
                         value={form.title}
                         onChange={(event) =>
                           setForm((current) => ({ ...current, title: event.target.value }))
@@ -628,6 +630,7 @@ export function CreateConciergeServiceDialog({
                           min="1"
                           step="1"
                           inputMode="numeric"
+                          {...numberValidityProps(lang)}
                           value={form.quantity}
                           onChange={(event) => {
                             const quantity = event.target.value;

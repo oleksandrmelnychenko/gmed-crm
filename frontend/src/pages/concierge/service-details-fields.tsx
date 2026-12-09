@@ -1,5 +1,6 @@
 import { Input } from "@/components/ui/input";
 import type { Lang } from "@/lib/i18n";
+import { numberValidityProps } from "@/lib/number-validity";
 import { cn } from "@/lib/utils";
 
 import {
@@ -66,6 +67,7 @@ export function ServiceDetailsFields({
                 max={field.type === "count" ? field.max : undefined}
                 step={field.type === "count" ? 1 : undefined}
                 maxLength={field.type === "text" ? field.max : undefined}
+                {...(field.type === "count" ? numberValidityProps(lang) : {})}
                 value={value[field.key]}
                 onChange={(event) => onChange(field.key, event.target.value)}
                 className={cn(inputClassName, field.type === "time" && "w-full min-w-0 max-w-full")}
