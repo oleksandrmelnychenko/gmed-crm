@@ -8,6 +8,7 @@ import {
   isLeadPortalUser,
   listLeadPortalNavItems,
   listPatientPortalNavItems,
+  portalNavItemAlsoActive,
   listStaffNavItems,
   staffHrefIfAllowed,
 } from "./staff-route-access";
@@ -553,6 +554,22 @@ describe("patient portal routes", () => {
       "coordination", "coordination", "coordination",
       "finance",
     ]);
+  });
+
+  it("highlights the entry a page without its own entry is reached from (QA 2026-12-08, T6-18)", () => {
+    const entryFor = (pathname: string) =>
+      listPatientPortalNavItems().filter((item) => portalNavItemAlsoActive(item, pathname)).map((item) => item.id);
+    expect(entryFor("/privacy")).toEqual(["account"]);
+    expect(entryFor("/legal")).toEqual(["account"]);
+    expect(entryFor("/subscriptions")).toEqual(["services"]);
+    expect(entryFor("/subscriptions/")).toEqual(["services"]);
+    expect(entryFor("/recommendations")).toEqual(["dashboard"]);
+    expect(entryFor("/notifications")).toEqual(["dashboard"]);
+    // Pages with their own entry: only that entry (NavLink) is highlighted.
+    expect(entryFor("/account")).toEqual([]);
+    expect(entryFor("/services")).toEqual([]);
+    expect(entryFor("/")).toEqual([]);
+    expect(entryFor("/privacy-policy")).toEqual([]);
   });
 });
 

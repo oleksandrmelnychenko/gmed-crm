@@ -246,6 +246,8 @@ export type PatientPortalNavItem = {
   group?: PatientPortalNavGroup;
   /** A page of the portal that has no menu entry: reached from the overview and from notifications. */
   hidden?: boolean;
+  /** Pages without a menu entry that this entry stands for: it is highlighted there too. */
+  alsoActiveOn?: readonly string[];
 };
 export type StaffNavItem = {
   id: string;
@@ -699,18 +701,19 @@ const STAFF_ROUTE_RULES: RouteRule[] = [
   },
 ];
 
+// The entry a page without its own entry is reached from stays highlighted there (QA 2026-12-08, T6-18).
 const PATIENT_PORTAL_NAV_ITEMS: readonly PatientPortalNavItem[] = [
-  { id: "dashboard", to: "/", labelKey: "nav_portal_overview", group: "patient" },
+  { id: "dashboard", to: "/", labelKey: "nav_portal_overview", group: "patient", alsoActiveOn: ["/recommendations", "/notifications"] },
   { id: "documents", to: "/documents", labelKey: "nav_my_documents", group: "patient" },
   // Fewer menu entries (owner 2026-11-28): data protection and the legal notice are
   // reached from the account, subscriptions from the services, notifications from the bell.
   { id: "privacy", to: "/privacy", labelKey: "nav_my_privacy", group: "patient", hidden: true },
-  { id: "account", to: "/account", labelKey: "nav_account", group: "patient" },
+  { id: "account", to: "/account", labelKey: "nav_account", group: "patient", alsoActiveOn: ["/privacy", "/legal"] },
   { id: "medical_record", to: "/medical-record", labelKey: "nav_my_medical_record", group: "medicine" },
   { id: "appointments", to: "/appointments", labelKey: "nav_my_appointments", group: "medicine" },
   // Recommendations stand on the overview (owner 2026-11-28); the page stays for the links to it.
   { id: "recommendations", to: "/recommendations", labelKey: "nav_my_recommendations", group: "medicine", hidden: true },
-  { id: "services", to: "/services", labelKey: "nav_my_services", group: "coordination" },
+  { id: "services", to: "/services", labelKey: "nav_my_services", group: "coordination", alsoActiveOn: ["/subscriptions"] },
   { id: "subscriptions", to: "/subscriptions", labelKey: "nav_my_subscriptions", group: "coordination", hidden: true },
   { id: "chat", to: "/chat", labelKey: "nav_chat", group: "coordination" },
   { id: "notifications", to: "/notifications", labelKey: "nav_my_notifications", group: "coordination", hidden: true },
@@ -780,6 +783,12 @@ export function canAccessPatientPortalRoute(pathname: string): boolean {
     p === TRUSTED_PERSONS_ITEM.to ||
     PATIENT_PORTAL_NAV_ITEMS.some((item) => item.to === p)
   );
+}
+
+/** Whether `pathname` is one of the pages without a menu entry that `item` stands for. */
+export function portalNavItemAlsoActive(item: Pick<PatientPortalNavItem, "alsoActiveOn">, pathname: string): boolean {
+  const p = normalizePathname(pathname).replace(/\/+$/, "") || "/";
+  return (item.alsoActiveOn ?? []).some((path) => p === path || p.startsWith(`${path}/`));
 }
 
 export function listPatientPortalNavItems(options: { leadRequests?: boolean } = {}): PatientPortalNavItem[] {

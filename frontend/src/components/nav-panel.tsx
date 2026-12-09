@@ -18,6 +18,7 @@ import {
   listPatientPortalNavItems,
   listStaffNavItems,
   PATIENT_PORTAL_NAV_GROUPS,
+  portalNavItemAlsoActive,
   type PatientPortalNavGroup,
   type PatientPortalNavItem,
   type StaffNavItem,
@@ -46,6 +47,8 @@ interface NavItem {
   locked?: boolean;
   /** The heading the entry stands under in the patient portal. */
   group?: PatientPortalNavGroup;
+  /** Portal pages without a menu entry that this entry stands for. */
+  alsoActiveOn?: readonly string[];
 }
 
 const STAFF_NAV_SECTIONS: StaffNavSection[] = [
@@ -81,7 +84,7 @@ function toNavItem(item: StaffNavItem): NavItem {
 }
 
 function toPatientNavItem(item: PatientPortalNavItem): NavItem {
-  return { id: item.id, to: item.to, labelKey: item.labelKey, group: item.group };
+  return { id: item.id, to: item.to, labelKey: item.labelKey, group: item.group, alsoActiveOn: item.alsoActiveOn };
 }
 
 export function NavPanel() {
@@ -508,10 +511,13 @@ function NavGroup({
   onLocked?: (id: string, label: string) => void;
   lockedLabel?: string;
 }) {
+  const { pathname } = useLocation();
   return (
     <div className="flex flex-col gap-0.5">
       {items.map((item) => {
         const Icon = navItemIcon(item.id);
+        // On /privacy the account entry stays highlighted, and so on (QA 2026-12-08, T6-18).
+        const alsoActive = portalNavItemAlsoActive(item, pathname);
         const label = navItemLabel(item, tr, translations);
         const count = counters?.[item.id] ?? 0;
         const wraps = WRAPPING_NAV_ITEM_IDS.has(item.id);
@@ -556,13 +562,15 @@ function NavGroup({
                   : wraps
                     ? "gap-3 px-3 py-2 min-h-9 max-lg:min-h-11 max-lg:py-2.5 pointer-coarse:min-h-11 pointer-coarse:py-2.5"
                     : "gap-3 px-3 h-9 max-lg:h-auto max-lg:min-h-11 max-lg:py-2.5 pointer-coarse:h-auto pointer-coarse:min-h-11 pointer-coarse:py-2.5",
-                isActive
+                isActive || alsoActive
                   ? "bg-muted text-foreground font-semibold before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-r-full before:bg-[var(--brand)]"
                   : "text-sidebar-foreground/90 hover:text-sidebar-foreground hover:bg-sidebar-accent/60",
               )
             }
           >
-            {({ isActive }: { isActive: boolean }) => (
+            {({ isActive: routeActive }: { isActive: boolean }) => {
+              const isActive = routeActive || alsoActive;
+              return (
               <>
                 <Icon
                   aria-hidden="true"
@@ -587,7 +595,8 @@ function NavGroup({
                   )
                 ) : null}
               </>
-            )}
+              );
+            }}
           </NavLink>
         );
       })}
