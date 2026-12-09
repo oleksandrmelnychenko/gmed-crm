@@ -1295,6 +1295,7 @@ function useStaffInvoicesPageContent() {
   const [draftEditorOpen, setDraftEditorOpen] = useState(false);
   const [draftDeleteOpen, setDraftDeleteOpen] = useState(false);
   const [draftDeleteBusy, setDraftDeleteBusy] = useState(false);
+  const draftDeleteBusyRef = useRef(false);
   const [draftDeleteError, setDraftDeleteError] = useState<string | null>(null);
   const [reversingRefundId, setReversingRefundId] = useState("");
   const [refundReversalReason, setRefundReversalReason] = useState("");
@@ -2727,7 +2728,9 @@ function useStaffInvoicesPageContent() {
   // A draft has no number yet: deleting it frees what it reserved; the server
   // refuses an issued invoice (that one is cancelled with a Storno).
   async function handleDeleteDraft() {
-    if (!detail || draftDeleteBusy) return;
+    // Two activations in one tick both see the old state; the ref sends one request (QA T5-38).
+    if (!detail || draftDeleteBusy || draftDeleteBusyRef.current) return;
+    draftDeleteBusyRef.current = true;
     setDraftDeleteBusy(true);
     setDraftDeleteError(null);
     try {
@@ -2742,6 +2745,7 @@ function useStaffInvoicesPageContent() {
     } catch (error) {
       setDraftDeleteError(localizeInvoiceError(error, lang, t.common_error));
     } finally {
+      draftDeleteBusyRef.current = false;
       setDraftDeleteBusy(false);
     }
   }
