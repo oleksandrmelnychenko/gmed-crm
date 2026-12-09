@@ -188,6 +188,23 @@ describe("the register extract in the summary (QA 2026-11-01)", () => {
     }
   });
 
+  it("says «Keine Angabe» only when no data and no file stand for the step (QA 2026-12-08, T9-05)", () => {
+    // The payer uploads the scan only; the ID data are GMED's: the scan answers the step.
+    const scan = file("doc-2", "ausweis.jpg", false);
+    const scanned = identityGroup({ ...questionnaire("person"), identity_documents: [scan] });
+    expect(scanned?.rows).toEqual([]);
+    expect(scanned?.documents?.items).toEqual([scan]);
+    expect(scanned?.notStated).toBe(false);
+    // Nothing at all: «Keine Angabe» and the empty file list, as before.
+    expect(identityGroup(questionnaire("person"))?.notStated).toBe(true);
+    // Data given: the rows say it.
+    expect(identityGroup(questionnaire("person", { id_document_number: "L01X00T47" }))?.notStated).toBe(false);
+    // The extract GMED holds is a row of its own; the organisation's own extract is its file.
+    expect(identityGroup({ ...questionnaire("company"), register_extract_on_file: true })?.notStated).toBe(false);
+    const extract = file("doc-1", "hr-auszug.pdf", true);
+    expect(identityGroup({ ...questionnaire("company"), register_extract_on_file: true, identity_documents: [extract] })?.notStated).toBe(false);
+  });
+
   it("tells the extract from the ID copies by the server's mark; an older server marks none", () => {
     const extract = file("doc-1", "hr-auszug.pdf", true);
     const scan = file("doc-2", "ausweis.pdf", false);

@@ -35,8 +35,11 @@ type Row = { label: string; value: string };
 
 type Files = { label: string; items: readonly PayerDocument[] };
 
-/** `extract`: the register extract an organisation uploaded itself, listed under its own name before the ID copies. */
-type Group = { step: PayerStep; rows: Row[]; documents?: Files; extract?: Files };
+/**
+ * `extract`: the register extract an organisation uploaded itself, listed under its own name before the ID copies.
+ * `notStated`: nothing was entered and no file stands for the step, so it reads «Keine Angabe».
+ */
+type Group = { step: PayerStep; rows: Row[]; documents?: Files; extract?: Files; notStated?: boolean };
 
 const LANGUAGE_NAMES = Object.fromEntries(LEAD_CABINET_LANGS.map((option) => [option.value, option.name])) as Record<string, string>;
 
@@ -215,7 +218,14 @@ export function summaryGroups(questionnaire: PayerQuestionnaire, draft: PayerDra
     { step: "payment", rows: payment },
     { step: "declarations", rows: declarations },
   ];
-  return all.filter((group) => steps.includes(group.step));
+  // A step answered by its files alone (the payer's ID scan: its data are GMED's to fill) is no
+  // «Keine Angabe» above the uploaded scan (QA 2026-12-08, T9-05).
+  return all
+    .filter((group) => steps.includes(group.step))
+    .map((group) => ({
+      ...group,
+      notStated: group.rows.length === 0 && !group.extract && (group.documents?.items.length ?? 0) === 0,
+    }));
 }
 
 /** Everything entered, grouped like the steps; with `onEdit` each group leads back to its step. */
@@ -255,9 +265,9 @@ export function AnswersSummary({
                 </div>
               ))}
             </dl>
-          ) : group.extract ? null : (
+          ) : group.notStated ? (
             <p className="text-sm text-muted-foreground">{text.notStated}</p>
-          )}
+          ) : null}
           {group.extract ? (
             <div className="space-y-1.5" data-testid="payer-link-summary-register-extract">
               <p className="text-xs text-muted-foreground">{group.extract.label}</p>
