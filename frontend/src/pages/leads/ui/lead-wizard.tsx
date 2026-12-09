@@ -13920,15 +13920,24 @@ ${serviceCommentLines.join("\n")}`
                       onChange={(event) => patchTrustedContactEditor("email", event.target.value)}
                     />
                     {trustedContactEmailError ? null : <EmailDomainWarning email={trustedContactEditor.email} lang={lang} />}
-                    {trustedContactEmailError || !trustedContactLoginOwner ? null : (
-                      <span
-                        role="status"
-                        data-testid="trusted-contact-email-login-warning"
-                        className="mt-1 block text-xs font-normal leading-5 text-amber-800 dark:text-amber-200"
-                      >
-                        {contactEmailLoginWarning(trustedContactLoginOwner, tx)}
-                      </span>
-                    )}
+                    {(() => {
+                      // The login of the lead just picked as this person is the person's own (QA T9-12).
+                      const pickedLeadId = selectedGuardianCandidate.startsWith("lead:")
+                        ? selectedGuardianCandidate.slice("lead:".length)
+                        : null;
+                      const warning = trustedContactEmailError
+                        ? null
+                        : contactEmailLoginWarning(trustedContactLoginOwner, tx, pickedLeadId);
+                      return warning ? (
+                        <span
+                          role="status"
+                          data-testid="trusted-contact-email-login-warning"
+                          className="mt-1 block text-xs font-normal leading-5 text-amber-800 dark:text-amber-200"
+                        >
+                          {warning}
+                        </span>
+                      ) : null;
+                    })()}
                   </Field>
                   <Field label={tx("Телефон", "Telefon")} error={trustedContactPhoneError || undefined} errorId="trusted-contact-phone-error" htmlFor="trusted-contact-phone">
                     <Input

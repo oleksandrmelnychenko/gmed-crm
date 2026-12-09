@@ -407,6 +407,22 @@ describe("the login warning of the contact editor (DEV QA V-A6)", () => {
       .toBe("Этот адрес — логин другого человека (Anna Muster).");
   });
 
+  it("does not call the login of the lead just picked another person's (QA T9-12)", () => {
+    const leadOwner: ContactEmailLoginOwner = {
+      ...patientOwner,
+      kind: "lead",
+      patient_id: null,
+      patient_number: null,
+      lead_id: "lead-adam",
+      display_name: "Adam Muster",
+    };
+    expect(contactEmailLoginWarning(leadOwner, ru, "lead-adam")).toBeNull();
+    expect(contactEmailLoginWarning(leadOwner, ru, "lead-other")).toBe(
+      "Этот адрес — логин другого человека (Adam Muster).",
+    );
+    expect(contactEmailLoginWarning(leadOwner, ru)).toBe("Этот адрес — логин другого человека (Adam Muster).");
+  });
+
   it("waits 400 ms after the last change and clears the warning at once", async () => {
     const lookup = vi.fn<(email: string) => Promise<ContactEmailLoginOwner | null>>(async () => patientOwner);
     const shown: (ContactEmailLoginOwner | null)[] = [];

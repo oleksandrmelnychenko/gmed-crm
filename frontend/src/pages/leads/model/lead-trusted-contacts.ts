@@ -462,13 +462,16 @@ export function contactEmailToCheck(email: string, storedEmail?: string | null):
 
 /**
  * The non-blocking warning under the e-mail field when the address is the
- * login of another person; saving stays allowed.
+ * login of another person; saving stays allowed. The login of the lead the
+ * contact was just picked from is that person's own (QA T9-12): no warning.
  */
 export function contactEmailLoginWarning(
   owner: ContactEmailLoginOwner | null,
   tx: (ru: string, de: string) => string,
+  pickedLeadId: string | null = null,
 ): string | null {
   if (!owner) return null;
+  if (owner.kind === "lead" && pickedLeadId && owner.lead_id === pickedLeadId) return null;
   if (owner.kind === "staff") {
     return tx(
       "Этот адрес — логин сотрудника GMED.",
