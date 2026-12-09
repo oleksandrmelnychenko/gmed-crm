@@ -256,6 +256,13 @@ export function counterpartyInvoiceFormProblem(
       }
     }
   }
+  // A 0,00 invoice cannot be released (QA 2026-12-08 T5-27).
+  const totals = draftFreeFormTotals(form.lines);
+  if (totals && totals.gross <= 0) {
+    return lang === "de"
+      ? "Der Rechnungsbetrag muss größer als 0 sein."
+      : "Сумма счёта должна быть больше нуля.";
+  }
   return null;
 }
 

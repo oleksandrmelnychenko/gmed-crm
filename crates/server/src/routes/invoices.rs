@@ -19486,6 +19486,7 @@ async fn update_invoice_status(
         r#"SELECT invoice.status, invoice.invoice_type, invoice.due_date, invoice.notes,
                   invoice.invoice_number, invoice.released_at IS NOT NULL AS released,
                   invoice.prepayment_applied_amount, invoice.credited_amount,
+                  invoice.invoice_scope = 'counterparty' AS counterparty, invoice.total_gross,
                   COALESCE((
                       SELECT SUM(
                           CASE WHEN payment.transaction_type = 'payment'
@@ -19546,6 +19547,12 @@ async fn update_invoice_status(
     let locked_notes = locked_invoice
         .try_get::<Option<String>, _>("notes")
         .unwrap_or_default();
+    let locked_counterparty = locked_invoice
+        .try_get::<bool, _>("counterparty")
+        .unwrap_or(false);
+    let locked_total_gross = locked_invoice
+        .try_get::<Decimal, _>("total_gross")
+        .unwrap_or(Decimal::ZERO);
     // The Storno of a released final first gives back the advance money its
     // release moved onto it (verify2-A S2-3); real payments still block.
     let mut locked_paid_amount = locked_paid_amount;
@@ -20023,6 +20030,18 @@ async fn update_invoice_status(
     // the invoice; a released invoice is immutable, so it is never numbered
     // without it.
     if releasing {
+        // A counterparty invoice without an amount is no invoice: it took a
+        // number and read «Оплачен» at once (QA 2026-12-08 T5-27). Only the
+        // counterparty scope: a patient final whose advances cover it all
+        // bills nothing more and stays releasable.
+        if locked_counterparty && locked_total_gross <= Decimal::ZERO {
+            return coded_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                counterparty::ZERO_TOTAL_RELEASE,
+                "A counterparty invoice without an amount cannot be released",
+                json!({}),
+            );
+        }
         if locked_invoice_type == "advance" {
             match release::advance_on_closed_order(&mut transaction, invoice_id).await {
                 Ok(false) => {}

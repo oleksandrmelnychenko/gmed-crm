@@ -186,6 +186,17 @@ describe("localizeInvoiceError", () => {
     expect(counterpartyDe).not.toMatch(/patient/i);
     expect(counterpartyDe).toContain("Es fehlt: PLZ, Land.");
 
+    // QA 2026-12-08, T5-27: a 0,00 counterparty invoice is not released.
+    const zeroTotal = {
+      code: "counterparty_invoice_zero_total",
+      body: { error: "counterparty_invoice_zero_total" },
+      message: "A counterparty invoice without an amount cannot be released",
+    };
+    expect(localizeInvoiceError(zeroTotal, "ru", "x", null, { counterparty: true })).toBe(
+      "Счёт на 0,00 выпустить нельзя. Добавьте позицию с суммой или удалите черновик.",
+    );
+    expect(localizeInvoiceError(zeroTotal, "de", "x", null, { counterparty: true })).toContain("0,00");
+
     const minor = {
       code: "minor_patient_recipient",
       body: { error: "minor_patient_recipient", confirm_field: "confirm_minor_recipient" },

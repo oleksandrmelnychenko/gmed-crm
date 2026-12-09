@@ -1341,3 +1341,88 @@ async fn counterparty_invoice_cash_is_booked_on_its_order() {
         "{repayment_entries:?}"
     );
 }
+
+/// QA 2026-12-08 T5-27: a counterparty invoice of 0,00 took a number and
+/// read «Оплачен» at once. Its release is refused; the draft keeps no
+/// number. A patient final with nothing left after advances is untouched
+/// (order_billing_cycles_api covers it).
+#[tokio::test]
+async fn counterparty_invoice_without_an_amount_is_not_released() {
+    let Some((app, pool, _admin_id)) = test_context().await else {
+        return;
+    };
+    ensure_issuer_tax_registration(&pool).await;
+    let tag = unique_tag("cp-zero");
+    let billing_auth = bearer(seed_user(&pool, &tag, "billing").await, "billing");
+    let provider_id = seed_provider(&pool, &tag).await;
+
+    let line = |price: &str| {
+        json!({
+            "provider_id": provider_id,
+            "currency": "EUR",
+            "line_items": [{
+                "description": "Fallbesprechung",
+                "quantity": "1",
+                "unit_price_net": price,
+                "vat_rate": "19",
+                "vat_category": "standard"
+            }]
+        })
+    };
+    let (create_status, draft) = json_request(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        &billing_auth,
+        Some(line("0.00")),
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::CREATED, "{draft}");
+    let invoice_id = Uuid::parse_str(draft["id"].as_str().unwrap()).unwrap();
+
+    let (release_status, refused) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/status"),
+        &billing_auth,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(
+        release_status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{refused}"
+    );
+    assert_eq!(refused["error"], "counterparty_invoice_zero_total");
+    let (status, number, released): (String, Option<String>, bool) = sqlx::query_as(
+        "SELECT status, invoice_number, released_at IS NOT NULL FROM invoices WHERE id = $1",
+    )
+    .bind(invoice_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "draft");
+    assert!(number.is_none(), "{number:?}");
+    assert!(!released);
+
+    // An invoice with an amount is released as before.
+    let (priced_status, priced) = json_request(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        &billing_auth,
+        Some(line("10.00")),
+    )
+    .await;
+    assert_eq!(priced_status, StatusCode::CREATED, "{priced}");
+    let (priced_release_status, priced_released) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{}/status", priced["id"].as_str().unwrap()),
+        &billing_auth,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(priced_release_status, StatusCode::OK, "{priced_released}");
+    assert_eq!(priced_released["status"], "sent");
+}

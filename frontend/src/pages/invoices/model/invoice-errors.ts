@@ -577,6 +577,11 @@ const COUNTERPARTY_CODES: Record<string, Pair> = {
     "Für die Ausstellung fehlen Name oder vollständige Anschrift des Rechnungsempfängers (Straße, PLZ, Ort, Land). Ergänzen Sie sie unter „Rechnungsempfänger“.",
     "Для выпуска счёта нужны имя и полный адрес получателя счёта: улица, индекс, город и страна. Дополните их в блоке «Получатель счёта».",
   ],
+  // QA 2026-12-08 T5-27: a 0,00 invoice took a number and read «Оплачен».
+  counterparty_invoice_zero_total: [
+    "Eine Rechnung über 0,00 kann nicht ausgestellt werden. Eine Position mit Betrag ergänzen oder den Entwurf löschen.",
+    "Счёт на 0,00 выпустить нельзя. Добавьте позицию с суммой или удалите черновик.",
+  ],
 };
 
 /** Address parts named in `recipient_address_incomplete.missing`. */

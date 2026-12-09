@@ -216,6 +216,10 @@ describe("counterparty outgoing invoices model", () => {
       ],
     };
     expect(counterpartyInvoiceFormProblem(form, "de")).toBeNull();
+    // QA 2026-12-08 T5-27: a 0,00 invoice is no invoice; a free position beside a priced one is.
+    const zero = { ...form, lines: [{ ...form.lines[0], unitPriceNet: "0" }] };
+    expect(counterpartyInvoiceFormProblem(zero, "ru")).toBe("Сумма счёта должна быть больше нуля.");
+    expect(counterpartyInvoiceFormProblem({ ...form, lines: [...form.lines, { ...zero.lines[0], key: "l1" }] }, "de")).toBeNull();
 
     const body = buildCounterpartyInvoicePayload(form, "req-uuid-1");
     expect(body).toMatchObject({

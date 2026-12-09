@@ -108,6 +108,10 @@ pub(super) struct CreateCounterpartyInvoiceRequest {
     pub line_items: Vec<CounterpartyLineItemInput>,
 }
 
+/// A counterparty invoice of 0,00 took a number and read «Оплачен» at once
+/// (QA 2026-12-08 T5-27): its release is refused with this code.
+pub(super) const ZERO_TOTAL_RELEASE: &str = "counterparty_invoice_zero_total";
+
 #[derive(Debug, Deserialize)]
 pub(super) struct UpdateRelatedOrderRequest {
     pub related_order_id: Option<Uuid>,
