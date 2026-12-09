@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useEffect, useState, type FormEvent, type ReactNode, type SetStateAction } from "react";
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { Building2, FilePlus2, ReceiptText, NotebookPen, Banknote, BookMarked, ListOrdered, Calculator, AlertCircle, FileText, LoaderCircle, CalendarRange, Wallet, CircleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -45,11 +45,11 @@ import { OrderBudgetIndicator } from "@/components/order-budget/order-budget-ind
 import { ownServicesGrossOfSelection } from "@/components/order-budget/order-budget";
 import { fetchPrepaymentAdvancePreview } from "../data/invoice-api";
 import { localizeInvoiceError } from "../model/invoice-errors";
-import { finalInvoiceTotals, finalOwnExtrasGross, finalServiceAmounts, finalServiceQuantity } from "../model/final-invoice";
+import { finalInvoiceTotals, finalOwnExtrasGross, finalServiceAmounts, finalServiceQuantity, groupDeliveredServicesByLine } from "../model/final-invoice";
 import { FinalInvoiceLines, FinalInvoiceSettlement, InvoiceLineAmount, InvoiceLineRow, invoiceLineDiscountAmount, invoiceLineQuantityInputClass } from "./final-invoice-lines";
 import { StatusChip } from "@/components/ui/status-chip";
 import { formatAppDate } from "@/lib/app-time-zone";
-import type { CreateForm, InvoiceItem, InvoiceType, PrepaymentAdvancePreview, QuoteOption } from "../model/types";
+import type { CreateForm, DeliveredOrderService, InvoiceItem, InvoiceType, PrepaymentAdvancePreview, QuoteOption } from "../model/types";
 import { appDateKey } from "@/lib/app-time-zone";
 import { INVOICE_PAYMENT_METHODS } from "../model/payment-correction";
 import {
@@ -310,6 +310,56 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
   const interimOnlyLabel = de ? "nur Zwischenrechnung" : "только промежуточный";
   const interimOnly = (quote: QuoteOption) => form.invoiceType === "interim"
     && !isQuoteAvailableForInvoice(quote, "final") && !isQuoteAvailableForInvoice(quote, "advance");
+  // A further delivery day of an estimate line is listed under that line,
+  // without «добавлено в ходе заказа», as in the final dialog (owner
+  // 2026-12-09, QA T4-10).
+  const interimGroups = groupDeliveredServicesByLine(lines.length, interimExtras);
+  const interimExtraRow = (extra: DeliveredOrderService, nested: boolean) => {
+    const raw = form.orderServiceQuantities?.[extra.order_leistung_id] ?? "";
+    const quantity = finalServiceQuantity(form, extra.order_leistung_id);
+    const invalid = !isInterimServiceQuantityValid(extra, quantity);
+    const rest = interimServiceRest(extra, quantity);
+    const remainder = form.orderServiceRemainders?.[extra.order_leistung_id] ?? "open";
+    const amounts = finalServiceAmounts(extra, Number.isFinite(quantity) ? quantity : 0);
+    const name = agencyServiceNameLabel(undefined, extra.name || extra.description, t);
+    return (
+      <InvoiceLineRow key={`extra-${extra.order_leistung_id}`} testId="invoice-interim-extra" nested={nested} name={name} serviceDate={extra.service_date} muted={!(quantity > 0)}
+        pills={{ unitPrice: extra.unit_price, vatRate: extra.vat_rate, discountPercent: extra.discount_percent, origin: nested ? null : { kind: "added" }, money }}
+        quantity={(
+          <>
+            <Input type="number" min="0" step="0.01" max={extra.quantity}
+              disabled={busy}
+              aria-label={`${quantityLabel}: ${name}`} aria-invalid={invalid || undefined}
+              value={raw}
+              className={invoiceLineQuantityInputClass}
+              onChange={(event) => onFormChange((current) => ({ ...current, orderServiceQuantities: { ...(current.orderServiceQuantities ?? {}), [extra.order_leistung_id]: event.target.value } }))} />
+            <p>{availableLabel}: {Number(extra.quantity).toLocaleString("de-DE", { maximumFractionDigits: 4 })}</p>
+          </>
+        )}
+        amount={<InvoiceLineAmount gross={amounts.gross} net={amounts.net}
+          discount={invoiceLineDiscountAmount(Number.isFinite(quantity) ? quantity : 0, extra.unit_price, amounts.net)} money={money} />}>
+        {invalid ? <p role="alert" className="text-xs text-destructive">{extra.is_cost_passthrough
+          ? (de ? `Menge 0 oder ${extra.quantity}.` : `Количество 0 или ${extra.quantity}.`)
+          : (de ? `Menge von 0 bis ${extra.quantity}.` : `Количество от 0 до ${extra.quantity}.`)}</p> : null}
+        {rest > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="invoice-interim-extra-rest">
+            <span className="text-muted-foreground">
+              {de ? "Rest" : "Остаток"} <span className="font-mono tabular-nums">{rest.toLocaleString(de ? "de-DE" : "ru-RU", { maximumFractionDigits: 4 })}</span>:
+            </span>
+            <div role="radiogroup" aria-label={de ? "Rest" : "Остаток"} className="inline-flex rounded-md border border-border/70 p-0.5">
+              {(["open", "not_billable"] as const).map((choice) => (
+                <button key={choice} type="button" role="radio" aria-checked={remainder === choice} disabled={busy}
+                  className={cn("rounded px-2 py-0.5 font-medium", remainder === choice ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/60")}
+                  onClick={() => onFormChange((current) => ({ ...current, orderServiceRemainders: { ...(current.orderServiceRemainders ?? {}), [extra.order_leistung_id]: choice } }))}>
+                  {choice === "open" ? (de ? "Offen lassen" : "Не обработано") : (de ? "Erfasst, nicht berechnen" : "Учтено, не выставлять")}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </InvoiceLineRow>
+    );
+  };
 
   const anyDirty = (quoteEnabled && dirty) || (counterpartyEnabled && counterpartyDirty);
 
@@ -654,7 +704,8 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                         const hasNotes = /[\p{L}\p{N}]/u.test(notes?.replace(/<[^>]*>/g, "") ?? "");
                         const amounts = selected ? invoiceSelectionLineAmounts(line, quantity) : null;
                         return (
-                          <InvoiceLineRow key={`${selectedQuote.id}-${index}`} name={name} serviceDate={line.service_date} muted={!selected}
+                          <Fragment key={`${selectedQuote.id}-${index}`}>
+                          <InvoiceLineRow name={name} serviceDate={line.service_date} muted={!selected}
                             leading={(
                               <input type="checkbox" aria-label={`${de ? "Position" : "Позиция"}: ${name}`}
                                 checked={selected} disabled={busy || available <= 0}
@@ -698,54 +749,11 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                               : (de ? "Bereits vollständig abgerechnet" : "Уже выставлено полностью"))}</span></StatusChip> : null}
                             {invalid ? <p role="alert" className="text-xs text-destructive">{de ? `Menge muss größer als 0 und höchstens ${availableText} sein.` : `Количество должно быть больше 0 и не больше ${availableText}.`}</p> : null}
                           </InvoiceLineRow>
+                          {interimGroups.daysOf(index).map((extra) => interimExtraRow(extra, true))}
+                          </Fragment>
                         );
                       })}
-                      {interimExtras.map((extra) => {
-                        const raw = form.orderServiceQuantities?.[extra.order_leistung_id] ?? "";
-                        const quantity = finalServiceQuantity(form, extra.order_leistung_id);
-                        const invalid = !isInterimServiceQuantityValid(extra, quantity);
-                        const rest = interimServiceRest(extra, quantity);
-                        const remainder = form.orderServiceRemainders?.[extra.order_leistung_id] ?? "open";
-                        const amounts = finalServiceAmounts(extra, Number.isFinite(quantity) ? quantity : 0);
-                        const name = agencyServiceNameLabel(undefined, extra.name || extra.description, t);
-                        return (
-                          <InvoiceLineRow key={`extra-${extra.order_leistung_id}`} testId="invoice-interim-extra" name={name} serviceDate={extra.service_date} muted={!(quantity > 0)}
-                            pills={{ unitPrice: extra.unit_price, vatRate: extra.vat_rate, discountPercent: extra.discount_percent, origin: { kind: "added" }, money }}
-                            quantity={(
-                              <>
-                                <Input type="number" min="0" step="0.01" max={extra.quantity}
-                                  disabled={busy}
-                                  aria-label={`${quantityLabel}: ${name}`} aria-invalid={invalid || undefined}
-                                  value={raw}
-                                  className={invoiceLineQuantityInputClass}
-                                  onChange={(event) => onFormChange((current) => ({ ...current, orderServiceQuantities: { ...(current.orderServiceQuantities ?? {}), [extra.order_leistung_id]: event.target.value } }))} />
-                                <p>{availableLabel}: {Number(extra.quantity).toLocaleString("de-DE", { maximumFractionDigits: 4 })}</p>
-                              </>
-                            )}
-                            amount={<InvoiceLineAmount gross={amounts.gross} net={amounts.net}
-                              discount={invoiceLineDiscountAmount(Number.isFinite(quantity) ? quantity : 0, extra.unit_price, amounts.net)} money={money} />}>
-                            {invalid ? <p role="alert" className="text-xs text-destructive">{extra.is_cost_passthrough
-                              ? (de ? `Menge 0 oder ${extra.quantity}.` : `Количество 0 или ${extra.quantity}.`)
-                              : (de ? `Menge von 0 bis ${extra.quantity}.` : `Количество от 0 до ${extra.quantity}.`)}</p> : null}
-                            {rest > 0 ? (
-                              <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="invoice-interim-extra-rest">
-                                <span className="text-muted-foreground">
-                                  {de ? "Rest" : "Остаток"} <span className="font-mono tabular-nums">{rest.toLocaleString(de ? "de-DE" : "ru-RU", { maximumFractionDigits: 4 })}</span>:
-                                </span>
-                                <div role="radiogroup" aria-label={de ? "Rest" : "Остаток"} className="inline-flex rounded-md border border-border/70 p-0.5">
-                                  {(["open", "not_billable"] as const).map((choice) => (
-                                    <button key={choice} type="button" role="radio" aria-checked={remainder === choice} disabled={busy}
-                                      className={cn("rounded px-2 py-0.5 font-medium", remainder === choice ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/60")}
-                                      onClick={() => onFormChange((current) => ({ ...current, orderServiceRemainders: { ...(current.orderServiceRemainders ?? {}), [extra.order_leistung_id]: choice } }))}>
-                                      {choice === "open" ? (de ? "Offen lassen" : "Не обработано") : (de ? "Erfasst, nicht berechnen" : "Учтено, не выставлять")}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            ) : null}
-                          </InvoiceLineRow>
-                        );
-                      })}
+                      {interimGroups.added.map((extra) => interimExtraRow(extra, false))}
                       {!availableCount ? <p role="status" className="p-4 text-sm text-muted-foreground">{de ? "Keine abrechenbaren Positionen für diesen Rechnungstyp." : "Для этого типа счёта нет доступных позиций."}</p> : null}
                     </div>
                   )}

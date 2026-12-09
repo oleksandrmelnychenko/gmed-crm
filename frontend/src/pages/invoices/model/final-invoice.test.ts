@@ -10,6 +10,7 @@ import {
   finalLineComparison,
   finalOrderServicesPayload,
   formatFinalDifference,
+  groupDeliveredServicesByLine,
   isFinalSelectionValid,
 } from "./final-invoice";
 import { invoiceLineSelectionPayload } from "./invoice-model";
@@ -138,6 +139,20 @@ describe("final invoice proposal", () => {
     // The amounts stay those of the rows: 2 h + 1 h + the added service.
     current.orderServiceQuantities = { "day-2": "1", "svc-1": "1" };
     expect(finalInvoiceTotals(lines, current, extras).gross).toBe(333.2);
+  });
+
+  it("lists a delivery day under its line and only new services as added (QA T4-10)", () => {
+    const secondDay = { ...extraVisit, order_leistung_id: "day-2", quote_line_index: 0 };
+    const thirdDay = { ...extraVisit, order_leistung_id: "day-3", quote_line_index: 0 };
+    const otherLine = { ...extraVisit, order_leistung_id: "day-b", quote_line_index: 1 };
+    const added = { ...extraVisit, quote_line_index: null };
+    // An index without its line (the estimate changed) is shown as added.
+    const lost = { ...extraVisit, order_leistung_id: "day-x", quote_line_index: 5 };
+    const grouped = groupDeliveredServicesByLine(2, [secondDay, added, otherLine, lost, thirdDay]);
+    expect(grouped.daysOf(0).map((service) => service.order_leistung_id)).toEqual(["day-2", "day-3"]);
+    expect(grouped.daysOf(1).map((service) => service.order_leistung_id)).toEqual(["day-b"]);
+    expect(grouped.daysOf(2)).toEqual([]);
+    expect(grouped.added.map((service) => service.order_leistung_id)).toEqual(["svc-1", "day-x"]);
   });
 
   it("needs a quantity of at least 0 everywhere and something to bill", () => {

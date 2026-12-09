@@ -22,6 +22,7 @@ import {
   finalServiceQuantity,
   formatFinalDifference,
   formatQuantity,
+  groupDeliveredServicesByLine,
   isFinalSelectionValid,
   type FinalInvoicePreview,
 } from "../model/final-invoice";
@@ -219,7 +220,7 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
   const quantityLabel = de ? "Menge" : "Количество";
   const actualLabel = de ? "erbracht" : "фактически";
   const unitCount = (value: string, unit?: string | null) => agencyServiceUnitShortCount(value, unit, t, lang);
-  const outside = extras.filter((extra) => extra.quote_line_index == null || !lines[extra.quote_line_index]);
+  const grouped = groupDeliveredServicesByLine(lines.length, extras);
 
   const serviceRow = (extra: DeliveredOrderService, nested: boolean) => {
     const quantity = finalServiceQuantity(form, extra.order_leistung_id);
@@ -266,7 +267,6 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
         const invalid = !cancelled && (!Number.isFinite(quantity) || quantity < 0);
         const comparison = finalLineComparison(line, index, form, extras);
         const name = agencyServiceNameLabel(undefined, line.description, t);
-        const siblings = extras.filter((extra) => extra.quote_line_index === index);
         const amounts = finalLineAmounts(line, quantity);
         const difference = comparison.difference !== 0
           ? comparison.notDelivered
@@ -322,11 +322,11 @@ export function FinalInvoiceLines({ lines, extras, form, busy, money, onFormChan
                 </p>
               ) : null}
             </InvoiceLineRow>
-            {siblings.map((extra) => serviceRow(extra, true))}
+            {grouped.daysOf(index).map((extra) => serviceRow(extra, true))}
           </div>
         );
       })}
-      {outside.map((extra) => serviceRow(extra, false))}
+      {grouped.added.map((extra) => serviceRow(extra, false))}
     </div>
   );
 }

@@ -121,6 +121,29 @@ export function finalServiceAmounts(service: DeliveredOrderService, quantity: nu
 }
 
 /**
+ * Delivered services by where the final and interim dialogs show them: a
+ * further delivery day of an estimate line (`quote_line_index`) under that
+ * line, without «добавлено в ходе заказа»; a service outside the estimate at
+ * the end, with it (owner 2026-12-09, QA T4-10).
+ */
+export function groupDeliveredServicesByLine(
+  lineCount: number,
+  services: DeliveredOrderService[],
+) {
+  const days = new Map<number, DeliveredOrderService[]>();
+  const added: DeliveredOrderService[] = [];
+  for (const service of services) {
+    const index = service.quote_line_index;
+    if (index != null && Number.isInteger(index) && index >= 0 && index < lineCount) {
+      days.set(index, [...(days.get(index) ?? []), service]);
+    } else {
+      added.push(service);
+    }
+  }
+  return { daysOf: (index: number) => days.get(index) ?? [], added };
+}
+
+/**
  * One estimate line against what is billed of it now: the estimate, the actual
  * quantity (already invoiced + this invoice + the delivery days of the line on
  * rows of their own) and the difference in quantity and gross. `ownActual` is
