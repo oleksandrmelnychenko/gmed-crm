@@ -469,3 +469,98 @@ async fn provider_payment_from_a_cash_account_needs_the_cash() {
         Decimal::ZERO
     );
 }
+
+/// QA T7-23: a cancelled invoice whose payout was reversed in full leaves the
+/// provider statement with its payout rows; the closing balance stays.
+#[tokio::test]
+async fn statement_drops_the_reversed_payouts_of_a_cancelled_invoice() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = Uuid::new_v4().simple().to_string();
+    let billing_id = seed_user(&ctx.pool, &tag, "billing").await;
+    let billing = auth_header_for(billing_id, "billing");
+    let account_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM company_financial_accounts WHERE currency = 'EUR' AND is_default",
+    )
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+    let cancelled_invoice_id =
+        seed_external_invoice(&ctx.pool, ctx.admin_id, &tag, "cancelled").await;
+    // A second, open invoice of the same provider.
+    let provider_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO external_invoices (
+               order_id, patient_id, provider_id, external_invoice_number,
+               invoice_date, due_date, amount_net, amount_vat, amount_gross,
+               currency, status, paid_by, created_by
+           )
+           SELECT order_id, patient_id, provider_id, external_invoice_number || '-OPEN',
+                  invoice_date, due_date, 42.02, 7.98, 50, currency, 'approved', 'unpaid', created_by
+           FROM external_invoices
+           WHERE id = $1
+           RETURNING provider_id"#,
+    )
+    .bind(cancelled_invoice_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .unwrap();
+
+    let path = format!("/api/v1/company-provider-liabilities/{cancelled_invoice_id}/settlements");
+    let (status, paid) = request_json(
+        &ctx.app,
+        Method::POST,
+        &path,
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "financial_account_id": account_id,
+            "amount_gross": "100.00",
+            "paid_on": gmed_server::app_time::today().to_string(),
+            "payment_method": "bank_transfer"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "payment: {paid:?}");
+    let payment_id = paid["transaction"]["id"].as_str().unwrap();
+    let (status, reversed) = request_json(
+        &ctx.app,
+        Method::POST,
+        &format!("{path}/{payment_id}/reversal"),
+        &billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "paid_on": gmed_server::app_time::today().to_string(),
+            "note": "Posting reversed"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "reversal: {reversed:?}");
+    // As a reversed receipt posting does it (concierge_expenses.rs).
+    sqlx::query(
+        "UPDATE external_invoices SET status = 'cancelled', paid_by = 'unpaid', paid_at = NULL WHERE id = $1",
+    )
+    .bind(cancelled_invoice_id)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+
+    let (status, statement) = request_json(
+        &ctx.app,
+        Method::GET,
+        &format!(
+            "/api/v1/company-provider-statements/{provider_id}?currency=EUR&from=2020-01-01&to=2099-12-31"
+        ),
+        &billing,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "statement: {statement:?}");
+    let movements = statement["movements"].as_array().unwrap();
+    assert_eq!(movements.len(), 1, "statement: {statement:?}");
+    assert_eq!(movements[0]["movement_type"], "invoice");
+    assert_eq!(movements[0]["running_balance"], "50");
+    assert_eq!(statement["summary"]["paid_gross"], "0");
+    assert_eq!(statement["summary"]["reversed_gross"], "0");
+    assert_eq!(statement["summary"]["closing_balance"], "50");
+}

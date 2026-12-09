@@ -439,6 +439,23 @@ async fn get_provider_statement(
                  ON account.id = payment_tx.financial_account_id
                WHERE external.provider_id = $1
                  AND UPPER(payment_tx.currency) = $2
+                 -- A cancelled invoice drops out with its payouts once they are
+                 -- reversed in full (QA T7-23: a reversed receipt posting left
+                 -- payout and reversal rows without their invoice). A payout
+                 -- still standing on it stays: the provider owes it back.
+                 AND NOT (
+                     external.status = 'cancelled'
+                     AND (
+                         SELECT COALESCE(SUM(
+                                    CASE WHEN own_tx.transaction_type = 'payment'
+                                         THEN own_tx.amount_gross
+                                         ELSE -own_tx.amount_gross END
+                                ), 0)
+                         FROM external_invoice_provider_payment_transactions own_tx
+                         WHERE own_tx.external_invoice_id = external.id
+                           AND UPPER(own_tx.currency) = $2
+                     ) = 0
+                 )
 
                UNION ALL
 
