@@ -18,6 +18,7 @@ export function AdminDialogScaffold({
   maxWidthClassName = "sm:max-w-[720px]",
   bodyClassName,
   testId,
+  closeLabel,
 }: {
   title: ReactNode;
   icon?: LucideIcon;
@@ -29,6 +30,7 @@ export function AdminDialogScaffold({
   maxWidthClassName?: string;
   bodyClassName?: string;
   testId?: string;
+  closeLabel?: string;
 }) {
   const content = (
     <>
@@ -51,6 +53,7 @@ export function AdminDialogScaffold({
         maxWidthClassName,
       )}
       data-testid={testId}
+      closeLabel={closeLabel}
     >
       {onSubmit ? <form onSubmit={onSubmit} noValidate={noValidate} className="flex min-h-0 flex-1 flex-col">{content}</form> : content}
     </DialogContent>

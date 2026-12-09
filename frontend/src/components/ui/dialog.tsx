@@ -263,11 +263,14 @@ function DialogContent({
   overlayClassName,
   showOverlay = true,
   showCloseButton = true,
+  closeLabel,
   ...props
 }: DialogPrimitive.Popup.Props & {
   overlayClassName?: string
   showOverlay?: boolean
   showCloseButton?: boolean
+  /** Accessible name of the X button in a page with its own language (lead cabinet). */
+  closeLabel?: string
 }) {
   const { t } = useLang()
   const dirtyContext = React.useContext(OverlayDirtyContext)
@@ -331,7 +334,7 @@ function DialogContent({
           >
             <XIcon
             />
-            <span className="sr-only">{t.common_close}</span>
+            <span className="sr-only">{closeLabel ?? t.common_close}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Popup>

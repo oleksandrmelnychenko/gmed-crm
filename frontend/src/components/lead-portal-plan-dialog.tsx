@@ -142,6 +142,7 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
     <Dialog open dirty={false} allowImplicitDismissal onOpenChange={(open) => { if (!open) onClose(); }}>
       <AdminDialogScaffold
         testId="lead-portal-plan-dialog"
+        closeLabel={text.close}
         title={<span className="flex items-center gap-2.5"><PackageCheck aria-hidden="true" className="size-4 shrink-0 text-[var(--brand)]" />{features ? moduleLabel : `${text.title}: ${moduleLabel}`}</span>}
         maxWidthClassName="sm:max-w-[760px]"
         bodyClassName="space-y-3 bg-muted"
