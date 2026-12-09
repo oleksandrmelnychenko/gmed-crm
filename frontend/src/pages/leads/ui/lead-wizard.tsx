@@ -13442,9 +13442,9 @@ ${serviceCommentLines.join("\n")}`
           </fieldset>
         </main>
         {draft ? (
-          <footer className="lead-wizard-footer shrink-0 border-t border-border bg-card px-4 py-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5">
+          <footer className="lead-wizard-footer shrink-0 border-t border-border bg-card px-4 py-2 sm:py-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:px-5">
             {error || autosaveStatus === "error" ? (
-              <div role="alert" className="mb-3 flex max-h-28 items-start gap-2 overflow-y-auto rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <div role="alert" className="mb-2 flex max-h-20 items-start sm:mb-3 sm:max-h-28 gap-2 overflow-y-auto rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
                 <div className="min-w-0 flex-1">
                   {autosaveStatus === "error" ? (
@@ -13474,13 +13474,13 @@ ${serviceCommentLines.join("\n")}`
               </div>
             ) : null}
             {step === "order_docs" && visibleCommercialSaveFeedback ? (
-              <div role={visibleCommercialSaveFeedback.tone === "error" ? "alert" : "status"} className="mb-3 max-h-28 overflow-y-auto text-xs">
+              <div role={visibleCommercialSaveFeedback.tone === "error" ? "alert" : "status"} className="mb-2 max-h-20 overflow-y-auto text-xs sm:mb-3 sm:max-h-28">
                 <div className={cn("rounded-lg border px-3 py-2", visibleCommercialSaveFeedback.tone === "error" ? "border-destructive/30 bg-destructive/10 text-destructive" : visibleCommercialSaveFeedback.tone === "warning" ? "border-amber-200 bg-amber-50 text-amber-700" : "border-emerald-200 bg-emerald-50 text-emerald-700")}>
                   {visibleCommercialSaveFeedback.message}
                 </div>
               </div>
             ) : null}
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-muted-foreground sm:mb-2">
               <span className="inline-flex flex-wrap items-center gap-x-3">
                 <span>{tx("Этап", "Schritt")} {stepIndex + 1} {tx("из", "von")} {STEPS.length}</span>
                 {lead && !leadConverted && step !== "signing_release" && completionBlockerCount > 0 ? (
@@ -13525,15 +13525,19 @@ ${serviceCommentLines.join("\n")}`
                     ) : null}
               </span>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Button type="button" variant="outline" className="h-9" disabled={!previousStep || loading || isBusy} onClick={() => previousStep && navigateToStep(previousStep.id)}>
+            {/* On a phone the buttons keep one row: «Назад» and «Требуют внимания» show
+                their icon (names stay for screen readers), so the step keeps the room (QA T8-20). */}
+            <div className="flex items-center justify-between gap-2 max-sm:flex-nowrap sm:flex-wrap">
+              <Button type="button" variant="outline" className="h-9 shrink-0 max-sm:px-2.5" disabled={!previousStep || loading || isBusy} onClick={() => previousStep && navigateToStep(previousStep.id)}>
                 <ArrowLeft aria-hidden="true" className="size-3.5" />
-                {tx("Назад", "Zurück")}
+                <span className="max-sm:sr-only">{tx("Назад", "Zurück")}</span>
               </Button>
-              <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
                 {validationIssues.length > 0 ? (
-                  <Button type="button" variant="link" size="sm" className="text-destructive" disabled={isBusy} onClick={() => openValidationIssue(validationIssues[0])}>
-                    {tx("Требуют внимания", "Bitte prüfen")}: {validationIssues.length}
+                  <Button type="button" variant="link" size="sm" className="text-destructive max-sm:px-1" disabled={isBusy} onClick={() => openValidationIssue(validationIssues[0])}>
+                    <CircleAlert aria-hidden="true" className="size-3.5 sm:hidden" />
+                    <span className="max-sm:sr-only">{tx("Требуют внимания", "Bitte prüfen")}: </span>
+                    {validationIssues.length}
                   </Button>
                 ) : null}
                 {step === "order_docs" && !leadConverted ? (
