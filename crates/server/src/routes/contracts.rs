@@ -5687,6 +5687,40 @@ async fn create_order_quote(
                 return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to prepare quote");
             }
         }
+    } else if valid_until.is_none() && notes.is_none() && internal_note.is_none() {
+        // A new quote made without remarks — «Создать смету» in the order
+        // workspace sends none — keeps the validity date (when not passed)
+        // and the remarks of the quote it replaces, as a new version made
+        // for an order document does (QA 2026-12-08, T1-16).
+        let latest = sqlx::query(
+            r#"SELECT q.valid_until, q.notes, q.internal_note
+               FROM quotes q
+               WHERE q.order_id = $1 AND q.status <> 'superseded'
+               ORDER BY q.created_at DESC, q.id DESC
+               LIMIT 1"#,
+        )
+        .bind(order_id)
+        .fetch_optional(&mut *tx)
+        .await;
+        match latest {
+            Ok(Some(latest)) => {
+                valid_until = latest
+                    .try_get::<Option<NaiveDate>, _>("valid_until")
+                    .ok()
+                    .flatten()
+                    .filter(|date| !quote_validity_passed(Some(*date), crate::app_time::today()));
+                notes = latest.try_get::<Option<String>, _>("notes").ok().flatten();
+                internal_note = latest
+                    .try_get::<Option<String>, _>("internal_note")
+                    .ok()
+                    .flatten();
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::error!(%error, %order_id, "load the remarks of the replaced quote");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to prepare quote");
+            }
+        }
     }
     if let Some(items) = requested_line_items
         .as_ref()
@@ -5711,20 +5745,27 @@ async fn create_order_quote(
     // concurrency guard, not a second commercial source of truth.
     let line_items = persisted_line_items;
 
-    if intake {
-        let replay = sqlx::query_scalar::<_,Value>("SELECT to_jsonb(q) FROM quotes q WHERE order_id=$1 AND line_items=$2
-            AND valid_until IS NOT DISTINCT FROM $3 AND notes IS NOT DISTINCT FROM $4
-            AND q.id=(SELECT latest.id FROM quotes latest WHERE latest.order_id=$1 AND latest.status<>'superseded' ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)
-            AND status NOT IN ('rejected','expired','superseded') ORDER BY created_at DESC,id DESC LIMIT 1")
-            .bind(order_id).bind(serde_json::to_value(&line_items).unwrap_or_default()).bind(valid_until).bind(&notes)
-            .fetch_optional(&mut *tx).await;
-        match replay {
-            Ok(Some(value)) => return Json(value).into_response(),
-            Ok(None) => {}
-            Err(e) => {
-                tracing::error!(%e,"find prepared quote");
-                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to prepare quote");
-            }
+    // The newest quote already says the same: it is returned (200) instead
+    // of a new number with identical content. Any open quote of a lead
+    // order; else a draft no invoice refers to, with the same internal note
+    // as well — repeated «Создать смету» made identical versions, two clicks
+    // 60 ms apart two quotes (QA 2026-12-08, T1-19).
+    let replay = sqlx::query_scalar::<_,Value>("SELECT to_jsonb(q) FROM quotes q WHERE order_id=$1 AND line_items=$2
+        AND valid_until IS NOT DISTINCT FROM $3 AND notes IS NOT DISTINCT FROM $4
+        AND q.id=(SELECT latest.id FROM quotes latest WHERE latest.order_id=$1 AND latest.status<>'superseded' ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)
+        AND status NOT IN ('rejected','expired','superseded')
+        AND ($5 OR (q.status='draft' AND q.internal_note IS NOT DISTINCT FROM $6
+                    AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.quote_id=q.id)))
+        ORDER BY created_at DESC,id DESC LIMIT 1")
+        .bind(order_id).bind(serde_json::to_value(&line_items).unwrap_or_default()).bind(valid_until).bind(&notes)
+        .bind(intake).bind(&internal_note)
+        .fetch_optional(&mut *tx).await;
+    match replay {
+        Ok(Some(value)) => return Json(value).into_response(),
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!(%e,"find prepared quote");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to prepare quote");
         }
     }
 

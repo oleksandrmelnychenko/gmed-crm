@@ -4081,6 +4081,137 @@ async fn new_quote_supersedes_open_quotes_and_the_replacement_history_is_kept() 
     assert_eq!(audit_context["status"], "rejected");
 }
 
+/// QA 2026-12-08: «Создать смету» again for an unchanged order returns its
+/// draft instead of an identical new version, also for two calls at once
+/// (T1-19); a new version made without remarks keeps the validity date and
+/// the remarks of the quote it replaces (T1-16).
+#[tokio::test]
+async fn an_unchanged_order_keeps_its_draft_quote_and_a_new_version_keeps_its_remarks() {
+    let Some((app, pool, admin_id, _)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("quote-repeat-create");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
+    let pm = auth_header_for(pm_id, "patient_manager");
+    let (status, order) = json_request(
+        &app,
+        "POST",
+        "/api/v1/orders",
+        &pm,
+        Some(json!({ "patient_id": patient_id, "needs_description": "Repeated quote" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{order}");
+    let order_id = order["id"].as_str().unwrap().to_string();
+    let add_service = |description: &'static str| {
+        let app = app.clone();
+        let pm = pm.clone();
+        let path = format!("/api/v1/orders/{order_id}/leistungen");
+        async move {
+            let (status, service) = json_request(
+                &app,
+                "POST",
+                &path,
+                &pm,
+                Some(json!({
+                    "description": description,
+                    "quantity": 3.0,
+                    "unit_price": 95.0,
+                    "vat_rate": 19.0,
+                    "discount_percent": 10.0
+                })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{service}");
+        }
+    };
+    let quotes_path = format!("/api/v1/orders/{order_id}/quotes");
+    let quote_count = || {
+        let pool = pool.clone();
+        let order_id = order_id.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM quotes WHERE order_id = $1::uuid")
+                .bind(order_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    add_service("Dolmetscherbetreuung").await;
+
+    let valid_until = (gmed_server::app_time::today() + chrono::Duration::days(40)).to_string();
+    let (status, first) = json_request(
+        &app,
+        "POST",
+        &quotes_path,
+        &pm,
+        Some(json!({
+            "valid_until": valid_until,
+            "notes": "Gültig bis Jahresende.",
+            "internal_note": "Rückruf am Montag"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let first_id = first["id"].as_str().unwrap().to_string();
+
+    // «Создать смету» for the unchanged order: the draft comes back.
+    let (status, again) = json_request(&app, "POST", &quotes_path, &pm, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["id"], first_id);
+    assert_eq!(again["quote_number"], first["quote_number"]);
+
+    // Two clicks at once make no second quote either.
+    let ((left_status, left), (right_status, right)) = tokio::join!(
+        json_request(&app, "POST", &quotes_path, &pm, Some(json!({}))),
+        json_request(&app, "POST", &quotes_path, &pm, Some(json!({}))),
+    );
+    assert_eq!(left_status, StatusCode::OK, "{left}");
+    assert_eq!(right_status, StatusCode::OK, "{right}");
+    assert_eq!(left["id"], first_id);
+    assert_eq!(right["id"], first_id);
+    assert_eq!(quote_count().await, 1);
+
+    // A changed order gets a new version with the remarks of the old one.
+    add_service("Flughafentransfer").await;
+    let (status, second) = json_request(&app, "POST", &quotes_path, &pm, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CREATED, "{second}");
+    let second_id = second["id"].as_str().unwrap().to_string();
+    assert_ne!(second_id, first_id);
+    assert_eq!(second["valid_until"], valid_until.as_str());
+    assert_eq!(second["notes"], "Gültig bis Jahresende.");
+    assert_eq!(second["internal_note"], "Rückruf am Montag");
+    assert_eq!(second["superseded_quotes"][0]["id"], first_id);
+    assert_eq!(quote_count().await, 2);
+    let stored: (Option<chrono::NaiveDate>, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT valid_until, notes, internal_note FROM quotes WHERE id = $1::uuid")
+            .bind(&second_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        stored.0.map(|day| day.to_string()),
+        Some(valid_until.clone())
+    );
+    assert_eq!(stored.1.as_deref(), Some("Gültig bis Jahresende."));
+    assert_eq!(stored.2.as_deref(), Some("Rückruf am Montag"));
+
+    // Remarks given explicitly still make a new version of their own.
+    let (status, third) = json_request(
+        &app,
+        "POST",
+        &quotes_path,
+        &pm,
+        Some(json!({ "notes": "Neuer Hinweis" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{third}");
+    assert_ne!(third["id"], second["id"]);
+    assert_eq!(third["notes"], "Neuer Hinweis");
+}
+
 #[tokio::test]
 async fn signed_contract_with_running_orders_cannot_go_back_and_expired_is_retired() {
     let Some((app, pool, admin_id, _)) = test_context().await else {
