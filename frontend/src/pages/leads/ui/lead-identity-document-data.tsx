@@ -9,6 +9,7 @@ import { CountrySelect } from "@/components/ui/country-select";
 import { Input } from "@/components/ui/input";
 import { StatusChip, type StatusChipTone } from "@/components/ui/status-chip";
 import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
+import { useInAppNavigationBlocker } from "@/lib/use-unsaved-guard";
 import { cn } from "@/lib/utils";
 
 import {
@@ -376,6 +377,7 @@ export function LeadIdentityDocumentDataForm({
   const clientErrors = identityDocumentFieldErrors(draft, { today, birthDate });
   const changed = identityDocumentDraftChanged(draft, baseline);
   const blocked = Object.keys(clientErrors).length > 0 || Object.keys(serverErrors).length > 0;
+  useInAppNavigationBlocker(!disabled && (changed || saveState === "saving"));
   const fieldError = (field: IdentityDocumentField) => {
     const server = serverErrors[field];
     if (server) return identityFieldErrorText(server, tx);

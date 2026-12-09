@@ -231,9 +231,19 @@ struct NormalizedAgencyServicePriceVersion {
     valid_to: Option<NaiveDate>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AgencyServiceKeyUpdate {
+    /// Leave the stored key unchanged on update; generate a slug on create.
+    Keep,
+    /// Explicitly clear a system assignment (`service_key: ""`) to a generated custom slug.
+    ClearToGenerated,
+    /// Bind an explicit normalized key (e.g. `interpreter_hours`, `treatment_organization`).
+    Set(String),
+}
+
 struct NormalizedAgencyServicePayload {
     description_items: Option<serde_json::Value>,
-    service_key: Option<String>,
+    service_key: AgencyServiceKeyUpdate,
     service_name: String,
     description: Option<String>,
     unit_label: String,
@@ -1085,6 +1095,16 @@ fn normalize_agency_service_key(value: &str) -> Result<String, &'static str> {
     Ok(trimmed)
 }
 
+fn parse_agency_service_key_update(
+    value: Option<&str>,
+) -> Result<AgencyServiceKeyUpdate, &'static str> {
+    match value {
+        None => Ok(AgencyServiceKeyUpdate::Keep),
+        Some(raw) if raw.trim().is_empty() => Ok(AgencyServiceKeyUpdate::ClearToGenerated),
+        Some(raw) => normalize_agency_service_key(raw).map(AgencyServiceKeyUpdate::Set),
+    }
+}
+
 fn normalize_agency_service_payload(
     body: UpsertAgencyServiceRequest,
 ) -> Result<NormalizedAgencyServicePayload, &'static str> {
@@ -1095,11 +1115,7 @@ fn normalize_agency_service_payload(
     if service_name.len() > 160 {
         return Err("Service name cannot exceed 160 characters");
     }
-    let service_key = body
-        .service_key
-        .as_deref()
-        .map(normalize_agency_service_key)
-        .transpose()?;
+    let service_key = parse_agency_service_key_update(body.service_key.as_deref())?;
 
     let description_items = body
         .description_items
@@ -2147,9 +2163,12 @@ async fn create_agency_service(
         Ok(payload) => payload,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
-    let service_key = payload
-        .service_key
-        .unwrap_or_else(|| generate_agency_service_key(&payload.service_name));
+    let service_key = match payload.service_key {
+        AgencyServiceKeyUpdate::Set(key) => key,
+        AgencyServiceKeyUpdate::Keep | AgencyServiceKeyUpdate::ClearToGenerated => {
+            generate_agency_service_key(&payload.service_name)
+        }
+    };
 
     let mut tx = match state.db.begin().await {
         Ok(tx) => tx,
@@ -2335,6 +2354,14 @@ async fn update_agency_service(
         );
     }
 
+    let next_service_key = match payload.service_key {
+        AgencyServiceKeyUpdate::Keep => None,
+        AgencyServiceKeyUpdate::ClearToGenerated => {
+            Some(generate_agency_service_key(&payload.service_name))
+        }
+        AgencyServiceKeyUpdate::Set(key) => Some(key),
+    };
+
     let updated = match sqlx::query(
         r#"WITH updated AS (
              UPDATE agency_service_catalog
@@ -2373,7 +2400,7 @@ async fn update_agency_service(
            RETURNING agency_service_id"#,
     )
     .bind(service_id)
-    .bind(payload.service_key)
+    .bind(next_service_key)
     .bind(payload.service_name)
     .bind(payload.description)
     .bind(payload.unit_label)
@@ -7417,6 +7444,25 @@ mod priceless_catalog_tests {
         ] {
             assert!(!keys.contains_key(hidden), "{hidden}");
         }
+    }
+
+    #[test]
+    fn agency_service_key_update_distinguishes_keep_clear_and_set() {
+        use super::{AgencyServiceKeyUpdate, parse_agency_service_key_update};
+
+        assert_eq!(
+            parse_agency_service_key_update(None),
+            Ok(AgencyServiceKeyUpdate::Keep)
+        );
+        assert_eq!(
+            parse_agency_service_key_update(Some("   ")),
+            Ok(AgencyServiceKeyUpdate::ClearToGenerated)
+        );
+        assert_eq!(
+            parse_agency_service_key_update(Some(" Interpreter_Hours ")),
+            Ok(AgencyServiceKeyUpdate::Set("interpreter_hours".to_string()))
+        );
+        assert!(parse_agency_service_key_update(Some("bad key!")).is_err());
     }
 }
 

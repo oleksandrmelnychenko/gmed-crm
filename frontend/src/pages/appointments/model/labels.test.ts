@@ -22,26 +22,26 @@ describe("appointments roleLabel and staffLabel (QA T2-26)", () => {
     expect(roleLabel("ceo")).toBe("Генеральный директор");
     expect(roleLabel("ceo_assistant")).toBe("Ассистент директора");
     expect(roleLabel("patient_manager")).toBe("Менеджер пациентов");
-    expect(roleLabel("teamlead_interpreter")).toBe("Тимлид сотрудников");
-    expect(roleLabel("interpreter")).toBe("Сотрудник");
+    expect(roleLabel("teamlead_interpreter")).toBe("Тимлид переводчиков");
+    expect(roleLabel("interpreter")).toBe("Переводчик");
     expect(roleLabel("concierge")).toBe("Консьерж");
     expect(roleLabel("billing")).toBe("Бухгалтерия");
     expect(roleLabel("sales")).toBe("Отдел продаж");
     expect(roleLabel("it_admin")).toBe("IT-администратор");
     expect(roleLabel("patient")).toBe("Пациент");
     expect(roleLabel("raw_unknown_role")).toBe("Неизвестное значение");
-    expect(staffLabel({ name: "Anna", role: "interpreter" })).toBe("Anna · Сотрудник");
+    expect(staffLabel({ name: "Anna", role: "interpreter" })).toBe("Anna · Переводчик");
 
     state.lang = "de";
     expect(roleLabel("ceo")).toBe("CEO");
     expect(roleLabel("ceo_assistant")).toBe("CEO-Assistent");
     expect(roleLabel("patient_manager")).toBe("Patientenmanager");
-    expect(roleLabel("teamlead_interpreter")).toBe("Teamlead Mitarbeitende");
-    expect(roleLabel("interpreter")).toBe("Mitarbeitender");
+    expect(roleLabel("teamlead_interpreter")).toBe("Teamlead Dolmetscher");
+    expect(roleLabel("interpreter")).toBe("Dolmetscher");
     expect(roleLabel("it_admin")).toBe("IT-Admin");
     expect(roleLabel("raw_unknown_role")).toBe("Unbekannter Wert");
     expect(staffLabel({ name: "Anna", role: "teamlead_interpreter" })).toBe(
-      "Anna · Teamlead Mitarbeitende",
+      "Anna · Teamlead Dolmetscher",
     );
   });
 });

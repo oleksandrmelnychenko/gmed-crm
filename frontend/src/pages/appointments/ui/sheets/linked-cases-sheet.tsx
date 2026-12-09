@@ -8,6 +8,7 @@ import {
 import { CaseWorkspaceModal } from "@/components/case-workspace-modal";
 import { Banner, EmptyCell } from "@/components/ui-shell";
 import { useLang } from "@/lib/i18n";
+import { formatCount, type PluralWords } from "@/lib/i18n/plural";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
 import { AppointmentPreviewSheet } from "@/pages/appointments/ui/shared/workspace-primitives";
 
@@ -21,6 +22,11 @@ export type LinkedCasesSheetProps = {
   formatDateTimeLabel: (value?: string | null) => string;
 };
 
+const RECORD_COUNT_WORDS: PluralWords = {
+  ru: ["запись", "записи", "записей"],
+  de: ["Eintrag", "Einträge"],
+};
+
 function LinkedCasesSheet({
   open,
   onOpenChange,
@@ -31,7 +37,8 @@ function LinkedCasesSheet({
   formatDateTimeLabel,
 }: LinkedCasesSheetProps) {
   const { appointmentText } = useAppointmentLabels();
-  const { t } = useLang();
+  const { lang, t } = useLang();
+  const recordsCount = formatCount(lang, items.length, RECORD_COUNT_WORDS);
   const [previewCaseId, setPreviewCaseId] = useState("");
   const [previewOpen, setPreviewOpen] = useState(false);
 
@@ -52,16 +59,14 @@ function LinkedCasesSheet({
         description={
           loading
             ? `${t.cases_subtitle} · ${t.patients_syncing}`
-            : `${t.cases_subtitle} · ${items.length} ${t.patients_records}`
+            : `${t.cases_subtitle} · ${recordsCount}`
         }
         maxWidthClassName="sm:max-w-[980px]"
       >
         <CasesRosterSection
           title={t.cases_roster}
           subtitle={t.cases_subtitle}
-          counterLabel={
-            loading ? t.patients_syncing : `${items.length} ${t.patients_records}`
-          }
+          counterLabel={loading ? t.patients_syncing : recordsCount}
           loading={loading}
           loadingLabel={appointmentText("appointments_loading_cases")}
           error={error}

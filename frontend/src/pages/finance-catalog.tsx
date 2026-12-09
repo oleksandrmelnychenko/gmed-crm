@@ -705,6 +705,104 @@ type AgencyServiceValidationMessages = {
   vatRate: string;
 };
 
+export const SYSTEM_AGENCY_SERVICE_KEYS = [
+  "interpreter_hours",
+  "treatment_organization",
+] as const;
+
+export type SystemAgencyServiceAssignment = "" | (typeof SYSTEM_AGENCY_SERVICE_KEYS)[number];
+
+/** Maps a stored `service_key` to the system assignment select option. */
+export function agencyServiceSystemAssignmentValue(
+  serviceKey: string | null | undefined,
+): SystemAgencyServiceAssignment {
+  const normalized = (serviceKey ?? "").trim().toLowerCase();
+  if (normalized === "interpreter_hours" || normalized === "treatment_organization") {
+    return normalized;
+  }
+  return "";
+}
+
+/**
+ * Updates `serviceKey` from the «Системное назначение» select while preserving
+ * an existing custom `service_key` when the user stays on or returns to the
+ * standard/custom option.
+ */
+export function applyAgencyServiceSystemAssignment(
+  initialKey: string | null | undefined,
+  nextAssignment: SystemAgencyServiceAssignment,
+): string {
+  if (nextAssignment) return nextAssignment;
+  const trimmedInitial = (initialKey ?? "").trim();
+  if (
+    trimmedInitial &&
+    agencyServiceSystemAssignmentValue(trimmedInitial) === ""
+  ) {
+    return trimmedInitial;
+  }
+  return "";
+}
+
+/**
+ * Value sent as `service_key` on create/update:
+ * - `undefined` keeps an unchanged key on edit or generates a slug on create;
+ * - `""` tells the update endpoint to unbind a system key to a generated slug;
+ * - a system key string binds that key (validated + uniqueness-checked).
+ */
+export function agencyServiceKeyPayload(
+  formServiceKey: string,
+  initialServiceKey?: string | null,
+): string | undefined {
+  const trimmed = formServiceKey.trim();
+  if (initialServiceKey == null) {
+    return trimmed || undefined;
+  }
+  if (trimmed === initialServiceKey.trim()) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+/** Localizes known agency-service save errors (duplicate system key, locked price version). */
+export function localizeAgencyServiceSaveError(
+  error: unknown,
+  lang: string,
+  fallback: string,
+): string {
+  const de = lang === "de";
+  const body =
+    error && typeof error === "object" && "body" in error
+      ? (error as { body?: { error?: string; code?: string; message?: string } }).body
+      : undefined;
+  const code =
+    (error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string"
+      ? (error as { code: string }).code
+      : undefined) ??
+    body?.error ??
+    body?.code;
+  const rawMessage = error instanceof Error ? error.message : body?.message ?? "";
+  const status =
+    error && typeof error === "object" && "status" in error
+      ? Number((error as { status?: unknown }).status)
+      : NaN;
+
+  if (
+    code === "agency_service_key_taken" ||
+    (status === 409 && /service key|service_key/i.test(rawMessage)) ||
+    /agency_service_catalog_service_key_key|Agency service key already exists/i.test(rawMessage)
+  ) {
+    return de
+      ? "Diese Systemzuordnung ist bereits einer anderen Leistung zugewiesen. Entfernen Sie die Zuordnung zuerst dort."
+      : "Это системное назначение уже закреплено за другой услугой. Сначала снимите его там.";
+  }
+  if (code === "price_version_used_locked") {
+    return de
+      ? "Diese Preisversion wird bereits verwendet. Legen Sie stattdessen eine neue Preisversion an."
+      : "Эта версия цены уже используется. Создайте новую версию цены вместо изменения текущей.";
+  }
+  return rawMessage || fallback;
+}
+
 export function validateAgencyServiceForm(
   form: Pick<
     AgencyServiceFormState,
@@ -2432,6 +2530,7 @@ function useFinanceCatalogPageContent() {
     setEditingTaxProfileId("");
     setPackageFormOpen(false);
     setAgencyServiceError("");
+    setInitialAgencyForm(null);
     setAgencyServiceForm(createBlankAgencyServiceForm(t.finance_catalog_unit_default));
     setAgencyServiceFormOpen(true);
   }
@@ -2828,6 +2927,10 @@ function useFinanceCatalogPageContent() {
     }
     setAgencyServiceBusy(true);
     try {
+      const nextServiceKey = agencyServiceKeyPayload(
+        agencyServiceForm.serviceKey,
+        agencyServiceForm.id ? (initialAgencyForm?.serviceKey ?? "") : null,
+      );
       await apiFetch(
         agencyServiceForm.id
           ? `/agency-services/${agencyServiceForm.id}/update`
@@ -2835,6 +2938,7 @@ function useFinanceCatalogPageContent() {
         {
           method: "POST",
           body: JSON.stringify({
+            ...(nextServiceKey !== undefined ? { service_key: nextServiceKey } : {}),
             service_name: agencyServiceForm.serviceName.trim(),
             description_items: serviceDescriptionItems(agencyServiceForm.descriptionItems, agencyServiceForm.description)
               .map((item) => ({ ...item, text: item.text.trim() })).filter((item) => item.text),
@@ -2856,9 +2960,7 @@ function useFinanceCatalogPageContent() {
       await load();
     } catch (err) {
       setAgencyServiceError(
-        err instanceof Error
-          ? err.message
-          : t.finance_catalog_error_save_agency_service,
+        localizeAgencyServiceSaveError(err, lang, t.finance_catalog_error_save_agency_service),
       );
     } finally {
       setAgencyServiceBusy(false);
@@ -3957,6 +4059,46 @@ function useFinanceCatalogPageContent() {
                         disabled={agencyServiceBusy}
                       />
                     </Field>
+                    <div className="sm:col-span-2">
+                      <Field label={lang === "de" ? "Systemzuordnung" : "Системное назначение"}>
+                        <NativeComboboxSelect
+                          aria-label={lang === "de" ? "Systemzuordnung" : "Системное назначение"}
+                          data-testid="agency-service-system-assignment"
+                          value={agencyServiceSystemAssignmentValue(agencyServiceForm.serviceKey)}
+                          onChange={(event) => {
+                            const next = (event.target.value ?? "") as SystemAgencyServiceAssignment;
+                            setAgencyServiceForm((current) => ({
+                              ...current,
+                              serviceKey: applyAgencyServiceSystemAssignment(
+                                agencyServiceForm.id ? initialAgencyForm?.serviceKey : "",
+                                next,
+                              ),
+                            }));
+                          }}
+                          className={selectClass}
+                          disabled={agencyServiceBusy}
+                        >
+                          <option value="">
+                            {lang === "de" ? "Standardleistung (keine Systemzuordnung)" : "Обычная услуга (без системного назначения)"}
+                          </option>
+                          <option value="interpreter_hours">
+                            {lang === "de"
+                              ? "Dolmetscherbetreuung – automatische Stundenabrechnung"
+                              : "Услуги переводчика — автосписание часов из отчётов"}
+                          </option>
+                          <option value="treatment_organization">
+                            {lang === "de"
+                              ? "Behandlungsorganisation"
+                              : "Организация лечения / приёма"}
+                          </option>
+                        </NativeComboboxSelect>
+                        <p className="text-xs text-muted-foreground">
+                          {lang === "de"
+                            ? "Verbindet diese Leistung mit automatischen Abrechnungsabläufen (z. B. Dolmetscherstunden aus Einsatzberichten)."
+                            : "Связывает услугу с автоматическим учётом (например, списанием часов переводчика из отчётов)."}
+                        </p>
+                      </Field>
+                    </div>
                   </div>
                 </Section>
 

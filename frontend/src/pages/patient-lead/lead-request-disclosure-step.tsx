@@ -7,6 +7,7 @@ import { checkboxClass } from "@/components/record-workspace/primitives/design-t
 import { formatPortalTimestamp } from "@/lib/portal-datetime";
 import { ApiRequestError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useInAppNavigationBlocker } from "@/lib/use-unsaved-guard";
 import { cn } from "@/lib/utils";
 import { CONSENT_RECIPIENTS_INVALID, LEAD_REQUEST_ACCESS_CHANGED, LEAD_REQUEST_GUARDIAN_ONLY, saveLeadTrustedPersons, type StaffConsentRecord } from "./lead-request-api";
 import { StaffConsentRecordFields } from "./lead-request-staff-consent";
@@ -191,6 +192,7 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [changed, busy]);
+  useInAppNavigationBlocker(changed || busy);
 
   function update(patch: Partial<DisclosureDraft>) {
     // The ref first: a save that ends in this moment merges with what is typed now.

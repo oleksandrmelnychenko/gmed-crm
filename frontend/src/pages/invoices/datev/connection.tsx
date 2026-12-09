@@ -21,6 +21,7 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { useReadOnly } from "@/components/read-only-scope";
 import { ApiRequestError } from "@/lib/api";
 import { formatAppDateTime } from "@/lib/app-time-zone";
+import { useInAppNavigationBlocker } from "@/lib/use-unsaved-guard";
 import { useDatevText } from "./text";
 import { DATEV_MODULES, fetchDatevSetup, saveDatevSetup, type DatevProfile, type DatevSetup } from "./setup-api";
 import { DATEV_EXPORT_DOCS, DATEV_MODULE_NAMES, DATEV_PORTAL, datevSetupBrief, profileNumbersValid } from "./setup-model";
@@ -60,6 +61,7 @@ export function DatevConnectionDetails() {
     window.addEventListener("beforeunload", preventUnload);
     return () => window.removeEventListener("beforeunload", preventUnload);
   }, [dirty]);
+  useInAppNavigationBlocker(dirty);
 
   function reload() { setLoading(true); setSaved(false); setError(null); setLoadKey((key) => key + 1); }
   function edit(patch: Partial<DatevProfile>) { setDraft((current) => current ? { ...current, ...patch } : null); setSaved(false); }

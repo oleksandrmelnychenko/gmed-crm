@@ -25,11 +25,11 @@ describe("role-labels (QA T2-26)", () => {
     }
   });
 
-  it("preserves the deliberate canonical labels for interpreter and teamlead_interpreter", () => {
-    expect(formatRoleLabel("interpreter", "ru")).toBe("Сотрудник");
-    expect(formatRoleLabel("interpreter", "de")).toBe("Mitarbeitender");
-    expect(formatRoleLabel("teamlead_interpreter", "ru")).toBe("Тимлид сотрудников");
-    expect(formatRoleLabel("teamlead_interpreter", "de")).toBe("Teamlead Mitarbeitende");
+  it("uses the canonical QA T2-26 labels for interpreter and teamlead_interpreter", () => {
+    expect(formatRoleLabel("interpreter", "ru")).toBe("Переводчик");
+    expect(formatRoleLabel("interpreter", "de")).toBe("Dolmetscher");
+    expect(formatRoleLabel("teamlead_interpreter", "ru")).toBe("Тимлид переводчиков");
+    expect(formatRoleLabel("teamlead_interpreter", "de")).toBe("Teamlead Dolmetscher");
     expect(formatRoleLabel("it_admin", "ru")).toBe("IT-администратор");
     expect(formatRoleLabel("it_admin", "de")).toBe("IT-Admin");
     expect(formatRoleLabel("patient_manager", "ru")).toBe("Менеджер пациентов");

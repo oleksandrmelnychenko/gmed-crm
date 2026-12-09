@@ -46,6 +46,8 @@ import { agencyServiceNameLabel } from "@/lib/agency-service-labels";
 import { clearApiCache } from "@/lib/api";
 import { MollieMark, PaymentMethodWithMark } from "@/components/mollie-mark";
 import { useLang } from "@/lib/i18n";
+import { invoiceDisplayQuoteNumber } from "@/pages/invoices/model/invoice-model";
+import type { InvoiceItem } from "@/pages/invoices/model/types";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import {
   fetchPortalAccountStatement,
@@ -1325,7 +1327,15 @@ function usePatientInvoicesPageContent() {
                       { label: t.portal_invoices_issued_at, value: <PortalDateChip timestamp={detail.issued_at} /> },
                       { label: t.portal_invoices_due_date, value: <PortalDateChip>{formatPortalDate(detail.due_date)}</PortalDateChip> },
                       { label: t.portal_invoices_order, value: detail.order_number },
-                      { label: t.portal_invoices_quote, value: detail.quote_number || t.portal_invoices_not_set },
+                      {
+                        label: t.portal_invoices_quote,
+                        value:
+                          invoiceDisplayQuoteNumber({
+                            invoice_type: detail.invoice_type,
+                            quote_number: detail.quote_number,
+                            line_items: (detail.line_items ?? []) as unknown as InvoiceItem["line_items"],
+                          }) || t.portal_invoices_not_set,
+                      },
                       { label: t.portal_invoices_total_gross, value: invoiceAmountsVisible(detail) ? formatPortalCurrency(detail.total_gross, detail.currency) : t.portal_invoices_hidden },
                     ];
                     if (invoiceAmountsVisible(detail) && Number(detail.credited_amount ?? 0) > 0) {

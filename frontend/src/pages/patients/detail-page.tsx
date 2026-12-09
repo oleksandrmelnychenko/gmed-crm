@@ -70,6 +70,7 @@ import {
   isInvoiceReleased,
   statusChangeReasonKind,
 } from "@/pages/invoices/model/invoice-model";
+import { patientInvoiceStatusReasonTooShort } from "./ui/sheets/patient-financial-dialogs";
 
 import {
   canImportPatientClinicalDocuments,
@@ -2066,6 +2067,9 @@ function usePatientDetailPageContent() {
     event.preventDefault();
     if (invoiceBusy || invoiceStatusInFlightRef.current) return;
     if (!invoiceManageId) return;
+    if (patientInvoiceStatusReasonTooShort(invoiceStatusNeedsReason, invoiceStatusForm.notes)) {
+      return;
+    }
     invoiceStatusInFlightRef.current = true;
     setInvoiceBusy(true);
     setInvoiceStatusError("");

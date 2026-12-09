@@ -64,7 +64,7 @@ describe("HistorySection role labels (QA T2-26)", () => {
     const ruHtml = renderToStaticMarkup(<HistorySection />);
     expect(ruHtml).toContain("Менеджер пациентов");
     expect(ruHtml).toContain("IT-администратор");
-    expect(ruHtml).toContain("Тимлид сотрудников");
+    expect(ruHtml).toContain("Тимлид переводчиков");
     expect(ruHtml).not.toContain("patient_manager");
     expect(ruHtml).not.toContain("it_admin");
     expect(ruHtml).not.toContain("teamlead_interpreter");
@@ -73,7 +73,7 @@ describe("HistorySection role labels (QA T2-26)", () => {
     const deHtml = renderToStaticMarkup(<HistorySection />);
     expect(deHtml).toContain("Patientenmanager");
     expect(deHtml).toContain("IT-Admin");
-    expect(deHtml).toContain("Teamlead Mitarbeitende");
+    expect(deHtml).toContain("Teamlead Dolmetscher");
     expect(deHtml).not.toContain("patient_manager");
     expect(deHtml).not.toContain("it_admin");
     expect(deHtml).not.toContain("teamlead_interpreter");

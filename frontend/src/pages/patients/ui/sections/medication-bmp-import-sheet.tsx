@@ -30,6 +30,7 @@ import {
   type MedicationBmpMedication,
 } from "@/lib/api/medication-bmp-import";
 import { useLang } from "@/lib/i18n";
+import { pluralWord } from "@/lib/i18n/plural";
 import {
   isMedicationBmpScannerAvailable,
   MedicationBmpScannerError,
@@ -429,14 +430,34 @@ export function MedicationBmpImportPreviewContent({
       <section className="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-xs leading-5 text-amber-900">
         <p className="font-semibold">{tx("Замена текущего плана", "Aktuellen Plan ersetzen")}</p>
         <p>
-          {tx(
-            `После подтверждения все ${preview.summary.current_medications_replaced} текущих записей будут заменены данными из BMP. Частичный импорт невозможен.`,
-            `Nach der Bestätigung werden alle ${preview.summary.current_medications_replaced} aktuellen Einträge durch die BMP-Daten ersetzt. Ein Teilimport ist nicht möglich.`,
+          {formatMedicationBmpReplaceSummary(
+            preview.summary.current_medications_replaced,
+            language,
           )}
         </p>
       </section>
     </div>
   );
+}
+
+export function formatMedicationBmpReplaceSummary(
+  count: number,
+  language: Language,
+): string {
+  if (language === "de") {
+    return count === 1
+      ? "Nach der Bestätigung wird 1 aktueller Eintrag durch die BMP-Daten ersetzt. Ein Teilimport ist nicht möglich."
+      : `Nach der Bestätigung werden alle ${count} aktuellen Einträge durch die BMP-Daten ersetzt. Ein Teilimport ist nicht möglich.`;
+  }
+  const phrase = pluralWord("ru", count, {
+    ru: [
+      `${count} текущая запись будет заменена`,
+      `все ${count} текущие записи будут заменены`,
+      `все ${count} текущих записей будут заменены`,
+    ],
+    de: ["", ""],
+  });
+  return `После подтверждения ${phrase} данными из BMP. Частичный импорт невозможен.`;
 }
 
 export function medicationBmpOperationMessage(

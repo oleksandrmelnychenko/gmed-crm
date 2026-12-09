@@ -559,6 +559,18 @@ type InvoiceManagerDialogProps = Pick<
   | "textareaClassName"
 >;
 
+/**
+ * Whether the Patient Card invoice status dialog must block Save because a
+ * Storno or dunning block requires a reason of at least 3 trimmed characters
+ * (QA T4-14, matching `/invoices` and the server's 3–1000 character rule).
+ */
+export function patientInvoiceStatusReasonTooShort(
+  notesAreReason: boolean,
+  notes: string,
+): boolean {
+  return notesAreReason && notes.trim().length < 3;
+}
+
 function InvoiceManagerDialog({
   canManageInvoices,
   dunningBusy,
@@ -593,6 +605,10 @@ function InvoiceManagerDialog({
 }: InvoiceManagerDialogProps) {
   const { t, lang } = useLang();
   const dunningDeadline = dunningDeadlineRunning(dunningEvents, nextDunningLevel(dunningEvents));
+  const invoiceReasonTooShort = patientInvoiceStatusReasonTooShort(
+    invoiceNotesAreReason,
+    invoiceStatusForm.notes,
+  );
   return (
     <PatientSheetScaffold
       icon={ReceiptText}
@@ -615,7 +631,12 @@ function InvoiceManagerDialog({
           >
             {l("patients_close")}
           </Button>
-          <Button type="submit" size="sm" className="h-8 rounded-lg gap-1.5" disabled={invoiceBusy}>
+          <Button
+            type="submit"
+            size="sm"
+            className="h-8 rounded-lg gap-1.5"
+            disabled={invoiceBusy || invoiceReasonTooShort}
+          >
             {invoiceBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
             {invoiceReleasingDraft ? (lang === "de" ? "Rechnung ausstellen" : "Выставить счёт") : l("patients_save_invoice")}
           </Button>
@@ -676,15 +697,45 @@ function InvoiceManagerDialog({
         <FormField
           label={invoiceNotesAreReason ? t.revenue_invoices_status_reason : l("appointments_notes")}
           htmlFor="invoice-notes-edit"
+          required={invoiceNotesAreReason}
         >
           <textarea
             id="invoice-notes-edit"
             className={textareaClassName}
             value={invoiceStatusForm.notes}
             onChange={(event) => onInvoiceNotesChange(event.target.value)}
-            placeholder={invoiceNotesLocked ? undefined : l("patients_billing_notes_or_payment_confirmation_details")}
+            placeholder={
+              invoiceNotesLocked
+                ? undefined
+                : invoiceNotesAreReason
+                  ? lang === "de"
+                    ? "Begründung angeben (3–1000 Zeichen)"
+                    : "Укажите причину (от 3 до 1000 символов)"
+                  : l("patients_billing_notes_or_payment_confirmation_details")
+            }
+            required={invoiceNotesAreReason}
+            maxLength={invoiceNotesAreReason ? 1000 : undefined}
+            aria-invalid={invoiceReasonTooShort || undefined}
+            aria-describedby={invoiceNotesAreReason ? "invoice-notes-edit-hint" : undefined}
             disabled={invoiceNotesLocked}
           />
+          {invoiceNotesAreReason ? (
+            <p
+              id="invoice-notes-edit-hint"
+              role={invoiceReasonTooShort ? "alert" : undefined}
+              className={
+                invoiceReasonTooShort
+                  ? "text-xs text-destructive"
+                  : "text-xs text-muted-foreground"
+              }
+            >
+              {invoiceReasonTooShort
+                ? t.revenue_invoices_reason_required
+                : lang === "de"
+                  ? "Wird auf dem Stornobeleg bzw. beim Mahnstopp protokolliert (3–1000 Zeichen)."
+                  : "Указывается в документе сторно или при блокировке напоминаний (от 3 до 1000 символов)."}
+            </p>
+          ) : null}
         </FormField>
       </FormSection>
 

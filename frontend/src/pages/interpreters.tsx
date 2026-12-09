@@ -382,8 +382,8 @@ function staffPageCopy(lang: "de" | "ru") {
       createAccountFailed: "Mitarbeiterkonto konnte nicht erstellt werden",
       createStaffProfileFailed: "Mitarbeiterprofil konnte nicht erstellt werden",
       roles: {
-        interpreter: "Mitarbeiter",
-        teamlead_interpreter: "Teamlead Mitarbeiter",
+        interpreter: "Dolmetscher",
+        teamlead_interpreter: "Teamlead Dolmetscher",
         external_staff: "Externe Mitarbeitende",
         standalone_staff: "Mitarbeiterprofil",
       },
@@ -580,8 +580,8 @@ function staffPageCopy(lang: "de" | "ru") {
     createAccountFailed: "Не удалось создать аккаунт сотрудника",
     createStaffProfileFailed: "Не удалось создать профиль сотрудника",
     roles: {
-      interpreter: "Сотрудник",
-      teamlead_interpreter: "Тимлид сотрудников",
+      interpreter: "Переводчик",
+      teamlead_interpreter: "Тимлид переводчиков",
       external_staff: "Внешний сотрудник",
       standalone_staff: "Профиль сотрудника",
     },

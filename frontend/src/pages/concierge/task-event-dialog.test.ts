@@ -110,10 +110,10 @@ describe("assigneeRoleLabel (QA T2-26)", () => {
     expect(assigneeRoleLabel("patient_manager", "de")).toBe("Patientenmanager");
     expect(assigneeRoleLabel("ceo_assistant", "ru")).toBe("Ассистент директора");
     expect(assigneeRoleLabel("ceo_assistant", "de")).toBe("CEO-Assistent");
-    expect(assigneeRoleLabel("interpreter", "ru")).toBe("Сотрудник");
-    expect(assigneeRoleLabel("interpreter", "de")).toBe("Mitarbeitender");
-    expect(assigneeRoleLabel("teamlead_interpreter", "ru")).toBe("Тимлид сотрудников");
-    expect(assigneeRoleLabel("teamlead_interpreter", "de")).toBe("Teamlead Mitarbeitende");
+    expect(assigneeRoleLabel("interpreter", "ru")).toBe("Переводчик");
+    expect(assigneeRoleLabel("interpreter", "de")).toBe("Dolmetscher");
+    expect(assigneeRoleLabel("teamlead_interpreter", "ru")).toBe("Тимлид переводчиков");
+    expect(assigneeRoleLabel("teamlead_interpreter", "de")).toBe("Teamlead Dolmetscher");
     expect(assigneeRoleLabel("unknown_slug", "ru")).toBe("Неизвестное значение");
   });
 });

@@ -17,6 +17,7 @@ import { DataTableSurface } from "@/components/data-table/data-table-surface";
 import { DEFAULT_DATA_TABLE_PAGE_SIZE } from "@/components/data-table/data-table-pager";
 import type { ColumnDef } from "@/components/data-table/types";
 import { useLang } from "@/lib/i18n";
+import { formatCount, type PluralWords } from "@/lib/i18n/plural";
 import { cn } from "@/lib/utils";
 
 import { CaseItemEditSheet } from "./item-sheet";
@@ -74,6 +75,11 @@ function caseItemStableKey(item: unknown) {
   }
 }
 
+const CASE_ITEM_COUNT_WORDS: PluralWords = {
+  ru: ["запись", "записи", "записей"],
+  de: ["Eintrag", "Einträge"],
+};
+
 export function CaseItemList<T>({
   icon,
   title,
@@ -98,7 +104,7 @@ export function CaseItemList<T>({
   addFirstLabel,
   missingPrimaryMessage,
 }: CaseItemListProps<T>) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const [sheet, setSheet] = useState<SheetState>({ mode: "closed" });
   const [form, setForm] = useState<T>(() => cloneItem(blankItem));
   const [sheetError, setSheetError] = useState("");
@@ -301,7 +307,7 @@ export function CaseItemList<T>({
         action={
           <>
             <CountBadge>
-              {items.length} {t.cases_workspace_item_count_label}
+              {formatCount(lang, items.length, CASE_ITEM_COUNT_WORDS)}
             </CountBadge>
             {canEdit ? (
               <Button

@@ -201,6 +201,7 @@ struct LockedExpense {
     patient_id: Uuid,
     submitted_order_id: Option<Uuid>,
     submitted_order_leistung_id: Option<Uuid>,
+    receipt_document_id: Option<Uuid>,
     vendor_name: String,
     expense_date: NaiveDate,
     amount_net: Decimal,
@@ -1406,7 +1407,10 @@ async fn submit_expense_for_scope(
             match scan_upload_bytes(Some(file_name.as_str()), &data).await {
                 Ok(FileScanOutcome::Clean) => {}
                 Ok(FileScanOutcome::Skipped) => {
-                    tracing::warn!(filename = %file_name, "virus scanner unavailable; concierge receipt scan skipped");
+                    tracing::warn!(
+                        size_bytes = data.len(),
+                        "virus scanner unavailable; concierge receipt scan skipped"
+                    );
                 }
                 Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
             }
@@ -1901,6 +1905,7 @@ async fn load_expense_item_for_scope(
                   external.status AS external_status,
                   external.paid_by AS external_paid_by,
                   external.service_delivered AS external_service_delivered,
+                  external.source_document_id AS external_source_document_id,
                   external.order_id AS posted_order_id,
                   external.order_leistung_id AS posted_order_leistung_id,
                   receivable.patient_receivable_gross,
@@ -2106,6 +2111,7 @@ async fn load_expense_item_for_scope(
         "receipt": receipt,
         "external_invoice": row.try_get::<Option<Uuid>, _>("external_invoice_id").unwrap_or_default().map(|id| json!({
             "id": id,
+            "source_document_id": row.try_get::<Option<Uuid>, _>("external_source_document_id").unwrap_or_default(),
             "status": row.try_get::<Option<String>, _>("external_status").unwrap_or_default(),
             "paid_by": row.try_get::<Option<String>, _>("external_paid_by").unwrap_or_default(),
             "service_delivered": row.try_get::<Option<bool>, _>("external_service_delivered").unwrap_or_default(),
@@ -2485,8 +2491,8 @@ async fn lock_expense_for_scope(
     expense_id: Uuid,
 ) -> Result<LockedExpense, Response> {
     match sqlx::query(
-        r#"SELECT id, patient_id, order_id, order_leistung_id, vendor_name,
-                  expense_date, amount_net, amount_vat, amount_gross,
+        r#"SELECT id, patient_id, order_id, order_leistung_id, receipt_document_id,
+                  vendor_name, expense_date, amount_net, amount_vat, amount_gross,
                   currency, paid_by, service_delivered, note
            FROM concierge_expense_submissions
            WHERE id = $3
@@ -2509,6 +2515,7 @@ async fn lock_expense_for_scope(
                 .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"))?,
             submitted_order_id: row.try_get("order_id").unwrap_or_default(),
             submitted_order_leistung_id: row.try_get("order_leistung_id").unwrap_or_default(),
+            receipt_document_id: row.try_get("receipt_document_id").unwrap_or_default(),
             vendor_name: row.try_get("vendor_name").unwrap_or_default(),
             expense_date: row
                 .try_get("expense_date")
@@ -3054,18 +3061,18 @@ async fn post_expense_for_scope(
     if let Err(error) = sqlx::query(
         r#"INSERT INTO external_invoices (
                id, order_id, patient_id, provider_id, order_leistung_id,
-               source_concierge_expense_id,
+               source_concierge_expense_id, source_document_id,
                external_invoice_number, invoice_date,
                amount_net, amount_vat, amount_gross, currency,
                status, paid_by, service_delivered, received_at, paid_at,
                notes, created_by, supplier_name
            ) VALUES (
                $1, $2, $3, $4, $5,
-               $6,
-               $7, $8,
-               $9, $10, $11, $12,
-               $13, $14, $15, now(), $16::date + TIME '12:00',
-               $17, $18, $19
+               $6, $7,
+               $8, $9,
+               $10, $11, $12, $13,
+               $14, $15, $16, now(), $17::date + TIME '12:00',
+               $18, $19, $20
            )"#,
     )
     .bind(external_invoice_id)
@@ -3074,6 +3081,7 @@ async fn post_expense_for_scope(
     .bind(provider_id)
     .bind(body.order_leistung_id)
     .bind(expense.id)
+    .bind(expense.receipt_document_id)
     .bind(&external_invoice_number)
     .bind(expense.expense_date)
     .bind(expense.amount_net)
@@ -3256,6 +3264,7 @@ async fn post_expense_for_scope(
                 "review_event_id": review_event_id,
                 "external_invoice_id": external_invoice_id,
                 "external_invoice_number": external_invoice_number,
+                "source_document_id": expense.receipt_document_id,
                 "provider_payment_transaction_id": provider_payment_transaction_id,
                 "patient_id": expense.patient_id,
                 "order_id": body.order_id,

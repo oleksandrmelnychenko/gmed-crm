@@ -6825,7 +6825,7 @@ async fn extract_text_from_image_bytes_tesseract(
             );
             return Err(IMAGE_OCR_FAILED_MESSAGE);
         }
-        let mut command = tokio::process::Command::new(executable);
+        let mut command = crate::subprocess::sanitized_tokio_command(executable);
         command
             .env("OMP_THREAD_LIMIT", "1")
             .stdin(std::process::Stdio::null())
@@ -6937,7 +6937,7 @@ async fn extract_text_from_scanned_pdf_bytes(bytes: &[u8]) -> Result<Option<Stri
         if remaining_after_wait.is_zero() {
             return Err(IMAGE_OCR_FAILED_MESSAGE);
         }
-        let mut command = tokio::process::Command::new("pdftoppm");
+        let mut command = crate::subprocess::sanitized_tokio_command("pdftoppm");
         command
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -16550,7 +16550,7 @@ pub(crate) fn can_view_document_row(
         let uploaded_by = row
             .try_get::<Option<Uuid>, _>("uploaded_by")
             .unwrap_or_default();
-        return matches!(auth.role, Role::Ceo | Role::Billing)
+        return matches!(auth.role, Role::Ceo | Role::Billing | Role::CeoAssistant)
             || (auth.role == Role::Concierge && uploaded_by == Some(auth.user_id));
     }
     let visibility = row
@@ -19039,9 +19039,9 @@ async fn generate_document(
         }
     }
     // Keep concurrent retries for one intake serialized until the document is
-    // stored. This is a distinct advisory lock, so PDF generation can still
-    // use its regular database connections without blocking intake row locks.
-    let mut intake_generation_guard = if let Some(id) = order_id {
+    // stored without holding a PostgreSQL transaction open across LibreOffice,
+    // PDF rendering, disk I/O, and nested `&state.db` pool queries.
+    let intake_generation_guard = if let Some(id) = order_id {
         match sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM order_intakes WHERE order_id=$1) OR repeat_order_document_context($1) IS NOT NULL",
         )
@@ -19049,29 +19049,12 @@ async fn generate_document(
         .fetch_one(&state.db)
         .await
         {
-            Ok(true) => {
-                let mut guard = match state.db.begin().await {
-                    Ok(guard) => guard,
-                    Err(_) => {
-                        return err(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "Failed to prepare document generation",
-                        );
-                    }
-                };
-                if sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-                    .bind(format!("order-intake-pdf:{id}"))
-                    .execute(&mut *guard)
-                    .await
-                    .is_err()
-                {
-                    return err(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Failed to prepare document generation",
-                    );
-                }
-                Some(guard)
-            }
+            Ok(true) => Some(
+                state
+                    .keyed_locks
+                    .lock(format!("order-intake-pdf:{id}"))
+                    .await,
+            ),
             Ok(false) => None,
             Err(_) => {
                 return err(
@@ -19095,27 +19078,11 @@ async fn generate_document(
         lead_single_form_group(template.id),
     ) {
         (Some(lead), None, Some(group)) => {
-            let mut guard = match state.db.begin().await {
-                Ok(guard) => guard,
-                Err(_) => {
-                    return err(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Failed to prepare document generation",
-                    );
-                }
-            };
-            if sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-                .bind(format!("lead-form-pdf:{lead}:{}", group[0]))
-                .execute(&mut *guard)
-                .await
-                .is_err()
-            {
-                return err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to prepare document generation",
-                );
-            }
-            match current_lead_form_document(&mut guard, lead, group).await {
+            let guard = state
+                .keyed_locks
+                .lock(format!("lead-form-pdf:{lead}:{}", group[0]))
+                .await;
+            match current_lead_form_document(&state.db, lead, group).await {
                 Ok(Some(existing)) => return lead_form_version_exists(existing),
                 Ok(None) => Some(guard),
                 Err(_) => {
@@ -19521,9 +19488,9 @@ async fn generate_document(
 
     // The payer's copy of the cost estimate names the payer of the moment and
     // the client's estimate it was made from: it is made anew every time.
-    if let (Some(context), Some(guard), false) = (
+    if let (Some(context), true, false) = (
         intake_context.as_ref().or(repeat_context.as_ref()),
-        intake_generation_guard.as_mut(),
+        intake_generation_guard.is_some(),
         template.id == "payer_cost_estimate",
     ) {
         let existing = sqlx::query_scalar::<_, serde_json::Value>(
@@ -19549,7 +19516,7 @@ async fn generate_document(
              ORDER BY created_at DESC,id DESC LIMIT 1")
             .bind(order_id).bind(context).bind(template.id).bind(language).bind(contracting_fingerprint.as_deref())
             .bind(order_payer_fingerprint.as_deref())
-            .fetch_optional(&mut **guard).await;
+            .fetch_optional(&state.db).await;
         match existing {
             Ok(Some(document)) => return Json(document).into_response(),
             Ok(None) => {}
@@ -31044,7 +31011,7 @@ pub(crate) fn lead_single_form_group(template_id: &str) -> Option<&'static [&'st
 /// The current document of a lead's single form: kept, not replaced by a
 /// newer version, its file not deleted.
 async fn current_lead_form_document(
-    conn: &mut sqlx::PgConnection,
+    db: &sqlx::PgPool,
     lead_id: Uuid,
     group: &[&str],
 ) -> Result<Option<(Uuid, i32)>, sqlx::Error> {
@@ -31058,7 +31025,7 @@ async fn current_lead_form_document(
     )
     .bind(lead_id)
     .bind(group.iter().map(|id| id.to_string()).collect::<Vec<_>>())
-    .fetch_optional(&mut *conn)
+    .fetch_optional(db)
     .await
 }
 
@@ -35483,10 +35450,11 @@ async fn get_document(
         Err(resp) => return resp,
     };
 
-    let receipt_access = match concierge_expense_receipt_access(&state, &auth, id).await {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
+    let receipt_access =
+        match concierge_expense_receipt_access(&state, &auth, id, &assignment_set).await {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
     let baseline_view =
         receipt_access.unwrap_or_else(|| can_view_document_row(&auth, &row, &assignment_set));
     let view_access = match resolve_document_explicit_access(
@@ -38847,15 +38815,59 @@ fn document_attachment_response(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ConciergeReceiptAccessContext {
+    patient_id: Uuid,
+    service_assigned_concierge_id: Option<Uuid>,
+    task_assigned_to: Option<Uuid>,
+    task_assigned_by: Option<Uuid>,
+    linked_active_external_invoice: bool,
+}
+
+fn concierge_receipt_access_allowed(
+    auth: &AuthUser,
+    context: ConciergeReceiptAccessContext,
+    assignment_set: &HashSet<Uuid>,
+) -> bool {
+    if matches!(auth.role, Role::Ceo | Role::Billing | Role::CeoAssistant) {
+        return true;
+    }
+    if auth.role == Role::Concierge && context.service_assigned_concierge_id == Some(auth.user_id) {
+        return true;
+    }
+    if context.task_assigned_to == Some(auth.user_id)
+        || context.task_assigned_by == Some(auth.user_id)
+    {
+        return true;
+    }
+    // Once Finance posts a Concierge receipt onto external_invoices.source_document_id,
+    // an assigned Patient Manager who sees that supplier invoice can also open its document.
+    auth.role == Role::PatientManager
+        && context.linked_active_external_invoice
+        && assignment_set.contains(&context.patient_id)
+}
+
 async fn concierge_expense_receipt_access(
     state: &AppState,
     auth: &AuthUser,
     document_id: Uuid,
+    assignment_set: &HashSet<Uuid>,
 ) -> Result<Option<bool>, axum::response::Response> {
-    let assigned_concierge_id = sqlx::query_scalar::<_, Option<Uuid>>(
-        r#"SELECT service.assigned_concierge_id
+    let row = sqlx::query(
+        r#"SELECT submission.patient_id,
+                  service.assigned_concierge_id AS service_assigned_concierge_id,
+                  task.assigned_to AS task_assigned_to,
+                  task.assigned_by AS task_assigned_by,
+                  EXISTS (
+                      SELECT 1
+                      FROM external_invoices ei
+                      WHERE ei.source_document_id = submission.receipt_document_id
+                        AND ei.status <> 'cancelled'
+                  ) AS linked_active_external_invoice
            FROM concierge_expense_submissions submission
-           JOIN concierge_services service ON service.id = submission.concierge_service_id
+           LEFT JOIN tasks task ON task.id = submission.task_id
+           LEFT JOIN concierge_services service
+             ON service.id = COALESCE(submission.concierge_service_id, task.concierge_service_id)
            WHERE submission.receipt_document_id = $1"#,
     )
     .bind(document_id)
@@ -38869,9 +38881,19 @@ async fn concierge_expense_receipt_access(
         )
     })?;
 
-    Ok(assigned_concierge_id.map(|assigned| {
-        matches!(auth.role, Role::Ceo | Role::Billing)
-            || (auth.role == Role::Concierge && assigned == Some(auth.user_id))
+    Ok(row.map(|row| {
+        let context = ConciergeReceiptAccessContext {
+            patient_id: row.try_get("patient_id").unwrap_or_default(),
+            service_assigned_concierge_id: row
+                .try_get("service_assigned_concierge_id")
+                .unwrap_or_default(),
+            task_assigned_to: row.try_get("task_assigned_to").unwrap_or_default(),
+            task_assigned_by: row.try_get("task_assigned_by").unwrap_or_default(),
+            linked_active_external_invoice: row
+                .try_get("linked_active_external_invoice")
+                .unwrap_or(false),
+        };
+        concierge_receipt_access_allowed(auth, context, assignment_set)
     }))
 }
 
@@ -38953,10 +38975,11 @@ pub(crate) async fn load_staff_document_copy(
         }
     }
 
-    let receipt_access = match concierge_expense_receipt_access(state, auth, id).await {
-        Ok(value) => value,
-        Err(response) => return Err(response),
-    };
+    let receipt_access =
+        match concierge_expense_receipt_access(state, auth, id, &assignment_set).await {
+            Ok(value) => value,
+            Err(response) => return Err(response),
+        };
     let is_medical = row.try_get::<bool, _>("is_medical").unwrap_or(false);
     let baseline_view =
         receipt_access.unwrap_or_else(|| can_view_document_row(auth, &row, &assignment_set));
@@ -40769,6 +40792,15 @@ async fn update_document(
     };
     if !document_access_allowed(&auth, &current, baseline_edit, edit_access) {
         return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+    }
+
+    // Concierge receipts stay immutable provenance against staff metadata edits;
+    // only canonical patient-invoice reimbursement sync may update their financial status.
+    if is_concierge_expense_receipt_row(&current) {
+        return err(
+            StatusCode::CONFLICT,
+            "Concierge expense receipt documents are immutable",
+        );
     }
 
     if auth.role == Role::TeamleadInterpreter
@@ -51353,5 +51385,112 @@ mod tests {
             ),
             "Höhenweg 60, 9000 St. Gallen, Schweiz"
         );
+    }
+
+    #[test]
+    fn concierge_receipt_access_scopes_finance_concierge_task_and_posted_patient_manager() {
+        use crate::auth::middleware::AuthUser;
+        use gmed_domain::role::Role;
+        use std::collections::HashSet;
+
+        let patient_id = Uuid::new_v4();
+        let assigned_concierge = Uuid::new_v4();
+        let other_concierge = Uuid::new_v4();
+        let task_assigner = Uuid::new_v4();
+        let manager = Uuid::new_v4();
+        let unassigned_manager = Uuid::new_v4();
+        let assigned = HashSet::from([patient_id]);
+        let empty = HashSet::new();
+
+        let pending = super::ConciergeReceiptAccessContext {
+            patient_id,
+            service_assigned_concierge_id: Some(assigned_concierge),
+            task_assigned_to: Some(assigned_concierge),
+            task_assigned_by: Some(task_assigner),
+            linked_active_external_invoice: false,
+        };
+        let posted = super::ConciergeReceiptAccessContext {
+            linked_active_external_invoice: true,
+            ..pending
+        };
+
+        let make_auth = |user_id: Uuid, role: Role| AuthUser {
+            selected_patient_id: None,
+            user_id,
+            role,
+            family_id: Uuid::new_v4(),
+            access_token_jti: Uuid::new_v4(),
+            access_token_expires_at: chrono::Utc::now(),
+        };
+
+        for role in [Role::Ceo, Role::Billing, Role::CeoAssistant] {
+            let user = make_auth(Uuid::new_v4(), role);
+            assert!(super::concierge_receipt_access_allowed(
+                &user, pending, &empty
+            ));
+            assert!(super::concierge_receipt_access_allowed(
+                &user, posted, &empty
+            ));
+        }
+
+        assert!(super::concierge_receipt_access_allowed(
+            &make_auth(assigned_concierge, Role::Concierge),
+            pending,
+            &empty,
+        ));
+        // Patient assignment alone must never let another Concierge view a receipt.
+        assert!(!super::concierge_receipt_access_allowed(
+            &make_auth(other_concierge, Role::Concierge),
+            pending,
+            &assigned,
+        ));
+        assert!(!super::concierge_receipt_access_allowed(
+            &make_auth(other_concierge, Role::Concierge),
+            posted,
+            &assigned,
+        ));
+
+        // Task-scoped receipts stay readable by task assigner/assignee even without a service.
+        let task_only = super::ConciergeReceiptAccessContext {
+            patient_id,
+            service_assigned_concierge_id: None,
+            task_assigned_to: Some(assigned_concierge),
+            task_assigned_by: Some(task_assigner),
+            linked_active_external_invoice: false,
+        };
+        assert!(super::concierge_receipt_access_allowed(
+            &make_auth(assigned_concierge, Role::Concierge),
+            task_only,
+            &empty,
+        ));
+        assert!(super::concierge_receipt_access_allowed(
+            &make_auth(task_assigner, Role::PatientManager),
+            task_only,
+            &empty,
+        ));
+
+        // Assigned Patient Manager sees the receipt only once posted as an active supplier invoice.
+        assert!(!super::concierge_receipt_access_allowed(
+            &make_auth(manager, Role::PatientManager),
+            pending,
+            &assigned,
+        ));
+        assert!(super::concierge_receipt_access_allowed(
+            &make_auth(manager, Role::PatientManager),
+            posted,
+            &assigned,
+        ));
+        assert!(!super::concierge_receipt_access_allowed(
+            &make_auth(unassigned_manager, Role::PatientManager),
+            posted,
+            &empty,
+        ));
+
+        // Unrelated roles remain blocked even when posted and assigned to the patient.
+        assert!(!super::concierge_receipt_access_allowed(
+            &make_auth(Uuid::new_v4(), Role::Interpreter),
+            posted,
+            &assigned,
+        ));
     }
 }

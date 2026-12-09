@@ -243,10 +243,10 @@ describe("timeline labels", () => {
     expect(localizeTimelineSource("Max · it_admin", ld)).toBe("Max · IT-Admin");
     expect(localizeTimelineSource("Anna · ceo_assistant", lr)).toBe("Anna · Ассистент директора");
     expect(localizeTimelineSource("Anna · ceo_assistant", ld)).toBe("Anna · CEO-Assistent");
-    expect(localizeTimelineSource("Elena · teamlead_interpreter", lr)).toBe("Elena · Тимлид сотрудников");
-    expect(localizeTimelineSource("Elena · teamlead_interpreter", ld)).toBe("Elena · Teamlead Mitarbeitende");
-    expect(localizeTimelineSource("Olga · interpreter", lr)).toBe("Olga · Сотрудник");
-    expect(localizeTimelineSource("Olga · interpreter", ld)).toBe("Olga · Mitarbeitender");
+    expect(localizeTimelineSource("Elena · teamlead_interpreter", lr)).toBe("Elena · Тимлид переводчиков");
+    expect(localizeTimelineSource("Elena · teamlead_interpreter", ld)).toBe("Elena · Teamlead Dolmetscher");
+    expect(localizeTimelineSource("Olga · interpreter", lr)).toBe("Olga · Переводчик");
+    expect(localizeTimelineSource("Olga · interpreter", ld)).toBe("Olga · Dolmetscher");
     expect(localizeTimelineSource("Paul · sales", lr)).toBe("Paul · Отдел продаж");
     expect(localizeTimelineSource("Paul · sales", ld)).toBe("Paul · Vertrieb");
     expect(localizeTimelineSource("Hans · ceo", lr)).toBe("Hans · Генеральный директор");

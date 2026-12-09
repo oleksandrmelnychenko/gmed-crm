@@ -3,21 +3,19 @@ import {
   Suspense,
   lazy,
   useEffect,
+  useState,
   type ErrorInfo,
   type ReactNode,
 } from "react";
 import {
-  BrowserRouter,
+  createBrowserRouter,
+  createRoutesFromElements,
   Link,
   Outlet,
-  Routes,
   Route,
+  RouterProvider,
   useLocation,
 } from "react-router-dom";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
-import "dayjs/locale/de";
-import "dayjs/locale/ru";
-import { AppAdapterDayjs } from "@/lib/app-date-adapter";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { RealtimeProvider } from "@/lib/realtime";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -27,6 +25,7 @@ import { getLang, useLang } from "@/lib/i18n";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { LegacyCasesRedirect } from "@/pages/cases/legacy-cases-redirect";
 import { reloadOnceForStaleChunk } from "@/lib/stale-chunk";
+import { InAppNavigationBlockerProvider } from "@/lib/use-unsaved-guard";
 import { installVisualViewportCssVars } from "@/lib/mobile/runtime";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
@@ -482,101 +481,121 @@ function LegalNoticeRoute() {
   return user?.role === "patient" && !user.password_change_required ? <AppLayout /> : <Outlet />;
 }
 
-function AppRoutes() {
+function AppRootLayout() {
   const location = useLocation();
 
   // The error boundary stays mounted across navigation (no key) so switching menu items
   // doesn't remount Suspense + the whole shell (which flashed like a full reload). It
   // recovers from a caught error via resetKey when the path changes.
   return (
-    <RouteErrorBoundary resetKey={location.pathname}>
-      <Suspense fallback={<div className="min-h-screen bg-background" />}>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/legal" element={<LegalNoticeRoute />}>
-            <Route index element={<LegalNoticePage />} />
-          </Route>
-          <Route path="/account/password-required" element={<AccountPasswordRequiredPage />} />
-          <Route path="/account/two-factor-required" element={<AccountTwoFactorRequiredPage />} />
-          <Route path="/payer" element={<PayerLinkPage />} />
-          <Route path="/payer/completed" element={<PayerLinkPage />} />
-          <Route path="/pay/:token" element={<PayLinkPage />} />
-          <Route element={<AppLayout />}>
-            <Route index element={<DashboardPage />} />
-            <Route path="notifications" element={<PatientNotificationsPage />} />
-            <Route path="request" element={<LeadRequestPage />} />
-            <Route path="trusted-persons" element={<LeadTrustedPersonsPage />} />
-            <Route path="chat" element={<ChatPage />} />
-            <Route path="notes" element={<InternalNotesPage />} />
-            <Route path="reports" element={<ReportsPage />} />
-            <Route path="hotels" element={<HotelStatisticsPage />} />
-            <Route path="reports/hotels" element={<StaffRouteRedirect to="/hotels" replace />} />
-            <Route path="sops" element={<SopsPage />} />
-            <Route path="leads" element={<LeadsPage />} />
-            <Route path="leads/:leadId/client-form" element={<LeadClientFormPage />} />
-            <Route path="projects" element={<ProjectsPage />} />
-            <Route path="patients" element={<PatientsPage />} />
-            <Route path="patients/:id" element={<PatientDetailPage />} />
-            <Route path="recommendations" element={<PatientRecommendationsPage />} />
-            <Route path="medical-record" element={<PatientMedicalRecordPage />} />
-            <Route path="subscriptions" element={<PatientSubscriptionsPage />} />
-            <Route path="providers" element={<ProvidersPage />} />
-            <Route path="providers/:id" element={<ProviderDetailPage />} />
-            <Route path="orders" element={<OrdersPage />} />
-            <Route path="orders/:orderId" element={<OrdersPage />} />
-            <Route path="contracts" element={<ContractsPage />} />
-            <Route path="invoices" element={<InvoicesPage />} />
-            <Route path="company-finance" element={<CompanyFinancePage />} />
-            <Route path="finance-catalog" element={<FinanceCatalogPage />} />
-            <Route path="medications" element={<MedicationsPage />} />
-            <Route path="documents" element={<DocumentsPage />} />
-            <Route path="documents/intake" element={<DocumentsPage />} />
-            <Route path="documents/translation-requests" element={<DocumentsPage />} />
-            <Route
-              path="documents/specializations"
-              element={<StaffRouteRedirect to="/specializations" />}
-            />
-            <Route path="documents/:documentId" element={<DocumentsPage />} />
-            <Route path="files" element={<FilesPage />} />
-            <Route path="specializations" element={<SpecializationsPage />} />
-            <Route path="concierge" element={<StaffRouteRedirect to="/task-manager" />} />
-            <Route path="task-manager" element={<ConciergeTaskManagerPage />} />
-            <Route path="services" element={<ServicesPage />} />
-            <Route path="feedback" element={<FeedbackPage />} />
-            <Route path="privacy" element={<PrivacyPage />} />
-            <Route path="cases" element={<LegacyCasesRedirect />} />
-            <Route path="cases/:caseId" element={<LegacyCasesRedirect />} />
-            <Route path="appointments" element={<AppointmentsPage />} />
-            <Route path="employees" element={<EmployeesPage />} />
-            <Route path="interpreters" element={<InterpretersPage />} />
-            <Route path="interpreters/:interpreterId" element={<InterpretersPage />} />
-            <Route path="admin/users" element={<AdminUsersPage />} />
-            <Route path="admin/access" element={<AdminAccessPage />} />
-            <Route path="admin/settings" element={<AdminSettingsPage />} />
-            <Route path="admin/datev" element={<AdminDatevPage />} />
-            <Route path="admin/signatures" element={<StaffRouteRedirect to="/admin/api-connections" replace />} />
-            <Route path="admin/api-connections" element={<AdminApiConnectionsPage />} />
-            <Route path="personnel" element={<PersonnelPage />} />
-            <Route path="personnel/:employeeId" element={<PersonnelEmployeePage />} />
-            <Route path="my-personnel-file" element={<MyPersonnelFilePage />} />
-            <Route path="sanctions" element={<SanctionsPage />} />
-            <Route path="admin/activity" element={<AdminActivityPage />} />
-            <Route path="admin/security" element={<AdminSecurityPage />} />
-            <Route path="admin/health" element={<AdminHealthPage />} />
-            <Route path="admin/compliance" element={<AdminCompliancePage />} />
-            <Route path="incidents" element={<IncidentReportPage />} />
-            <Route path="account" element={<AccountPage />} />
-            <Route path="security/two-factor" element={<TwoFactorPage />} />
-            {/* Notification channels are hidden (owner decision 2026-11-12). */}
-            <Route path="admin/notifications/*" element={<StaffRouteRedirect to="/" replace />} />
-            <Route path="admin/custom-fields" element={<AdminCustomFieldsPage />} />
-            <Route path="admin/announcements" element={<AdminAnnouncementsPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Route>
-        </Routes>
-      </Suspense>
-    </RouteErrorBoundary>
+    <AuthProvider>
+      <InAppNavigationBlockerProvider>
+        <RealtimeProvider>
+          <TooltipProvider>
+            <RouteErrorBoundary resetKey={location.pathname}>
+              <Suspense fallback={<div className="min-h-screen bg-background" />}>
+                <Outlet />
+              </Suspense>
+            </RouteErrorBoundary>
+          </TooltipProvider>
+        </RealtimeProvider>
+      </InAppNavigationBlockerProvider>
+    </AuthProvider>
   );
+}
+
+const appRoutes = createRoutesFromElements(
+  <Route element={<AppRootLayout />}>
+    <Route path="/login" element={<LoginPage />} />
+    <Route path="/legal" element={<LegalNoticeRoute />}>
+      <Route index element={<LegalNoticePage />} />
+    </Route>
+    <Route path="/account/password-required" element={<AccountPasswordRequiredPage />} />
+    <Route path="/account/two-factor-required" element={<AccountTwoFactorRequiredPage />} />
+    <Route path="/payer" element={<PayerLinkPage />} />
+    <Route path="/payer/completed" element={<PayerLinkPage />} />
+    <Route path="/pay/:token" element={<PayLinkPage />} />
+    <Route element={<AppLayout />}>
+      <Route index element={<DashboardPage />} />
+      <Route path="notifications" element={<PatientNotificationsPage />} />
+      <Route path="request" element={<LeadRequestPage />} />
+      <Route path="trusted-persons" element={<LeadTrustedPersonsPage />} />
+      <Route path="chat" element={<ChatPage />} />
+      <Route path="notes" element={<InternalNotesPage />} />
+      <Route path="reports" element={<ReportsPage />} />
+      <Route path="hotels" element={<HotelStatisticsPage />} />
+      <Route path="reports/hotels" element={<StaffRouteRedirect to="/hotels" replace />} />
+      <Route path="sops" element={<SopsPage />} />
+      <Route path="leads" element={<LeadsPage />} />
+      <Route path="leads/:leadId/client-form" element={<LeadClientFormPage />} />
+      <Route path="projects" element={<ProjectsPage />} />
+      <Route path="patients" element={<PatientsPage />} />
+      <Route path="patients/:id" element={<PatientDetailPage />} />
+      <Route path="recommendations" element={<PatientRecommendationsPage />} />
+      <Route path="medical-record" element={<PatientMedicalRecordPage />} />
+      <Route path="subscriptions" element={<PatientSubscriptionsPage />} />
+      <Route path="providers" element={<ProvidersPage />} />
+      <Route path="providers/:id" element={<ProviderDetailPage />} />
+      <Route path="orders" element={<OrdersPage />} />
+      <Route path="orders/:orderId" element={<OrdersPage />} />
+      <Route path="contracts" element={<ContractsPage />} />
+      <Route path="invoices" element={<InvoicesPage />} />
+      <Route path="company-finance" element={<CompanyFinancePage />} />
+      <Route path="finance-catalog" element={<FinanceCatalogPage />} />
+      <Route path="medications" element={<MedicationsPage />} />
+      <Route path="documents" element={<DocumentsPage />} />
+      <Route path="documents/intake" element={<DocumentsPage />} />
+      <Route path="documents/translation-requests" element={<DocumentsPage />} />
+      <Route
+        path="documents/specializations"
+        element={<StaffRouteRedirect to="/specializations" />}
+      />
+      <Route path="documents/:documentId" element={<DocumentsPage />} />
+      <Route path="files" element={<FilesPage />} />
+      <Route path="specializations" element={<SpecializationsPage />} />
+      <Route path="concierge" element={<StaffRouteRedirect to="/task-manager" />} />
+      <Route path="task-manager" element={<ConciergeTaskManagerPage />} />
+      <Route path="services" element={<ServicesPage />} />
+      <Route path="feedback" element={<FeedbackPage />} />
+      <Route path="privacy" element={<PrivacyPage />} />
+      <Route path="cases" element={<LegacyCasesRedirect />} />
+      <Route path="cases/:caseId" element={<LegacyCasesRedirect />} />
+      <Route path="appointments" element={<AppointmentsPage />} />
+      <Route path="employees" element={<EmployeesPage />} />
+      <Route path="interpreters" element={<InterpretersPage />} />
+      <Route path="interpreters/:interpreterId" element={<InterpretersPage />} />
+      <Route path="admin/users" element={<AdminUsersPage />} />
+      <Route path="admin/access" element={<AdminAccessPage />} />
+      <Route path="admin/settings" element={<AdminSettingsPage />} />
+      <Route path="admin/datev" element={<AdminDatevPage />} />
+      <Route path="admin/signatures" element={<StaffRouteRedirect to="/admin/api-connections" replace />} />
+      <Route path="admin/api-connections" element={<AdminApiConnectionsPage />} />
+      <Route path="personnel" element={<PersonnelPage />} />
+      <Route path="personnel/:employeeId" element={<PersonnelEmployeePage />} />
+      <Route path="my-personnel-file" element={<MyPersonnelFilePage />} />
+      <Route path="sanctions" element={<SanctionsPage />} />
+      <Route path="admin/activity" element={<AdminActivityPage />} />
+      <Route path="admin/security" element={<AdminSecurityPage />} />
+      <Route path="admin/health" element={<AdminHealthPage />} />
+      <Route path="admin/compliance" element={<AdminCompliancePage />} />
+      <Route path="incidents" element={<IncidentReportPage />} />
+      <Route path="account" element={<AccountPage />} />
+      <Route path="security/two-factor" element={<TwoFactorPage />} />
+      {/* Notification channels are hidden (owner decision 2026-11-12). */}
+      <Route path="admin/notifications/*" element={<StaffRouteRedirect to="/" replace />} />
+      <Route path="admin/custom-fields" element={<AdminCustomFieldsPage />} />
+      <Route path="admin/announcements" element={<AdminAnnouncementsPage />} />
+      <Route path="*" element={<NotFoundPage />} />
+    </Route>
+  </Route>,
+);
+
+let appRouter: ReturnType<typeof createBrowserRouter> | null = null;
+function getAppRouter() {
+  if (!appRouter) {
+    appRouter = createBrowserRouter(appRoutes);
+  }
+  return appRouter;
 }
 
 function StaffRouteRedirect({ to, replace = false }: { to: string; replace?: boolean }) {
@@ -590,23 +609,11 @@ function StaffRouteRedirect({ to, replace = false }: { to: string; replace?: boo
 }
 
 export default function App() {
-  const { lang } = useLang();
+  const [router] = useState(getAppRouter);
 
   useEffect(() => {
     installVisualViewportCssVars();
   }, []);
 
-  return (
-    <LocalizationProvider dateAdapter={AppAdapterDayjs} adapterLocale={lang}>
-      <BrowserRouter>
-        <AuthProvider>
-          <RealtimeProvider>
-            <TooltipProvider>
-              <AppRoutes />
-            </TooltipProvider>
-          </RealtimeProvider>
-        </AuthProvider>
-      </BrowserRouter>
-    </LocalizationProvider>
-  );
+  return <RouterProvider router={router} />;
 }

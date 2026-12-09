@@ -121,12 +121,35 @@ describe("MedicationBmpImportPreviewContent", () => {
 
     expect(russian).toContain("Пациент подтверждён");
     expect(russian).toContain("Медикаменты в BMP");
-    expect(russian).toContain("После подтверждения все 2 текущих записей будут заменены");
+    expect(russian).toContain("После подтверждения все 2 текущие записи будут заменены");
+    expect(russian).not.toContain("2 текущих записей");
     expect(russian).toContain("Metformin Atid");
     expect(german).toContain("Patient stimmt überein");
     expect(german).toContain("Aktuellen Plan ersetzen");
     expect(german).not.toContain("Пациент подтверждён");
     expect(`${russian}${german}`).not.toMatch(/confidence|рекомендован|empfohlen|auto-apply/i);
+
+    const oneRu = renderToStaticMarkup(
+      <MedicationBmpImportPreviewContent
+        preview={preview({ summary: { ...preview().summary, current_medications_replaced: 1 } })}
+        language="ru"
+      />,
+    );
+    expect(oneRu).toContain("После подтверждения 1 текущая запись будет заменена");
+    const fiveRu = renderToStaticMarkup(
+      <MedicationBmpImportPreviewContent
+        preview={preview({ summary: { ...preview().summary, current_medications_replaced: 5 } })}
+        language="ru"
+      />,
+    );
+    expect(fiveRu).toContain("После подтверждения все 5 текущих записей будут заменены");
+    const oneDe = renderToStaticMarkup(
+      <MedicationBmpImportPreviewContent
+        preview={preview({ summary: { ...preview().summary, current_medications_replaced: 1 } })}
+        language="de"
+      />,
+    );
+    expect(oneDe).toContain("Nach der Bestätigung wird 1 aktueller Eintrag durch die BMP-Daten ersetzt.");
   });
 
   it("shows a hard patient mismatch with both carrier and profile values", () => {

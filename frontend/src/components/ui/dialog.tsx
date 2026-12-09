@@ -19,6 +19,7 @@ import {
 import { createOverlayDirtyTracker } from "@/components/ui/overlay-dirty-tracker"
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog"
 import { useLang } from "@/lib/i18n"
+import { useInAppNavigationBlocker } from "@/lib/use-unsaved-guard"
 import { XIcon } from "lucide-react"
 
 type DialogRootProps = DialogPrimitive.Root.Props & {
@@ -47,20 +48,22 @@ function Dialog({
   const allowConfirmedDismissRef = React.useRef(false)
   const pendingConfirmActionRef = React.useRef<(() => void) | null>(null)
   const [internalDirty, setInternalDirty] = React.useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(Boolean(props.defaultOpen))
   const [resetVersion, bumpResetVersion] = React.useReducer((version: number) => version + 1, 0)
   const [confirmOpen, setConfirmOpen] = React.useState(false)
+  const isOpen = open ?? uncontrolledOpen
   const getCurrentDirty = React.useCallback(
     () => isOverlayDirty(dirty, dirtyTracker.isDirty()),
     [dirty, dirtyTracker],
   )
 
   React.useEffect(() => {
-    if (dirty === false || open === false) {
+    if (dirty === false || isOpen === false) {
       dirtyTracker.reset()
       bumpResetVersion()
       setInternalDirty(false)
     }
-  }, [dirty, dirtyTracker, open])
+  }, [dirty, dirtyTracker, isOpen])
 
   const resetInternalDirty = React.useCallback(() => {
     dirtyTracker.reset()
@@ -136,21 +139,34 @@ function Dialog({
     [confirmDismiss, dirty, internalDirty, updateField, resetInternalDirty, resetVersion, requireChanges],
   )
 
+  const isDirtyForNavigation = React.useCallback(
+    () =>
+      isOpen
+      && !allowImplicitDismissal
+      && !allowConfirmedDismissRef.current
+      && getCurrentDirty(),
+    [allowImplicitDismissal, getCurrentDirty, isOpen],
+  )
+  useInAppNavigationBlocker(isDirtyForNavigation, {
+    signal: isOpen && !allowImplicitDismissal && isOverlayDirty(dirty, internalDirty),
+    onBeforeProceed: resetInternalDirty,
+  })
+
   const handleOpenChange = React.useCallback<
     NonNullable<DialogPrimitive.Root.Props["onOpenChange"]>
   >(
-    (open, eventDetails) => {
-      if (open) {
+    (nextOpen, eventDetails) => {
+      if (nextOpen) {
         resetInternalDirty()
       }
 
-      if (!open && eventDetails.reason === "focus-out") {
+      if (!nextOpen && eventDetails.reason === "focus-out") {
         eventDetails.cancel()
         return
       }
 
       if (
-        !open &&
+        !nextOpen &&
         eventDetails.reason === "outside-press" &&
         isInternalOverlayInteractionEvent(eventDetails.event)
       ) {
@@ -159,7 +175,7 @@ function Dialog({
       }
 
       // Escape in a list or picker over the dialog closes that list only.
-      if (!open && isAuxiliaryOverlayEscape(eventDetails.reason, eventDetails.event)) {
+      if (!nextOpen && isAuxiliaryOverlayEscape(eventDetails.reason, eventDetails.event)) {
         eventDetails.cancel()
         return
       }
@@ -167,7 +183,7 @@ function Dialog({
       if (
         !allowImplicitDismissal &&
         shouldConfirmDirtyDismiss(
-          open,
+          nextOpen,
           eventDetails.reason,
           getCurrentDirty(),
         )
@@ -178,7 +194,10 @@ function Dialog({
         }
       }
 
-      onOpenChange?.(open, eventDetails)
+      if (open === undefined) {
+        setUncontrolledOpen(nextOpen)
+      }
+      onOpenChange?.(nextOpen, eventDetails)
     },
     [
       allowImplicitDismissal,
@@ -186,6 +205,7 @@ function Dialog({
       confirmDismiss,
       getCurrentDirty,
       onOpenChange,
+      open,
       resetInternalDirty,
     ]
   )

@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   agencyServiceGrossAmount,
+  agencyServiceKeyPayload,
   agencyServicePackageUsagesByServiceId,
+  agencyServiceSystemAssignmentValue,
+  applyAgencyServiceSystemAssignment,
   catalogEffectiveVatRate,
   createPackageItemFromAgencyService,
+  localizeAgencyServiceSaveError,
   packageItemPatchFromAgencyService,
   packageItemSelectablePriceVersions,
   packageItemVatRate,
@@ -420,5 +424,39 @@ describe("validateAgencyServiceForm", () => {
     expect(validateAgencyServiceForm(validForm, messages)).toBe("");
     expect(validateAgencyServiceForm({ ...validForm, serviceKey: "" }, messages)).toBe("");
     expect(validateAgencyServiceForm({ ...validForm, vatRate: "" }, messages)).toBe("");
+  });
+});
+
+describe("agency service system assignment helpers", () => {
+  it("maps known system keys and preserves custom keys on standard selection", () => {
+    expect(agencyServiceSystemAssignmentValue("interpreter_hours")).toBe("interpreter_hours");
+    expect(agencyServiceSystemAssignmentValue("treatment_organization")).toBe("treatment_organization");
+    expect(agencyServiceSystemAssignmentValue("airport_transfer")).toBe("");
+    expect(agencyServiceSystemAssignmentValue("")).toBe("");
+
+    // Switching custom service to interpreter_hours and back restores the custom key.
+    expect(applyAgencyServiceSystemAssignment("airport_transfer", "interpreter_hours")).toBe("interpreter_hours");
+    expect(applyAgencyServiceSystemAssignment("airport_transfer", "")).toBe("airport_transfer");
+    // Unbinding a system service clears it to "" so backend generates a custom key.
+    expect(applyAgencyServiceSystemAssignment("interpreter_hours", "")).toBe("");
+    expect(applyAgencyServiceSystemAssignment("", "treatment_organization")).toBe("treatment_organization");
+  });
+
+  it("emits service_key payload only when set on create or changed on update", () => {
+    expect(agencyServiceKeyPayload("", null)).toBeUndefined();
+    expect(agencyServiceKeyPayload("interpreter_hours", null)).toBe("interpreter_hours");
+    expect(agencyServiceKeyPayload("airport_transfer", "airport_transfer")).toBeUndefined();
+    expect(agencyServiceKeyPayload("interpreter_hours", "airport_transfer")).toBe("interpreter_hours");
+    expect(agencyServiceKeyPayload("", "interpreter_hours")).toBe("");
+  });
+
+  it("localizes duplicate service_key 409 errors in RU and DE", () => {
+    const taken = Object.assign(new Error("Agency service key already exists"), {
+      status: 409,
+      code: "agency_service_key_taken",
+    });
+    expect(localizeAgencyServiceSaveError(taken, "ru", "fallback")).toContain("системное назначение");
+    expect(localizeAgencyServiceSaveError(taken, "de", "fallback")).toContain("Systemzuordnung");
+    expect(localizeAgencyServiceSaveError(new Error("Other"), "ru", "fallback")).toBe("Other");
   });
 });
