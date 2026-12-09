@@ -85,6 +85,8 @@ export interface LeadPortalAccountSummary {
   login_emailed_at?: string | null;
   /** What the mail provider reported for that e-mail; null until the first check. */
   login_email_delivery?: LoginEmailDeliveryStatus | null;
+  /** Open «Passwort vergessen?» request of the login (sign-in page). */
+  access_requested_at?: string | null;
 }
 
 /** Delivery state of a sign-in e-mail, read back from the mail provider. */

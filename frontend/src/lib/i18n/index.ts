@@ -110,6 +110,12 @@ export interface Translations
   login_show_password: string;
   login_hide_password: string;
   login_confidentiality_notice: string;
+  login_forgot_link: string;
+  login_forgot_title: string;
+  login_forgot_hint: string;
+  login_forgot_submit: string;
+  login_forgot_sent: string;
+  login_forgot_error: string;
 
   users_title: string;
   users_subtitle: string;

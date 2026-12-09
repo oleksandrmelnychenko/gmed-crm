@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { AuthLoginError, useAuth, PendingLoginError, TotpRequiredError, type User } from "@/lib/auth";
+import { AuthLoginError, useAuth, PendingLoginError, requestPortalAccess, TotpRequiredError, type User } from "@/lib/auth";
 import { clearSignOutNotice, readSignOutNotice, resolveLoginRedirect, signOutReasonOf } from "@/lib/login-redirect";
 import { useLang } from "@/lib/i18n";
 import { getBuildLoginDefaults } from "@/pages/login-defaults";
@@ -46,6 +46,14 @@ type LoginState = {
   totpChallenge: string | null;
   totpCode: string;
   showPassword: boolean;
+};
+
+/** The «Passwort vergessen?» panel over the sign-in form. */
+type ForgotState = {
+  email: string;
+  busy: boolean;
+  sent: boolean;
+  error: string;
 };
 
 type LoginStatePatch =
@@ -96,6 +104,7 @@ export function LoginPage() {
     showPassword,
   } = loginState;
   const { lang, setLang: switchLang, t: tr } = useLang();
+  const [forgot, setForgot] = useState<ForgotState | null>(null);
   const appliedLanguageParam = useRef<string | null>(null);
 
   const setPendingLogin = (nextValue: SetStateAction<PendingLoginState>) => {
@@ -289,7 +298,28 @@ export function LoginPage() {
     return <Navigate to={destinationFor(user)} replace />;
   }
 
-  const mfaOverlayActive = Boolean(totpChallenge || pendingLogin);
+  const mfaOverlayActive = Boolean(totpChallenge || pendingLogin || forgot);
+
+  const handleForgotSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!forgot || forgot.busy) return;
+    const trimmed = forgot.email.trim();
+    if (!trimmed) {
+      setForgot({ ...forgot, error: tr.login_error_email_required });
+      return;
+    }
+    if (trimmed.length > 320 || !trimmed.includes("@") || !trimmed.includes(".")) {
+      setForgot({ ...forgot, error: tr.login_error_email_invalid });
+      return;
+    }
+    setForgot({ ...forgot, busy: true, error: "" });
+    try {
+      await requestPortalAccess(trimmed);
+      setForgot((current) => current && { ...current, busy: false, sent: true });
+    } catch {
+      setForgot((current) => current && { ...current, busy: false, error: tr.login_forgot_error });
+    }
+  };
 
   return (
     <main className="gmed-login-page">
@@ -364,6 +394,14 @@ export function LoginPage() {
                 </button>
               </div>
               <FieldError id="login-password-error" message={fieldErrors.password} />
+              <button
+                type="button"
+                className="gmed-login-forgot"
+                data-testid="login-forgot-open"
+                onClick={() => setForgot({ email: email.trim(), busy: false, sent: false, error: "" })}
+              >
+                {tr.login_forgot_link}
+              </button>
             </div>
 
             {!error && signOutNotice ? (
@@ -455,6 +493,51 @@ export function LoginPage() {
                 >
                   <ArrowUpLeft aria-hidden="true" />
                   <span>{tr.common_cancel}</span>
+                </button>
+              </form>
+            </div>
+          )}
+
+          {forgot && (
+            <div className="gmed-login-mfa" data-testid="login-forgot">
+              <form onSubmit={handleForgotSubmit} className="gmed-login-form gmed-login-totp" noValidate>
+                <div className="gmed-login-heading">
+                  <h1>{tr.login_forgot_title}</h1>
+                  <p>{forgot.sent ? tr.login_forgot_sent : tr.login_forgot_hint}</p>
+                </div>
+                {forgot.sent ? null : (
+                  <>
+                    <div className="gmed-login-field">
+                      <label className="gmed-login-sr-only" htmlFor="forgot-email">{tr.login_email}</label>
+                      <input
+                        id="forgot-email"
+                        type="email"
+                        autoComplete="email"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        autoFocus
+                        placeholder={tr.login_email}
+                        aria-invalid={Boolean(forgot.error)}
+                        aria-describedby={forgot.error ? "forgot-email-error" : undefined}
+                        className={forgot.error ? "gmed-login-input is-error" : "gmed-login-input"}
+                        value={forgot.email}
+                        onChange={(event) => setForgot({ ...forgot, email: event.target.value, error: "" })}
+                      />
+                      <FieldError id="forgot-email-error" message={forgot.error} />
+                    </div>
+                    <button className="gmed-login-submit" type="submit" disabled={forgot.busy} data-testid="login-forgot-submit">
+                      <span>{forgot.busy ? tr.login_loading : tr.login_forgot_submit}</span>
+                      <ArrowRight aria-hidden="true" />
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="gmed-login-home gmed-login-totp-cancel"
+                  onClick={() => setForgot(null)}
+                >
+                  <ArrowUpLeft aria-hidden="true" />
+                  <span>{forgot.sent ? tr.common_back : tr.common_cancel}</span>
                 </button>
               </form>
             </div>

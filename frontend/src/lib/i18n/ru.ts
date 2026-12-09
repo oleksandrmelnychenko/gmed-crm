@@ -122,6 +122,12 @@ export const ru = {
   login_show_password: "Показать пароль",
   login_hide_password: "Скрыть пароль",
   login_confidentiality_notice: "Ваши данные защищены и конфиденциальны.",
+  login_forgot_link: "Забыли пароль?",
+  login_forgot_title: "Новый доступ",
+  login_forgot_hint: "Укажите e-mail, с которым вы входите. Менеджер GMED выдаст новый пароль и отправит его на эту почту.",
+  login_forgot_submit: "Запросить доступ",
+  login_forgot_sent: "Запрос отправлен. Если для этого адреса есть доступ, новый пароль придёт на почту.",
+  login_forgot_error: "Не удалось отправить запрос. Попробуйте позже.",
 
   users_title: "Управление пользователями",
   users_subtitle: "Управление пользователями, ролями и правами доступа",

@@ -120,6 +120,22 @@ export function LoginEmailFact({
   );
 }
 
+/**
+ * The client asked for new access on the sign-in page («Passwort vergessen?»);
+ * it stays until the login gets a new password.
+ */
+export function AccessRequestFact({ requestedAt, lang }: { requestedAt?: string | null; lang: Lang }) {
+  if (!requestedAt) return null;
+  return (
+    <PortalFact label={lang === "de" ? "Passwort vergessen" : "Забыл пароль"} testId="portal-access-request-fact">
+      <StatusChip tone="error" className="whitespace-normal">
+        <KeyRound aria-hidden="true" />
+        {lang === "de" ? "Neuer Zugang angefragt" : "Просит новый доступ"} · {formatAppDateTime(requestedAt)}
+      </StatusChip>
+    </PortalFact>
+  );
+}
+
 /** Expanded row of the leads table: the state of the lead's patient login. */
 export function LeadPortalAccessDetail({
   lead,
@@ -140,6 +156,8 @@ export function LeadPortalAccessDetail({
   const [error, setError] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [issued, setIssued] = useState<LeadPortalAccountIssued | null>(null);
+  // The password answers the client's «Passwort vergessen?»: it goes out by e-mail at once.
+  const [issuedOnRequest, setIssuedOnRequest] = useState(false);
   // `busy` reaches the button a render later: a double click issued two passwords,
   // the mail carried the first and the dialog showed the second (QA 2026-10-31).
   const issuingRef = useRef(false);
@@ -150,8 +168,10 @@ export function LeadPortalAccessDetail({
     setBusy(true);
     setError("");
     try {
+      const requested = Boolean(lead.portal_account?.access_requested_at);
       const result = await issueLeadPortalAccess(lead.id);
       setConfirmOpen(false);
+      setIssuedOnRequest(requested);
       setIssued(result);
       if (result.reused) setEmailNotice(de ? "Bestehender Elternzugang verknüpft. Passwort und Zugang zu den Kindern bleiben erhalten." : "Подключён существующий аккаунт родителя. Пароль и доступ к детям сохранены.");
       onChanged?.();
@@ -385,6 +405,7 @@ export function LeadPortalAccessDetail({
           <PortalFact label={de ? "Letzte Anmeldung" : "Последний вход"}>
             {lastLogin ? <StatusChip tone="info" className="whitespace-normal"><CalendarDays aria-hidden="true" />{formatAppDateTime(lastLogin)}</StatusChip> : de ? "noch nie" : "ещё не было"}
           </PortalFact>
+            <AccessRequestFact requestedAt={lead.portal_account?.access_requested_at} lang={lang} />
             <LoginEmailFact
               emailedAt={lead.portal_account?.login_emailed_at}
               delivery={lead.portal_account?.login_email_delivery}
@@ -538,12 +559,16 @@ export function LeadPortalAccessDetail({
                 firstName: lead.first_name,
                 leadId: lead.id,
                 userId: issued.user_id,
+                autoSend: issuedOnRequest,
               }
             : null
         }
         created={issued?.created ?? false}
         lang={lang}
-        onClose={() => setIssued(null)}
+        onClose={() => {
+          setIssued(null);
+          setIssuedOnRequest(false);
+        }}
       />
     </div>
   );
@@ -565,6 +590,11 @@ export type PortalCredentials = {
    * legal representative who fills in the request of a minor child.
    */
   audience?: PortalCredentialsAudience;
+  /**
+   * The person asked for new access on the sign-in page: the password goes
+   * out by e-mail as soon as the dialog knows e-mail is set up.
+   */
+  autoSend?: boolean;
 };
 
 /**
@@ -622,6 +652,9 @@ export function PortalCredentialsDialog({
     </Dialog>
   );
 }
+
+/** Passwords already e-mailed on a «Passwort vergessen?» request (`autoSend`). */
+const AUTO_SENT_PASSWORDS = new Set<string>();
 
 function PortalCredentialsContent({
   credentials,
@@ -704,6 +737,18 @@ function PortalCredentialsContent({
       setEmailBusy(false);
     }
   }
+
+  const canAutoSend = Boolean(
+    credentials.autoSend && targetId && userId && emailInfo?.can_send && emailInfo.available,
+  );
+  useEffect(() => {
+    // Once per password, also across a remount of the dialog.
+    const key = `${userId}:${credentials.password}`;
+    if (!canAutoSend || AUTO_SENT_PASSWORDS.has(key)) return;
+    AUTO_SENT_PASSWORDS.add(key);
+    void sendByEmail();
+    // sendByEmail reads this render's password and language; it runs once.
+  }, [canAutoSend, userId, credentials.password]);
 
   const loginUrl = typeof window === "undefined" ? "/login" : `${window.location.origin}/login`;
   const parent = credentials.audience === "parent";
@@ -862,7 +907,7 @@ export function LeadGuardianAccess({
   const [errorLink, setErrorLink] = useState<{ href: string; target: "lead" | "patient" } | null>(null);
   const { staffGo } = useStaffNavigate();
   // `name`: the parent's own, for the greeting of the message (QA 2026-10-10: "Здравствуйте!" without a name).
-  const [issued, setIssued] = useState<{ email: string; password: string; created: boolean; userId: string; name: string } | null>(null);
+  const [issued, setIssued] = useState<{ email: string; password: string; created: boolean; userId: string; name: string; autoSend: boolean } | null>(null);
   const [notice, setNotice] = useState("");
   // "Отозвать" asks in the app's own dialog, never the browser's `confirm()`,
   // which an embedded browser dismisses silently (QA 2026-10-12, round 3).
@@ -895,6 +940,7 @@ export function LeadGuardianAccess({
     key: string,
     action: () => Promise<LeadGuardianAccessIssued | { login_deactivated: boolean }>,
     name: string | null = null,
+    autoSend = false,
   ) {
     setBusy(key);
     setError("");
@@ -910,6 +956,7 @@ export function LeadGuardianAccess({
             created: result.created,
             userId: result.user_id,
             name: name?.trim() ?? "",
+            autoSend,
           });
         } else if (result.reused) {
           setNotice(tx(
@@ -953,6 +1000,12 @@ export function LeadGuardianAccess({
                   {link.is_active ? <ShieldCheck aria-hidden="true" /> : null}
                   {link.is_active ? tx("Доступ выдан", "Zugang erteilt") : tx("Аккаунт отключён", "Konto deaktiviert")}
                 </StatusChip>
+                {link.access_requested_at ? (
+                  <StatusChip tone="error" className="whitespace-normal" data-testid="lead-guardian-access-request">
+                    <KeyRound aria-hidden="true" />
+                    {tx("Просит новый доступ", "Neuer Zugang angefragt")} · {formatAppDateTime(link.access_requested_at)}
+                  </StatusChip>
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground">
                 {relation ? <TrustedContactRole relation={relation} tx={tx} /> : null}
@@ -968,7 +1021,7 @@ export function LeadGuardianAccess({
                   size="sm"
                   className="h-7 gap-1.5 rounded-md border-input bg-background px-2.5 text-xs text-foreground hover:bg-muted"
                   disabled={busy !== null}
-                  onClick={() => void run(`reset-${link.access_id}`, () => resetLeadGuardianPassword(lead.id, link.access_id), link.name)}
+                  onClick={() => void run(`reset-${link.access_id}`, () => resetLeadGuardianPassword(lead.id, link.access_id), link.name, Boolean(link.access_requested_at))}
                 >
                   <KeyRound className="size-3.5" />
                   {tx("Новый пароль", "Neues Passwort")}
@@ -1083,6 +1136,7 @@ export function LeadGuardianAccess({
                 leadId: lead.id,
                 userId: issued.userId,
                 audience: "parent",
+                autoSend: issued.autoSend,
               }
             : null
         }

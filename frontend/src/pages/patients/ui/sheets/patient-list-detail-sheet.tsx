@@ -114,7 +114,7 @@ function PatientOverviewSection({
   const tr = t as unknown as Record<string, string>;
 
   return (
-    <section className="space-y-3 rounded-xl border border-border border-l-4 border-l-[var(--brand)] bg-card p-4">
+    <section className="space-y-3 rounded-xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-center gap-1.5">
         <StatusBadge tone={detail.is_active ? "success" : "neutral"}>
           {detail.is_active ? t.common_active : t.common_inactive}

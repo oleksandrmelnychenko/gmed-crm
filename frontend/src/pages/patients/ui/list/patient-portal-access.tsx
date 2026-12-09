@@ -30,7 +30,7 @@ import {
 } from "@/pages/leads/model/lead-portal-access";
 import { leadErrorMessage } from "@/pages/leads/model/leads-model";
 import { isMinor } from "@/pages/leads/model/lead-wizard.model";
-import { LoginEmailFact, PortalCredentialsDialog, PortalFact } from "@/pages/leads/ui/lead-portal-access";
+import { AccessRequestFact, LoginEmailFact, PortalCredentialsDialog, PortalFact } from "@/pages/leads/ui/lead-portal-access";
 
 import {
   issuePatientPortalAccess,
@@ -90,6 +90,8 @@ export function PatientPortalAccessDetail({
   const [error, setError] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [issued, setIssued] = useState<PatientPortalAccessIssued | null>(null);
+  // The password answers the client's «Passwort vergessen?»: it goes out by e-mail at once.
+  const [issuedOnRequest, setIssuedOnRequest] = useState(false);
   const [emailInfo, setEmailInfo] = useState<LeadLoginEmailInfo | null | undefined>(undefined);
   const [emailConfirmOpen, setEmailConfirmOpen] = useState(false);
   const [emailLanguage, setEmailLanguage] = useState<PatientMessageLanguage | null>(null);
@@ -132,8 +134,10 @@ export function PatientPortalAccessDetail({
     setBusy(true);
     setError("");
     try {
+      const requested = Boolean(account?.access_requested_at);
       const result = await issuePatientPortalAccess(patient.id);
       setConfirmOpen(false);
+      setIssuedOnRequest(requested);
       setIssued(result);
       if (result.reused) setEmailNotice(de ? "Bestehender Elternzugang verknüpft. Passwort und Zugang zu den Kindern bleiben erhalten." : "Подключён существующий аккаунт родителя. Пароль и доступ к детям сохранены.");
       onChanged?.();
@@ -263,6 +267,7 @@ export function PatientPortalAccessDetail({
             <PortalFact label={de ? "Letzte Anmeldung" : "Последний вход"}>
               {account?.last_login_at ? <StatusChip tone="info" className="whitespace-normal"><CalendarDays aria-hidden="true" />{formatAppDateTime(account.last_login_at)}</StatusChip> : de ? "noch nie" : "ещё не было"}
             </PortalFact>
+            <AccessRequestFact requestedAt={account?.access_requested_at} lang={lang} />
             <LoginEmailFact emailedAt={account?.login_emailed_at} delivery={account?.login_email_delivery} lang={lang} />
           </>
         ) : null}
@@ -384,12 +389,16 @@ export function PatientPortalAccessDetail({
                 firstName: patient.first_name ?? "",
                 patientId: patient.id,
                 userId: issued.user_id,
+                autoSend: issuedOnRequest,
               }
             : null
         }
         created={issued?.created ?? false}
         lang={lang}
-        onClose={() => setIssued(null)}
+        onClose={() => {
+          setIssued(null);
+          setIssuedOnRequest(false);
+        }}
       />
     </div>
   );

@@ -218,6 +218,15 @@ const FIXED_COPY: Record<string, { title: Texts; body: Texts | null }> = {
       de: "Der Lead hat der gesendeten Anfrage Dokumente hinzugefügt.",
     },
   },
+  // «Passwort vergessen?» on the sign-in page (crates/server/src/routes/portal_access_request.rs,
+  // owner 2026-12-09): the CEO or a patient manager issues a new password.
+  portal_access_requested: {
+    title: { ru: "Клиент просит новый доступ", de: "Kunde bittet um neuen Zugang" },
+    body: {
+      ru: "Клиент не может войти в кабинет. Выдайте новый пароль и отправьте его на e-mail.",
+      de: "Der Kunde kann sich nicht anmelden. Neues Passwort ausgeben und per E-Mail senden.",
+    },
+  },
   translation_request: {
     title: { ru: "Пациент запросил перевод документа", de: "Patient hat eine Übersetzung angefragt" },
     body: {

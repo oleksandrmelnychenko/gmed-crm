@@ -123,6 +123,12 @@ export const de = {
   login_hide_password: "Passwort ausblenden",
   login_confidentiality_notice:
     "Ihre Daten werden verschlüsselt übertragen und streng vertraulich behandelt.",
+  login_forgot_link: "Passwort vergessen?",
+  login_forgot_title: "Neuer Zugang",
+  login_forgot_hint: "Geben Sie die E-Mail-Adresse Ihres Zugangs an. GMED stellt ein neues Passwort aus und sendet es an diese Adresse.",
+  login_forgot_submit: "Zugang anfragen",
+  login_forgot_sent: "Anfrage gesendet. Besteht für diese Adresse ein Zugang, erhalten Sie das neue Passwort per E-Mail.",
+  login_forgot_error: "Die Anfrage konnte nicht gesendet werden. Bitte später erneut versuchen.",
 
   users_title: "Benutzerverwaltung",
   users_subtitle: "Benutzer, Rollen und Zugriffsrechte verwalten",

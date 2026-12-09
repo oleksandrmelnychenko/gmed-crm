@@ -326,6 +326,7 @@ const ACTIONS: Record<string, Pair> = {
   anonymize_patient: ["Пациент анонимизирован", "Patient anonymisiert"],
   create_patient_portal_account: ["Вход в портал пациента создан", "Zugang zum Patientenportal angelegt"],
   reset_patient_portal_password: ["Пароль портала пациента сброшен", "Passwort des Patientenportals zurückgesetzt"],
+  portal_access_requested: ["Клиент запросил новый доступ", "Kunde hat neuen Zugang angefragt"],
   send_patient_portal_login_email: ["Письмо со входом отправлено пациенту", "Zugangs-E-Mail an den Patienten gesendet"],
   send_patient_portal_login_email_failed: [
     "Письмо со входом пациенту не отправлено",

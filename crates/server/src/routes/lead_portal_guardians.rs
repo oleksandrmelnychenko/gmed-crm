@@ -597,7 +597,10 @@ pub(crate) async fn guardian_access_summary(
         r#"SELECT a.id, a.user_id, a.trusted_contact_id, a.created_at, a.revoked_at,
                   a.revoked_reason, u.email, u.name, u.is_active, u.password_reset_required,
                   (SELECT max(tf.created_at) FROM token_families tf WHERE tf.user_id = a.user_id)
-                      AS last_login_at
+                      AS last_login_at,
+                  (SELECT max(r.created_at) FROM portal_access_requests r
+                    WHERE r.user_id = a.user_id AND r.resolved_at IS NULL)
+                      AS access_requested_at
            FROM lead_portal_access a
            JOIN users u ON u.id = a.user_id
            WHERE a.lead_id = $1 AND a.kind = 'guardian'
@@ -623,6 +626,8 @@ pub(crate) async fn guardian_access_summary(
                 "is_active": row.try_get::<bool, _>("is_active").unwrap_or(false),
                 "password_change_pending": row.try_get::<bool, _>("password_reset_required").unwrap_or(false),
                 "last_login_at": time(row, "last_login_at"),
+                // An open «Passwort vergessen?» request of the parent's login.
+                "access_requested_at": time(row, "access_requested_at"),
                 "created_at": time(row, "created_at"),
                 "revoked_at": time(row, "revoked_at"),
                 "revoked_reason": row.try_get::<Option<String>, _>("revoked_reason").ok().flatten(),

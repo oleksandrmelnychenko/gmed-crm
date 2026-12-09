@@ -72,6 +72,12 @@ describe("notifications in the viewer's language (QA A-23, E-16, E-33)", () => {
     expect(notificationCopyFromFacts(item, "de")?.title).toBe("Lead hat Dokumente nachgereicht");
   });
 
+  it("translates a client's request for new access from the sign-in page", () => {
+    const item = notice("portal_access_requested", "Client asks for new access", "A client cannot sign in and asks for a new password.");
+    expect(notificationCopyFromFacts(item, "ru")?.title).toBe("Клиент просит новый доступ");
+    expect(notificationCopyFromFacts(item, "de")?.title).toBe("Kunde bittet um neuen Zugang");
+  });
+
   it("translates the follow-up submission of the lead cabinet", () => {
     const item = notice(
       "lead_portal_follow_up_submitted",

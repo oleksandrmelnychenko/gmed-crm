@@ -1043,6 +1043,14 @@ export function notificationHrefForRole(item: Notification, role: string) {
   if (item.kind === "feedback") return "/feedback";
   if (!item.entity_id) return null;
   if (item.entity_type === "message_peer") return `/chat?peer=${item.entity_id}`;
+  // «Passwort vergessen?»: the row with the login and «Новый пароль», not the card.
+  if (item.kind === "portal_access_requested" && item.entity_type === "lead") {
+    return `/leads?access=${item.entity_id}`;
+  }
+  if (item.kind === "portal_access_requested" && item.entity_type === "patient") {
+    const number = typeof item.params?.patient_number === "string" ? item.params.patient_number : "";
+    return `/patients?access=${item.entity_id}${number ? `&q=${encodeURIComponent(number)}` : ""}`;
+  }
   if (item.entity_type === "lead") return `/leads?lead=${item.entity_id}`;
   if (item.entity_type === "patient" && item.kind.startsWith("medication_ai_")) {
     return `/patients/${item.entity_id}?tab=clinical`;

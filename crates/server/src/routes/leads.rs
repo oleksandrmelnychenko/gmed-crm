@@ -1946,6 +1946,12 @@ fn lead_portal_account_summary(row: &sqlx::postgres::PgRow) -> Value {
                 .ok()
                 .flatten()
                 .map(|value| value.to_rfc3339()),
+            // An open «Passwort vergessen?» request of the login.
+            "access_requested_at": row
+                .try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("portal_access_requested_at")
+                .ok()
+                .flatten()
+                .map(|value| value.to_rfc3339()),
             // Delivery status of that last e-mail, once the mail provider reported one.
             "login_email_delivery": row
                 .try_get::<Option<String>, _>("portal_login_email_delivery")
@@ -1999,6 +2005,9 @@ async fn list_leads(
                       AS portal_password_change_pending,
                   (SELECT max(tf.created_at) FROM token_families tf WHERE tf.user_id = leads.portal_user_id)
                       AS portal_last_login_at,
+                  (SELECT max(r.created_at) FROM portal_access_requests r
+                    WHERE r.user_id = leads.portal_user_id AND r.resolved_at IS NULL)
+                      AS portal_access_requested_at,
                   (SELECT max(e.created_at) FROM portal_login_emails e
                     WHERE e.lead_id = leads.id AND e.user_id = leads.portal_user_id
                       AND e.status = 'sent')
@@ -5726,6 +5735,9 @@ async fn get_lead(
                       AS portal_password_change_pending,
                   (SELECT max(tf.created_at) FROM token_families tf WHERE tf.user_id = leads.portal_user_id)
                       AS portal_last_login_at,
+                  (SELECT max(r.created_at) FROM portal_access_requests r
+                    WHERE r.user_id = leads.portal_user_id AND r.resolved_at IS NULL)
+                      AS portal_access_requested_at,
                   (SELECT max(e.created_at) FROM portal_login_emails e
                     WHERE e.lead_id = leads.id AND e.user_id = leads.portal_user_id
                       AND e.status = 'sent')

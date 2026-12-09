@@ -54,6 +54,8 @@ export type LeadGuardianLink = {
   created_at: string | null;
   revoked_at: string | null;
   revoked_reason: string | null;
+  /** Open «Passwort vergessen?» request of the parent's login. */
+  access_requested_at?: string | null;
 };
 
 export type LeadGuardianCandidate = {

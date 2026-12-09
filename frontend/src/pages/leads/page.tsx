@@ -804,6 +804,15 @@ function useLeadsPageContent() {
       return next;
     });
   }, []);
+  // A «Passwort vergessen?» notice opens the lead's login row (`?access=`).
+  const accessParam = searchParams.get("access");
+  useEffect(() => {
+    if (!accessParam) return;
+    setExpandedLeadIds((current) => new Set(current).add(accessParam));
+    const next = new URLSearchParams(searchParams);
+    next.delete("access");
+    setSearchParams(next, { replace: true });
+  }, [accessParam, searchParams, setSearchParams]);
   const canIssuePortalPassword = canIssueLeadPortalPassword(user?.role);
   // Sanctions / blocked-country badge next to the name.
   const sanctionsFlags = useLeadSanctionsFlags(permissions.canViewPage, version);

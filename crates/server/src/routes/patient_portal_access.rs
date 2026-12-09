@@ -54,6 +54,9 @@ pub(crate) const PATIENT_PORTAL_LOGIN_SQL: &str = r#"
     SELECT u.id, u.email, u.is_active, u.password_reset_required, u.created_at,
            (SELECT max(tf.created_at) FROM token_families tf WHERE tf.user_id = u.id)
                AS last_login_at,
+           (SELECT max(r.created_at) FROM portal_access_requests r
+             WHERE r.user_id = u.id AND r.resolved_at IS NULL)
+               AS access_requested_at,
            (SELECT max(e.created_at) FROM portal_login_emails e
              WHERE (e.patient_id = p.id OR e.lead_id IN (SELECT l.id FROM leads l WHERE l.converted_patient_id = p.id))
                AND e.user_id = u.id AND e.status = 'sent')

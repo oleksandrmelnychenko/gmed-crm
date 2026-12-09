@@ -51,6 +51,8 @@ export type PatientPortalAccountSummary = {
   last_login_at: string | null;
   login_emailed_at: string | null;
   login_email_delivery?: LoginEmailDeliveryStatus | null;
+  /** Open «Passwort vergessen?» request of the login (sign-in page). */
+  access_requested_at?: string | null;
 };
 
 /** The three tariffs an order can carry (owner decision 2026-10-05). */

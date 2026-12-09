@@ -251,6 +251,17 @@ async function parseError(response: Response) {
   throw new AuthLoginError(message, body?.error);
 }
 
+/**
+ * «Passwort vergessen?»: asks the CEO and the patient managers for new access
+ * to a client login. The answer is the same for any address.
+ */
+export async function requestPortalAccess(email: string): Promise<void> {
+  await fetchJson<{ status: string }>("/auth/access-request", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
 async function fetchJson<T>(
   path: string,
   init: RequestInit = {},

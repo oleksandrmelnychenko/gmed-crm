@@ -79,6 +79,7 @@ pub mod patient_portal_closure;
 pub mod patient_recommendations;
 pub mod patients;
 pub mod personnel;
+pub mod portal_access_request;
 pub mod portal_subscription;
 pub mod projects;
 pub mod provider_documents;
