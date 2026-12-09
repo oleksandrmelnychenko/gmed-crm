@@ -520,8 +520,9 @@ export function DeliverLeistungDialog({
                         ? "Alle angegebenen Daten und Ist-Mengen werden erfasst; die Kundenunterschrift bleibt erhalten."
                         : "Будут зафиксированы все указанные даты и фактический объём; подпись клиента сохранится."}
                     </p>
-                    {/* The excess against the contract sum of GMED's own services: warns, never blocks (QA T3-13). */}
-                    {orderId && !leistung?.isCostPassthrough ? (
+                    {/* The excess against the contract sum of GMED's own services: warns, never blocks (QA T3-13).
+                        Shown only when the caller says the line is no outlay. */}
+                    {orderId && leistung?.isCostPassthrough === false ? (
                       <OrderBudgetIndicator
                         orderId={orderId}
                         lang={lang}
