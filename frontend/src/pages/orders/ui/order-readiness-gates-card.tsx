@@ -103,6 +103,12 @@ export function OrderReadinessGatesCard({
             processGateReadinessApplicable || reason === SIGNATURE_RESET_REASON,
         )
       : [];
+  // A cancelled order awaits no signatures: a neutral «not signed» (QA T2-37).
+  const orderCancelled = orderDetail.status === "cancelled";
+  const unsignedLabel = orderCancelled ? tx("не подписано", "nicht signiert") : tx("ожидается", "offen");
+  const unsignedClassName = orderCancelled
+    ? "text-muted-foreground"
+    : "text-amber-700 dark:text-amber-400";
 
   return (
     <section
@@ -152,20 +158,20 @@ export function OrderReadinessGatesCard({
                 className={
                   orderDetail.signed_patient
                     ? "text-emerald-700 dark:text-emerald-400"
-                    : "text-amber-700 dark:text-amber-400"
+                    : unsignedClassName
                 }
               >
-                {orderDetail.signed_patient ? tx("подписано", "signiert") : tx("ожидается", "offen")}
+                {orderDetail.signed_patient ? tx("подписано", "signiert") : unsignedLabel}
               </span>
               {" · GMED: "}
               <span
                 className={
                   orderDetail.signed_agency
                     ? "text-emerald-700 dark:text-emerald-400"
-                    : "text-amber-700 dark:text-amber-400"
+                    : unsignedClassName
                 }
               >
-                {orderDetail.signed_agency ? tx("подписано", "signiert") : tx("ожидается", "offen")}
+                {orderDetail.signed_agency ? tx("подписано", "signiert") : unsignedLabel}
               </span>
             </p>
           </div>
