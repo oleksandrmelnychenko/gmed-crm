@@ -437,6 +437,11 @@ const CODES: Record<string, Pair> = {
     "Die Rechnung hat diesen Status bereits; es wurde nichts geändert.",
     "У счёта уже этот статус — ничего не изменено.",
   ],
+  // QA T4-14: the Storno document prints why the invoice is cancelled.
+  storno_reason_required: [
+    "Bitte den Stornogrund angeben (3 bis 1000 Zeichen); er steht auf dem Stornobeleg.",
+    "Укажите причину сторно (от 3 до 1000 символов) — она печатается в документе сторно.",
+  ],
   final_line_counts_separate_service: [
     "Die Angebotsposition enthält Stunden, die eine eigene Position dieser Rechnung bereits abrechnet. Menge der Angebotsposition auf die eigene Leistung senken.",
     "Позиция сметы включает часы, которые уже выставлены отдельной строкой этого счёта. Уменьшите количество в позиции сметы до её собственной услуги.",

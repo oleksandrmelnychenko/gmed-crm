@@ -219,7 +219,9 @@ export function releaseDueDateState(value: string, today: Date, termDays = DEFAU
 
 /**
  * Why the status form cannot be saved as it is: a draft is released with a due
- * date on or after the invoice date (today); a released invoice keeps its due date.
+ * date on or after the invoice date (today); a released invoice keeps its due
+ * date; a Storno and a dunning block need a reason of 3 or more characters,
+ * like the server (QA T4-14).
  */
 export function invoiceStatusFormProblem(
   invoice: Pick<InvoiceItem, "status" | "released_at" | "due_date">,
@@ -227,7 +229,7 @@ export function invoiceStatusFormProblem(
   today: Date,
 ): "due_date_before_invoice_date" | "due_date_locked" | "reason_required" | null {
   if (
-    statusChangeReasonKind(invoice, form.status) === "dunning_block" &&
+    statusChangeReasonKind(invoice, form.status) !== null &&
     (form.reason ?? "").trim().length < 3
   ) {
     return "reason_required";

@@ -1080,6 +1080,10 @@ fn coded_err(
     (status, Json(body)).into_response()
 }
 
+/// Error code: a released invoice was to be cancelled without a reason of 3
+/// to 1000 characters for its cancellation document (QA T4-14).
+const STORNO_REASON_REQUIRED: &str = "storno_reason_required";
+
 /// Error code: an interim invoice was asked to bill the estimated outlays or
 /// a pass-through cost not incurred yet (QA3 C S1-1).
 const INTERIM_UNDELIVERED_PASS_THROUGH: &str = "interim_undelivered_pass_through";
@@ -19597,6 +19601,28 @@ async fn update_invoice_status(
     let locked_total_gross = locked_invoice
         .try_get::<Decimal, _>("total_gross")
         .unwrap_or(Decimal::ZERO);
+    // Cancelling a released invoice issues its cancellation document
+    // (Stornorechnung); a draft cancelled before release gets none. The
+    // document prints why: like every other reversal it needs a reason of 3
+    // to 1000 characters, checked before anything is written (QA T4-14); the
+    // invoice's own remark is no «Grund» (QA 2026-10-31).
+    let cancelling_released =
+        requested_status == "cancelled" && locked_status != "cancelled" && locked_released;
+    let storno_reason = if cancelling_released {
+        match dunning_blocks::normalize_block_reason(body.reason.as_deref()) {
+            Some(reason) => Some(reason),
+            None => {
+                return coded_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    STORNO_REASON_REQUIRED,
+                    "A reason of 3 to 1000 characters is required to cancel a released invoice",
+                    json!({}),
+                );
+            }
+        }
+    } else {
+        None
+    };
     // The Storno of a released final first gives back the advance money its
     // release moved onto it (verify2-A S2-3); real payments still block.
     let mut locked_paid_amount = locked_paid_amount;
@@ -19734,22 +19760,6 @@ async fn update_invoice_status(
     } else {
         None
     };
-    // Cancelling a released invoice issues its cancellation document
-    // (Stornorechnung); a draft cancelled before release gets none. Without a
-    // reason the document names what it cancels: the invoice's own remark is
-    // no «Grund» (QA 2026-10-31).
-    let cancelling_released =
-        requested_status == "cancelled" && locked_status != "cancelled" && locked_released;
-    let storno_reason = cancelling_released.then(|| {
-        normalize_optional(body.reason.as_deref())
-            .filter(|reason| reason.chars().count() <= 1000)
-            .unwrap_or_else(|| {
-                format!(
-                    "Stornierung der Rechnung {}",
-                    locked_invoice_number.clone().unwrap_or_default()
-                )
-            })
-    });
     // The cancellation document names the issuer like the invoice (QA D2-09).
     if cancelling_released
         && let Err(response) = release::ensure_issuer_tax_registration(&mut transaction).await

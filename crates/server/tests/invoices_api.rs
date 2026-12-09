@@ -2985,7 +2985,7 @@ async fn cancelled_invoice_returns_services_to_their_real_stage() {
         "POST",
         &format!("/api/v1/invoices/{invoice_id}/status"),
         &billing_bearer,
-        Some(json!({ "status": "cancelled" })),
+        Some(json!({ "status": "cancelled", "reason": "Falsch ausgestellt" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");

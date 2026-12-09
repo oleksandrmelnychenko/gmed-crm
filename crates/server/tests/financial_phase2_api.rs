@@ -578,7 +578,7 @@ async fn paid_advance_can_be_applied_in_parts_and_cancellation_requires_releasin
         "POST",
         &format!("/api/v1/invoices/{settlement_id}/status"),
         &billing,
-        Some(json!({ "status": "cancelled" })),
+        Some(json!({ "status": "cancelled", "reason": "Neu ausstellen" })),
     )
     .await;
     assert_eq!(
@@ -615,7 +615,7 @@ async fn paid_advance_can_be_applied_in_parts_and_cancellation_requires_releasin
         "POST",
         &format!("/api/v1/invoices/{settlement_id}/status"),
         &billing,
-        Some(json!({ "status": "cancelled" })),
+        Some(json!({ "status": "cancelled", "reason": "Neu ausstellen" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "cancel response: {cancelled:?}");
@@ -1132,7 +1132,7 @@ async fn supplementary_advance_bills_the_difference_and_the_final_deducts_per_va
         "POST",
         &format!("/api/v1/invoices/{first_id}/status"),
         &billing,
-        Some(json!({ "status": "cancelled" })),
+        Some(json!({ "status": "cancelled", "reason": "Neu ausstellen" })),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);

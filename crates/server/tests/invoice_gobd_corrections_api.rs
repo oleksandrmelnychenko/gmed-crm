@@ -233,24 +233,49 @@ async fn cancelling_a_released_invoice_issues_an_archived_cancellation_document(
     assert_eq!(status, StatusCode::CONFLICT, "{repeated:?}");
     assert_eq!(counter(&ctx.pool, "invoice_storno").await, before);
 
-    // The next cancellation takes the next number of the range.
+    // A released invoice is cancelled only with a reason of 3 to 1000
+    // characters, like every other reversal (QA T4-14): without one nothing
+    // changes and no number is taken.
     let before = counter(&ctx.pool, "invoice_storno").await;
+    for body in [
+        json!({ "status": "cancelled" }),
+        json!({ "status": "cancelled", "reason": "  " }),
+        json!({ "status": "cancelled", "reason": "ab" }),
+        json!({ "status": "cancelled", "reason": "x".repeat(1001) }),
+    ] {
+        let (status, refused) = request_json(
+            &ctx.app,
+            "POST",
+            &format!("/api/v1/invoices/{second_id}/status"),
+            &ceo,
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+        assert_eq!(refused["error"], "storno_reason_required");
+    }
+    assert_eq!(counter(&ctx.pool, "invoice_storno").await, before);
+    assert_eq!(invoice_status(&ctx.pool, second_id).await, "sent");
+    let stornos: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM invoice_storno_documents WHERE invoice_id = $1")
+            .bind(second_id)
+            .fetch_one(&ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(stornos, 0);
+
+    // The next cancellation takes the next number of the range.
     let (status, second) = request_json(
         &ctx.app,
         "POST",
         &format!("/api/v1/invoices/{second_id}/status"),
         &ceo,
-        Some(json!({ "status": "cancelled" })),
+        Some(json!({ "status": "cancelled", "reason": "Doppelt ausgestellt" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{second:?}");
     assert_eq!(counter(&ctx.pool, "invoice_storno").await, before + 1);
-    assert!(
-        second["storno_document"]["reason"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("INV-{tag}-2"))
-    );
+    assert_eq!(second["storno_document"]["reason"], "Doppelt ausgestellt");
 
     // The document is final.
     let changed =

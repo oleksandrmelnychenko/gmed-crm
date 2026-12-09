@@ -146,6 +146,12 @@ describe("localizeInvoiceError", () => {
     );
   });
 
+  it("asks for the Storno reason the server requires (QA T4-14)", () => {
+    const error = { code: "storno_reason_required", body: { error: "storno_reason_required" } };
+    expect(localizeInvoiceError(error, "ru", "Ошибка")).toContain("Укажите причину сторно");
+    expect(localizeInvoiceError(error, "de", "Fehler")).toContain("Stornogrund");
+  });
+
   it("explains why the payer of a released invoice is locked", () => {
     const error = new Error(
       "The payer of a released invoice cannot change; cancel the invoice and issue a new one",

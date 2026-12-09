@@ -175,6 +175,17 @@ describe("invoice release and numbering", () => {
     expect(canEditInvoiceDueDate({ ...released, due_date: null })).toBe(true);
     expect(canEditInvoiceDueDate({ status: "draft", released_at: null, due_date: "2026-10-04" })).toBe(true);
   });
+
+  it("asks a Storno reason of 3 or more characters before the confirmation (QA T4-14)", () => {
+    const released = { status: "sent", released_at: "2026-09-20T10:00:00Z", due_date: "2026-10-04" };
+    const cancel = { status: "cancelled", dueDate: "2026-10-04" } as const;
+    expect(invoiceStatusFormProblem(released, { ...cancel, reason: "" }, today)).toBe("reason_required");
+    expect(invoiceStatusFormProblem(released, { ...cancel, reason: " ab " }, today)).toBe("reason_required");
+    expect(invoiceStatusFormProblem(released, { ...cancel, reason: "Doppelt" }, today)).toBeNull();
+    // A draft is deleted or cancelled without a Storno document and reason.
+    const draft = { status: "draft", released_at: null, due_date: null };
+    expect(invoiceStatusFormProblem(draft, { status: "cancelled", dueDate: "", reason: "" }, today)).toBeNull();
+  });
 });
 
 describe("dunning letters", () => {
