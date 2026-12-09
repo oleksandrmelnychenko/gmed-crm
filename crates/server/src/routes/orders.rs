@@ -10965,12 +10965,9 @@ async fn create_unassigned_external_invoice(
     } else {
         "company"
     };
-    let status =
-        if patient_id.is_some() || !can_decide_external_invoice_payment(auth.role, "approved") {
-            "received"
-        } else {
-            "approved"
-        };
+    // Every supplier invoice starts «На проверке»; approval is the only way
+    // to «К оплате», also for Billing and the CEO (owner 2026-12-09, QA T5-40).
+    let status = "received";
 
     let Some(source_document_id) = body.source_document_id else {
         return err(
@@ -11266,8 +11263,17 @@ async fn create_external_invoice(
             "Invalid external invoice status",
         );
     }
+    // A new supplier invoice is expected or in review; it reaches «К оплате»
+    // only through approval (owner 2026-12-09, QA T5-40). A document the
+    // patient already paid may still be recorded as paid.
     if !can_decide_external_invoice_payment(auth.role, status) {
         return external_invoice_payment_decision_forbidden();
+    }
+    if matches!(status, "approved" | "overdue") {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Create the supplier invoice in review, then approve it",
+        );
     }
     let paid_by = body
         .paid_by

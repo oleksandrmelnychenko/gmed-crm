@@ -1553,13 +1553,23 @@ async fn external_invoice_deadline_scheduler_marks_overdue_and_notifies_billing(
             "amount_net": 480.0,
             "amount_vat": 0.0,
             "amount_gross": 480.0,
-            "status": "approved"
+            "status": "received"
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let external_invoice_id =
         Uuid::parse_str(created_body["id"].as_str().expect("external invoice id")).unwrap();
+    // In review until approved (QA T5-40).
+    let (status, approved) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/external-invoices/{external_invoice_id}/approve"),
+        &finance_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "approve: {approved}");
 
     let state = AppState::new(
         pool.clone(),

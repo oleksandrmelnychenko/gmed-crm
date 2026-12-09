@@ -639,7 +639,7 @@ async fn planned_cost_is_idempotent_and_service_links_enforce_financial_context(
                 "amount_vat": 1.9,
                 "amount_gross": 11.9,
                 "currency": "USD",
-                "status": "approved",
+                "status": "received",
                 "paid_by": "unpaid",
                 "service_delivered": true
             }),
@@ -654,7 +654,7 @@ async fn planned_cost_is_idempotent_and_service_links_enforce_financial_context(
                 "amount_vat": 1,
                 "amount_gross": 12,
                 "currency": "EUR",
-                "status": "approved",
+                "status": "received",
                 "paid_by": "unpaid",
                 "service_delivered": true
             }),
@@ -669,7 +669,7 @@ async fn planned_cost_is_idempotent_and_service_links_enforce_financial_context(
                 "amount_vat": 1.9,
                 "amount_gross": 11.9,
                 "currency": "EUR",
-                "status": "approved",
+                "status": "received",
                 "paid_by": "unpaid",
                 "service_delivered": true
             }),
@@ -684,7 +684,7 @@ async fn planned_cost_is_idempotent_and_service_links_enforce_financial_context(
                 "amount_vat": 0,
                 "amount_gross": 1e100,
                 "currency": "EUR",
-                "status": "approved",
+                "status": "received",
                 "paid_by": "unpaid",
                 "service_delivered": true
             }),
@@ -727,7 +727,7 @@ async fn planned_cost_is_idempotent_and_service_links_enforce_financial_context(
                     "amount_vat": 1.9,
                     "amount_gross": 11.9,
                     "currency": "EUR",
-                    "status": "approved",
+                    "status": "received",
                     "paid_by": "unpaid",
                     "service_delivered": true
                 })),

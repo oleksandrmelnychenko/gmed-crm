@@ -319,12 +319,13 @@ async fn patient_billing_constructor_uses_closed_anchor_and_reserves_late_invoic
             "amount_vat": 0,
             "amount_gross": 250,
             "currency": "EUR",
-            "status": "approved"
+            "status": "received"
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let external_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    approve_external_invoice(&app, &bearer, external_id).await;
     let account_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM company_financial_accounts WHERE currency = 'EUR' AND is_default",
     )
@@ -548,6 +549,19 @@ async fn json_request(
         .unwrap();
     let payload = serde_json::from_slice(&bytes).unwrap_or(json!(null));
     (status, payload)
+}
+
+/// A new supplier invoice is in review; approval is its own step (QA T5-40).
+async fn approve_external_invoice(app: &axum::Router, bearer: &str, external_invoice_id: Uuid) {
+    let (status, body) = json_request(
+        app,
+        "POST",
+        &format!("/api/v1/external-invoices/{external_invoice_id}/approve"),
+        bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "approve: {body}");
 }
 
 fn auth_header_for(user_id: Uuid, role: &str) -> String {
@@ -793,8 +807,11 @@ async fn company_invoice_import_does_not_require_patient_or_order() {
         saved.try_get::<String, _>("supplier_name").unwrap(),
         "K.B.M. GmbH"
     );
-    assert_eq!(saved.try_get::<String, _>("status").unwrap(), "approved");
+    // Owner 2026-12-09 (QA T5-40): also the CEO's company invoice starts in
+    // review; only approval makes it payable.
+    assert_eq!(saved.try_get::<String, _>("status").unwrap(), "received");
     assert_eq!(saved.try_get::<String, _>("paid_by").unwrap(), "unpaid");
+    approve_external_invoice(&app, &bearer, invoice_id).await;
 
     sqlx::query(
         r#"INSERT INTO accounting_entries (
@@ -952,6 +969,8 @@ async fn company_invoice_import_validates_and_preserves_the_selected_provider() 
         .unwrap();
     assert_eq!(liability["provider_id"], provider_id.to_string());
     assert_eq!(liability["provider_name"], format!("Clinic {tag}"));
+    assert_eq!(liability["liability_kind"], "in_review");
+    approve_external_invoice(&app, &bearer, invoice_id).await;
 
     let account_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM company_financial_accounts WHERE currency = 'EUR' AND is_default",
@@ -1149,6 +1168,26 @@ async fn external_invoices_round_trip_through_order_detail_and_status_update() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    // Owner 2026-12-09 (QA T5-40): one review flow. Billing too creates a
+    // supplier invoice in review and approves it as a separate step.
+    for initial_status in ["approved", "overdue"] {
+        let (status, body) = json_request(
+            &app,
+            "POST",
+            &format!("/api/v1/orders/{order_id}/external-invoices"),
+            &billing_bearer,
+            Some(json!({
+                "provider_id": provider_id,
+                "external_invoice_number": format!("EXT-BILL-{initial_status}-{tag}"),
+                "amount_net": 10.0,
+                "amount_vat": 0.0,
+                "amount_gross": 10.0,
+                "status": initial_status
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
 
     let (status, _) = json_request(
         &app,
@@ -1219,13 +1258,14 @@ async fn external_invoice_deadline_scheduler_marks_overdue_and_notifies_billing(
             "amount_net": 480.0,
             "amount_vat": 0,
             "amount_gross": 480.0,
-            "status": "approved"
+            "status": "received"
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let external_invoice_id =
         Uuid::parse_str(created_body["id"].as_str().expect("external invoice id")).unwrap();
+    approve_external_invoice(&app, &finance_bearer, external_invoice_id).await;
 
     let state = AppState::new(
         pool.clone(),
@@ -1424,6 +1464,15 @@ async fn company_invoice_can_be_corrected_and_cancelled_by_finance_until_paid() 
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let invoice_id = created["id"].as_str().unwrap().to_string();
+    // Billing's company invoice starts in review too (QA T5-40).
+    let review_status: String =
+        sqlx::query_scalar("SELECT status FROM external_invoices WHERE id::text = $1")
+            .bind(&invoice_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(review_status, "received");
+    approve_external_invoice(&app, &billing, Uuid::parse_str(&invoice_id).unwrap()).await;
 
     // Finance roles only.
     let (status, _) = json_request(

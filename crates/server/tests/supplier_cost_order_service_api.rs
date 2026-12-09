@@ -253,12 +253,22 @@ impl Fixture {
                 "amount_vat": vat.to_string().parse::<f64>().unwrap(),
                 "amount_gross": gross.to_string().parse::<f64>().unwrap(),
                 "currency": "EUR",
-                "status": "approved",
+                "status": "received",
             })),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "supplier invoice: {created}");
         let external_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+        // In review until approved (QA T5-40).
+        let (status, approved) = json_request(
+            &self.app,
+            "POST",
+            &format!("/api/v1/external-invoices/{external_id}/approve"),
+            &self.billing,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "approve: {approved}");
         let (status, payment) = json_request(
             &self.app,
             "POST",

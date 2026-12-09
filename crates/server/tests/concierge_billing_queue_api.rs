@@ -764,12 +764,22 @@ async fn an_invoice_of_a_concierge_service_and_its_receipt_is_dated_by_its_lines
             "amount_vat": 0,
             "amount_gross": 100,
             "currency": "EUR",
-            "status": "approved"
+            "status": "received"
         }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{receipt}");
     let receipt_id = Uuid::parse_str(receipt["id"].as_str().unwrap()).unwrap();
+    // A new supplier invoice is in review until approved (QA T5-40).
+    let (status, approved) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/external-invoices/{receipt_id}/approve"),
+        &ceo,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
     let account_id: Uuid = sqlx::query_scalar(
         "SELECT id FROM company_financial_accounts WHERE currency = 'EUR' AND is_default",
     )

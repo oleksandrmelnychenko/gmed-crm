@@ -659,7 +659,7 @@ async fn clinic_expense_payer_controls_receivable_liability_and_cash_ledger() {
     let cases = [
         ("PATIENT-PAID", "paid", "patient", true, 100),
         ("AGENCY-PAID", "paid", "agency", true, 200),
-        ("DELIVERED-UNPAID", "approved", "unpaid", true, 300),
+        ("DELIVERED-UNPAID", "received", "unpaid", true, 300),
     ];
     let mut ids = Vec::new();
     for (number, status_value, paid_by, delivered, amount) in cases {
@@ -675,7 +675,7 @@ async fn clinic_expense_payer_controls_receivable_liability_and_cash_ledger() {
                 "amount_net": amount,
                 "amount_vat": 0,
                 "amount_gross": amount,
-                "status": if paid_by == "agency" { "approved" } else { status_value },
+                "status": if paid_by == "agency" { "received" } else { status_value },
                 "paid_by": if paid_by == "agency" { "unpaid" } else { paid_by },
                 "service_delivered": delivered
             })),
@@ -683,6 +683,18 @@ async fn clinic_expense_payer_controls_receivable_liability_and_cash_ledger() {
         .await;
         assert_eq!(status, StatusCode::CREATED, "expense response: {body:?}");
         let external_invoice_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
+        // A new supplier invoice is in review until approved (QA T5-40).
+        if paid_by != "patient" {
+            let (status, approved) = json_request(
+                &app,
+                "POST",
+                &format!("/api/v1/external-invoices/{external_invoice_id}/approve"),
+                &billing,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "approve: {approved:?}");
+        }
         if paid_by == "agency" {
             let (status, payment) = json_request(
                 &app,

@@ -59,7 +59,8 @@ describe("externalInvoiceStatusTransitions", () => {
       "cancelled",
     ]);
     expect(externalInvoiceCreateStatuses(false)).toEqual(["expected", "received", "cancelled"]);
-    expect(externalInvoiceCreateStatuses(true)).toContain("approved");
+    // QA T5-40: approval is its own step, also for Billing and the CEO.
+    expect(externalInvoiceCreateStatuses(true)).toEqual(["expected", "received", "paid", "cancelled"]);
   });
 });
 

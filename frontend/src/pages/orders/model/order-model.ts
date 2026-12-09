@@ -112,11 +112,13 @@ export function isExternalInvoicePaymentDecision(status: ExternalInvoiceStatus) 
   return status === "approved" || status === "paid" || status === "overdue";
 }
 
-/** Statuses a new supplier invoice may start in for this actor. */
+/**
+ * Statuses a new supplier invoice may start in for this actor. Never
+ * approved or overdue: approval is its own step (owner 2026-12-09, QA T5-40).
+ */
 export function externalInvoiceCreateStatuses(canDecidePayment: boolean): ExternalInvoiceStatus[] {
-  return canDecidePayment
-    ? EXTERNAL_INVOICE_STATUSES
-    : EXTERNAL_INVOICE_STATUSES.filter((status) => !isExternalInvoicePaymentDecision(status));
+  return EXTERNAL_INVOICE_STATUSES.filter((status) => status !== "approved" && status !== "overdue"
+    && (canDecidePayment || !isExternalInvoicePaymentDecision(status)));
 }
 
 export const DEFAULT_FILTERS: OrdersFilters = {
