@@ -505,7 +505,8 @@ function SectionCard({
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card px-3 py-2">
-        <div className="min-w-0 flex-1">
+        {/* A basis, so the actions wrap below a narrow title instead of squeezing it to a letter per line (QA T8-06). */}
+        <div className="min-w-0 flex-[1_1_12rem]">
           <h2 className={tokens.text.sectionTitle}><SectionHeading icon={icon}>{title}</SectionHeading></h2>
         </div>
         {action ? <div className="flex max-w-full flex-wrap gap-2">{action}</div> : null}
