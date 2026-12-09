@@ -355,6 +355,8 @@ export function OrderQuotesEmbeddedPanel({
   const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
   // Marking an outdated draft sent asks first (QA 2026-12-08, T1-05).
   const [sendConfirm, setSendConfirm] = useState<{ quoteId: string; text: string } | null>(null);
+  // A new estimate replaces the accepted (signed) one: asks first (QA 2026-12-08, T1-11).
+  const [replaceAcceptedNumber, setReplaceAcceptedNumber] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -418,6 +420,16 @@ export function OrderQuotesEmbeddedPanel({
     } finally {
       setCreating(false);
     }
+  }
+
+  function requestCreateQuote() {
+    if (creating || !canCreateQuote) return;
+    const accepted = quotes?.find((quote) => quote.status === "accepted");
+    if (accepted) {
+      setReplaceAcceptedNumber(accepted.quote_number);
+      return;
+    }
+    void handleCreateQuote();
   }
 
   // A quote is accepted only by the client's signature on its estimate
@@ -522,7 +534,7 @@ export function OrderQuotesEmbeddedPanel({
               size="sm"
               className="h-8 rounded-lg px-3"
               disabled={creating}
-              onClick={() => void handleCreateQuote()}
+              onClick={requestCreateQuote}
               data-testid="order-create-quote-inline"
             >
               {creating ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
@@ -760,6 +772,24 @@ export function OrderQuotesEmbeddedPanel({
           if (quoteId) void handleQuoteStatus(quoteId, "sent");
         }}
         onCancel={() => setSendConfirm(null)}
+      />
+      <LeadConfirmDialog
+        open={replaceAcceptedNumber !== null}
+        title={tx("Заменить принятую смету?", "Angenommenen KV ersetzen?")}
+        description={replaceAcceptedNumber
+          ? tx(
+              `Смета ${replaceAcceptedNumber} принята (подписана клиентом). Если услуги изменились, новая смета заменит её и будет принята только после подписи клиента.`,
+              `KV ${replaceAcceptedNumber} ist angenommen (vom Kunden unterschrieben). Haben sich die Leistungen geändert, ersetzt ihn der neue KV, der erst mit der Unterschrift des Kunden angenommen ist.`,
+            )
+          : undefined}
+        confirmLabel={tx("Создать смету", "KV erstellen")}
+        cancelLabel={tx("Отмена", "Abbrechen")}
+        testId="order-quote-replace-accepted-confirm"
+        onConfirm={() => {
+          setReplaceAcceptedNumber(null);
+          void handleCreateQuote();
+        }}
+        onCancel={() => setReplaceAcceptedNumber(null)}
       />
     </section>
   );
