@@ -3702,11 +3702,12 @@ async fn load_order_followup_readiness_scoped(
 
     // German calendar arithmetic (QA 2026-11-11 L6): 182 UTC days put the
     // 6-month date one day and, across the DST change, one hour late; the
-    // patient saw it in the portal too.
+    // patient saw it in the portal too. One month is a calendar month as the
+    // order page counts it, not 30 days (QA T2-32: 07.01. beside 08.01.).
     let recommended_followup_1w_at =
         closure_anchor_at.map(|value| crate::app_time::add_local_days(value, 7));
     let recommended_followup_1m_at =
-        closure_anchor_at.map(|value| crate::app_time::add_local_days(value, 30));
+        closure_anchor_at.map(|value| crate::app_time::add_local_months(value, 1));
     let recommended_followup_6m_at =
         closure_anchor_at.map(|value| crate::app_time::add_local_months(value, 6));
     let recommended_package_end_followup_at = effective_package_end_date
