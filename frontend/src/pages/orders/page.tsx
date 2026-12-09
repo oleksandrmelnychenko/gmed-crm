@@ -5034,26 +5034,25 @@ function useOrdersPageContent() {
                         <h2 className={tokens.text.sectionTitle}>
                           <SectionHeading icon={Route}>{l("orders_nachsorge_ablauf")}</SectionHeading>
                         </h2>
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-full",
-                            !followupReadinessApplicable
-                              ? "border-border bg-muted/50 text-muted-foreground"
-                              : orderDetail.followup_flow.followup_ready
+                        {/* No «Недоступен» beside a working section (QA T2-16). */}
+                        {followupReadinessApplicable ? (
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-full",
+                              orderDetail.followup_flow.followup_ready
                                 ? "border-border bg-muted/40 text-muted-foreground"
                                 : "border-amber-200 bg-amber-50 text-amber-700",
-                          )}
-                        >
-                          {followupReadinessApplicable && orderDetail.followup_flow.followup_ready ? (
-                            <CheckCircle2 aria-hidden className="size-3 text-emerald-600 dark:text-emerald-400" />
-                          ) : null}
-                          {!followupReadinessApplicable
-                            ? l("orders_nicht_verfugbar")
-                            : orderDetail.followup_flow.followup_ready
+                            )}
+                          >
+                            {orderDetail.followup_flow.followup_ready ? (
+                              <CheckCircle2 aria-hidden className="size-3 text-emerald-600 dark:text-emerald-400" />
+                            ) : null}
+                            {orderDetail.followup_flow.followup_ready
                               ? l("orders_bereit")
                               : l("orders_blockiert")}
-                        </Badge>
+                          </Badge>
+                        ) : null}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {[

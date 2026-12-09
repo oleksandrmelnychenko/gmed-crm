@@ -457,7 +457,7 @@ export function OrderCommandHeader({
                       disabled:
                         statusSaving != null || phaseSaving || transition.blocked,
                       detail: transition.blocked
-                        ? tx("заблокировано", "blockiert")
+                        ? tx("Заблокировано", "Blockiert")
                         : undefined,
                       title:
                         transition.reasons

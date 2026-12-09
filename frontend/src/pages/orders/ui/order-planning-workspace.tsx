@@ -350,26 +350,24 @@ export function OrderPlanningWorkspace({
               {tx("План и приёмы", "Plan & Termine")}
             </SectionHeading>
           </h2>
-          <Badge
-            variant="outline"
-            className={cn(
-              "inline-flex items-center gap-1 rounded-full",
-              !planningReadinessApplicable
-                ? "border-border bg-muted/50 text-muted-foreground"
-                : planning.planning_ready
+          {/* No «Недоступен» beside a section that works: outside its phase
+              the readiness badge is left out (QA T2-16). */}
+          {planningReadinessApplicable ? (
+            <Badge
+              variant="outline"
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full",
+                planning.planning_ready
                   ? "border-border bg-muted/40 text-muted-foreground"
                   : "border-amber-200 bg-amber-50 text-amber-700",
-            )}
-          >
-            {planningReadinessApplicable && planning.planning_ready ? (
-              <CheckCircle2 aria-hidden className="size-3 text-emerald-600 dark:text-emerald-400" />
-            ) : null}
-            {!planningReadinessApplicable
-              ? l("orders_nicht_verfugbar")
-              : planning.planning_ready
-                ? l("orders_bereit")
-                : l("orders_blockiert")}
-          </Badge>
+              )}
+            >
+              {planning.planning_ready ? (
+                <CheckCircle2 aria-hidden className="size-3 text-emerald-600 dark:text-emerald-400" />
+              ) : null}
+              {planning.planning_ready ? l("orders_bereit") : l("orders_blockiert")}
+            </Badge>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

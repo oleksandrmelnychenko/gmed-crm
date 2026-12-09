@@ -116,25 +116,25 @@ export function OrderReadinessGatesCard({
             {tx("Условия допуска и готовность", "Freigaben & Voraussetzungen")}
           </SectionHeading>
         </h2>
-        <Badge
-          variant="outline"
-          className={cn(
-            "rounded-full",
-            !processGateReadinessApplicable && !signatureResetPending
-              ? "border-border bg-muted/50 text-muted-foreground"
-              : gates.execution_ready
+        {/* No «Недоступен» beside a working section: outside its phase the
+            badge is left out (QA T2-16). */}
+        {processGateReadinessApplicable || signatureResetPending ? (
+          <Badge
+            variant="outline"
+            className={cn(
+              "rounded-full",
+              gates.execution_ready && !signatureResetPending
                 ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                 : "border-rose-200 bg-rose-50 text-rose-700",
-          )}
-        >
-          {signatureResetPending
-            ? l("orders_blockiert")
-            : !processGateReadinessApplicable
-              ? l("orders_nicht_verfugbar")
+            )}
+          >
+            {signatureResetPending
+              ? l("orders_blockiert")
               : gates.execution_ready
                 ? l("orders_bereit")
                 : l("orders_blockiert")}
-        </Badge>
+          </Badge>
+        ) : null}
       </div>
 
       {/* 4 compact readiness tiles */}
