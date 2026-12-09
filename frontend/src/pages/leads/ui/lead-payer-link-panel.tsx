@@ -41,10 +41,9 @@ const PACKAGE_TONES: Record<PayerPackageStatus, StatusChipTone> = {
   needs_review: "warning", declined: "error", withdrawn: "neutral", expired: "warning", error: "error",
 };
 
-/** The lead's language as a language of the invitation; German when it is none of the four. */
+/** The lead's language as a language of the invitation; German when it is none of the three (Ukrainian included). */
 export function payerLinkLanguageOf(value: string | null | undefined): PayerLinkLanguage {
   const code = (value ?? "").trim().toLowerCase().split(/[-_]/)[0];
-  if (code === "ua") return "uk";
   return PAYER_LINK_LANGUAGES.find((language) => language === code) ?? "de";
 }
 

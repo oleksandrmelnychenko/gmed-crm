@@ -3,19 +3,21 @@
  * portal (Art. 12 Abs. 4 DSGVO). They are written in the patient's language,
  * not in the language of the staff member who decides: a German patient never
  * reads a Russian legal text (QA 2026-10-12 B2-08, E2-05). The language is the
- * first of the patient's languages a text exists for; German otherwise.
+ * first of the patient's languages a text is offered in; German otherwise.
+ * Ukrainian is not offered (owner 2026-12-09, QA T9-15): a Ukrainian-speaking
+ * patient reads the next language of the list. "uk" stays in the type only for
+ * the texts written in it before.
  */
 export type PatientTextLanguage = "de" | "en" | "ru" | "uk";
 
-const PATIENT_TEXT_LANGUAGES: readonly PatientTextLanguage[] = ["de", "en", "ru", "uk"];
+const PATIENT_TEXT_LANGUAGES: readonly PatientTextLanguage[] = ["de", "en", "ru"];
 
 /** The language a text for this patient is written in. */
 export function patientTextLanguage(
   languages: readonly string[] | null | undefined,
 ): PatientTextLanguage {
   for (const value of languages ?? []) {
-    const base = value.trim().toLowerCase().split(/[-_]/)[0];
-    const code = base === "ua" ? "uk" : base;
+    const code = value.trim().toLowerCase().split(/[-_]/)[0];
     if ((PATIENT_TEXT_LANGUAGES as readonly string[]).includes(code)) {
       return code as PatientTextLanguage;
     }

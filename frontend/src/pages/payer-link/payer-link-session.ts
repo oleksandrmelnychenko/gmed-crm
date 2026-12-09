@@ -90,9 +90,11 @@ export function captureLinkToken(hash: string, secrets: PayerSecrets): string | 
  */
 export const LANG_STORAGE_KEY = "gmed-payer-link-lang";
 
-const PAGE_LANGS = ["de", "en", "uk", "ru"] as const;
+/** The page's languages; "uk" only for the texts written in it before. */
+export type PayerPageLang = "de" | "en" | "uk" | "ru";
 
-export type PayerPageLang = (typeof PAGE_LANGS)[number];
+/** The languages of the switch: a Ukrainian one kept from before is no choice any more (owner 2026-12-09, QA T9-15). */
+const PAGE_LANGS: readonly PayerPageLang[] = ["de", "en", "ru"];
 
 /** The browser's local storage, or null where it refuses (private mode, blocked site data). */
 export function browserLocalStorage(): StorageLike | null {

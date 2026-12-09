@@ -1917,10 +1917,10 @@ test.describe("payer link", () => {
   });
 
   test("a code the CEO issues by hand shows the code field without a reload (fix-86)", async ({ page }) => {
-    const { calls, issueManualCode } = await setup(page, { language: "uk" });
+    const { calls, issueManualCode } = await setup(page, { language: "en" });
     await page.goto(`/payer#${TOKEN}`);
     await expect(page.getByTestId("payer-link-send-code")).toBeVisible(lazyPageLoad);
-    await expect(page.getByTestId("payer-link-have-code")).toHaveText("Я вже маю код");
+    await expect(page.getByTestId("payer-link-have-code")).toHaveText("I already have a code");
     await expect(page.locator("#payer-link-code")).toHaveCount(0);
     // Marks this document: a reload would lose it.
     await page.evaluate(() => {
@@ -1981,13 +1981,14 @@ test.describe("payer link", () => {
     expect(calls.others).toEqual([]);
   });
 
-  test("the page starts in the link's language and switches between DE, EN, UA and RU", async ({ page }) => {
-    const { calls } = await setup(page, { language: "uk" });
+  test("the page starts in the link's language and switches between DE, EN and RU", async ({ page }) => {
+    const { calls } = await setup(page, { language: "en" });
     await page.goto(`/payer#${TOKEN}`);
     const switcher = page.getByTestId("payer-link-language");
-    await expect(page.getByRole("heading", { name: "Відомості про оплату витрат" })).toBeVisible(lazyPageLoad);
-    await expect(switcher.getByRole("radio", { name: "UA" })).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByRole("button", { name: "Надіслати код" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Details on covering the costs" })).toBeVisible(lazyPageLoad);
+    await expect(switcher.getByRole("radio", { name: "EN" })).toHaveAttribute("aria-checked", "true");
+    // No Ukrainian (owner 2026-12-09, QA T9-15).
+    await expect(switcher.getByRole("radio")).toHaveText(["DE", "EN", "RU"]);
 
     await switcher.getByRole("radio", { name: "EN" }).click();
     await expect(page.getByRole("heading", { name: "Details on covering the costs" })).toBeVisible();
@@ -2108,7 +2109,7 @@ test.describe("payer link", () => {
   });
 
   // The longer languages on a phone (language QA 2026-10-23); CABINET_SHOTS_DIR keeps screenshots.
-  for (const [language, code] of [["uk", "Код підтвердження (6 цифр)"], ["en", "Confirmation code (6 digits)"]] as const) {
+  for (const [language, code] of [["ru", "Код подтверждения (6 цифр)"], ["en", "Confirmation code (6 digits)"]] as const) {
     for (const payerType of ["person", "company"] as const) {
       test(`every step of a ${payerType} fits 390 px in ${language}`, async ({ page }) => {
         await setup(page, { language, payerType, acknowledged: true, answers: completeAnswers(payerType), route: completeRoute() });

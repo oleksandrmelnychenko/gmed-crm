@@ -89,7 +89,7 @@ function leadRequest() {
 }
 
 type RequestMock = ReturnType<typeof leadRequest>;
-type Language = "de" | "en" | "uk" | "ru";
+type Language = "de" | "en" | "ru";
 
 function recompute(request: RequestMock) {
   for (const person of request.follow_up.representatives) {
@@ -207,7 +207,7 @@ async function choose(page: Page, select: Locator, label: string) {
 }
 
 test.describe("Parent country follow-up", () => {
-  for (const lang of ["de", "en", "uk", "ru"] as const) {
+  for (const lang of ["de", "en", "ru"] as const) {
     test(`DE child and RU parent show a named R before submission with existing answers (${lang})`, async ({ page }) => {
       const { request, calls } = await setup(page, (request) => {
         request.follow_up.representatives[0].fields = answers({

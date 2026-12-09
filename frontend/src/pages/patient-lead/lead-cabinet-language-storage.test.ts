@@ -22,9 +22,16 @@ describe("the remembered cabinet language", () => {
     storeLeadCabinetLang("hans", "de");
     expect(readStoredLeadCabinetLang("hans")).toBe("de");
     expect(readStoredLeadCabinetLang("olena")).toBeNull();
-    storeLeadCabinetLang("olena", "uk");
-    expect(readStoredLeadCabinetLang("olena")).toBe("uk");
+    storeLeadCabinetLang("olena", "en");
+    expect(readStoredLeadCabinetLang("olena")).toBe("en");
     expect(readStoredLeadCabinetLang("hans")).toBe("de");
+  });
+
+  it("reads a Ukrainian choice kept from before as no choice (owner 2026-12-09, QA T9-15)", () => {
+    store.set("gmed_lead_cabinet_lang:olena", "uk");
+    expect(readStoredLeadCabinetLang("olena")).toBeNull();
+    store.set("gmed_lead_cabinet_lang:olena", "ua");
+    expect(readStoredLeadCabinetLang("olena")).toBeNull();
   });
 
   it("no longer reads the browser-wide choice of the first version, and drops it", () => {

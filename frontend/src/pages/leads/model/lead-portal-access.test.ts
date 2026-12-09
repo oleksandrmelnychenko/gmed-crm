@@ -74,14 +74,14 @@ describe("portalCredentialsMessage", () => {
       email: "olena@example.com",
       password: "Kq7-mP2x",
       loginUrl: "https://app.example/login",
-      language: patientMessageLanguage("uk-UA"),
+      language: patientMessageLanguage("ru-RU"),
     });
-    expect(message).toContain("Вітаємо, Olena!");
-    expect(message).toContain("Логін: olena@example.com");
+    expect(message).toContain("Здравствуйте, Olena!");
+    expect(message).toContain("Логин: olena@example.com");
     expect(message).toContain("Пароль: Kq7-mP2x");
     // The lead keeps the issued password: nothing about a one-time password or a change.
-    expect(message).not.toContain("Одноразовий");
-    expect(message).not.toContain("першого входу");
+    expect(message).not.toContain("Одноразов");
+    expect(message).not.toContain("первого входа");
     expect(message).toContain("https://app.example/login");
   });
 
@@ -114,6 +114,12 @@ describe("portalCredentialsMessage", () => {
     expect(patientMessageLanguage(null)).toBe("de");
     expect(patientMessageLanguage("tr")).toBe("de");
     expect(patientMessageLanguage("EN")).toBe("en");
+  });
+
+  it("offers no Ukrainian message: a Ukrainian lead reads German (owner 2026-12-09, QA T9-15)", () => {
+    expect(patientMessageLanguage("uk")).toBe("de");
+    expect(patientMessageLanguage("uk-UA")).toBe("de");
+    expect(patientMessageLanguage("ua")).toBe("de");
   });
 });
 

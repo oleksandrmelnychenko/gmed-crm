@@ -150,7 +150,7 @@ async function setup(page: Page, lang: "ru" | "de", mail: MailMock = {}, minorLe
           available: mail.available ?? true,
           reason_code: mail.available === false ? "mail_not_configured" : "ready",
           can_send: true,
-          lead_language: "uk",
+          lead_language: "ru",
           sent: [],
         },
       });
@@ -354,7 +354,9 @@ test("one click issues a new password and e-mails the access to the lead", async
   await expect(dialog).toContainText("Старый пароль перестанет работать.");
   await expect(dialog).toContainText("sofia.beispiel@example.com");
   // The lead's own language is preselected and can be changed.
-  await expect(dialog.getByRole("button", { name: "UA", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(dialog.getByRole("button", { name: "RU", exact: true })).toHaveAttribute("aria-pressed", "true");
+  // No Ukrainian (owner 2026-12-09, QA T9-15).
+  await expect(dialog.getByRole("button", { name: "UA", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "EN", exact: true }).click();
   expect(calls).toEqual([]);
 

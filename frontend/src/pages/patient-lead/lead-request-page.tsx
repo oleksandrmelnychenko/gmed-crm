@@ -98,9 +98,10 @@ import {
 import {
   LEAD_CABINET_LANGS,
   actsAsVormund,
-  asLeadCabinetLang,
   guardianCabinetTitle,
+  isRetiredLeadLang,
   leadRequestText,
+  offeredLeadCabinetLang,
   resolveLeadCabinetLang,
   type LeadCabinetLang,
   type LeadRequestText,
@@ -147,22 +148,23 @@ export function LeadRequestPage({
   const { staffGo } = useStaffNavigate();
   const { lang: portalLang, setLang: setPortalLang } = useLang();
   const { user, refreshUser, logout } = useAuth();
-  const accountLang = user?.preferred_language ?? null;
+  // A Ukrainian saved on the account before counts as no language (owner 2026-12-09, QA T9-15).
+  const accountLang = isRetiredLeadLang(user?.preferred_language) ? null : user?.preferred_language ?? null;
   const userId = user?.id ?? null;
   const leadMode = isLeadPortalUser(user);
-  // The cabinet also speaks UA and EN (owner request 2026-10-04): an explicit
-  // choice is remembered, otherwise the language the person entered for the
-  // request is used, then the portal language.
+  // The cabinet also speaks EN (owner request 2026-10-04; Ukrainian not since 2026-12-09): an
+  // explicit choice is remembered, otherwise the language the person entered for the request is
+  // used, then the portal language.
   // Remembered per login (QA 2026-10-25, G F-G5): another login of this browser starts in its own language.
   const [chosen, setChosen] = useState<{ userId: string | null; lang: LeadCabinetLang | null }>(() => ({ userId, lang: readStoredLeadCabinetLang(userId) }));
   const chosenLang = chosen.userId === userId ? chosen.lang : readStoredLeadCabinetLang(userId);
   const [requestLang, setRequestLang] = useState<LeadCabinetLang | null>(null);
-  // A UA/EN choice saved on the account also holds on another device.
+  // An EN choice saved on the account also holds on another device.
   // Staff's own language stays as it is, so German or Russian chosen for the form is not the
   // portal's: the form follows the choice itself (QA 2026-11-01, Z2 BUG-3).
   const lang = staffMode && chosenLang
     ? chosenLang
-    : resolveLeadCabinetLang(chosenLang ?? asLeadCabinetLang(accountLang), requestLang, portalLang);
+    : resolveLeadCabinetLang(chosenLang ?? offeredLeadCabinetLang(accountLang), requestLang, portalLang);
   const text = leadRequestText(lang);
   const [requests, setRequests] = useState<LeadRequest[] | null>(null);
   // The own login of a minor whose parents have access reaches no request (QA 2026-10-12, A3-01).
@@ -307,7 +309,7 @@ export function LeadRequestPage({
     if (staffLeadId) {
       try {
         const one = await fetchMyLeadRequest(staffLeadId);
-        setRequestLang(asLeadCabinetLang(one.personal_data.primary_language));
+        setRequestLang(offeredLeadCabinetLang(one.personal_data.primary_language));
         setRequests([one]);
         setSelected(staffLeadId);
       } catch (cause) {
@@ -323,7 +325,7 @@ export function LeadRequestPage({
         guardianAccessEndedReason: endedReason,
         requestArchived: archived,
       } = await fetchMyLeadRequestList();
-      setRequestLang(asLeadCabinetLang(loaded[0]?.personal_data.primary_language));
+      setRequestLang(offeredLeadCabinetLang(loaded[0]?.personal_data.primary_language));
       setOwnAccessClosed(closed);
       setGuardianAccessEnded(ended);
       setRequestArchived(archived);
@@ -380,7 +382,7 @@ export function LeadRequestPage({
       ? requests.every((request) => actsAsVormund(request)) ? text.accountLabelVormund : text.accountLabelGuardian
       : null);
   }, [ownPatient, requests, text, userId]);
-  // The shell around the cabinet (side bar, top bar) speaks the cabinet language, UA and EN
+  // The shell around the cabinet (side bar, top bar) speaks the cabinet language, EN
   // included (QA 2026-10-24, A-7). Published once the language is final: not before the requests
   // are loaded while their language may still be taken over (the effect below), so the shell
   // never shows the portal language for a moment first (QA 2026-10-25, E-13).
@@ -602,7 +604,7 @@ type CabinetLanguageSwitchContext = {
 
 const CabinetLanguageContext = createContext<CabinetLanguageSwitchContext | null>(null);
 
-/** DE / EN / UA / RU of the cabinet. */
+/** DE / EN / RU of the cabinet. */
 function CabinetLanguageSwitch({ lang, onLang }: { lang: LeadCabinetLang; onLang: (lang: LeadCabinetLang) => void }) {
   return (
     <div

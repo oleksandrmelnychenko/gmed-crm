@@ -318,14 +318,17 @@ describe("the language chosen on the page", () => {
     expect(readPayerPageLang(storage)).toBe("ru");
     storage.data.set(LANG_STORAGE_KEY, "fr");
     expect(readPayerPageLang(storage)).toBeNull();
+    // Ukrainian is no longer offered (owner 2026-12-09, QA T9-15): a kept "uk" is no choice.
+    storage.data.set(LANG_STORAGE_KEY, "uk");
+    expect(readPayerPageLang(storage)).toBeNull();
     expect(readPayerPageLang(null)).toBeNull();
     expect(() => storePayerPageLang(throwingStorage, "de")).not.toThrow();
     expect(readPayerPageLang(throwingStorage)).toBeNull();
   });
 
   it("shows a dead link in the language chosen before, else the link language, else German (QA 2026-10-25, H-13)", () => {
-    expect(fatalPageLang("ru", "uk")).toBe("ru");
-    expect(fatalPageLang(null, "uk")).toBe("uk");
+    expect(fatalPageLang("ru", "en")).toBe("ru");
+    expect(fatalPageLang(null, "en")).toBe("en");
     expect(fatalPageLang(null, null)).toBe("de");
   });
 });

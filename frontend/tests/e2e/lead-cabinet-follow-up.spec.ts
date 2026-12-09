@@ -540,7 +540,7 @@ test.describe("live country questions before first submission", () => {
   for (const scenario of [
     { lang: "de" as const, width: 1440, field: "citizenships", code: "IR", country: "Iran" },
     { lang: "ru" as const, width: 390, field: "country", code: "IR", country: "Иран" },
-    { lang: "uk" as const, width: 390, field: "citizenships", code: "IR", country: "Іран" },
+    { lang: "en" as const, width: 390, field: "citizenships", code: "IR", country: "Iran" },
     { lang: "en" as const, width: 1440, field: "country", code: "IR", country: "Iran" },
   ]) {
     test(`${scenario.lang}: changing ${scenario.field} to a black-list country opens questions immediately at ${scenario.width}px`, async ({ page }) => {
@@ -987,7 +987,7 @@ test.describe("lead cabinet stepper and follow-up", () => {
   });
 
   test("a failed send of the follow-up speaks the cabinet language, not the server's", async ({ page }) => {
-    await setup(page, sentWithBlocks(["A"]), { lang: "uk" });
+    await setup(page, sentWithBlocks(["A"]), { lang: "en" });
     // Registered after the general mock: it answers first.
     await page.route("**/api/v1/me/lead-requests/*/follow-up/submit", (route) =>
       route.fulfill({ status: 500, json: { error: "internal_error", message: "Internal Server Error" } }));
@@ -995,7 +995,7 @@ test.describe("lead cabinet stepper and follow-up", () => {
     const followUp = page.getByTestId("lead-request-follow-up");
     await expect(followUp).toBeVisible();
     await page.getByTestId("lead-request-follow-up-submit").click();
-    await expect(followUp).toContainText("Не вдалося виконати дію. Спробуйте ще раз.");
+    await expect(followUp).toContainText("The action could not be completed. Please try again.");
     await expect(followUp).not.toContainText("Internal Server Error");
   });
 

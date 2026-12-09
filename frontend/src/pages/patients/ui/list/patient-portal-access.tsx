@@ -26,6 +26,7 @@ import {
   leadPortalStatusLabel,
   leadPortalStatusTone,
   loginEmailErrorMessage,
+  patientMessageLanguage,
   type PatientMessageLanguage,
 } from "@/pages/leads/model/lead-portal-access";
 import { leadErrorMessage } from "@/pages/leads/model/leads-model";
@@ -44,10 +45,10 @@ import {
 
 type Lang = string;
 
+/** The languages of the sign-in message; no Ukrainian (owner 2026-12-09, QA T9-15). */
 const MESSAGE_LANGUAGES: { value: PatientMessageLanguage; label: string }[] = [
   { value: "de", label: "DE" },
   { value: "en", label: "EN" },
-  { value: "uk", label: "UA" },
   { value: "ru", label: "RU" },
 ];
 
@@ -126,7 +127,7 @@ export function PatientPortalAccessDetail({
 
   const mailReady = emailInfo?.available === true && emailInfo.can_send === true;
   const language: PatientMessageLanguage =
-    emailLanguage ?? emailInfo?.default_language ?? emailInfo?.lead_language ?? "de";
+    emailLanguage ?? patientMessageLanguage(emailInfo?.default_language ?? emailInfo?.lead_language);
 
   async function issue() {
     if (issuingRef.current) return;

@@ -301,9 +301,10 @@ describe("LeadPayerLinkPanel", () => {
     expect(none).not.toContain("вручную");
   });
 
-  it("reads the lead's language as one of the four", () => {
-    expect(payerLinkLanguageOf("uk-UA")).toBe("uk");
-    expect(payerLinkLanguageOf("UA")).toBe("uk");
+  it("reads the lead's language as one of the three, a Ukrainian one as German (owner 2026-12-09, QA T9-15)", () => {
+    expect(payerLinkLanguageOf("uk-UA")).toBe("de");
+    expect(payerLinkLanguageOf("UA")).toBe("de");
+    expect(payerLinkLanguageOf("ru-RU")).toBe("ru");
     expect(payerLinkLanguageOf("en")).toBe("en");
     expect(payerLinkLanguageOf("tr")).toBe("de");
     expect(payerLinkLanguageOf(null)).toBe("de");

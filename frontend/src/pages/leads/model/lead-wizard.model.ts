@@ -807,8 +807,11 @@ export function clinicalWarningPayload(
   };
 }
 
-/** The languages GMED serves (owner 2026-10-29): «Предпочитаемый язык» offers these, in this order. */
-export const PREFERRED_LANGUAGE_CODES = ["de", "ru", "uk", "es", "en"] as const;
+/**
+ * The languages GMED serves (owner 2026-10-29; no Ukrainian since 2026-12-09, QA T9-15):
+ * «Предпочитаемый язык» offers these, in this order.
+ */
+export const PREFERRED_LANGUAGE_CODES = ["de", "ru", "es", "en"] as const;
 
 /**
  * The options of «Предпочитаемый язык» in the wizard, the new-lead form and

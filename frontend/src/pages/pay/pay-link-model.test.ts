@@ -24,25 +24,34 @@ const info = (state: PayLinkInfo["state"], booking_problem?: PayLinkInfo["bookin
 
 describe("pay link page model", () => {
   it("picks the first supported browser language, German otherwise", () => {
-    expect(payLangFrom(["uk-UA", "ru"])).toBe("uk");
+    expect(payLangFrom(["ru-RU", "en"])).toBe("ru");
     expect(payLangFrom(["fr-FR", "en-US"])).toBe("en");
     expect(payLangFrom(["fr-FR"])).toBe("de");
     expect(payLangFrom([])).toBe("de");
+  });
+
+  it("offers no Ukrainian: a Ukrainian browser or kept choice reads the next language (owner 2026-12-09, QA T9-15)", () => {
+    expect(payLangFrom(["uk-UA", "ru"])).toBe("ru");
+    expect(payLangFrom(["uk"])).toBe("de");
+    const data = new Map<string, string>([["gmed_pay_link_lang", "uk"]]);
+    const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value) };
+    expect(initialPayLang(storage, ["en-GB"])).toBe("en");
+    expect(PAY_LANGS.map((option) => option.label)).toEqual(["DE", "EN", "RU"]);
   });
 
   it("keeps the language chosen on the page over the browser's (QA 2026-12-08, T9-16)", () => {
     const data = new Map<string, string>();
     const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value) };
     expect(initialPayLang(storage, ["ru-RU"])).toBe("ru");
-    storePayLang(storage, "uk");
-    expect(initialPayLang(storage, ["ru-RU"])).toBe("uk");
+    storePayLang(storage, "en");
+    expect(initialPayLang(storage, ["ru-RU"])).toBe("en");
     data.set("gmed_pay_link_lang", "fr");
     expect(initialPayLang(storage, ["en-GB"])).toBe("en");
     const blocked = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
-    expect(initialPayLang(blocked, ["uk"])).toBe("uk");
+    expect(initialPayLang(blocked, ["ru"])).toBe("ru");
     expect(() => storePayLang(blocked, "de")).not.toThrow();
     expect(initialPayLang(null, [])).toBe("de");
-    expect(PAY_LANGS.map((option) => option.value)).toEqual(["de", "en", "uk", "ru"]);
+    expect(PAY_LANGS.map((option) => option.value)).toEqual(["de", "en", "ru"]);
     for (const option of PAY_LANGS) expect(PAY_TEXT[option.value].language).toBeTruthy();
   });
 

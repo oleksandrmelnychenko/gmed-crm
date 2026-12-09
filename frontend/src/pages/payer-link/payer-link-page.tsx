@@ -8,7 +8,7 @@ import { ComboboxTextContext, comboboxTextFor } from "@/components/ui/combobox-t
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { payerSignaturePackageOf } from "@/pages/patient-lead/lead-request-payer-questionnaire-model";
-import { LEAD_CABINET_LANGS, asLeadCabinetLang, type LeadCabinetLang } from "@/pages/patient-lead/lead-request-text";
+import { LEAD_CABINET_LANGS, offeredLeadCabinetLang, type LeadCabinetLang } from "@/pages/patient-lead/lead-request-text";
 
 import {
   PayerLinkError,
@@ -82,7 +82,7 @@ function takeLinkFromAddress(secrets: PayerSecrets): string | null {
 function browserLang(): LeadCabinetLang {
   if (typeof navigator === "undefined") return "de";
   for (const candidate of navigator.languages ?? [navigator.language]) {
-    const lang = asLeadCabinetLang(candidate);
+    const lang = offeredLeadCabinetLang(candidate);
     if (lang) return lang;
   }
   return "de";
@@ -183,7 +183,7 @@ export function PayerLinkPage() {
         info = await client.info(false);
       }
       if (!current()) return;
-      setLinkLang(asLeadCabinetLang(info.language));
+      setLinkLang(offeredLeadCabinetLang(info.language));
       if (info.session_valid && secrets.get(SESSION_STORAGE_KEY)) {
         const questionnaire = await client.questionnaire();
         if (!current()) return;

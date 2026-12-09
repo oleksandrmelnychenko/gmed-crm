@@ -4,14 +4,14 @@ import { useAuth } from "@/lib/auth";
 import { useLang, type Lang } from "@/lib/i18n";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 
-import { asLeadCabinetLang, resolveLeadCabinetLang, type LeadCabinetLang } from "./lead-request-text";
+import { offeredLeadCabinetLang, resolveLeadCabinetLang, type LeadCabinetLang } from "./lead-request-text";
 
 /**
  * The language of the lead cabinet, shared with the shell around it (QA 2026-10-24, A-7).
  *
- * The cabinet speaks DE, EN, UA and RU; the app's own catalogs only DE and RU. The request page
+ * The cabinet speaks DE, EN and RU; the app's own catalogs only DE and RU. The request page
  * resolves the language (`resolveLeadCabinetLang`) and publishes it here, so the side bar, the
- * top bar and the locked-module dialog speak the same language, UA and EN included. Before the
+ * top bar and the locked-module dialog speak the same language, EN included. Before the
  * page has published anything (first render, a reload on the account page) the shell derives the
  * same starting value the page would: the login's remembered choice, else the account language,
  * else the portal language. The choice is remembered per login (QA 2026-10-25, G F-G5: a second
@@ -26,11 +26,11 @@ type Entry = { userId: string; lang: LeadCabinetLang };
 const listeners = new Set<() => void>();
 let entry: Entry | null = null;
 
-/** The choice the login `userId` made in this browser, if it is a cabinet language. */
+/** The choice the login `userId` made in this browser, if it is a cabinet language (a Ukrainian one no longer is). */
 export function readStoredLeadCabinetLang(userId: string | null | undefined): LeadCabinetLang | null {
   if (!userId) return null;
   try {
-    return asLeadCabinetLang(window.localStorage.getItem(STORAGE_PREFIX + userId));
+    return offeredLeadCabinetLang(window.localStorage.getItem(STORAGE_PREFIX + userId));
   } catch {
     return null;
   }
@@ -82,14 +82,14 @@ export function useLeadCabinetLangState(
 ): { lang: LeadCabinetLang; settled: boolean } {
   const current = useSyncExternalStore(subscribe, currentEntry, currentEntry);
   if (user?.id && current?.userId === user.id) return { lang: current.lang, settled: true };
-  const chosen = readStoredLeadCabinetLang(user?.id) ?? asLeadCabinetLang(user?.preferred_language);
+  const chosen = readStoredLeadCabinetLang(user?.id) ?? offeredLeadCabinetLang(user?.preferred_language);
   return { lang: resolveLeadCabinetLang(chosen, null, portalLang), settled: chosen !== null };
 }
 
 /**
  * The language a shared part of the shell (the theme menu, the appearance
  * settings, the account page) speaks for the signed-in login: the cabinet
- * language in the lead cabinet (DE, EN, UA, RU), else the portal language
+ * language in the lead cabinet (DE, EN, RU), else the portal language
  * (QA 2026-11-12, B S3-1).
  */
 export function useInterfaceLang(): LeadCabinetLang {

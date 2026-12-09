@@ -235,12 +235,13 @@ export function loginEmailErrorMessage(error: unknown, lang: Lang): string | nul
   return lang === "de" ? message.de : message.ru;
 }
 
+/** A message language; "uk" only for the texts and the e-mails sent in it before (owner 2026-12-09, QA T9-15). */
 export type PatientMessageLanguage = "de" | "en" | "ru" | "uk";
 
-/** Resolves the lead's language to one of the message templates (German fallback). */
+/** Resolves the lead's language to one of the offered message templates (German fallback, Ukrainian included). */
 export function patientMessageLanguage(language: string | null | undefined): PatientMessageLanguage {
   const code = (language ?? "").trim().toLowerCase().split(/[-_]/)[0];
-  if (code === "en" || code === "ru" || code === "uk") return code;
+  if (code === "en" || code === "ru") return code;
   return "de";
 }
 

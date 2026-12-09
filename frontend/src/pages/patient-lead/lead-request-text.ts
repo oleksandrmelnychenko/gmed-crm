@@ -3836,40 +3836,57 @@ const en: LeadRequestText = {
   payerSignatureSigned: (date) => `Thank you – GMED received the signed documents${date ? ` on ${date}` : ""}.`,
 };
 
-/** Languages of the lead cabinet: the portal's DE/RU plus UA and EN. */
+/**
+ * Languages of the lead cabinet: the portal's DE/RU plus EN. Ukrainian is no
+ * longer offered (owner 2026-12-09, QA T9-15); "uk" stays in the type only for
+ * the texts written in it before, no choice resolves to it.
+ */
 export type LeadCabinetLang = "de" | "en" | "uk" | "ru";
 
 export const LEAD_CABINET_LANGS: readonly { value: LeadCabinetLang; label: string; name: string }[] = [
   { value: "de", label: "DE", name: "Deutsch" },
   { value: "en", label: "EN", name: "English" },
-  { value: "uk", label: "UA", name: "Українська" },
   { value: "ru", label: "RU", name: "Русский" },
 ];
 
-/** A stored or preferred language as a cabinet language, if it is one. */
+/** A language code as a cabinet language whose texts exist, if it is one. */
 export function asLeadCabinetLang(value: string | null | undefined): LeadCabinetLang | null {
   const code = (value ?? "").trim().toLowerCase().split(/[-_]/)[0];
   if (code === "ua") return "uk";
   return code === "de" || code === "en" || code === "uk" || code === "ru" ? code : null;
 }
 
+/** Ukrainian ("uk", "ua", "uk-UA"), no longer offered (owner 2026-12-09, QA T9-15). */
+export function isRetiredLeadLang(value: string | null | undefined): boolean {
+  return asLeadCabinetLang(value) === "uk";
+}
+
 /**
- * The language the cabinet shows. UA and EN exist only here, so they stay
- * until the person picks another one. DE and RU are the portal's languages:
- * the cabinet then follows the portal, so its language button in the top bar
- * and the switch above the title never disagree. Without a choice the
- * language of the request applies if it is UA or EN; a DE/RU request language
- * is taken over into the portal once, for an account without a language of
- * its own (see `LeadRequestPage`).
+ * A stored, preferred, linked or browser language as the cabinet's choice: one of
+ * [`LEAD_CABINET_LANGS`], else none. A Ukrainian saved before counts as no choice.
+ */
+export function offeredLeadCabinetLang(value: string | null | undefined): LeadCabinetLang | null {
+  const lang = asLeadCabinetLang(value);
+  return lang === "uk" ? null : lang;
+}
+
+/**
+ * The language the cabinet shows. EN exists only here, so it stays until the
+ * person picks another one. DE and RU are the portal's languages: the cabinet
+ * then follows the portal, so its language button in the top bar and the
+ * switch above the title never disagree. Without a choice the language of the
+ * request applies if it is EN; a DE/RU request language is taken over into the
+ * portal once, for an account without a language of its own (see
+ * `LeadRequestPage`). A Ukrainian choice of before counts as none.
  */
 export function resolveLeadCabinetLang(
   chosen: LeadCabinetLang | null,
   requestLang: LeadCabinetLang | null,
   portalLang: Lang,
 ): LeadCabinetLang {
-  if (chosen === "en" || chosen === "uk") return chosen;
-  if (chosen) return portalLang;
-  return requestLang === "en" || requestLang === "uk" ? requestLang : portalLang;
+  if (chosen === "en") return chosen;
+  if (chosen && chosen !== "uk") return portalLang;
+  return requestLang === "en" ? requestLang : portalLang;
 }
 
 export function leadRequestText(lang: Lang | LeadCabinetLang | string): LeadRequestText {

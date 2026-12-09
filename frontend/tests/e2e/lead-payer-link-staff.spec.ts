@@ -13,7 +13,7 @@ const lead = {
   first_name: "Mia",
   last_name: "Muster",
   email: "anna.muster@example.com",
-  primary_language: "uk",
+  primary_language: "ru",
   qualification_status: "in_progress",
   intake_model: "patient_first",
   repeat_patient_id: null,
@@ -152,7 +152,6 @@ function invitationMessages(url: string): Record<string, string> {
   return {
     de: `Guten Tag Herr Zahler,\nbitte füllen Sie den Fragebogen für Mia Muster aus: ${url}`,
     en: `Dear Mr Zahler,\nplease fill in the questionnaire for Mia Muster: ${url}`,
-    uk: `Добрий день, пане Zahler,\nбудь ласка, заповніть анкету для Mia Muster: ${url}`,
     ru: `Здравствуйте, господин Zahler,\nпожалуйста, заполните анкету для Mia Muster: ${url}`,
   };
 }
@@ -445,16 +444,18 @@ test("staff prepare the invitation, copy it and mail it in the chosen language, 
   await prepare.click();
   const dialog = page.getByRole("dialog", { name: "Zahler-Link", exact: true });
   await expect(dialog).toBeVisible();
-  // The lead speaks Ukrainian: the link is prepared in UA, without an e-mail.
-  expect(calls.prepares).toEqual([{ language: "uk", reopen: false, delivery: "manual" }]);
+  // The lead speaks Russian: the link is prepared in RU, without an e-mail.
+  expect(calls.prepares).toEqual([{ language: "ru", reopen: false, delivery: "manual" }]);
   expect(calls.sends).toEqual([]);
   const url = "https://console.gmed.example/payer#prepared-token-1";
   const messages = invitationMessages(url);
   await expect(dialog).toContainText("viktor.zahler@example.com");
   await expect(dialog.getByRole("textbox", { name: "Link", exact: true })).toHaveValue(url);
   const languages = dialog.getByRole("group", { name: "Sprache der Nachricht" });
-  await expect(languages.getByRole("button", { name: "UA", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(dialog).toContainText(messages.uk.split("\n")[1]);
+  await expect(languages.getByRole("button", { name: "RU", exact: true })).toHaveAttribute("aria-pressed", "true");
+  // No Ukrainian (owner 2026-12-09, QA T9-15).
+  await expect(languages.getByRole("button", { name: "UA", exact: true })).toHaveCount(0);
+  await expect(dialog).toContainText(messages.ru.split("\n")[1]);
   // The panel behind says the link is ready, not sent; nobody informed the payer yet.
   // While the modal Zahler-Link dialog is open, Base UI hides the background wizard from ARIA roles, so locate the panel by testid.
   const panelBehind = page.getByTestId("lead-payer-link");

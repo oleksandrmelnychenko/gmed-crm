@@ -29,21 +29,22 @@ export type PayLinkInfo = {
   booking_problem?: PayLinkBookingProblem | string | null;
 };
 
+/** The page's languages; "uk" only for the texts written in it before (owner 2026-12-09, QA T9-15). */
 export type PayLang = "de" | "en" | "ru" | "uk";
 
+/** The first browser language the page offers (Ukrainian no longer); German otherwise. */
 export function payLangFrom(languages: readonly string[]): PayLang {
   for (const language of languages) {
     const code = language.toLowerCase().slice(0, 2);
-    if (code === "de" || code === "en" || code === "ru" || code === "uk") return code;
+    if (code === "de" || code === "en" || code === "ru") return code;
   }
   return "de";
 }
 
-/** The page's own switch, like the payer page (QA 2026-12-08, T9-16). */
+/** The page's own switch, like the payer page (QA 2026-12-08, T9-16); no Ukrainian (owner 2026-12-09, QA T9-15). */
 export const PAY_LANGS: readonly { value: PayLang; label: string; name: string }[] = [
   { value: "de", label: "DE", name: "Deutsch" },
   { value: "en", label: "EN", name: "English" },
-  { value: "uk", label: "UA", name: "Українська" },
   { value: "ru", label: "RU", name: "Русский" },
 ];
 

@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { PAYER_LINK_LANGUAGES, type PayerLinkLanguage, type PayerLinkShare } from "../data/lead-payer-link-api";
 import type { Tx } from "../model/lead-payer-link";
 
-const LANGUAGE_LABELS: Record<PayerLinkLanguage, string> = { de: "DE", en: "EN", uk: "UA", ru: "RU" };
+const LANGUAGE_LABELS: Record<PayerLinkLanguage, string> = { de: "DE", en: "EN", ru: "RU" };
 
 export function LeadPayerLinkDialog({ share, language, onLanguage, busy, canSend, error, notice, tx, onSend, onClose }: {
   share: PayerLinkShare;

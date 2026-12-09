@@ -63,10 +63,10 @@ import {
 
 type Lang = string;
 
+/** The languages of the sign-in message; no Ukrainian (owner 2026-12-09, QA T9-15). */
 const MESSAGE_LANGUAGES: { value: PatientMessageLanguage; label: string }[] = [
   { value: "de", label: "DE" },
   { value: "en", label: "EN" },
-  { value: "uk", label: "UA" },
   { value: "ru", label: "RU" },
 ];
 
@@ -264,7 +264,7 @@ export function LeadPortalAccessDetail({
   }
 
   const mailReady = emailInfo?.available === true && emailInfo.can_send === true;
-  const language: PatientMessageLanguage = emailLanguage ?? emailInfo?.lead_language ?? "de";
+  const language: PatientMessageLanguage = emailLanguage ?? patientMessageLanguage(emailInfo?.lead_language);
 
   /**
    * One click instead of "new password, then send": the stored hash cannot be
@@ -752,7 +752,7 @@ function PortalCredentialsContent({
   // Without a language from the caller, the person's own language applies.
   const personLanguage = emailInfo?.default_language ?? emailInfo?.lead_language ?? null;
   const language: PatientMessageLanguage =
-    !languageChosen && personLanguage ? personLanguage : messageLanguage;
+    !languageChosen && personLanguage ? patientMessageLanguage(personLanguage) : messageLanguage;
 
   // On failure the text is selected so it can be copied with Ctrl+C.
   async function copy(key: string, text: string, event: { currentTarget: Element }) {

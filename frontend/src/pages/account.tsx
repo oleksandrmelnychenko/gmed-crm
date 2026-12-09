@@ -38,6 +38,7 @@ import { useRealtimeSubscription } from "@/lib/realtime";
 import { formatRoleLabel } from "@/lib/role-labels";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { publishLeadCabinetLang, storeLeadCabinetLang, useInterfaceLang } from "@/pages/patient-lead/lead-cabinet-language";
+import { isRetiredLeadLang } from "@/pages/patient-lead/lead-request-text";
 import { leadAccountText } from "@/pages/patient-lead/lead-shell-text";
 import { TwoFactorSection } from "@/pages/two-factor";
 
@@ -121,7 +122,7 @@ const PATIENT_ACCOUNT_TRANSLATIONS: Record<"en" | "es", Record<string, string>> 
 function useUiText() {
   const { t, lang } = useLang();
   const { portalLang } = usePortalLang();
-  // The lead cabinet's account page speaks the cabinet language, EN and UA
+  // The lead cabinet's account page speaks the cabinet language, EN
   // included (QA 2026-11-12, B S3-1: it was German there).
   const { user } = useAuth();
   const cabinetLang = useInterfaceLang();
@@ -211,13 +212,21 @@ export function AccountPage() {
   );
 }
 
-/** The four languages of the lead cabinet, each named in itself. */
+/** The three languages of the lead cabinet, each named in itself (no Ukrainian: owner 2026-12-09, QA T9-15). */
 const LEAD_CABINET_LANGUAGE_OPTIONS: readonly { value: ProfileLanguage; label: string }[] = [
   { value: "de", label: "Deutsch" },
   { value: "en", label: "English" },
-  { value: "uk", label: "Українська" },
   { value: "ru", label: "Русский" },
 ];
+
+/**
+ * The saved language the select keeps until it is used: an EN/ES one, not the console's own two,
+ * and not a Ukrainian saved before (owner 2026-12-09, QA T9-15): the select then shows and saves
+ * the interface language instead.
+ */
+function keptLanguageOf(value: AccountLanguageValue | null | undefined): AccountLanguageValue | null {
+  return isConsoleLang(value) || isRetiredLeadLang(value) ? null : value ?? null;
+}
 
 /** The four languages of the patient portal, each named in itself. */
 const PATIENT_PORTAL_LANGUAGE_OPTIONS: readonly { value: PortalLang; label: string }[] =
@@ -530,8 +539,8 @@ function ProfileSection() {
   const { t } = useLang();
   const { user, refreshUser } = useAuth();
   const portalUser = user?.role === "patient";
-  // The lead cabinet speaks DE, EN, UA and RU: its account offers the same
-  // four, not the console's two (QA 2026-11-10).
+  // The lead cabinet speaks DE, EN and RU: its account offers the same
+  // three, not the console's two (QA 2026-11-10).
   const leadCabinet = isLeadPortalUser(user);
   const activeUiLang: AccountLanguageValue = portalUser ? portalLang : lang;
   const [profile, setProfile] = useState<AccountProfile | null>(null);
@@ -544,7 +553,7 @@ function ProfileSection() {
     value: AccountLanguageValue;
     under: AccountLanguageValue;
   } | null>(null);
-  // A UA/EN/ES language from the lead cabinet or portal is kept unless the select is used.
+  // An EN/ES language from the lead cabinet or portal is kept unless the select is used.
   const [keptLanguage, setKeptLanguage] = useState<AccountLanguageValue | null>(null);
   const [busy, setBusy] = useState(false);
   // Messages are kept as keys and worded when shown, so a saved language
@@ -564,8 +573,7 @@ function ProfileSection() {
         setProfile(loaded);
         setName(loaded.name ?? "");
         setPhone(loaded.phone ?? "");
-        const loadedLang = loaded.preferred_language as AccountLanguageValue | null | undefined;
-        setKeptLanguage(isConsoleLang(loadedLang) ? null : loadedLang ?? null);
+        setKeptLanguage(keptLanguageOf(loaded.preferred_language as AccountLanguageValue | null | undefined));
       })
       .catch((cause) => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
@@ -604,14 +612,14 @@ function ProfileSection() {
         body: JSON.stringify({
           name: name.trim(),
           phone: phone.trim(),
-          // The select as shown; an untouched UA/EN of a former lead is kept.
+          // The select as shown; an untouched EN/ES of a former lead is kept.
           preferred_language: preferredLanguageToSave,
         }),
       });
       setProfile(stored);
       setPicked(null);
       const storedLang = stored.preferred_language as AccountLanguageValue | null | undefined;
-      setKeptLanguage(isConsoleLang(storedLang) ? null : storedLang ?? null);
+      setKeptLanguage(keptLanguageOf(storedLang));
       if (portalUser && storedLang) {
         setPortalLang(normalizePortalLang(storedLang, portalLang));
       } else {

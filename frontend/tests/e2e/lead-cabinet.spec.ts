@@ -2390,16 +2390,14 @@ test.describe("lead cabinet", () => {
     await expect(page.getByText("Zurück zur Anmeldung")).toHaveCount(0);
   });
 
-  test("the lead switches the cabinet to Ukrainian or English and keeps the choice", async ({ page }) => {
+  test("the lead switches the cabinet to English and keeps the choice; no Ukrainian is offered", async ({ page }) => {
     await setup(page, "lead");
     await page.goto("/");
     const languages = page.getByTestId("lead-cabinet-language");
     await expect(languages.getByRole("radio", { name: "DE" })).toHaveAttribute("aria-checked", "true");
-
-    await languages.getByRole("radio", { name: "UA" }).click();
-    await expect(page.getByRole("heading", { name: "Ваша заявка" })).toBeVisible();
-    await expect(page.getByRole("tab", { name: /Звернення й документи/ })).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Прізвище", exact: true })).toBeVisible();
+    // Owner 2026-12-09 (QA T9-15): DE, EN and RU only.
+    await expect(languages.getByRole("radio")).toHaveText(["DE", "EN", "RU"]);
+    await expect(languages.getByRole("radio", { name: "UA" })).toHaveCount(0);
 
     await languages.getByRole("radio", { name: "EN" }).click();
     await expect(page.getByRole("heading", { name: "Your request" })).toBeVisible();
@@ -2427,8 +2425,8 @@ test.describe("lead cabinet", () => {
     await expect(menu.getByRole("link", { name: "Ihre Anfrage" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Ihre Anfrage" })).toBeVisible();
 
-    await languages.getByRole("radio", { name: "UA" }).click();
-    await expect(page.getByRole("textbox", { name: "Прізвище", exact: true })).toBeVisible();
+    await languages.getByRole("radio", { name: "EN" }).click();
+    await expect(page.getByRole("heading", { name: "Your request" })).toBeVisible();
     await expect(portalLanguage).toHaveCount(0);
   });
 
@@ -2464,12 +2462,6 @@ test.describe("lead cabinet", () => {
     const month = (locale: string) =>
       // The browser clock starts at E2E_NOW: the picker opens on its Berlin month.
       new RegExp(new Intl.DateTimeFormat(locale, { month: "long", timeZone: "Europe/Berlin" }).format(E2E_NOW), "i");
-
-    await languages.getByRole("radio", { name: "UA" }).click();
-    await openCalendar.click();
-    await expect(page.locator(".MuiPickersCalendarHeader-label")).toHaveText(month("uk"));
-    await expect(page.locator(".MuiDayCalendar-weekDayLabel").first()).toHaveText("П");
-    await page.keyboard.press("Escape");
 
     await languages.getByRole("radio", { name: "EN" }).click();
     await openCalendar.click();
@@ -2746,10 +2738,11 @@ test.describe("lead cabinet", () => {
   });
 
   // The longer languages on a phone (language QA 2026-10-23): every step of a patient's and of a
-  // parent's request fits 390 px in Ukrainian and English. Only a box that scrolls on its own (the
-  // step tabs) may hold wider content. CABINET_SHOTS_DIR keeps a screenshot of every step.
+  // parent's request fits 390 px in Russian and English (no Ukrainian since 2026-12-09, QA T9-15).
+  // Only a box that scrolls on its own (the step tabs) may hold wider content. CABINET_SHOTS_DIR
+  // keeps a screenshot of every step.
   for (const access of ["self", "guardian"] as const) {
-    for (const language of ["UA", "EN"] as const) {
+    for (const language of ["RU", "EN"] as const) {
       test(`every step fits 390 px in ${language} (${access === "self" ? "own request" : "a parent's request"})`, async ({ page }) => {
         await setup(page, "lead", {
           prepare: (request) => {
@@ -2763,7 +2756,7 @@ test.describe("lead cabinet", () => {
         await page.goto("/");
         // The request card's own switch: the frame's top switch shows until the card claims it.
         await page.getByTestId("lead-request").getByTestId("lead-cabinet-language").getByRole("radio", { name: language }).click();
-        await expect(page.getByRole("heading", { name: language === "UA" ? /Ваша заявка|Заявка для/ : /Your request|Request for/ }).first()).toBeVisible();
+        await expect(page.getByRole("heading", { name: language === "RU" ? /Ваша заявка|Заявка для/ : /Your request|Request for/ }).first()).toBeVisible();
         const steps = await page.locator("[data-step]").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("data-step") ?? ""));
         expect(steps.length).toBeGreaterThan(4);
         for (const id of steps) {

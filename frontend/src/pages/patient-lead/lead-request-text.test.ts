@@ -11,7 +11,9 @@ import {
   hasInsuranceLabel,
   identificationFieldLabel,
   invoiceToLabel,
+  isRetiredLeadLang,
   leadRequestText,
+  offeredLeadCabinetLang,
   payerFieldLabel,
   payerSendNeeds,
   recipientOptions,
@@ -128,8 +130,9 @@ describe("the payer's send button says what it waits for (QA 2026-10-25, R-1)", 
 });
 
 describe("lead cabinet languages", () => {
-  it("speaks DE, EN, UA and RU", () => {
-    expect(LEAD_CABINET_LANGS.map((option) => option.value)).toEqual(["de", "en", "uk", "ru"]);
+  it("speaks DE, EN and RU, no Ukrainian (owner 2026-12-09, QA T9-15)", () => {
+    expect(LEAD_CABINET_LANGS.map((option) => option.value)).toEqual(["de", "en", "ru"]);
+    expect(LEAD_CABINET_LANGS.map((option) => option.label)).not.toContain("UA");
     expect(leadRequestText("de").title).toBe("Ihre Anfrage");
     expect(leadRequestText("en").title).toBe("Your request");
     expect(leadRequestText("uk").steps.documents).toBe("Звернення й документи");
@@ -155,17 +158,34 @@ describe("lead cabinet languages", () => {
     expect(leadRequestText("tr").title).toBe("Ваша заявка");
   });
 
-  it("keeps a UA or EN choice and lets a DE/RU cabinet follow the portal language", () => {
-    // UA and EN exist only in the cabinet: the portal toggle does not undo them.
-    expect(resolveLeadCabinetLang("uk", "de", "ru")).toBe("uk");
+  it("takes a Ukrainian stored, linked or browser language as no choice (owner 2026-12-09, QA T9-15)", () => {
+    for (const code of ["uk", "UA", "uk-UA", " ua "]) {
+      expect(offeredLeadCabinetLang(code)).toBeNull();
+      expect(isRetiredLeadLang(code)).toBe(true);
+    }
+    expect(offeredLeadCabinetLang("en-GB")).toBe("en");
+    expect(offeredLeadCabinetLang("DE")).toBe("de");
+    expect(offeredLeadCabinetLang("ru")).toBe("ru");
+    expect(offeredLeadCabinetLang("es")).toBeNull();
+    expect(offeredLeadCabinetLang(null)).toBeNull();
+    expect(isRetiredLeadLang("ru")).toBe(false);
+    expect(isRetiredLeadLang(null)).toBe(false);
+  });
+
+  it("keeps an EN choice and lets a DE/RU cabinet follow the portal language", () => {
+    // EN exists only in the cabinet: the portal toggle does not undo it.
     expect(resolveLeadCabinetLang("en", null, "de")).toBe("en");
     // A DE/RU choice is the portal language: the top bar toggle switches the cabinet too.
     expect(resolveLeadCabinetLang("de", "de", "ru")).toBe("ru");
-    expect(resolveLeadCabinetLang("ru", "uk", "de")).toBe("de");
-    // No choice yet: a UA/EN request language applies, otherwise the portal language.
-    expect(resolveLeadCabinetLang(null, "uk", "de")).toBe("uk");
+    expect(resolveLeadCabinetLang("ru", "en", "de")).toBe("de");
+    // No choice yet: an EN request language applies, otherwise the portal language.
+    expect(resolveLeadCabinetLang(null, "en", "de")).toBe("en");
     expect(resolveLeadCabinetLang(null, "de", "ru")).toBe("ru");
     expect(resolveLeadCabinetLang(null, null, "de")).toBe("de");
+    // A Ukrainian choice or request language of before is none: the portal language (QA T9-15).
+    expect(resolveLeadCabinetLang("uk", "de", "ru")).toBe("ru");
+    expect(resolveLeadCabinetLang("uk", "en", "ru")).toBe("en");
+    expect(resolveLeadCabinetLang(null, "uk", "de")).toBe("de");
   });
 
   it("formats sizes and language names in the cabinet language", () => {
@@ -292,7 +312,6 @@ describe("lead cabinet languages", () => {
     expect(LEAD_CABINET_LANGS.map((option) => submitFieldLabel(leadRequestText(option.value), "request_reason"))).toEqual([
       "Grund der Anfrage",
       "Reason for your request",
-      "Причина звернення",
       "Причина обращения",
     ]);
     // A key of another server the cabinet has no words for is shown as it is, never empty.
@@ -336,7 +355,6 @@ describe("lead cabinet languages", () => {
     expect(LEAD_CABINET_LANGS.map((option) => leadRequestText(option.value).followUpOpen)).toEqual([
       "Bitte ergänzen Sie noch einige Angaben.",
       "Please complete a few more details.",
-      "Будь ласка, доповніть ще деякі відомості.",
       "Пожалуйста, дополните ещё некоторые сведения.",
     ]);
     // One thank-you only (QA 2026-10-10), without the review notice: "what happens next" says it (owner 2026-10-22).
@@ -348,14 +366,12 @@ describe("lead cabinet languages", () => {
     ).toEqual([
       "Vielen Dank! Ihre Angaben wurden am 10.10.2026 13:09 gesendet.",
       "Thank you! Your details were sent on 10.10.2026 13:09.",
-      "Дякуємо! Ваші дані надіслано 10.10.2026 13:09.",
       "Спасибо! Ваши данные отправлены 10.10.2026 13:09.",
     ]);
     // Introductory copy for the extra questions before sending.
     expect(LEAD_CABINET_LANGS.map((option) => leadRequestText(option.value).followUpBeforeSubmitIntro)).toEqual([
       "Bei internationalen Aufträgen dokumentieren wir die Herkunft der Zahlung – einheitlich für alle Aufträge und ohne persönliche Bewertung.",
       "For international orders we document the origin of the payment – the same for every order and with no personal assessment.",
-      "Під час міжнародних замовлень ми документуємо походження платежу — однаково для всіх замовлень і без особистої оцінки.",
       "При международных заказах мы документируем происхождение платежа — одинаково для всех заказов и без личной оценки.",
     ]);
     // No text of the follow-up speaks of points, levels, triggers, risk or a decision (P2).
@@ -496,7 +512,6 @@ describe("lead cabinet languages", () => {
     ).toEqual([
       "Zahler: Einwilligung zur Weitergabe des Kostenvoranschlags",
       "Payer: Consent to pass on the cost estimate",
-      "Платник: Згода на передачу кошторису",
       "Плательщик: Согласие на передачу сметы",
     ]);
     for (const option of LEAD_CABINET_LANGS) {
@@ -531,7 +546,6 @@ describe("lead cabinet languages", () => {
     expect(LEAD_CABINET_LANGS.map((option) => leadRequestText(option.value).fields.has_insurance)).toEqual([
       "Haben Sie eine Krankenversicherung?",
       "Do you have health insurance?",
-      "Чи є у вас медичне страхування?",
       "Есть ли у вас медицинская страховка?",
     ]);
     const ru = leadRequestText("ru");
@@ -576,18 +590,16 @@ describe("lead cabinet languages", () => {
   it("words the billing questions as the owner asked (2026-10-11)", () => {
     const ask = (pick: (text: ReturnType<typeof leadRequestText>) => string) =>
       LEAD_CABINET_LANGS.map((option) => pick(leadRequestText(option.value)));
-    // de, en, uk, ru
+    // de, en, ru
     expect(ask((text) => text.billingFields.payment_method)).toEqual([
       "Welche Zahlungsart für Rechnungen bevorzugen Sie?",
       "Which payment method do you prefer for invoices?",
-      "Якому способу оплати рахунків ви надаєте перевагу?",
       "Какой способ оплаты счетов вы предпочитаете?",
     ]);
     expect(ask((text) => text.recipient.question)).toEqual(ask((text) => text.billingFields.invoice_to));
     expect(ask((text) => text.recipient.isPayer)).toEqual([
       "Der Rechnungsempfänger ist auch der Zahler",
       "The invoice recipient is also the payer",
-      "Отримувач рахунку є платником",
       "Получатель счёта является плательщиком",
     ]);
     const ru = leadRequestText("ru");

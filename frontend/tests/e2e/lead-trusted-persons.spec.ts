@@ -467,12 +467,12 @@ for (const closed of [true, false]) {
   });
 }
 
-test("loading can be retried, and all four cabinet languages remain selectable", async ({ page }) => {
+test("loading can be retried, and all three cabinet languages remain selectable", async ({ page }) => {
   await setup(page, { failLoad: true });
   await expect(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: /try again|retry/i }).click();
   await expect(page.getByTestId("disclosure-yes")).toBeVisible();
-  for (const [radio, heading] of [["DE", "Auskunft an Dritte"], ["UA", "Надання інформації третім особам"], ["RU", "Предоставление информации третьим лицам"], ["EN", "Information for third parties"]]) {
+  for (const [radio, heading] of [["DE", "Auskunft an Dritte"], ["RU", "Предоставление информации третьим лицам"], ["EN", "Information for third parties"]]) {
     await page.getByTestId("lead-cabinet-language").getByRole("radio", { name: radio, exact: true }).click();
     await expect(page.getByRole("heading", { level: 3, name: heading, exact: true })).toBeVisible();
   }

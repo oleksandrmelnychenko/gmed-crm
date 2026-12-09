@@ -7,8 +7,8 @@ import { apiFetch } from "@/lib/api";
  * revoke the link and enter the expected total amount.
  */
 
-/** Languages of the invitation e-mail and of the payer page. */
-export const PAYER_LINK_LANGUAGES = ["de", "en", "uk", "ru"] as const;
+/** Languages of the invitation e-mail and of the payer page (no Ukrainian: owner 2026-12-09, QA T9-15). */
+export const PAYER_LINK_LANGUAGES = ["de", "en", "ru"] as const;
 
 export type PayerLinkLanguage = (typeof PAYER_LINK_LANGUAGES)[number];
 
