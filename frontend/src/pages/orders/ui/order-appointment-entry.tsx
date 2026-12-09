@@ -17,6 +17,14 @@ import type { PlanningDoctor } from "../model/order-planned-appointments";
 
 const PROVIDERS_CACHE_TTL_MS = 120_000;
 
+/**
+ * A visit is booked with a medical provider: no non-medical providers and no
+ * pharmacies or medical supply stores (taxonomy group, QA 2026-12-08 T2-28).
+ * A clinic without listed doctors stays: the doctor is optional.
+ */
+export const VISIT_PROVIDER_EXCLUDED_TAXONOMY = "medical_pharmacies_supply";
+const VISIT_PROVIDERS_PATH = `/providers?provider_type=medical&exclude_taxonomy_code=${VISIT_PROVIDER_EXCLUDED_TAXONOMY}`;
+
 type PlanningDoctorPickerProps = {
   lang: string;
   onAdd?: (doctor: PlanningDoctor) => void;
@@ -106,7 +114,7 @@ export function PlanningDoctorPicker({
   useEffect(() => {
     if (!open || providers) return;
     let cancelled = false;
-    apiFetch<(ProviderSummary & { is_active?: boolean })[]>("/providers", { cacheTtlMs: PROVIDERS_CACHE_TTL_MS })
+    apiFetch<(ProviderSummary & { is_active?: boolean })[]>(VISIT_PROVIDERS_PATH, { cacheTtlMs: PROVIDERS_CACHE_TTL_MS })
       .then((rows) => {
         if (!cancelled) {
           setProviders(
@@ -149,7 +157,7 @@ export function PlanningDoctorPicker({
     if (inline) onChangeRef.current?.(null);
     if (!specializationId) return;
     let cancelled = false;
-    fetchProvidersBySpecializations([specializationId])
+    fetchProvidersBySpecializations([specializationId], { excludeTaxonomyCode: VISIT_PROVIDER_EXCLUDED_TAXONOMY })
       .then((items) => {
         if (cancelled) return;
         setSpecializationProviders({

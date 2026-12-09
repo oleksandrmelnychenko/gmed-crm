@@ -127,7 +127,10 @@ export function fetchSpecializationWorkTypes(
   ).then((response) => responseItems(response).map(normalizeWorkType));
 }
 
-export function fetchProvidersBySpecializations(specializationIds: string[]) {
+export function fetchProvidersBySpecializations(
+  specializationIds: string[],
+  options: { excludeTaxonomyCode?: string } = {},
+) {
   const uniqueIds = [...new Set(specializationIds.filter(Boolean))];
   if (uniqueIds.length === 0) {
     return Promise.resolve([] as SpecializationLinkedProvider[]);
@@ -135,6 +138,8 @@ export function fetchProvidersBySpecializations(specializationIds: string[]) {
   const query = new URLSearchParams({
     specialization_ids: uniqueIds.join(","),
   });
+  // Leaves out a taxonomy group, e.g. pharmacies for a visit (QA T2-28).
+  if (options.excludeTaxonomyCode) query.set("exclude_taxonomy_code", options.excludeTaxonomyCode);
   return apiFetch<SpecializationLinkedProvider[]>(
     `/providers/by-specializations?${query.toString()}`,
     { forceFresh: true },

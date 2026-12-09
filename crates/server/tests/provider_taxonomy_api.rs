@@ -432,6 +432,94 @@ async fn providers_list_filters_by_taxonomy_internal_rating_and_linked_patient()
     );
 }
 
+/// QA 2026-12-08 T2-28: the visit picker of an order asks both provider
+/// lists without pharmacies and medical supply stores; a medical provider
+/// without a taxonomy stays, and without the parameter nothing changes.
+#[tokio::test]
+async fn provider_lists_leave_out_pharmacies_for_the_visit_picker() {
+    let Some((app, pool, _admin_id, bearer)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("provider-exclude-taxonomy");
+    let clinic_leaf_id = taxonomy_leaf_id(&app, &bearer, CLINIC_LEAF_CODE).await;
+    let pharmacy_leaf_id = taxonomy_leaf_id(&app, &bearer, PHARMACY_LEAF_CODE).await;
+    let clinic_id =
+        create_provider(&app, &bearer, &format!("{tag}-clinic"), &clinic_leaf_id, 4).await;
+    let pharmacy_id = create_provider(
+        &app,
+        &bearer,
+        &format!("{tag}-pharmacy"),
+        &pharmacy_leaf_id,
+        4,
+    )
+    .await;
+    let untyped_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO providers (name, provider_type, address_city, address_country)
+           VALUES ($1, 'medical', 'Berlin', 'Germany')
+           RETURNING id"#,
+    )
+    .bind(format!("Taxonomy Clinic {tag}-untyped"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let specialization_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM medical_specializations WHERE code = 'kardiologie'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    for provider_id in [clinic_id, pharmacy_id, untyped_id] {
+        sqlx::query(
+            r#"INSERT INTO provider_specializations (provider_id, specialization_id, is_primary)
+               VALUES ($1, $2, true)
+               ON CONFLICT DO NOTHING"#,
+        )
+        .bind(provider_id)
+        .bind(specialization_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    for (path, excluded) in [
+        (
+            format!("/api/v1/providers?provider_type=medical&search={tag}"),
+            false,
+        ),
+        (
+            format!(
+                "/api/v1/providers?provider_type=medical&exclude_taxonomy_code=medical_pharmacies_supply&search={tag}"
+            ),
+            true,
+        ),
+        (
+            format!("/api/v1/providers/by-specializations?specialization_ids={specialization_id}"),
+            false,
+        ),
+        (
+            format!(
+                "/api/v1/providers/by-specializations?specialization_ids={specialization_id}&exclude_taxonomy_code=medical_pharmacies_supply"
+            ),
+            true,
+        ),
+    ] {
+        let (status, body) = json_request(&app, "GET", &path, &bearer, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        let items = body.as_array().expect("providers array");
+        assert_provider_present(items, clinic_id, &format!("{path}: clinic listed"));
+        assert_provider_present(
+            items,
+            untyped_id,
+            &format!("{path}: provider without taxonomy listed"),
+        );
+        if excluded {
+            assert_provider_absent(items, pharmacy_id, &format!("{path}: pharmacy left out"));
+        } else {
+            assert_provider_present(items, pharmacy_id, &format!("{path}: pharmacy listed"));
+        }
+    }
+}
+
 #[tokio::test]
 async fn providers_list_filters_cuisine_attribute_by_split_values() {
     let Some((app, _pool, _admin_id, bearer)) = test_context().await else {

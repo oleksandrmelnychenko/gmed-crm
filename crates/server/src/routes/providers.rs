@@ -189,6 +189,9 @@ struct ListProvidersQuery {
     rating_gte: Option<f64>,
     taxonomy_node_id: Option<Uuid>,
     taxonomy_code: Option<String>,
+    /// Leaves out the providers assigned to this taxonomy node or one below
+    /// it (the visit picker of an order: no pharmacies, QA 2026-12-08 T2-28).
+    exclude_taxonomy_code: Option<String>,
     taxonomy_attribute_key: Option<String>,
     taxonomy_attribute_value: Option<String>,
     internal_rating_gte: Option<f64>,
@@ -206,6 +209,8 @@ struct ListSpecializationsQuery {
 #[derive(Deserialize)]
 struct ListProvidersBySpecializationsQuery {
     specialization_ids: String,
+    /// As on `GET /providers`: leaves out the providers of this taxonomy node.
+    exclude_taxonomy_code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -906,6 +911,7 @@ async fn list_providers(
     let rating_gte = query.rating_gte;
     let taxonomy_node_id = query.taxonomy_node_id;
     let taxonomy_code = normalize_optional(query.taxonomy_code);
+    let exclude_taxonomy_code = normalize_optional(query.exclude_taxonomy_code);
     let taxonomy_attribute_key = normalize_optional(query.taxonomy_attribute_key);
     let taxonomy_attribute_value = normalize_optional(query.taxonomy_attribute_value);
     let internal_rating_gte = query.internal_rating_gte;
@@ -1315,6 +1321,26 @@ async fn list_providers(
                  )
               )
               AND (
+                 $29::text IS NULL
+                 OR NOT EXISTS (
+                    WITH RECURSIVE assigned_taxonomy AS (
+                        SELECT ptn.id, ptn.parent_id, ptn.code
+                        FROM provider_taxonomy_assignments pta
+                        JOIN provider_taxonomy_nodes ptn ON ptn.id = pta.taxonomy_node_id
+                        WHERE pta.provider_id = p.id
+
+                        UNION ALL
+
+                        SELECT parent.id, parent.parent_id, parent.code
+                        FROM provider_taxonomy_nodes parent
+                        JOIN assigned_taxonomy child ON child.parent_id = parent.id
+                    )
+                    SELECT 1
+                    FROM assigned_taxonomy
+                    WHERE code = $29
+                 )
+              )
+              AND (
                  $15::double precision IS NULL
                  OR COALESCE(p.internal_rating, 0) >= $15
               )
@@ -1489,6 +1515,7 @@ async fn list_providers(
     .bind(auth.role == Role::Billing)
     .bind(auth.role == Role::Interpreter)
     .bind(auth.user_id)
+    .bind(exclude_taxonomy_code)
     .fetch_all(&state.db)
     .await
     {
@@ -2012,10 +2039,32 @@ async fn list_providers_by_specializations(
            JOIN provider_specializations ps
              ON ps.provider_id = p.id
             AND ps.specialization_id = ANY($1)
-           WHERE $2::bool = false
-              OR p.provider_type = 'non_medical'
-              OR $4::bool = true
-              OR p.id = ANY($3::uuid[])
+           WHERE (
+                   $2::bool = false
+                   OR p.provider_type = 'non_medical'
+                   OR $4::bool = true
+                   OR p.id = ANY($3::uuid[])
+                 )
+             AND (
+                   $5::text IS NULL
+                   OR NOT EXISTS (
+                       WITH RECURSIVE assigned_taxonomy AS (
+                           SELECT ptn.id, ptn.parent_id, ptn.code
+                           FROM provider_taxonomy_assignments pta
+                           JOIN provider_taxonomy_nodes ptn ON ptn.id = pta.taxonomy_node_id
+                           WHERE pta.provider_id = p.id
+
+                           UNION ALL
+
+                           SELECT parent.id, parent.parent_id, parent.code
+                           FROM provider_taxonomy_nodes parent
+                           JOIN assigned_taxonomy child ON child.parent_id = parent.id
+                       )
+                       SELECT 1
+                       FROM assigned_taxonomy
+                       WHERE code = $5
+                   )
+                 )
            GROUP BY
                p.id,
                p.name,
@@ -2028,6 +2077,7 @@ async fn list_providers_by_specializations(
     .bind(auth.role == Role::Concierge)
     .bind(&concierge_medical_provider_ids)
     .bind(concierge_has_all_view_allow)
+    .bind(normalize_optional(query.exclude_taxonomy_code))
     .fetch_all(&state.db)
     .await
     {

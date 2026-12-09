@@ -760,6 +760,8 @@ export function OrderPlannedAppointments({
               {group.appointments.map((appointment) => {
                 const status = ORDER_APPOINTMENT_STATUS[appointment.status];
                 const time = plannedTimeLabel(appointment);
+                // A title that is the clinic's (or doctor's) name is not
+                // repeated beside it («X · X», QA 2026-12-08 T2-28).
                 const meta = [
                   appointment.doctor_name,
                   appointment.provider_name,
@@ -767,7 +769,7 @@ export function OrderPlannedAppointments({
                     ? `${tx("Переводчик", "Dolmetscher")}: ${appointment.interpreter_name}`
                     : null,
                 ]
-                  .filter(Boolean)
+                  .filter((part) => part && part.trim() !== appointment.title.trim())
                   .join(" · ");
                 const canConfirm = planning && appointment.status === "planned" && !appointment.is_blocked;
                 const canChange = planning && editableVisitIds.has(appointment.id);

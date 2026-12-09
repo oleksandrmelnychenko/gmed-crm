@@ -2303,7 +2303,8 @@ export function OrderVisitPlanner({
                       </div>
                       <div className="min-w-0 break-words font-medium text-foreground">
                         {draftDoctorsLabel(draft)}
-                        {draft.title ? <span className="font-normal text-muted-foreground"> · {draft.title}</span> : null}
+                        {/* A title that is the clinic's name is not repeated («X · X», QA T2-28). */}
+                        {draft.title && draft.title !== draftDoctorsLabel(draft) ? <span className="font-normal text-muted-foreground"> · {draft.title}</span> : null}
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="text-muted-foreground">
