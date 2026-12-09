@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { CheckCircle2, LoaderCircle, Plus, Trash2 } from "lucide-react";
 
 import { notifyOrderBudgetChanged } from "@/components/order-budget/order-budget";
+import { OrderBudgetIndicator } from "@/components/order-budget/order-budget-indicator";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -25,6 +26,7 @@ import {
   buildDeliverLeistungPayload,
   deliveryQuantityProblemMessage,
   evaluateDeliveryPlan,
+  excessOwnServicesGross,
   formatDeliveryQuantityDisplay,
   initialDeliveryRows,
   MAX_DELIVERY_ROWS,
@@ -52,6 +54,12 @@ export type DeliverLeistungTarget = {
   unitPrice?: unknown;
   /** Currency ISO code (e.g. `"EUR"`). */
   currency?: string | null;
+  /** VAT rate of the line (`"19.00"`): an over-delivery shows its effect on the contract budget (QA T3-13). */
+  vatRate?: unknown;
+  /** Discount of the line in percent. */
+  discountPercent?: unknown;
+  /** A pass-through line never counts against the contract budget. */
+  isCostPassthrough?: boolean;
   /**
    * True when partial, excess, and multi-date split delivery are permitted
    * (`status === "planned"`, unbilled, not part of a service group).
@@ -512,6 +520,21 @@ export function DeliverLeistungDialog({
                         ? "Alle angegebenen Daten und Ist-Mengen werden erfasst; die Kundenunterschrift bleibt erhalten."
                         : "Будут зафиксированы все указанные даты и фактический объём; подпись клиента сохранится."}
                     </p>
+                    {/* The excess against the contract sum of GMED's own services: warns, never blocks (QA T3-13). */}
+                    {orderId && !leistung?.isCostPassthrough ? (
+                      <OrderBudgetIndicator
+                        orderId={orderId}
+                        lang={lang}
+                        deltaGross={excessOwnServicesGross({
+                          excessQuantity: splitEvaluation.excessQuantity,
+                          unitPrice,
+                          vatRate: leistung?.vatRate,
+                          discountPercent: leistung?.discountPercent,
+                          isCostPassthrough: leistung?.isCostPassthrough,
+                        })}
+                        testId="deliver-leistung-budget"
+                      />
+                    ) : null}
                   </div>
                 ) : null}
               </div>

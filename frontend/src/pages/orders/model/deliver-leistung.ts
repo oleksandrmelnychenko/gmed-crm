@@ -1,4 +1,5 @@
 import type { Lang } from "@/lib/i18n";
+import { moneyLineAmounts } from "@/lib/money";
 
 export const MAX_DELIVERY_ROWS = 50;
 export const MAX_DELIVERY_QUANTITY = 1_000_000;
@@ -63,6 +64,26 @@ export function parseStoredQuantity(value: unknown): number | null {
   if (typeof value !== "string") return null;
   const parsed = parseDeliveryQuantityInput(value);
   return parsed.value !== null && parsed.value > 0 ? parsed.value : null;
+}
+
+/**
+ * Own-service gross an over-delivery adds to the order's plan (QA T3-13): the
+ * excess at the line's price, discount and VAT, per line like the order
+ * header. 0 for a pass-through line (never counted against the contract) or
+ * when price or VAT is not known.
+ */
+export function excessOwnServicesGross(line: {
+  excessQuantity: number;
+  unitPrice: number | null;
+  vatRate?: unknown;
+  discountPercent?: unknown;
+  isCostPassthrough?: boolean;
+}): number {
+  if (line.isCostPassthrough || line.unitPrice === null || line.excessQuantity <= 0) return 0;
+  const vatRate = parseOptionalUnitPrice(line.vatRate);
+  if (vatRate === null) return 0;
+  const discount = parseOptionalUnitPrice(line.discountPercent) ?? 0;
+  return moneyLineAmounts(line.excessQuantity, line.unitPrice, vatRate, Math.min(discount, 100)).gross;
 }
 
 /** Parses a server/stored unit price into a finite non-negative number, or `null` when hidden/unset. */
