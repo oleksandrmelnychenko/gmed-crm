@@ -19,6 +19,10 @@ export const BILLING_API_ERROR_KEYS: Record<string, string> = {
   issuer_tax_registration_missing: "api_billing_issuer_tax_registration_missing",
   // A draft cannot be released while it bills a cancelled service (release.rs).
   invoice_bills_cancelled_service: "api_billing_invoice_bills_cancelled_service",
+  // Lines that add up to less than zero, e.g. a negative basket line alone (invoices.rs, QA T3-08).
+  invoice_total_negative: "api_billing_invoice_total_negative",
+  // «Пациент оплатил сам» after GMED paid the supplier invoice (orders/incoming_invoices.rs, QA T5-32).
+  company_payment_exists: "api_billing_company_payment_exists",
   // An invoice bills the actual quantities (doc 2.4, QA 2026-10-31).
   invoice_bills_above_actual_services: "api_billing_invoice_bills_above_actual_services",
   quote_behind_actual_services: "api_billing_quote_behind_actual_services",

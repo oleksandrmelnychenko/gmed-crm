@@ -20,6 +20,10 @@ export const billingUiDe = {
     "Ausstellung nicht möglich: Steuernummer und USt-IdNr. der GMED fehlen. Bitte in den Systemeinstellungen eintragen lassen; es wurde nichts gebucht.",
   "api_billing_invoice_bills_cancelled_service":
     "Der Entwurf enthält stornierte Leistungen ({cancelled_services_label}). Bitte den Entwurf stornieren und eine neue Rechnung erstellen.",
+  "api_billing_invoice_total_negative":
+    "Die Positionen ergeben einen negativen Betrag, und eine Rechnung unter null wird nicht erstellt. Entfernen Sie die Minusposition; wurde früher mehr abgerechnet als erbracht, erstatten Sie die Differenz per Gutschrift.",
+  "api_billing_company_payment_exists":
+    "GMED hat diese Lieferantenrechnung bereits ganz oder teilweise bezahlt. Stornieren Sie zuerst die gebuchten GMED-Zahlungen.",
   "api_billing_invoice_bills_above_actual_services":
     "Der Entwurf berechnet mehr, als tatsächlich erbracht wurde ({services_label}). Bitte den Entwurf stornieren und eine neue Rechnung erstellen.",
   "api_billing_advance_beside_final_invoice":
@@ -82,6 +86,10 @@ export const billingUiRu = {
     "Выпуск невозможен: не указаны Steuernummer и USt-IdNr. GMED. Их нужно заполнить в «Системных настройках»; ничего не проведено.",
   "api_billing_invoice_bills_cancelled_service":
     "В черновике есть отменённые услуги ({cancelled_services_label}). Отмените черновик и создайте новый счёт.",
+  "api_billing_invoice_total_negative":
+    "Сумма позиций отрицательная, а счёт с суммой ниже нуля не создаётся. Уберите позицию с минусом; если раньше выставлено больше, чем оказано, верните разницу кредит-нотой.",
+  "api_billing_company_payment_exists":
+    "GMED уже оплатил этот счёт поставщика полностью или частично. Сначала отмените проведённые оплаты GMED.",
   "api_billing_invoice_bills_above_actual_services":
     "Черновик выставляет больше, чем фактически оказано ({services_label}). Отмените черновик и создайте новый счёт.",
   "api_billing_advance_beside_final_invoice":

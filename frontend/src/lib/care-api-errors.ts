@@ -21,6 +21,15 @@ export const CARE_API_ERROR_KEYS: Record<string, string> = {
   concierge_service_completion_before_start: "api_concierge_service_completion_before_start",
   // Accounting approved a receipt of the service: the concierge neither changes its costs nor cancels it (QA T7-04).
   concierge_service_receipt_posted: "api_concierge_service_receipt_posted",
+  // Staff service forms and bookings: the end before the start (concierge_services.rs, QA T7-01).
+  concierge_service_period_inverted: "api_concierge_service_period_inverted",
+  // A task with receipts, partner or key history, or a billed service is kept (concierge_operational_items.rs, QA T7-13).
+  task_has_submitted_expenses: "api_task_has_submitted_expenses",
+  task_has_service_history: "api_task_has_service_history",
+  task_has_billed_service: "api_task_has_billed_service",
+  // A visit's times (appointments.rs `validate_appointment_time_range`, QA T6-09).
+  appointment_time_inverted: "api_appointment_time_inverted",
+  appointment_time_pair_required: "api_appointment_time_pair_required",
   // Patient's document upload (documents.rs `upload_my_document`)
   portal_upload_no_file: "api_portal_upload_no_file",
   portal_upload_type_not_allowed: "api_portal_upload_type_not_allowed",

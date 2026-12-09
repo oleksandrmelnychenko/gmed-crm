@@ -1,3 +1,11 @@
+use axum::{
+    Json,
+    extract::multipart::MultipartError,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde_json::json;
+
 /// The effective extension: trailing dots and spaces do not hide it
 /// (Windows drops them, so `x.hta.` opens as `x.hta`).
 fn extension_from_name(file_name: Option<&str>) -> Option<String> {
@@ -336,6 +344,63 @@ pub fn is_portal_upload_type(file_name: Option<&str>, bytes: &[u8]) -> bool {
     ) && !looks_executable(bytes)
 }
 
+const ACTIVE_CONTENT_REFUSAL: &str = "Active HTML, SVG, and XML document formats are not accepted";
+const BLOCKED_TYPE_REFUSAL: &str =
+    "Executable, script, installer, and macro-enabled file formats are not accepted";
+const CONTENT_MISMATCH_REFUSAL: &str =
+    "Uploaded file content does not match the declared MIME type or filename extension";
+
+/// The stable `error` code of a refusal of [`validate_upload_magic_bytes`]:
+/// the UI shows it in the user's language, the English `message` stays for
+/// logs and API clients (QA 2026-12-08 T3-08, T6-09).
+pub fn upload_refusal_code(message: &str) -> &'static str {
+    match message {
+        ACTIVE_CONTENT_REFUSAL => "upload_active_content",
+        BLOCKED_TYPE_REFUSAL => "upload_blocked_type",
+        CONTENT_MISMATCH_REFUSAL => "upload_content_mismatch",
+        _ if message.starts_with("Archive ") => "upload_unsafe_archive",
+        _ => "upload_refused",
+    }
+}
+
+/// The 422 answer for a file [`validate_upload_magic_bytes`] refused.
+pub fn upload_refusal(message: &str) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({ "error": upload_refusal_code(message), "message": message })),
+    )
+        .into_response()
+}
+
+/// The 413 answer for a file over `max_bytes`; `max_mb` names the limit in
+/// the UI's text.
+pub fn upload_too_large(max_bytes: usize) -> Response {
+    let max_mb = max_bytes / (1024 * 1024);
+    (
+        StatusCode::PAYLOAD_TOO_LARGE,
+        Json(json!({
+            "error": "upload_too_large",
+            "message": format!("File too large (max {max_mb}MB)"),
+            "max_mb": max_mb,
+        })),
+    )
+        .into_response()
+}
+
+/// The answer when the uploaded file cannot be read. A request body over the
+/// route's limit is a file too large, not a broken upload (QA 2026-12-08:
+/// a 30 MB receipt answered «Failed to read uploaded file»).
+pub fn upload_read_failure(error: &MultipartError, max_bytes: usize) -> Response {
+    if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        return upload_too_large(max_bytes);
+    }
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "error": "upload_read_failed", "message": "Failed to read uploaded file" })),
+    )
+        .into_response()
+}
+
 pub fn validate_upload_magic_bytes(
     file_name: Option<&str>,
     declared_mime: Option<&str>,
@@ -343,12 +408,10 @@ pub fn validate_upload_magic_bytes(
 ) -> Result<Option<String>, &'static str> {
     let extension = extension_from_name(file_name);
     if is_active_document_type(declared_mime, extension.as_deref(), bytes) {
-        return Err("Active HTML, SVG, and XML document formats are not accepted");
+        return Err(ACTIVE_CONTENT_REFUSAL);
     }
     if has_blocked_extension(file_name) || is_executable_content(bytes) {
-        return Err(
-            "Executable, script, installer, and macro-enabled file formats are not accepted",
-        );
+        return Err(BLOCKED_TYPE_REFUSAL);
     }
     let expected_kind = expected_binary_kind(declared_mime, extension.as_deref());
     let detected_kind = sniff_magic_kind(bytes);
@@ -358,12 +421,8 @@ pub fn validate_upload_magic_bytes(
     }
 
     match (expected_kind, detected_kind) {
-        (Some(expected), Some(detected)) if expected != detected => {
-            Err("Uploaded file content does not match the declared MIME type or filename extension")
-        }
-        (Some(_), None) => {
-            Err("Uploaded file content does not match the declared MIME type or filename extension")
-        }
+        (Some(expected), Some(detected)) if expected != detected => Err(CONTENT_MISMATCH_REFUSAL),
+        (Some(_), None) => Err(CONTENT_MISMATCH_REFUSAL),
         (_, Some(detected)) => Ok(Some(canonical_mime_for_kind(
             detected,
             extension.as_deref(),
@@ -378,7 +437,32 @@ pub fn validate_upload_magic_bytes(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_portal_upload_type, validate_upload_magic_bytes};
+    use super::{is_portal_upload_type, upload_refusal_code, validate_upload_magic_bytes};
+
+    #[test]
+    fn every_refusal_has_a_stable_code() {
+        let refusal = |name: &str, mime: &str, bytes: &[u8]| {
+            upload_refusal_code(
+                validate_upload_magic_bytes(Some(name), Some(mime), bytes).unwrap_err(),
+            )
+        };
+        assert_eq!(
+            refusal("setup.exe", "application/octet-stream", b"MZ\x90\x00"),
+            "upload_blocked_type"
+        );
+        assert_eq!(
+            refusal("page.html", "text/html", b"<html></html>"),
+            "upload_active_content"
+        );
+        assert_eq!(
+            refusal("scan.pdf", "application/pdf", b"not a pdf"),
+            "upload_content_mismatch"
+        );
+        assert_eq!(
+            upload_refusal_code("Archive contains unsafe entry paths"),
+            "upload_unsafe_archive"
+        );
+    }
 
     #[test]
     fn portal_takes_documents_and_no_programs() {

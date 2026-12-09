@@ -627,7 +627,7 @@ pub(crate) async fn accept_file(
     let mime_type = match validate_upload_magic_bytes(Some(file_name), Some(claimed_mime), data) {
         Ok(Some(value)) => value,
         Ok(None) => return Err(refused()),
-        Err(message) => return Err(err(StatusCode::UNPROCESSABLE_ENTITY, message)),
+        Err(message) => return Err(crate::file_sniff::upload_refusal(message)),
     };
     if extension_for_mime(&mime_type).is_none() {
         return Err(refused());

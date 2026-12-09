@@ -38921,8 +38921,9 @@ pub(crate) async fn load_staff_document_copy(
     {
         Ok(data) => data,
         Err(_) => {
-            return Err(err(
+            return Err(portal_upload_refusal(
                 StatusCode::NOT_FOUND,
+                "document_file_missing",
                 "Document file not found on disk",
             ));
         }
@@ -39142,7 +39143,13 @@ async fn download_my_uploaded_document(
     .await
     {
         Ok(data) => data,
-        Err(_) => return err(StatusCode::NOT_FOUND, "Document file not found on disk"),
+        Err(_) => {
+            return portal_upload_refusal(
+                StatusCode::NOT_FOUND,
+                "document_file_missing",
+                "Document file not found on disk",
+            );
+        }
     };
 
     let disposition = crate::content_disposition::attachment(&filename);
@@ -39226,13 +39233,13 @@ async fn upload_my_document(
                 match field.bytes().await {
                     Ok(bytes) => {
                         if bytes.len() > MAX_FILE_SIZE {
-                            return err(StatusCode::PAYLOAD_TOO_LARGE, "File too large (max 25MB)");
+                            return crate::file_sniff::upload_too_large(MAX_FILE_SIZE);
                         }
                         file_data = Some(bytes.to_vec());
                     }
                     Err(e) => {
                         tracing::error!(error = %e, "read patient portal multipart file");
-                        return err(StatusCode::BAD_REQUEST, "Failed to read uploaded file");
+                        return crate::file_sniff::upload_read_failure(&e, MAX_FILE_SIZE);
                     }
                 }
             }
@@ -39755,13 +39762,13 @@ async fn upload_document_with_mode(
                 match field.bytes().await {
                     Ok(bytes) => {
                         if bytes.len() > MAX_FILE_SIZE {
-                            return err(StatusCode::PAYLOAD_TOO_LARGE, "File too large (max 25MB)");
+                            return crate::file_sniff::upload_too_large(MAX_FILE_SIZE);
                         }
                         file_data = Some(bytes.to_vec());
                     }
                     Err(e) => {
                         tracing::error!(error = %e, "read document multipart file");
-                        return err(StatusCode::BAD_REQUEST, "Failed to read uploaded file");
+                        return crate::file_sniff::upload_read_failure(&e, MAX_FILE_SIZE);
                     }
                 }
             }
@@ -39987,7 +39994,7 @@ async fn upload_document_with_mode(
         match validate_upload_magic_bytes(file_name.as_deref(), Some(mime_type.as_str()), &data) {
             Ok(Some(validated_mime)) => mime_type = validated_mime,
             Ok(None) => {}
-            Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+            Err(message) => return crate::file_sniff::upload_refusal(message),
         }
     }
     match scan_upload_bytes(file_name.as_deref(), &data).await {
@@ -40030,8 +40037,9 @@ async fn upload_document_with_mode(
                 "application/pdf" | "image/png" | "image/jpeg"
             )
         {
-            return err(
+            return portal_upload_refusal(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "invoice_file_type_not_allowed",
                 "Invoice must be a PDF, PNG, JPEG or supported invoice XML",
             );
         }

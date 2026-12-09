@@ -49,4 +49,13 @@ describe("concierge partner booking", () => {
     );
     expect(conciergeBookingErrorMessage(refused("Failed", 500), "ru")).toBe("Не удалось сохранить бронь.");
   });
+
+  it("still names a coded refusal that apiFetch already translated (QA T7-01)", () => {
+    const coded = new ApiRequestError("Окончание должно быть позже начала. Проверьте дату и время.", {
+      status: 422,
+      code: "concierge_service_period_inverted",
+      body: { error: "concierge_service_period_inverted", message: "ends_at must be later than starts_at" },
+    });
+    expect(conciergeBookingErrorMessage(coded, "ru")).toBe("Окончание должно быть позже начала.");
+  });
 });

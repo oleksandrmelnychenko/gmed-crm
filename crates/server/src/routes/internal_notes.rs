@@ -806,7 +806,7 @@ async fn upload_attachment(
     ) {
         Ok(Some(value)) => value,
         Ok(None) => claimed_mime,
-        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Err(message) => return crate::file_sniff::upload_refusal(message),
     };
     if !is_allowed_note_mime(&mime_type) {
         return err(

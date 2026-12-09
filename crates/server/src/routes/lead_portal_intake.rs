@@ -7529,15 +7529,15 @@ pub(crate) async fn read_upload_file(
         let content_type = field.content_type().map(ToOwned::to_owned);
         match field.bytes().await {
             Ok(bytes) if bytes.len() > MAX_FILE_SIZE => {
-                return Err(err(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "File too large (max 25MB)",
-                ));
+                return Err(crate::file_sniff::upload_too_large(MAX_FILE_SIZE));
             }
             Ok(bytes) => file = Some((file_name, content_type, bytes.to_vec())),
             Err(error) => {
                 tracing::warn!(%error, "read lead portal upload");
-                return Err(err(StatusCode::BAD_REQUEST, "Failed to read uploaded file"));
+                return Err(crate::file_sniff::upload_read_failure(
+                    &error,
+                    MAX_FILE_SIZE,
+                ));
             }
         }
     }

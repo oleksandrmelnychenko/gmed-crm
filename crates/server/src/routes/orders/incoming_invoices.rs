@@ -255,8 +255,9 @@ async fn update_patient_payment(
             );
         }
         if company_paid > rust_decimal::Decimal::ZERO {
-            return super::err(
+            return super::coded_err(
                 StatusCode::CONFLICT,
+                "company_payment_exists",
                 "Reverse company payments before changing the payer",
             );
         }

@@ -305,7 +305,7 @@ async fn upload_provider_document(
     {
         Ok(Some(value)) => value,
         Ok(None) => claimed_mime,
-        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Err(message) => return crate::file_sniff::upload_refusal(message),
     };
     match scan_upload_bytes(Some(&file_name), &data).await {
         Ok(FileScanOutcome::Clean) => {}

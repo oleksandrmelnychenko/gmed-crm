@@ -2268,8 +2268,9 @@ async fn book_concierge_service_provider(
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
     if ends_at.as_ref().is_some_and(|value| value <= &starts_at) {
-        return err(
+        return super::contracts::coded_err(
             StatusCode::UNPROCESSABLE_ENTITY,
+            "concierge_service_period_inverted",
             "ends_at must be later than starts_at",
         );
     }
@@ -3640,8 +3641,9 @@ async fn book_task_provider(
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
     if ends_at.as_ref().is_some_and(|value| value <= &starts_at) {
-        return err(
+        return super::contracts::coded_err(
             StatusCode::UNPROCESSABLE_ENTITY,
+            "concierge_service_period_inverted",
             "ends_at must be later than starts_at",
         );
     }
@@ -5112,8 +5114,9 @@ async fn create_concierge_service(
     if let (Some(starts_at), Some(ends_at)) = (starts_at, ends_at)
         && ends_at <= starts_at
     {
-        return err(
+        return super::contracts::coded_err(
             StatusCode::UNPROCESSABLE_ENTITY,
+            "concierge_service_period_inverted",
             "ends_at must be later than starts_at",
         );
     }
@@ -5679,8 +5682,9 @@ async fn update_concierge_service(
     if let (Some(starts_at), Some(ends_at)) = (starts_at, ends_at)
         && ends_at <= starts_at
     {
-        return err(
+        return super::contracts::coded_err(
             StatusCode::UNPROCESSABLE_ENTITY,
+            "concierge_service_period_inverted",
             "ends_at must be later than starts_at",
         );
     }

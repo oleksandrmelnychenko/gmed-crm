@@ -2103,6 +2103,8 @@ async fn operational_task_attachments_follow_visibility_hierarchy_and_storage_ru
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{spoofed}");
+    // A stable code the UI translates; the English text stays for logs (QA T3-08).
+    assert_eq!(spoofed["error"], "upload_content_mismatch", "{spoofed}");
 
     let (status, invalid_extension) = multipart_file_request(
         &ctx.app,
@@ -2116,6 +2118,10 @@ async fn operational_task_attachments_follow_visibility_hierarchy_and_storage_ru
     assert_eq!(
         status,
         StatusCode::UNPROCESSABLE_ENTITY,
+        "{invalid_extension}"
+    );
+    assert_eq!(
+        invalid_extension["error"], "upload_blocked_type",
         "{invalid_extension}"
     );
 

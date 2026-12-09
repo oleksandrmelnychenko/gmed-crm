@@ -61,6 +61,8 @@ pub(crate) const KOSTENUEBERNAHME_PREFIX: &str = "Kostenübernahme: ";
 const NOTE_MAX_CHARS: usize = 300;
 /// Error code: an active invoice already bills the item.
 pub(crate) const BASKET_ITEM_INVOICED: &str = "basket_item_invoiced";
+/// Error code: an amount, unit price or line total above 9.999.999.999,99 (QA T3-08).
+const AMOUNT_OUT_OF_RANGE: &str = "basket_amount_out_of_range";
 
 /// The service is on an active settlement invoice, draft included: the rule
 /// invoices bill by (`final_delivery`). An advance asks for money ahead and
@@ -1408,7 +1410,9 @@ async fn service_item(
         .unwrap_or(catalog.unit_price)
         .round_cents();
     if unit_price > maximum_amount() || quantity * unit_price > maximum_amount() {
-        return Err(unprocessable(
+        return Err(coded_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            AMOUNT_OUT_OF_RANGE,
             "Service quantity or price is outside the supported amount range",
         ));
     }
@@ -1502,7 +1506,11 @@ async fn outlay_item(
         .filter(|amount| *amount > Decimal::ZERO)
         .ok_or_else(|| unprocessable("The amount must be greater than zero"))?;
     if amount > maximum_amount() {
-        return Err(unprocessable("The amount is outside the supported range"));
+        return Err(coded_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            AMOUNT_OUT_OF_RANGE,
+            "The amount is outside the supported range",
+        ));
     }
     let paid_on = parse_day(body.paid_on.as_deref(), "paid_on").map_err(|m| unprocessable(&m))?;
     if paid_on.is_some_and(|day| day > today) {
@@ -1948,12 +1956,20 @@ pub(super) async fn update_basket_item(
         }
         match decimal_input(body.unit_price.as_ref(), "unit price") {
             Ok(Some(value)) if value <= maximum_amount() => unit_price = value.round_cents(),
-            Ok(Some(_)) => return unprocessable("The unit price is outside the supported range"),
+            Ok(Some(_)) => {
+                return coded_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    AMOUNT_OUT_OF_RANGE,
+                    "The unit price is outside the supported range",
+                );
+            }
             Ok(None) => {}
             Err(message) => return unprocessable(&message),
         }
         if quantity * unit_price > maximum_amount() {
-            return unprocessable(
+            return coded_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                AMOUNT_OUT_OF_RANGE,
                 "Service quantity or price is outside the supported amount range",
             );
         }

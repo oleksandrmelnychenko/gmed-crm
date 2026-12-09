@@ -62,6 +62,15 @@ describe("incoming invoice patient payment", () => {
       "Reverse company payments before changing the payer",
       { status: 409 },
     ))).toBe("company_payment_exists");
+    // The coded refusal arrives translated by apiFetch (QA T5-32).
+    expect(patientPaymentErrorReason(new ApiRequestError(
+      "Сначала отмените проведённые оплаты GMED.",
+      {
+        status: 409,
+        code: "company_payment_exists",
+        body: { error: "company_payment_exists", message: "Reverse company payments before changing the payer" },
+      },
+    ))).toBe("company_payment_exists");
     expect(patientPaymentErrorReason(new Error("unknown"))).toBeNull();
   });
 });

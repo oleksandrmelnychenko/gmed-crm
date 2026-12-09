@@ -884,7 +884,7 @@ async fn upload_attachment(
     ) {
         Ok(Some(value)) => value,
         Ok(None) => claimed_mime,
-        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Err(message) => return crate::file_sniff::upload_refusal(message),
     };
     let lower_name = file_name.to_ascii_lowercase();
     if lower_name.ends_with(".docx")
@@ -3069,8 +3069,9 @@ async fn delete_item(
         }
     };
     if task.try_get::<bool, _>("has_expenses").unwrap_or(false) {
-        return err(
+        return super::contracts::coded_err(
             StatusCode::CONFLICT,
+            "task_has_submitted_expenses",
             "Tasks with submitted concierge expenses cannot be deleted; cancel or archive instead",
         );
     }
@@ -3078,8 +3079,9 @@ async fn delete_item(
         .try_get::<bool, _>("has_service_history")
         .unwrap_or(false)
     {
-        return err(
+        return super::contracts::coded_err(
             StatusCode::CONFLICT,
+            "task_has_service_history",
             "Tasks with partner interaction or key custody history cannot be deleted; cancel or archive instead",
         );
     }
@@ -3087,8 +3089,9 @@ async fn delete_item(
         .try_get::<bool, _>("has_billed_service")
         .unwrap_or(false)
     {
-        return err(
+        return super::contracts::coded_err(
             StatusCode::CONFLICT,
+            "task_has_billed_service",
             "Tasks linked to a billed or settled concierge service cannot be deleted",
         );
     }

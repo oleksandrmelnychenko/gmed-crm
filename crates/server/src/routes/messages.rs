@@ -2547,7 +2547,7 @@ async fn convert_attachment_from_e2e(
     match validate_upload_magic_bytes(Some(&file_name), Some(mime_type.as_str()), &data) {
         Ok(Some(validated_mime)) => mime_type = validated_mime,
         Ok(None) => {}
-        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Err(message) => return crate::file_sniff::upload_refusal(message),
     }
     match scan_upload_bytes(Some(&file_name), &data).await {
         Ok(FileScanOutcome::Clean) => {}
@@ -2981,7 +2981,7 @@ async fn upload_file(
     match validate_upload_magic_bytes(Some(&file_name), Some(mime_type.as_str()), &data) {
         Ok(Some(validated_mime)) => mime_type = validated_mime,
         Ok(None) => {}
-        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Err(message) => return crate::file_sniff::upload_refusal(message),
     }
     match scan_upload_bytes(Some(&file_name), &data).await {
         Ok(FileScanOutcome::Clean) => {}
@@ -3324,7 +3324,13 @@ async fn download_file(
     let path = std::path::Path::new(UPLOAD_DIR).join(&file_key);
     let raw_bytes = match tokio::fs::read(&path).await {
         Ok(d) => d,
-        Err(_) => return err(StatusCode::NOT_FOUND, "File not found on disk"),
+        Err(_) => {
+            return super::contracts::coded_err(
+                StatusCode::NOT_FOUND,
+                "document_file_missing",
+                "File not found on disk",
+            );
+        }
     };
 
     // Attachment E2E payloads stay opaque to the backend and are returned as

@@ -73,5 +73,7 @@ export function canMarkInvoicePaidByPatient(invoice: PatientPaymentInvoice) {
 
 export function patientPaymentErrorReason(error: unknown): PatientPaymentErrorReason | null {
   if (!(error instanceof ApiRequestError)) return null;
-  return ERROR_REASONS.get(error.message.trim()) ?? null;
+  // A coded refusal arrives translated; its English text stays in the body (QA T5-32).
+  const serverMessage = typeof error.body?.message === "string" ? error.body.message : error.message;
+  return ERROR_REASONS.get(serverMessage.trim()) ?? null;
 }

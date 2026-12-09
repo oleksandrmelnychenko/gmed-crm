@@ -211,7 +211,9 @@ const SERVER_ERROR_KEYS: Record<string, keyof (typeof copy)["ru"]["errors"]> = {
 /** The booking refusal in the UI language; the server answers in English. */
 export function conciergeBookingErrorMessage(error: unknown, lang: Lang): string {
   const errors = copy[lang].errors;
-  const message = error instanceof Error ? error.message : "";
+  // A coded refusal arrives translated; its English text stays in the body (QA T7-01).
+  const serverMessage = error instanceof ApiRequestError ? error.body?.message : undefined;
+  const message = typeof serverMessage === "string" ? serverMessage : error instanceof Error ? error.message : "";
   const key = SERVER_ERROR_KEYS[message];
   if (key) return errors[key];
   const status = error instanceof ApiRequestError ? error.status : undefined;

@@ -574,6 +574,19 @@ const LOCALIZED_API_ERRORS: Record<string, string> = {
   erasure_blocked_by_open_business: "api_erasure_blocked_by_open_business",
   // Portal release of an archived or file-less document (documents.rs).
   document_archived_not_releasable: "api_document_archived_not_releasable",
+  // A stored document whose file is gone (documents.rs, me.rs, interpreters.rs; QA T6-09, T9-10).
+  document_file_missing: "api_document_file_missing",
+  // Every upload: the shared file check (file_sniff.rs) and an unreadable or too large file (QA T3-08).
+  upload_active_content: "api_upload_active_content",
+  upload_blocked_type: "api_upload_blocked_type",
+  upload_content_mismatch: "api_upload_content_mismatch",
+  upload_unsafe_archive: "api_upload_unsafe_archive",
+  upload_refused: "api_upload_refused",
+  upload_read_failed: "api_upload_read_failed",
+  upload_too_large: "api_upload_too_large",
+  // The file types a supplier invoice or a concierge receipt takes (documents.rs, concierge_expenses.rs).
+  invoice_file_type_not_allowed: "api_invoice_file_type_not_allowed",
+  receipt_file_type_not_allowed: "api_receipt_file_type_not_allowed",
   // A new version that would print the same as the current one (documents.rs, QA 2026-11-16 S2-1).
   no_changes: "api_document_no_changes",
   // DSGVO consent and the confidentiality release follow signed documents only (patients.rs).
@@ -602,6 +615,14 @@ const LOCALIZED_API_ERRORS: Record<string, string> = {
   trusted_contact_phone_invalid: "api_trusted_contact_phone_invalid",
   // A parent or representative entered by staff is of full age, as in the cabinet.
   trusted_contact_representative_minor: "api_trusted_contact_representative_minor",
+  // A minor patient without a parent or guardian (patients.rs, QA T6-09).
+  minor_requires_guardian: "api_minor_requires_guardian",
+  // The identity document's dates and country on the staff profile (services/identity_document.rs, QA T6-09).
+  id_issued_on_future: "api_id_issued_on_future",
+  id_issued_on_too_early: "api_id_issued_on_too_early",
+  id_issued_on_before_birth: "api_id_issued_on_before_birth",
+  id_valid_until_before_issue: "api_id_valid_until_before_issue",
+  id_issuing_country_invalid: "api_id_issuing_country_invalid",
   // Orders, contracts, quotes and the service catalogues (lib/order-api-errors.ts).
   ...ORDER_API_ERROR_KEYS,
   // Internal notes and re-billing waivers (lib/billing-api-errors.ts).
@@ -620,12 +641,22 @@ function apiErrorValues(body: ApiErrorBody | null): Record<string, string | numb
 }
 
 function localizedApiErrorKey(body: ApiErrorBody | null | undefined) {
-  return body?.error ? LOCALIZED_API_ERRORS[body.error] : undefined;
+  const code = body?.error;
+  return code && Object.hasOwn(LOCALIZED_API_ERRORS, code) ? LOCALIZED_API_ERRORS[code] : undefined;
 }
 
 /** Whether the error's message is already the translated text of its server code. */
 export function isLocalizedApiError(error: unknown): error is ApiRequestError {
   return error instanceof ApiRequestError && Boolean(localizedApiErrorKey(error.body));
+}
+
+/**
+ * The translated text of an error body's server code, for requests made
+ * without `apiFetch` (an upload with progress); undefined for an unknown code.
+ */
+export function localizedApiErrorText(body: ApiErrorBody | null | undefined): string | undefined {
+  const localized = localizedApiErrorKey(body);
+  return localized ? uiText(localized, undefined, apiErrorValues(body ?? null)) : undefined;
 }
 
 function apiErrorMessage(body: ApiErrorBody | null, res: Response) {

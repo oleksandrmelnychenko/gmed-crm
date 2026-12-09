@@ -4,6 +4,7 @@ import {
   buildApiUrl,
   downloadApiFile,
   getAccessToken,
+  localizedApiErrorText,
   refreshAuthSession,
 } from "@/lib/api";
 
@@ -38,7 +39,8 @@ function parseUploadError(xhr: XMLHttpRequest) {
     ? xhr.response as { message?: string; error?: string }
     : null;
   return new ApiRequestError(
-    body?.message || body?.error || `${xhr.status} ${xhr.statusText}`.trim(),
+    // A coded refusal (wrong file type, too large) in the user's language, like apiFetch (QA T3-08).
+    localizedApiErrorText(body) || body?.message || body?.error || `${xhr.status} ${xhr.statusText}`.trim(),
     {
       status: xhr.status,
       code: body?.error || "http_error",

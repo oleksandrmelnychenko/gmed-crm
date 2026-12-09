@@ -759,6 +759,8 @@ async fn an_update_keeps_shortens_or_removes_the_later_end() {
     same_day["end_date"] = Value::Null;
     let (status, body) = update(same_day).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    // A stable code the UI translates (QA T6-09).
+    assert_eq!(body["error"], "appointment_time_inverted", "{body}");
     assert_eq!(stored_span(&fx.pool, overnight).await.1, Some(day(9)));
 
     let mut same_day = base(day(7), "20:00", "22:00");

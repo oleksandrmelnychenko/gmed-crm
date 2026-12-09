@@ -1828,7 +1828,7 @@ async fn convert_appointment_request(
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
     if let Err(message) = validate_appointment_time_range(time_start, time_end, end_date) {
-        return err(StatusCode::UNPROCESSABLE_ENTITY, message);
+        return appointment_time_range_refusal(message);
     }
 
     let order_id = body.order_id.or(request_order_id);
@@ -3095,7 +3095,7 @@ async fn get_conflicts(
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
     if let Err(message) = validate_appointment_time_range(time_start, time_end, end_date) {
-        return err(StatusCode::UNPROCESSABLE_ENTITY, message);
+        return appointment_time_range_refusal(message);
     }
 
     match build_conflicts_payload(
@@ -3471,7 +3471,7 @@ async fn create_appointment(
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
     };
     if let Err(message) = validate_appointment_time_range(time_start, time_end, end_date) {
-        return err(StatusCode::UNPROCESSABLE_ENTITY, message);
+        return appointment_time_range_refusal(message);
     }
 
     let recurrence = match parse_appointment_recurrence(&body, date) {
@@ -5584,14 +5584,12 @@ fn appointment_validation_from_db_error(error: &sqlx::Error) -> Option<axum::res
     }
 
     match db_error.constraint() {
-        Some("appointments_time_pair_check") => Some(err(
-            StatusCode::UNPROCESSABLE_ENTITY,
+        Some("appointments_time_pair_check") => Some(appointment_time_range_refusal(
             "time_start and time_end must be provided together",
         )),
-        Some("appointments_time_order_check") => Some(err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "time_end must be later than time_start",
-        )),
+        Some("appointments_time_order_check") => {
+            Some(appointment_time_range_refusal(APPOINTMENT_TIME_INVERTED))
+        }
         Some("appointments_terminal_status_transition_check") => Some(err(
             StatusCode::CONFLICT,
             "Appointment status cannot move backwards or reopen a terminal appointment",
@@ -7282,7 +7280,7 @@ async fn update_appointment(
         }),
     };
     if let Err(message) = validate_appointment_time_range(time_start, time_end, end_date) {
-        return err(StatusCode::UNPROCESSABLE_ENTITY, message);
+        return appointment_time_range_refusal(message);
     }
     if end_date.is_some()
         && (current_recurrence_series_id.is_some()
@@ -15386,9 +15384,22 @@ pub(crate) fn validate_appointment_time_range(
         && end_date.is_none()
         && time_end <= time_start
     {
-        return Err("time_end must be later than time_start");
+        return Err(APPOINTMENT_TIME_INVERTED);
     }
     Ok(())
+}
+
+const APPOINTMENT_TIME_INVERTED: &str = "time_end must be later than time_start";
+
+/// A refusal of [`validate_appointment_time_range`] with a stable code the UI
+/// shows in the user's language (QA 2026-12-08 T6-09).
+pub(crate) fn appointment_time_range_refusal(message: &str) -> axum::response::Response {
+    let code = if message == APPOINTMENT_TIME_INVERTED {
+        "appointment_time_inverted"
+    } else {
+        "appointment_time_pair_required"
+    };
+    coded_err(StatusCode::UNPROCESSABLE_ENTITY, code, message)
 }
 
 /// The time a visit takes, as the schedule constraints of the database see

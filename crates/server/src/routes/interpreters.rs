@@ -590,13 +590,13 @@ async fn upload_interpreter_profile_document(
                 match field.bytes().await {
                     Ok(bytes) => {
                         if bytes.len() > MAX_FILE_SIZE {
-                            return err(StatusCode::PAYLOAD_TOO_LARGE, "File too large (max 25MB)");
+                            return crate::file_sniff::upload_too_large(MAX_FILE_SIZE);
                         }
                         file_data = Some(bytes.to_vec());
                     }
                     Err(error) => {
                         tracing::error!(error = %error, interpreter_id = %interpreter_id, "read interpreter profile document upload");
-                        return err(StatusCode::BAD_REQUEST, "Failed to read uploaded file");
+                        return crate::file_sniff::upload_read_failure(&error, MAX_FILE_SIZE);
                     }
                 }
             }
@@ -631,7 +631,7 @@ async fn upload_interpreter_profile_document(
     match validate_upload_magic_bytes(file_name.as_deref(), Some(mime_type.as_str()), &data) {
         Ok(Some(validated_mime)) => mime_type = validated_mime,
         Ok(None) => {}
-        Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        Err(message) => return crate::file_sniff::upload_refusal(message),
     }
     match scan_upload_bytes(file_name.as_deref(), &data).await {
         Ok(FileScanOutcome::Clean) => {}
@@ -857,7 +857,13 @@ async fn download_interpreter_profile_document(
     .await
     {
         Ok(data) => data,
-        Err(_) => return err(StatusCode::NOT_FOUND, "Document file not found on disk"),
+        Err(_) => {
+            return super::contracts::coded_err(
+                StatusCode::NOT_FOUND,
+                "document_file_missing",
+                "Document file not found on disk",
+            );
+        }
     };
 
     let safe_mime_type = sanitize_download_header_value(&mime_type, "application/octet-stream");

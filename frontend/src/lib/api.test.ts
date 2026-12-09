@@ -198,6 +198,27 @@ describe("API validation errors", () => {
     expect(failure.message.length).toBeGreaterThan(20);
   });
 
+  it("shows a refused upload in the user's language with the size limit (QA T3-08)", async () => {
+    setWindowOrigin("http://app.local:4173");
+    setTokenStorage("test-token");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      error: "upload_too_large",
+      message: "File too large (max 25MB)",
+      max_mb: 25,
+    }), { status: 413, headers: { "Content-Type": "application/json" } })));
+    const { apiFetch, localizedApiErrorText } = await loadApiModule();
+    const failure = await apiFetch("/documents/upload", { method: "POST", body: "{}" })
+      .catch((error: unknown) => error as Error & { code?: string });
+    expect(failure).toMatchObject({ status: 413, code: "upload_too_large" });
+    expect(failure.message).not.toContain("File too large");
+    expect(failure.message).toContain("25");
+    // The receipt upload (XMLHttpRequest) reads the same texts; an unknown or inherited code has none.
+    expect(localizedApiErrorText({ error: "upload_blocked_type", message: "File type is not allowed for upload" }))
+      .not.toContain("not allowed");
+    expect(localizedApiErrorText({ error: "toString", message: "x" })).toBeUndefined();
+    expect(localizedApiErrorText({ error: "some_unknown_code", message: "x" })).toBeUndefined();
+  });
+
   it("does not display a gateway HTML page as a validation message", async () => {
     setWindowOrigin("http://app.local:4173");
     setTokenStorage("test-token");

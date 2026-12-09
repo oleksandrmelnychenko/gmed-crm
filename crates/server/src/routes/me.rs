@@ -756,7 +756,13 @@ async fn download_my_document(
     .await
     {
         Ok(data) => data,
-        Err(_) => return err(StatusCode::NOT_FOUND, "Document file not found on disk"),
+        Err(_) => {
+            return super::contracts::coded_err(
+                StatusCode::NOT_FOUND,
+                "document_file_missing",
+                "Document file not found on disk",
+            );
+        }
     };
 
     let disposition = crate::content_disposition::attachment(

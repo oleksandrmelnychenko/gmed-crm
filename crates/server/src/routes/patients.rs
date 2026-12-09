@@ -1654,6 +1654,10 @@ fn earliest_birth_date() -> chrono::NaiveDate {
     chrono::NaiveDate::from_ymd_opt(1900, 1, 1).expect("valid date")
 }
 
+/// Refused with the code `minor_requires_guardian` (QA T6-09).
+const MINOR_GUARDIAN_REQUIRED: &str =
+    "Minor patients require a guardian/parent relation or guardian emergency contact";
+
 fn validate_create(req: &CreatePatientRequest) -> Result<(), &'static str> {
     let first_name = req.first_name.trim();
     let last_name = req.last_name.trim();
@@ -1728,9 +1732,7 @@ fn validate_create(req: &CreatePatientRequest) -> Result<(), &'static str> {
     }
     if is_minor_birth_date(parsed_birth_date, crate::app_time::today()) && !has_minor_guardian(req)
     {
-        return Err(
-            "Minor patients require a guardian/parent relation or guardian emergency contact",
-        );
+        return Err(MINOR_GUARDIAN_REQUIRED);
     }
     Ok(())
 }
@@ -3504,6 +3506,13 @@ async fn create_patient(
     auth.require_any_role(&[Role::Ceo, Role::PatientManager])?;
 
     if let Err(msg) = validate_create(&body) {
+        if msg == MINOR_GUARDIAN_REQUIRED {
+            return Err(super::contracts::coded_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "minor_requires_guardian",
+                msg,
+            ));
+        }
         return Err(err(StatusCode::UNPROCESSABLE_ENTITY, msg));
     }
 
@@ -4339,9 +4348,10 @@ async fn update_patient(
         };
 
         if !has_existing_guardian_relation {
-            return err(
+            return super::contracts::coded_err(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "Minor patients require a guardian/parent relation or guardian emergency contact",
+                "minor_requires_guardian",
+                MINOR_GUARDIAN_REQUIRED,
             );
         }
     }
@@ -4444,7 +4454,11 @@ async fn update_patient(
             {
                 Ok(normalized) => normalized,
                 Err(field_error) => {
-                    return err(StatusCode::UNPROCESSABLE_ENTITY, field_error.message);
+                    return super::contracts::coded_err(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        field_error.code,
+                        field_error.message,
+                    );
                 }
             }
         }
@@ -4494,7 +4508,12 @@ async fn update_patient(
             crate::app_time::today(),
         )
     {
-        return err(StatusCode::UNPROCESSABLE_ENTITY, field_error.message);
+        // The rule's code, so the profile says it in the user's language (QA T6-09).
+        return super::contracts::coded_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            field_error.code,
+            field_error.message,
+        );
     }
     // DSGVO consent and the confidentiality release follow signed documents
     // only (owner decision 2026-10-12): a changed value is refused for every

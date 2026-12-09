@@ -1174,13 +1174,10 @@ async fn parse_expense_multipart(mut multipart: Multipart) -> Result<ExpenseMult
             input.declared_mime = field.content_type().map(ToOwned::to_owned);
             let bytes = field.bytes().await.map_err(|error| {
                 tracing::warn!(error = %error, "read concierge receipt file");
-                err(error.status(), "Failed to read receipt file")
+                crate::file_sniff::upload_read_failure(&error, MAX_FILE_SIZE)
             })?;
             if bytes.len() > MAX_FILE_SIZE {
-                return Err(err(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "File too large (max 25MB)",
-                ));
+                return Err(crate::file_sniff::upload_too_large(MAX_FILE_SIZE));
             }
             input.file_data = Some(bytes.to_vec());
             continue;
@@ -1388,19 +1385,21 @@ async fn submit_expense_for_scope(
             ) {
                 Ok(Some(value)) => value,
                 Ok(None) => {
-                    return err(
+                    return super::contracts::coded_err(
                         StatusCode::UNPROCESSABLE_ENTITY,
+                        "receipt_file_type_not_allowed",
                         "Receipt must be a PDF, JPEG, PNG, or WEBP file",
                     );
                 }
-                Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+                Err(message) => return crate::file_sniff::upload_refusal(message),
             };
             if !matches!(
                 mime_type.as_str(),
                 "application/pdf" | "image/jpeg" | "image/png" | "image/webp"
             ) {
-                return err(
+                return super::contracts::coded_err(
                     StatusCode::UNPROCESSABLE_ENTITY,
+                    "receipt_file_type_not_allowed",
                     "Receipt must be a PDF, JPEG, PNG, or WEBP file",
                 );
             }
@@ -1692,7 +1691,8 @@ async fn submit_expense_for_scope(
         .bind(document_id)
         .bind(patient_id)
         .bind(input.order_id)
-        .bind(format!("Receipt - {vendor}"))
+        // Stored document titles are German like the printed documents (QA T7-13).
+        .bind(format!("Beleg - {vendor}"))
         .bind(&original_filename)
         .bind(&receipt.mime_type)
         .bind(file_size)
@@ -2459,7 +2459,13 @@ async fn download_receipt_for_scope(
     .await
     {
         Ok(value) => value,
-        Err(_) => return err(StatusCode::NOT_FOUND, "Receipt file not found on disk"),
+        Err(_) => {
+            return super::contracts::coded_err(
+                StatusCode::NOT_FOUND,
+                "document_file_missing",
+                "Receipt file not found on disk",
+            );
+        }
     };
     let disposition = crate::content_disposition::attachment(&filename);
     (
@@ -3039,9 +3045,9 @@ async fn post_expense_for_scope(
     .bind(initial_paid_by)
     .bind(expense.service_delivered)
     .bind(paid_at)
+    // German like the printed documents, without the technical id (QA T7-13).
     .bind(format!(
-        "Concierge receipt expense {} - {}{}",
-        expense.id,
+        "Concierge-Beleg - {}{}",
         expense.vendor_name,
         expense
             .note
