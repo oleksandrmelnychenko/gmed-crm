@@ -1162,7 +1162,8 @@ export function StaffAccessSheet({
                   <div className="space-y-1">
                     <AdminSectionTitle icon={ContactRound}>{copy.profile}</AdminSectionTitle>
                   </div>
-                  <div className="flex gap-2">
+                  {/* Wraps on a phone instead of cutting «Дублировать профиль» (QA T8-24). */}
+                  <div className="flex flex-wrap gap-2">
                     <Button type="button" size="sm" variant="outline" onClick={() => openProfileForm("create")}>
                       <Plus className="size-3.5" />
                       {copy.create}
