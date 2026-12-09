@@ -6,7 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::Utc;
-use gmed_domain::role::Role;
+use gmed_domain::access::capabilities::Capability;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -72,9 +72,7 @@ pub(super) async fn save(
     Path(id): Path<Uuid>,
     Json(body): Json<Terms>,
 ) -> Response {
-    if let Err(response) =
-        auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge])
-    {
+    if let Err(response) = auth.require_capability(Capability::HotelsEdit) {
         return response;
     }
     if let Err(response) =

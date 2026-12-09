@@ -9,7 +9,7 @@ use axum::{
     routing::get,
 };
 use chrono::NaiveDate;
-use gmed_domain::role::Role;
+use gmed_domain::access::capabilities::Capability;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -254,7 +254,7 @@ enum Action {
 async fn access(state: &AppState, auth: &AuthUser, patient_id: Uuid) -> Result<(), Response> {
     // These roles use the unrestricted patient editor. Other roles must not
     // receive insurance or compliance data through this endpoint.
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager])?;
+    auth.require_capability(Capability::OrdersEdit)?;
     if !super::patients::has_patient_edit_access(state, auth, patient_id).await? {
         return Err(error(StatusCode::FORBIDDEN, "Insufficient permissions"));
     }

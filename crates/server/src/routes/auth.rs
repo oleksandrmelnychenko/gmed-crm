@@ -59,15 +59,17 @@ struct LoginUserRow {
     password_changed_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct RefreshRequest {
-    refresh_token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
 }
 
 #[derive(Serialize)]
 struct AuthResponse {
     access_token: String,
-    refresh_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refresh_token: Option<String>,
     token_type: &'static str,
     expires_in: i64,
     /// The account must replace its password before using the workspace.
@@ -75,6 +77,153 @@ struct AuthResponse {
     /// The role must use a second factor and none is enrolled yet: the
     /// session reaches only the two-factor setup.
     totp_enrolment_required: bool,
+}
+
+pub(crate) const REFRESH_COOKIE_NAME: &str = "gmed_refresh_token";
+const REFRESH_COOKIE_PATH: &str = "/api/v1/auth";
+const AUTH_TRANSPORT_HEADER: &str = "x-auth-transport";
+
+/// Web browsers opt into cookie-only refresh transport by sending
+/// `X-Auth-Transport: cookie`. Native clients (Android Keystore, scan-agent)
+/// omit the header and keep receiving `refresh_token` in JSON.
+pub(crate) fn prefers_cookie_transport(headers: &HeaderMap) -> bool {
+    headers
+        .get(AUTH_TRANSPORT_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("cookie"))
+}
+
+fn should_set_secure_cookie(headers: &HeaderMap, state: &AppState) -> bool {
+    if headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"))
+    {
+        return true;
+    }
+    if std::env::var("GMED_ENV")
+        .ok()
+        .is_some_and(|env| env.trim().eq_ignore_ascii_case("production"))
+    {
+        return true;
+    }
+    let mut origins = state
+        .cors_origin
+        .split(',')
+        .map(str::trim)
+        .filter(|origin| !origin.is_empty())
+        .peekable();
+    origins.peek().is_some() && origins.all(|origin| origin.starts_with("https://"))
+}
+
+pub(crate) fn refresh_cookie_max_age_secs(settings: &crate::settings::TokenSettings) -> i64 {
+    settings.refresh_token_days.max(1).saturating_mul(86_400)
+}
+
+fn build_refresh_cookie_header(token: &str, max_age_secs: i64, secure: bool) -> Option<String> {
+    if !token
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return None;
+    }
+    let mut cookie = format!(
+        "{REFRESH_COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path={REFRESH_COOKIE_PATH}; Max-Age={max_age_secs}"
+    );
+    if secure {
+        cookie.push_str("; Secure");
+    }
+    Some(cookie)
+}
+
+pub(crate) fn attach_refresh_cookie(
+    response: &mut axum::response::Response,
+    headers: &HeaderMap,
+    state: &AppState,
+    refresh_token: &str,
+    settings: &crate::settings::TokenSettings,
+) {
+    let secure = should_set_secure_cookie(headers, state);
+    if let Some(cookie) =
+        build_refresh_cookie_header(refresh_token, refresh_cookie_max_age_secs(settings), secure)
+        && let Ok(header_value) = axum::http::HeaderValue::from_str(&cookie)
+    {
+        response
+            .headers_mut()
+            .append(axum::http::header::SET_COOKIE, header_value);
+    }
+}
+
+pub(crate) fn attach_clear_refresh_cookie(
+    response: &mut axum::response::Response,
+    headers: &HeaderMap,
+    state: &AppState,
+) {
+    let secure = should_set_secure_cookie(headers, state);
+    if let Some(cookie) = build_refresh_cookie_header("", 0, secure)
+        && let Ok(header_value) = axum::http::HeaderValue::from_str(&cookie)
+    {
+        response
+            .headers_mut()
+            .append(axum::http::header::SET_COOKIE, header_value);
+    }
+}
+
+fn extract_refresh_cookie(headers: &HeaderMap) -> Option<String> {
+    for header_value in headers.get_all(axum::http::header::COOKIE) {
+        let Ok(raw) = header_value.to_str() else {
+            continue;
+        };
+        for pair in raw.split(';') {
+            let Some((name, value)) = pair.trim().split_once('=') else {
+                continue;
+            };
+            if name.trim() == REFRESH_COOKIE_NAME {
+                let token = value.trim();
+                if !token.is_empty() {
+                    return Some(token.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Defense-in-depth CSRF check for cookie-authenticated refresh calls: if the
+/// browser sent an `Origin` header, it must match an allowed `CORS_ORIGIN` or
+/// the request's own `Host`.
+fn check_cookie_refresh_origin(headers: &HeaderMap, state: &AppState) -> bool {
+    let Some(origin) = headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return true;
+    };
+    if state
+        .cors_origin
+        .split(',')
+        .map(str::trim)
+        .any(|allowed| !allowed.is_empty() && allowed.eq_ignore_ascii_case(origin))
+    {
+        return true;
+    }
+    if let Some(host) = headers
+        .get(axum::http::header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let origin_host = origin
+            .strip_prefix("https://")
+            .or_else(|| origin.strip_prefix("http://"));
+        if origin_host.is_some_and(|candidate| candidate.eq_ignore_ascii_case(host)) {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Serialize)]
@@ -98,8 +247,8 @@ fn validate_login(req: &LoginRequest) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn validate_refresh(req: &RefreshRequest) -> Result<(), &'static str> {
-    if req.refresh_token.is_empty() || req.refresh_token.len() > 256 {
+fn validate_refresh_token(token: &str) -> Result<(), &'static str> {
+    if token.is_empty() || token.len() > 256 {
         return Err("Invalid refresh token");
     }
     Ok(())
@@ -625,28 +774,61 @@ async fn login(
     )
     .increment(1);
 
-    with_no_store(
+    let cookie_only = prefers_cookie_transport(&headers);
+    let mut response = with_no_store(
         Json(AuthResponse {
             access_token: pair.access_token,
-            refresh_token: pair.refresh_token,
+            refresh_token: (!cookie_only).then(|| pair.refresh_token.clone()),
             token_type: "Bearer",
             expires_in: pair.expires_in,
             password_change_required: pair.password_change_required,
             totp_enrolment_required: pair.totp_enrolment_required,
         })
         .into_response(),
-    )
+    );
+    attach_refresh_cookie(
+        &mut response,
+        &headers,
+        &state,
+        &pair.refresh_token,
+        &settings,
+    );
+    response
 }
 
 async fn refresh(
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
-    Json(body): Json<RefreshRequest>,
+    body: Option<Json<RefreshRequest>>,
 ) -> impl IntoResponse {
     let ip = request_ip(&headers, peer);
-    if let Err(msg) = validate_refresh(&body) {
+    let body_token = body
+        .and_then(|Json(payload)| payload.refresh_token)
+        .map(|token| token.trim().to_string())
+        .filter(|token| !token.is_empty());
+    let (refresh_token, from_cookie) = match body_token {
+        Some(token) => (token, false),
+        None => match extract_refresh_cookie(&headers) {
+            Some(token) => (token, true),
+            None => {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "validation_error",
+                    "Invalid refresh token",
+                );
+            }
+        },
+    };
+    if let Err(msg) = validate_refresh_token(&refresh_token) {
         return err(StatusCode::UNPROCESSABLE_ENTITY, "validation_error", msg);
+    }
+    if from_cookie && !check_cookie_refresh_origin(&headers, &state) {
+        return err(
+            StatusCode::FORBIDDEN,
+            "csrf_origin_mismatch",
+            "Cross-origin cookie refresh is not permitted",
+        );
     }
 
     // The IP allow-list holds for the whole session, not only its start. The
@@ -667,25 +849,31 @@ async fn refresh(
     }
 
     let settings = state.settings.get().await;
-    match tokens::rotate_refresh_token(
-        &state.db,
-        state.jwt_secret(),
-        &body.refresh_token,
-        &settings,
-    )
-    .await
+    let cookie_only = prefers_cookie_transport(&headers) || from_cookie;
+    match tokens::rotate_refresh_token(&state.db, state.jwt_secret(), &refresh_token, &settings)
+        .await
     {
-        Ok(pair) => with_no_store(
-            Json(AuthResponse {
-                access_token: pair.access_token,
-                refresh_token: pair.refresh_token,
-                token_type: "Bearer",
-                expires_in: pair.expires_in,
-                password_change_required: pair.password_change_required,
-                totp_enrolment_required: pair.totp_enrolment_required,
-            })
-            .into_response(),
-        ),
+        Ok(pair) => {
+            let mut response = with_no_store(
+                Json(AuthResponse {
+                    access_token: pair.access_token,
+                    refresh_token: (!cookie_only).then(|| pair.refresh_token.clone()),
+                    token_type: "Bearer",
+                    expires_in: pair.expires_in,
+                    password_change_required: pair.password_change_required,
+                    totp_enrolment_required: pair.totp_enrolment_required,
+                })
+                .into_response(),
+            );
+            attach_refresh_cookie(
+                &mut response,
+                &headers,
+                &state,
+                &pair.refresh_token,
+                &settings,
+            );
+            response
+        }
 
         Err(tokens::TokenError::TheftDetected) => {
             state.audit_sender.try_send(audit::auth_event(
@@ -694,17 +882,23 @@ async fn refresh(
                 ip_hash_opt(&state, ip.as_deref()),
                 json!({ "severity": "critical" }),
             ));
-            err(
+            let mut response = err(
                 StatusCode::UNAUTHORIZED,
                 "token_theft_detected",
                 "Suspicious token reuse detected. All sessions have been revoked.",
-            )
+            );
+            attach_clear_refresh_cookie(&mut response, &headers, &state);
+            response
         }
-        Err(tokens::TokenError::InvalidToken | tokens::TokenError::Expired) => err(
-            StatusCode::UNAUTHORIZED,
-            "invalid_token",
-            "Refresh token is invalid or expired",
-        ),
+        Err(tokens::TokenError::InvalidToken | tokens::TokenError::Expired) => {
+            let mut response = err(
+                StatusCode::UNAUTHORIZED,
+                "invalid_token",
+                "Refresh token is invalid or expired",
+            );
+            attach_clear_refresh_cookie(&mut response, &headers, &state);
+            response
+        }
         Err(tokens::TokenError::FamilyRevoked) => {
             state.audit_sender.try_send(audit::auth_event(
                 "refresh_family_revoked",
@@ -712,11 +906,13 @@ async fn refresh(
                 ip_hash_opt(&state, ip.as_deref()),
                 json!({}),
             ));
-            err(
+            let mut response = err(
                 StatusCode::UNAUTHORIZED,
                 "session_revoked",
                 "This session has been revoked",
-            )
+            );
+            attach_clear_refresh_cookie(&mut response, &headers, &state);
+            response
         }
         Err(tokens::TokenError::MaintenanceMode) => {
             let msg = if settings.maintenance_message.trim().is_empty() {
@@ -734,7 +930,11 @@ async fn refresh(
     }
 }
 
-async fn logout(State(state): State<AppState>, Extension(auth): Extension<AuthUser>) -> StatusCode {
+async fn logout(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    headers: HeaderMap,
+) -> axum::response::Response {
     if let Err(e) = blacklist::revoke_token(
         &state.db,
         auth.access_token_jti,
@@ -749,13 +949,16 @@ async fn logout(State(state): State<AppState>, Extension(auth): Extension<AuthUs
     }
     tokens::revoke_family(&state.db, auth.family_id, "user_logout").await;
     tracing::info!(user_id = %auth.user_id, family_id = %auth.family_id, "User logged out");
-    StatusCode::NO_CONTENT
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    attach_clear_refresh_cookie(&mut response, &headers, &state);
+    response
 }
 
 async fn logout_all(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
-) -> StatusCode {
+    headers: HeaderMap,
+) -> axum::response::Response {
     if let Err(e) = blacklist::revoke_token(
         &state.db,
         auth.access_token_jti,
@@ -770,7 +973,9 @@ async fn logout_all(
     }
     tokens::revoke_all_families(&state.db, auth.user_id, "user_logout_all").await;
     tracing::info!(user_id = %auth.user_id, "User logged out from all devices");
-    StatusCode::NO_CONTENT
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    attach_clear_refresh_cookie(&mut response, &headers, &state);
+    response
 }
 
 async fn list_sessions(
@@ -816,6 +1021,7 @@ async fn list_sessions(
 async fn revoke_session(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
+    headers: HeaderMap,
     Path(family_id): Path<Uuid>,
 ) -> impl IntoResponse {
     let belongs = sqlx::query_scalar!(
@@ -848,7 +1054,11 @@ async fn revoke_session(
     }
     tokens::revoke_family(&state.db, family_id, "user_revoked_session").await;
     tracing::info!(user_id = %auth.user_id, family_id = %family_id, "Session revoked");
-    StatusCode::NO_CONTENT.into_response()
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if family_id == auth.family_id {
+        attach_clear_refresh_cookie(&mut response, &headers, &state);
+    }
+    response
 }
 
 /// Stores the hash of a fresh poll secret on a pending login and returns the
@@ -1084,18 +1294,30 @@ async fn check_pending(
         }),
     ));
 
-    with_no_store(
-        Json(serde_json::json!({
-            "status": "approved",
-            "access_token": pair.access_token,
-            "refresh_token": pair.refresh_token,
-            "token_type": "Bearer",
-            "expires_in": pair.expires_in,
-            "password_change_required": pair.password_change_required,
-            "totp_enrolment_required": pair.totp_enrolment_required,
-        }))
-        .into_response(),
-    )
+    let cookie_only = prefers_cookie_transport(&headers);
+    let mut payload = serde_json::json!({
+        "status": "approved",
+        "access_token": pair.access_token,
+        "token_type": "Bearer",
+        "expires_in": pair.expires_in,
+        "password_change_required": pair.password_change_required,
+        "totp_enrolment_required": pair.totp_enrolment_required,
+    });
+    if !cookie_only && let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            "refresh_token".to_string(),
+            serde_json::Value::String(pair.refresh_token.clone()),
+        );
+    }
+    let mut response = with_no_store(Json(payload).into_response());
+    attach_refresh_cookie(
+        &mut response,
+        &headers,
+        &state,
+        &pair.refresh_token,
+        &settings,
+    );
+    response
 }
 
 fn with_no_store(mut response: axum::response::Response) -> axum::response::Response {
@@ -1198,5 +1420,52 @@ mod tests {
             "Bearer ".parse().unwrap(),
         );
         assert_eq!(pending_poll_secret(&headers), None);
+    }
+
+    #[test]
+    fn refresh_cookie_parses_and_formats_strict_httponly_attributes() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(extract_refresh_cookie(&headers), None);
+        headers.insert(
+            axum::http::header::COOKIE,
+            "other=1; gmed_refresh_token=deadbeef0123; theme=dark"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(
+            extract_refresh_cookie(&headers).as_deref(),
+            Some("deadbeef0123")
+        );
+
+        let secure_cookie = build_refresh_cookie_header("deadbeef0123", 604_800, true).unwrap();
+        assert_eq!(
+            secure_cookie,
+            "gmed_refresh_token=deadbeef0123; HttpOnly; SameSite=Strict; Path=/api/v1/auth; Max-Age=604800; Secure"
+        );
+        let clear_cookie = build_refresh_cookie_header("", 0, false).unwrap();
+        assert_eq!(
+            clear_cookie,
+            "gmed_refresh_token=; HttpOnly; SameSite=Strict; Path=/api/v1/auth; Max-Age=0"
+        );
+        assert!(build_refresh_cookie_header("bad;injected", 60, true).is_none());
+    }
+
+    #[test]
+    fn cookie_transport_header_controls_json_refresh_token_omission() {
+        let mut headers = HeaderMap::new();
+        assert!(!prefers_cookie_transport(&headers));
+        headers.insert("x-auth-transport", "cookie".parse().unwrap());
+        assert!(prefers_cookie_transport(&headers));
+
+        let omitted = serde_json::to_value(AuthResponse {
+            access_token: "acc".to_string(),
+            refresh_token: None,
+            token_type: "Bearer",
+            expires_in: 900,
+            password_change_required: false,
+            totp_enrolment_required: false,
+        })
+        .unwrap();
+        assert!(omitted.get("refresh_token").is_none());
     }
 }

@@ -3503,7 +3503,7 @@ async fn create_patient(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<CreatePatientRequest>,
 ) -> impl IntoResponse {
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager])?;
+    auth.require_capability(Capability::PatientsEdit)?;
 
     if let Err(msg) = validate_create(&body) {
         if msg == MINOR_GUARDIAN_REQUIRED {
@@ -3926,7 +3926,7 @@ async fn update_patient(
     Path(patient_uuid): Path<Uuid>,
     Json(body): Json<UpdatePatientRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsEdit) {
         return e;
     }
     match has_patient_edit_access(&state, &auth, patient_uuid).await {
@@ -6097,7 +6097,7 @@ async fn update_patient_vital_measurement(
     Path((patient_uuid, measurement_uuid)): Path<(Uuid, Uuid)>,
     Json(raw_body): Json<Value>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
 
@@ -6227,7 +6227,7 @@ async fn delete_patient_vital_measurement(
     Extension(auth): Extension<AuthUser>,
     Path((patient_uuid, measurement_uuid)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
 
@@ -6389,7 +6389,7 @@ async fn create_patient_card_entry(
     Path(patient_uuid): Path<Uuid>,
     Json(body): Json<CreatePatientCardEntryRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
 
@@ -6542,7 +6542,7 @@ async fn create_patient_medical_order(
     Path(patient_uuid): Path<Uuid>,
     Json(body): Json<CreatePatientMedicalOrderRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
 
@@ -6634,7 +6634,7 @@ async fn update_patient_medical_order(
     Path((patient_uuid, medical_order_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpdatePatientMedicalOrderRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
 
@@ -6881,7 +6881,7 @@ async fn create_patient_risk_score(
     Path(patient_uuid): Path<Uuid>,
     Json(body): Json<CreatePatientRiskScoreRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
 
@@ -6963,7 +6963,7 @@ async fn update_patient_risk_score(
     Path((patient_uuid, risk_score_uuid)): Path<(Uuid, Uuid)>,
     Json(body): Json<CreatePatientRiskScoreRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
 
@@ -7063,7 +7063,7 @@ async fn delete_patient_risk_score(
     Extension(auth): Extension<AuthUser>,
     Path((patient_uuid, risk_score_uuid)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
 
@@ -8256,7 +8256,7 @@ async fn activate_patient_portal_account(
     Path(patient_uuid): Path<Uuid>,
     Json(body): Json<ActivatePatientPortalAccountRequest>,
 ) -> Result<(StatusCode, Json<Value>), axum::response::Response> {
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager])?;
+    auth.require_capability(Capability::PatientsEdit)?;
 
     if !has_patient_edit_access(&state, &auth, patient_uuid).await? {
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
@@ -9031,14 +9031,7 @@ async fn list_patient_appointments(
     // same as `/appointments` answers it 403. The CEO assistant reads them
     // read-only, as `/appointments?patient_id=` (owner decision 2026-10-11).
     auth.require_capability(Capability::AppointmentsView)?;
-    auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-    ])?;
+    auth.require_capability(Capability::AppointmentsView)?;
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
 
     // A visible patient opens its calendar only for roles whose appointment
@@ -9148,15 +9141,7 @@ async fn list_patient_documents(
     // 2026-10-11): the same per-document rule below admits only what the
     // assistant may open — e.g. a medical document once it is released. This
     // endpoint only reads.
-    auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::Billing,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-    ])?;
+    auth.require_capability(Capability::DocumentsView)?;
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
     let hide_medical_documents = auth.role == Role::Concierge;
     let document_view_acl =
@@ -10469,12 +10454,7 @@ async fn get_patient_recheck(
     Extension(auth): Extension<AuthUser>,
     Path(patient_uuid): Path<Uuid>,
 ) -> Result<Json<Value>, axum::response::Response> {
-    auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::Billing,
-    ])?;
+    auth.require_capability(Capability::InvoicesView)?;
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
 
     let Some(readiness) = load_patient_recheck_readiness(&state, patient_uuid).await? else {
@@ -10500,12 +10480,7 @@ async fn list_patient_framework_contracts(
     Extension(auth): Extension<AuthUser>,
     Path(patient_uuid): Path<Uuid>,
 ) -> Result<Json<Vec<Value>>, axum::response::Response> {
-    auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::Billing,
-    ])?;
+    auth.require_capability(Capability::ContractsView)?;
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
 
     let rows = sqlx::query(
@@ -10837,12 +10812,7 @@ async fn list_patient_invoices(
     Extension(auth): Extension<AuthUser>,
     Path(patient_uuid): Path<Uuid>,
 ) -> Result<Json<Vec<Value>>, axum::response::Response> {
-    auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::Billing,
-    ])?;
+    auth.require_capability(Capability::InvoicesView)?;
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
 
     let rows = sqlx::query(
@@ -10920,12 +10890,7 @@ async fn get_patient_service_report(
     Extension(auth): Extension<AuthUser>,
     Path(patient_uuid): Path<Uuid>,
 ) -> Result<Json<Value>, axum::response::Response> {
-    auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::Billing,
-    ])?;
+    auth.require_capability(Capability::InvoicesView)?;
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
 
     let summary_row = sqlx::query(
@@ -11115,16 +11080,7 @@ async fn list_relations(
     Extension(auth): Extension<AuthUser>,
     Path(patient_uuid): Path<Uuid>,
 ) -> Result<Json<Vec<Value>>, axum::response::Response> {
-    auth.require_any_role(&[
-        Role::Ceo,
-        // Read-only, like every patient tab of the CEO Assistant (QA E-41).
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::Billing,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-    ])?;
+    auth.require_capability(Capability::PatientsView)?;
     ensure_patient_visible(&state, &auth, patient_uuid).await?;
     let linked_patient_view_rules = load_patient_view_rule_scope(&state, &auth).await?;
     let linked_patient_requires_assignment = access::requires_patient_assignment(auth.role);
@@ -11374,7 +11330,7 @@ async fn create_relation(
     Json(body): Json<UpsertRelationRequest>,
 ) -> Result<(StatusCode, Json<Value>), axum::response::Response> {
     const FAILED: &str = "Failed to create patient relation";
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager])?;
+    auth.require_capability(Capability::PatientsEdit)?;
     ensure_patient_editable(&state, &auth, patient_uuid).await?;
     validate_relation_request(&body, patient_uuid)?;
 
@@ -11470,7 +11426,7 @@ async fn update_relation(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, axum::response::Response> {
     const FAILED: &str = "Failed to update patient relation";
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager])?;
+    auth.require_capability(Capability::PatientsEdit)?;
     ensure_patient_editable(&state, &auth, patient_uuid).await?;
     // Profile edits do not reassign a relationship. Only an explicit link field
     // can change it; this also protects links hidden by patient access rules.
@@ -11717,7 +11673,7 @@ async fn link_relation(
     Json(body): Json<LinkRelationRequest>,
 ) -> Result<Json<Value>, axum::response::Response> {
     const FAILED: &str = "Failed to link patient relation";
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager])?;
+    auth.require_capability(Capability::PatientsEdit)?;
     ensure_patient_editable(&state, &auth, patient_uuid).await?;
     ensure_related_patient_usable(&state, &auth, body.related_patient_id).await?;
     let candidates = relation_link_candidates(&state.db, patient_uuid)
@@ -11791,7 +11747,7 @@ async fn delete_relation(
     Path((patient_uuid, relation_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>, axum::response::Response> {
     const FAILED: &str = "Failed to delete patient relation";
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager])?;
+    auth.require_capability(Capability::PatientsEdit)?;
     ensure_patient_editable(&state, &auth, patient_uuid).await?;
 
     let mut transaction = state
@@ -14852,7 +14808,7 @@ async fn revoke_assignment(
     Path(patient_id): Path<Uuid>,
     Json(body): Json<RevokeRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsAssign) {
         return e;
     }
     // Taking access away only narrows processing, so it stays possible on a
@@ -14997,7 +14953,7 @@ async fn activate_patient(
     Extension(auth): Extension<AuthUser>,
     Path(patient_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsEdit) {
         return e;
     }
     match has_patient_edit_access(&state, &auth, patient_id).await {
@@ -15064,7 +15020,7 @@ async fn deactivate_patient(
     Extension(auth): Extension<AuthUser>,
     Path(patient_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsEdit) {
         return e;
     }
     // Closing a restricted (Art. 18) file only narrows processing and starts

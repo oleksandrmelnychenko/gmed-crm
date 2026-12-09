@@ -2200,7 +2200,7 @@ async fn create_specialization(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<UpsertSpecializationRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
 
@@ -2284,7 +2284,7 @@ async fn update_specialization(
     Path(specialization_id): Path<Uuid>,
     Json(body): Json<UpsertSpecializationRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
 
@@ -2362,7 +2362,7 @@ async fn delete_specialization(
     Extension(auth): Extension<AuthUser>,
     Path(specialization_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
 
@@ -2450,7 +2450,7 @@ async fn create_specialization_work_type(
     Path(specialization_id): Path<Uuid>,
     Json(body): Json<UpsertSpecializationWorkTypeRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
 
@@ -2596,7 +2596,7 @@ async fn update_specialization_work_type(
     Path((specialization_id, work_type_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpsertSpecializationWorkTypeRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
 
@@ -2804,7 +2804,7 @@ async fn toggle_specialization_work_type_active(
     work_type_id: Uuid,
     is_active: bool,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
 
@@ -2865,7 +2865,7 @@ async fn delete_specialization_work_type(
     Extension(auth): Extension<AuthUser>,
     Path((specialization_id, work_type_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
 
@@ -2969,7 +2969,7 @@ async fn create_provider_staff_role(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<UpsertProviderStaffRoleRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
 
@@ -3035,7 +3035,7 @@ async fn update_provider_staff_role(
     Path(role_id): Path<Uuid>,
     Json(body): Json<UpsertProviderStaffRoleRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
 
@@ -3108,7 +3108,7 @@ async fn create_provider(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<UpsertProviderRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
 
@@ -3523,7 +3523,7 @@ async fn update_provider(
     Path(provider_id): Path<Uuid>,
     Json(body): Json<UpsertProviderRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
 
@@ -3790,7 +3790,7 @@ async fn delete_provider(
     Extension(auth): Extension<AuthUser>,
     Path(provider_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -3914,7 +3914,7 @@ async fn create_provider_template(
     Path(provider_id): Path<Uuid>,
     Json(body): Json<UpsertProviderTemplateRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -4022,7 +4022,7 @@ async fn update_provider_template(
     Path((provider_id, template_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpsertProviderTemplateRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -4193,7 +4193,7 @@ async fn create_doctor_relationship(
     Path((provider_id, doctor_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpsertDoctorRelationshipRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -4308,7 +4308,7 @@ async fn update_doctor_relationship(
     Path((provider_id, doctor_id, relationship_id)): Path<(Uuid, Uuid, Uuid)>,
     Json(body): Json<UpsertDoctorRelationshipRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -4488,7 +4488,7 @@ async fn delete_doctor_relationship(
     Extension(auth): Extension<AuthUser>,
     Path((provider_id, doctor_id, relationship_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -4982,7 +4982,7 @@ async fn create_doctor(
     Path(provider_id): Path<Uuid>,
     Json(body): Json<UpsertDoctorRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -5222,7 +5222,7 @@ async fn update_doctor(
     Path((provider_id, doctor_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpsertDoctorRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -5407,7 +5407,7 @@ async fn delete_doctor(
     Extension(auth): Extension<AuthUser>,
     Path((provider_id, doctor_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -5608,7 +5608,7 @@ async fn create_provider_staff(
     Path(provider_id): Path<Uuid>,
     Json(body): Json<UpsertProviderStaffRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -5728,7 +5728,7 @@ async fn update_provider_staff(
     Path((provider_id, staff_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpsertProviderStaffRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -5836,7 +5836,7 @@ async fn delete_provider_staff(
     Extension(auth): Extension<AuthUser>,
     Path((provider_id, staff_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -5973,7 +5973,7 @@ async fn create_service(
     Path(provider_id): Path<Uuid>,
     Json(body): Json<UpsertServiceRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -6081,7 +6081,7 @@ async fn update_service(
     Path((provider_id, service_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpsertServiceRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -6172,7 +6172,7 @@ async fn delete_service(
     Extension(auth): Extension<AuthUser>,
     Path((provider_id, service_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersEdit) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -7663,7 +7663,7 @@ async fn toggle_provider_active(
     provider_id: Uuid,
     is_active: bool,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
     if let Err(resp) = ensure_provider_access(&state, &auth, provider_id, true).await {
@@ -8379,7 +8379,7 @@ async fn toggle_specialization_active(
     specialization_id: Uuid,
     is_active: bool,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
 
@@ -8571,7 +8571,7 @@ async fn toggle_provider_staff_role_active(
     role_id: Uuid,
     is_active: bool,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::ProvidersRegistry) {
         return e;
     }
 

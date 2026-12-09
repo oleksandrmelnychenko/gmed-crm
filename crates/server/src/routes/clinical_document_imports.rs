@@ -2046,15 +2046,7 @@ async fn persist_imported_medication(
             "Failed to persist imported medication",
         );
     }
-    if let Err(error) = tx.commit().await {
-        tracing::error!(error = %error, import_id = %import_id, "commit imported medication");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to persist imported medication",
-        );
-    }
-
-    state.audit_sender.try_send(audit::domain_event(
+    let med_audit = audit::domain_event(
         "clinical_document_medication_persisted",
         Some(auth.user_id),
         "patient",
@@ -2068,7 +2060,21 @@ async fn persist_imported_medication(
             "source_date": medication.source_date,
             "match_candidate_count": match_candidate_count,
         }),
-    ));
+    );
+    if let Err(error) = audit::write_in_transaction(&mut tx, &med_audit).await {
+        tracing::error!(error = %error, import_id = %import_id, "audit imported medication");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to persist imported medication",
+        );
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, import_id = %import_id, "commit imported medication");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to persist imported medication",
+        );
+    }
     crate::realtime::publish_patient_event(
         &state,
         Some(auth.user_id),
@@ -2281,6 +2287,13 @@ async fn create_import(
         }
     }
 
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(error = %error, patient_id = %patient_id, document_id = %body.document_id, "begin clinical document import");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create import");
+        }
+    };
     let row = match sqlx::query(
         r#"INSERT INTO clinical_document_imports
                (patient_id, document_id, requested_by)
@@ -2300,7 +2313,7 @@ async fn create_import(
     .bind(patient_id)
     .bind(body.document_id)
     .bind(auth.user_id)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await
     {
         Ok(row) => row,
@@ -2311,13 +2324,21 @@ async fn create_import(
     };
 
     let import_id: Uuid = row.get("id");
-    state.audit_sender.try_send(audit::domain_event(
+    let create_audit = audit::domain_event(
         "clinical_document_import_requested",
         Some(auth.user_id),
         "clinical_document_import",
         Some(import_id),
         json!({ "patient_id": patient_id, "document_id": body.document_id }),
-    ));
+    );
+    if let Err(error) = audit::write_in_transaction(&mut tx, &create_audit).await {
+        tracing::error!(error = %error, import_id = %import_id, "audit clinical document import request");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create import");
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, import_id = %import_id, "commit clinical document import request");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create import");
+    }
 
     let payload = match fetch_import(&state, patient_id, import_id).await {
         Ok(Some(full_row)) => import_json(&full_row),
@@ -2401,6 +2422,13 @@ async fn delete_import(
         return response;
     }
 
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(error = %error, import_id = %import_id, patient_id = %patient_id, "begin delete clinical document import");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete import");
+        }
+    };
     let row = match sqlx::query(
         r#"UPDATE clinical_document_imports
            SET deleted_at = now(), worker_id = NULL, locked_at = NULL, updated_at = now()
@@ -2410,7 +2438,7 @@ async fn delete_import(
     )
     .bind(import_id)
     .bind(patient_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await
     {
         Ok(Some(row)) => row,
@@ -2424,7 +2452,7 @@ async fn delete_import(
             )
             .bind(import_id)
             .bind(patient_id)
-            .fetch_one(&state.db)
+            .fetch_one(&mut *tx)
             .await
             .unwrap_or(false);
             return if applying {
@@ -2442,7 +2470,7 @@ async fn delete_import(
         }
     };
 
-    state.audit_sender.try_send(audit::domain_event(
+    let delete_audit = audit::domain_event(
         "clinical_document_import_deleted",
         Some(auth.user_id),
         "clinical_document_import",
@@ -2452,7 +2480,15 @@ async fn delete_import(
             "document_id": row.get::<Uuid, _>("document_id"),
             "previous_status": row.get::<String, _>("status"),
         }),
-    ));
+    );
+    if let Err(error) = audit::write_in_transaction(&mut tx, &delete_audit).await {
+        tracing::error!(error = %error, import_id = %import_id, "audit delete clinical document import");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete import");
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, import_id = %import_id, "commit delete clinical document import");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to delete import");
+    }
 
     StatusCode::NO_CONTENT.into_response()
 }
@@ -2487,6 +2523,13 @@ async fn retry_import(
     if let Err(response) = ensure_document_access(&state, &auth, existing_document_id, true).await {
         return response;
     }
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(error = %error, import_id = %import_id, "begin retry clinical document import");
+            return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to retry import");
+        }
+    };
     let row = match sqlx::query(
         r#"UPDATE clinical_document_imports
            SET status = 'queued', error_message = NULL, worker_id = NULL,
@@ -2509,7 +2552,7 @@ async fn retry_import(
     )
     .bind(import_id)
     .bind(patient_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await
     {
         Ok(Some(row)) => row,
@@ -2533,7 +2576,7 @@ async fn retry_import(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to retry import");
         }
     };
-    state.audit_sender.try_send(audit::domain_event(
+    let retry_audit = audit::domain_event(
         "clinical_document_import_retried",
         Some(auth.user_id),
         "clinical_document_import",
@@ -2544,7 +2587,15 @@ async fn retry_import(
             "previous_status": "failed",
             "status": "queued",
         }),
-    ));
+    );
+    if let Err(error) = audit::write_in_transaction(&mut tx, &retry_audit).await {
+        tracing::error!(error = %error, import_id = %import_id, "audit retry clinical document import");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to retry import");
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, import_id = %import_id, "commit retry clinical document import");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to retry import");
+    }
     let payload = match fetch_import(&state, patient_id, import_id).await {
         Ok(Some(full_row)) => import_json(&full_row),
         _ => import_json(&row),
@@ -2788,12 +2839,8 @@ async fn rescan_import(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to rescan import");
         }
     };
-    if let Err(error) = tx.commit().await {
-        tracing::error!(error = %error, import_id = %import_id, "commit clinical document rescan");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to rescan import");
-    }
     let queued_import_id: Uuid = row.get("id");
-    state.audit_sender.try_send(audit::domain_event(
+    let rescan_audit = audit::domain_event(
         "rescan_clinical_document_import",
         Some(auth.user_id),
         "clinical_document_import",
@@ -2806,7 +2853,15 @@ async fn rescan_import(
             "replacement_attempt": is_replacement,
             "force_reextract": true,
         }),
-    ));
+    );
+    if let Err(error) = audit::write_in_transaction(&mut tx, &rescan_audit).await {
+        tracing::error!(error = %error, import_id = %import_id, "audit clinical document rescan");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to rescan import");
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, import_id = %import_id, "commit clinical document rescan");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to rescan import");
+    }
     let payload = match fetch_import(&state, patient_id, queued_import_id).await {
         Ok(Some(full_row)) => import_json(&full_row),
         _ => import_json(&row),
@@ -3315,14 +3370,7 @@ async fn prepare_import(
             "Failed to prepare import",
         );
     }
-    if let Err(error) = tx.commit().await {
-        tracing::error!(error = %error, import_id = %import_id, "commit clinical import prepare");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to prepare import",
-        );
-    }
-    state.audit_sender.try_send(audit::domain_event(
+    let prepare_audit = audit::domain_event(
         "clinical_document_import_prepared",
         Some(auth.user_id),
         "clinical_document_import",
@@ -3334,7 +3382,21 @@ async fn prepare_import(
             "source_country": source_country,
             "patient_identity_confirmed": body.patient_identity_confirmed,
         }),
-    ));
+    );
+    if let Err(error) = audit::write_in_transaction(&mut tx, &prepare_audit).await {
+        tracing::error!(error = %error, import_id = %import_id, "audit clinical import prepare");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to prepare import",
+        );
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, import_id = %import_id, "commit clinical import prepare");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to prepare import",
+        );
+    }
     Json(json!({
         "ok": true,
         "id": import_id,
@@ -3688,15 +3750,7 @@ async fn complete_import(
             );
         }
     };
-    if let Err(error) = tx.commit().await {
-        tracing::error!(error = %error, import_id = %import_id, "commit clinical document import completion");
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to complete import",
-        );
-    }
-
-    state.audit_sender.try_send(audit::domain_event(
+    let applied_audit = audit::domain_event(
         "clinical_document_import_applied",
         Some(auth.user_id),
         "clinical_document_import",
@@ -3708,7 +3762,21 @@ async fn complete_import(
             "replaces_import_id": replaces_import_id,
             "replaced_lab_result_count": replaced_lab_result_count,
         }),
-    ));
+    );
+    if let Err(error) = audit::write_in_transaction(&mut tx, &applied_audit).await {
+        tracing::error!(error = %error, import_id = %import_id, "audit clinical document import completion");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to complete import",
+        );
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, import_id = %import_id, "commit clinical document import completion");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to complete import",
+        );
+    }
     Json(import_json(&row)).into_response()
 }
 

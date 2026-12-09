@@ -283,3 +283,113 @@ async fn capability_alignment_blocks_sales_create_order_and_fixes_work_types_tas
     .await;
     assert_eq!(status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn web_cookie_transport_rotates_and_clears_httponly_refresh_cookie() {
+    let Some((app, pool, _admin_id)) = test_context().await else {
+        return;
+    };
+    let email = format!("cookie-auth-{}@example.com", Uuid::new_v4().simple());
+    let password = "CookieAuth-Password-123!";
+    let password_hash = gmed_server::auth::password::hash_password(password).unwrap();
+    sqlx::query(
+        r#"INSERT INTO users (email, password_hash, name, role, password_changed_at)
+           VALUES ($1, $2, 'Cookie Auth User', 'billing', now())"#,
+    )
+    .bind(&email)
+    .bind(&password_hash)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 1. Login with X-Auth-Transport: cookie -> HttpOnly cookie set, JSON omits refresh_token.
+    let login_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .header("X-Auth-Transport", "cookie")
+        .header("X-Forwarded-Proto", "https")
+        .body(Body::from(
+            serde_json::to_vec(&json!({ "email": email, "password": password })).unwrap(),
+        ))
+        .unwrap();
+    let login_resp = app.clone().oneshot(login_req).await.unwrap();
+    assert_eq!(login_resp.status(), StatusCode::OK);
+    let set_cookie = login_resp
+        .headers()
+        .get(axum::http::header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .expect("login must emit Set-Cookie")
+        .to_string();
+    assert!(set_cookie.starts_with("gmed_refresh_token="));
+    assert!(set_cookie.contains("HttpOnly"));
+    assert!(set_cookie.contains("SameSite=Strict"));
+    assert!(set_cookie.contains("Path=/api/v1/auth"));
+    assert!(set_cookie.contains("Secure"));
+    let cookie_pair = set_cookie.split(';').next().unwrap().to_string();
+
+    let login_bytes = axum::body::to_bytes(login_resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let login_json: Value = serde_json::from_slice(&login_bytes).unwrap();
+    let access_token = login_json["access_token"].as_str().unwrap().to_string();
+    assert!(
+        login_json.get("refresh_token").is_none(),
+        "cookie transport login must omit refresh_token from JSON body"
+    );
+
+    // 2. Cross-origin cookie refresh is rejected by CSRF origin check.
+    let csrf_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/refresh")
+        .header("Content-Type", "application/json")
+        .header("Origin", "https://evil.example.invalid")
+        .header("Cookie", &cookie_pair)
+        .body(Body::from("{}"))
+        .unwrap();
+    let csrf_resp = app.clone().oneshot(csrf_req).await.unwrap();
+    assert_eq!(csrf_resp.status(), StatusCode::FORBIDDEN);
+
+    // 3. Same-origin cookie refresh with empty JSON body rotates the cookie and returns a new access token.
+    let refresh_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/refresh")
+        .header("Content-Type", "application/json")
+        .header("X-Auth-Transport", "cookie")
+        .header("Cookie", &cookie_pair)
+        .body(Body::from("{}"))
+        .unwrap();
+    let refresh_resp = app.clone().oneshot(refresh_req).await.unwrap();
+    assert_eq!(refresh_resp.status(), StatusCode::OK);
+    let rotated_cookie = refresh_resp
+        .headers()
+        .get(axum::http::header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .expect("refresh must rotate Set-Cookie")
+        .to_string();
+    let rotated_pair = rotated_cookie.split(';').next().unwrap().to_string();
+    assert_ne!(rotated_pair, cookie_pair);
+    let refresh_bytes = axum::body::to_bytes(refresh_resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let refresh_json: Value = serde_json::from_slice(&refresh_bytes).unwrap();
+    assert!(refresh_json["access_token"].as_str().is_some());
+    assert!(refresh_json.get("refresh_token").is_none());
+
+    // 4. Logout clears the HttpOnly cookie via Max-Age=0.
+    let logout_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/logout")
+        .header("Authorization", format!("Bearer {access_token}"))
+        .body(Body::empty())
+        .unwrap();
+    let logout_resp = app.clone().oneshot(logout_req).await.unwrap();
+    assert_eq!(logout_resp.status(), StatusCode::NO_CONTENT);
+    let cleared_cookie = logout_resp
+        .headers()
+        .get(axum::http::header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .expect("logout must clear Set-Cookie");
+    assert!(cleared_cookie.contains("gmed_refresh_token=;"));
+    assert!(cleared_cookie.contains("Max-Age=0"));
+}

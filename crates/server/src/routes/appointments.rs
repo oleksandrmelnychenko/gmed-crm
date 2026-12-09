@@ -1380,7 +1380,7 @@ async fn review_appointment_request(
     Path(id): Path<Uuid>,
     Json(body): Json<ReviewAppointmentRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::AppointmentsStatus) {
         return resp;
     }
     if !is_valid_review_status(&body.status) {
@@ -1561,7 +1561,7 @@ async fn cancel_appointment_request(
     Path(id): Path<Uuid>,
     Json(body): Json<CancelAppointmentRequestBody>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::AppointmentsStatus) {
         return resp;
     }
     let reason = normalize_optional_text(body.reason);
@@ -1776,7 +1776,7 @@ async fn convert_appointment_request(
     Path(id): Path<Uuid>,
     Json(body): Json<ConvertAppointmentRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::AppointmentsStatus) {
         return resp;
     }
 
@@ -3060,14 +3060,7 @@ async fn list_interpreters(
 ) -> impl IntoResponse {
     // The CEO Assistant reads everything (read-only), including the people
     // the appointment filters name (QA E-41, 2026-10-11).
-    auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-    ])?;
+    auth.require_capability(Capability::AppointmentsView)?;
 
     match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT u.id, u.name, u.role, ({}) AS assignable
@@ -3113,14 +3106,7 @@ async fn list_staff(
 ) -> impl IntoResponse {
     // The CEO Assistant reads everything (read-only), including the people
     // the appointment filters name (QA E-41, 2026-10-11).
-    auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-    ])?;
+    auth.require_capability(Capability::AppointmentsView)?;
 
     match sqlx::query(
         r#"SELECT id, name, role
@@ -3287,7 +3273,7 @@ async fn release_order_appointments_to_portal(
     Extension(auth): Extension<AuthUser>,
     Path(order_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsStatus) {
         return e;
     }
     if !auth.can(Capability::AppointmentsEdit) {
@@ -3504,12 +3490,7 @@ async fn create_appointment(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<CreateAppointment>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Concierge,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsEdit) {
         return e;
     }
     match ensure_patient_change_access(&state, &auth, body.patient_id).await {
@@ -6288,14 +6269,7 @@ async fn get_appointment(
     // The CEO assistant reads what the appointment list shows him (RBAC
     // "reads everything, changes nothing", QA 2026-11-01 E7); his `can_edit`
     // stays false without `appointments.edit`.
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsView) {
         return e;
     }
 
@@ -6507,7 +6481,7 @@ async fn delete_appointment(
     Extension(auth): Extension<AuthUser>,
     Path(apt_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::AppointmentsDelete) {
         return resp;
     }
 
@@ -7121,12 +7095,7 @@ async fn update_appointment(
     Path(apt_id): Path<Uuid>,
     Json(mut body): Json<UpdateAppointment>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Concierge,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsEdit) {
         return e;
     }
 
@@ -8953,7 +8922,7 @@ async fn update_status(
     Path(apt_id): Path<Uuid>,
     Json(body): Json<StatusUpdate>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsStatus) {
         return e;
     }
     match can_change_appointment(&state, &auth, apt_id, None, None, None).await {
@@ -9556,9 +9525,7 @@ async fn assign_interpreter(
     Path(apt_id): Path<Uuid>,
     Json(body): Json<AssignInterpreter>,
 ) -> axum::response::Response {
-    if let Err(e) =
-        auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::TeamleadInterpreter])
-    {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsAssignInterpreter) {
         return e;
     }
     // The interpreter team lead plans the team: it books or replaces the
@@ -10454,14 +10421,7 @@ async fn list_reminders(
     Extension(auth): Extension<AuthUser>,
     Path(apt_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsView) {
         return e;
     }
     match can_access_appointment(&state, &auth, apt_id, None, None, None).await {
@@ -10538,7 +10498,7 @@ async fn add_reminder(
     Path(apt_id): Path<Uuid>,
     Json(body): Json<CreateReminder>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsStatus) {
         return e;
     }
     match can_change_appointment(&state, &auth, apt_id, None, None, None).await {
@@ -10736,14 +10696,7 @@ async fn list_communications(
     Extension(auth): Extension<AuthUser>,
     Path(apt_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsView) {
         return e;
     }
 
@@ -10816,12 +10769,7 @@ async fn create_communication(
     Path(apt_id): Path<Uuid>,
     Json(body): Json<CreateCommunication>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Concierge,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsEdit) {
         return e;
     }
 
@@ -10975,12 +10923,7 @@ async fn update_communication_status(
     Path((apt_id, communication_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpdateCommunicationStatus>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Concierge,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsEdit) {
         return e;
     }
 
@@ -13550,13 +13493,7 @@ async fn get_report(
     Extension(auth): Extension<AuthUser>,
     Path(apt_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalView) {
         return e;
     }
     match can_access_appointment(&state, &auth, apt_id, None, None, None).await {
@@ -13669,9 +13606,7 @@ async fn approve_report(
     Path(apt_id): Path<Uuid>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
-    if let Err(e) =
-        auth.require_any_role(&[Role::Ceo, Role::TeamleadInterpreter, Role::PatientManager])
-    {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsReportApprove) {
         return e;
     }
     let review_note = match approve_report_note(&body) {
@@ -13876,9 +13811,7 @@ async fn reject_report(
     Path(apt_id): Path<Uuid>,
     Json(body): Json<RejectReport>,
 ) -> axum::response::Response {
-    if let Err(e) =
-        auth.require_any_role(&[Role::Ceo, Role::TeamleadInterpreter, Role::PatientManager])
-    {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsReportApprove) {
         return e;
     }
     let in_scope = if auth.role == Role::PatientManager {

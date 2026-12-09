@@ -497,12 +497,12 @@ describe("API auth session refresh", () => {
     expect(getAccessTokenExpiresAtMs()).toBe(exp * 1000);
   });
 
-  it("deduplicates concurrent refresh calls and stores rotated tokens", async () => {
+  it("deduplicates concurrent refresh calls, stores access token, and scrubs legacy refresh token on web", async () => {
     setWindowOrigin("http://app.local:4173");
     setTokenStorage("stale-access", "refresh-a");
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
-        JSON.stringify({ access_token: "access-b", refresh_token: "refresh-b" }),
+        JSON.stringify({ access_token: "access-b" }),
         { status: 200 },
       ),
     );
@@ -515,10 +515,35 @@ describe("API auth session refresh", () => {
     ]);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    const refreshInit = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    expect(refreshInit?.credentials).toBe("include");
+    expect(new Headers(refreshInit?.headers).get("X-Auth-Transport")).toBe("cookie");
     expect(left).toBe("access-b");
     expect(right).toBe("access-b");
     expect(localStorage.setItem).toHaveBeenCalledWith("gmed_access_token", "access-b");
-    expect(localStorage.setItem).toHaveBeenCalledWith("gmed_refresh_token", "refresh-b");
+    expect(localStorage.setItem).not.toHaveBeenCalledWith("gmed_refresh_token", expect.anything());
+    expect(localStorage.removeItem).toHaveBeenCalledWith("gmed_refresh_token");
+  });
+
+  it("refreshes web sessions via HttpOnly cookie when no refresh token is in localStorage", async () => {
+    setWindowOrigin("http://app.local:4173");
+    setTokenStorage("stale-access");
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ access_token: "access-cookie-rotated" }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { refreshAuthSession } = await loadApiModule();
+    await expect(refreshAuthSession()).resolves.toBe("access-cookie-rotated");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/auth/refresh");
+    const refreshInit = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    expect(refreshInit?.credentials).toBe("include");
+    expect(refreshInit?.body).toBe("{}");
+    expect(new Headers(refreshInit?.headers).get("X-Auth-Transport")).toBe("cookie");
+    expect(localStorage.setItem).toHaveBeenCalledWith("gmed_access_token", "access-cookie-rotated");
+    expect(localStorage.removeItem).toHaveBeenCalledWith("gmed_refresh_token");
   });
 
   it("does not restore tokens when logout clears storage during refresh", async () => {

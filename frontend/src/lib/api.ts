@@ -10,6 +10,7 @@ import {
   getStoredRefreshToken,
   hasStoredAuthTokens,
   persistAuthTokens,
+  usesCookieRefreshTransport,
 } from "@/lib/auth-storage";
 
 const CLIENT_API_ORIGIN =
@@ -192,8 +193,15 @@ let refreshInFlight: Promise<string | null> | null = null;
 async function tryRefreshAccessToken(timeoutMs = DEFAULT_API_TIMEOUT_MS): Promise<string | null> {
   if (refreshInFlight) return refreshInFlight;
 
+  const cookieTransport = usesCookieRefreshTransport();
+  const initialAccessToken = getAccessToken();
   const initialRefreshToken = getRefreshToken();
-  if (!initialRefreshToken) {
+  if (!cookieTransport && !initialRefreshToken) {
+    await clearAuthTokens();
+    jsonCache.clear();
+    return null;
+  }
+  if (cookieTransport && !initialAccessToken && !initialRefreshToken) {
     await clearAuthTokens();
     jsonCache.clear();
     return null;
@@ -201,21 +209,42 @@ async function tryRefreshAccessToken(timeoutMs = DEFAULT_API_TIMEOUT_MS): Promis
 
   const refreshWithCurrentToken = async () => {
     try {
+      const currentAccessToken = getAccessToken();
       const refreshToken = getRefreshToken();
-      if (!refreshToken) {
-        await clearAuthTokens();
-        jsonCache.clear();
-        return null;
+
+      if (!cookieTransport) {
+        if (!refreshToken) {
+          await clearAuthTokens();
+          jsonCache.clear();
+          return null;
+        }
+        if (refreshToken !== initialRefreshToken) {
+          return getAccessToken();
+        }
+      } else {
+        if (!currentAccessToken && !refreshToken) {
+          await clearAuthTokens();
+          jsonCache.clear();
+          return null;
+        }
+        // Another tab finished refreshing while we waited for the exclusive Web Lock.
+        if (currentAccessToken && currentAccessToken !== initialAccessToken) {
+          return currentAccessToken;
+        }
       }
 
-      if (refreshToken !== initialRefreshToken) {
-        return getAccessToken();
+      const refreshHeaders: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (cookieTransport) {
+        refreshHeaders["X-Auth-Transport"] = "cookie";
       }
 
       const res = await fetchWithApiTimeout(buildApiUrl("/auth/refresh"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: refreshToken }),
+        credentials: cookieTransport ? "include" : "same-origin",
+        headers: refreshHeaders,
+        body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
       }, timeoutMs);
       if (!res.ok) {
         await clearAuthTokens();
@@ -223,16 +252,20 @@ async function tryRefreshAccessToken(timeoutMs = DEFAULT_API_TIMEOUT_MS): Promis
         return null;
       }
       const tokens = (await res.json()) as { access_token?: string; refresh_token?: string };
-      if (!tokens.access_token || !tokens.refresh_token) {
+      if (!tokens.access_token || (!cookieTransport && !tokens.refresh_token)) {
         await clearAuthTokens();
         jsonCache.clear();
         return null;
       }
-      if (getRefreshToken() !== refreshToken) {
+      if (
+        (!cookieTransport && getRefreshToken() !== refreshToken) ||
+        (cookieTransport &&
+          (getAccessToken() !== currentAccessToken || getRefreshToken() !== refreshToken))
+      ) {
         jsonCache.clear();
         return getAccessToken();
       }
-      await persistAuthTokens(tokens.access_token, tokens.refresh_token);
+      await persistAuthTokens(tokens.access_token, tokens.refresh_token ?? null);
       markApiSessionEnded(false);
       jsonCache.clear();
       return tokens.access_token;

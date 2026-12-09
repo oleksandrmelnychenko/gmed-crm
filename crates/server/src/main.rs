@@ -158,6 +158,7 @@ async fn main() {
             http::header::CONTENT_TYPE,
             http::header::ACCEPT,
             http::HeaderName::from_static("x-patient-id"),
+            http::HeaderName::from_static("x-auth-transport"),
             // The payer's own link: token and session travel only in headers.
             http::HeaderName::from_static("x-payer-link"),
             http::HeaderName::from_static("x-payer-session"),

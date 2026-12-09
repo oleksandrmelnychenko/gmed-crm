@@ -6,6 +6,7 @@ use axum::{
     routing::{get, put},
 };
 use chrono::{NaiveDate, Utc};
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -41,20 +42,14 @@ struct Period {
 }
 
 fn allowed(auth: &AuthUser) -> Result<(), Response> {
-    auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::Billing,
-        Role::PatientManager,
-        Role::Concierge,
-    ])
+    auth.require_capability(Capability::HotelsView)
 }
 
 /// Room and breakfast details are changed by the roles that save the hotel
 /// breakfast terms (`breakfast_terms::save`): CEO, PM and Concierge. Billing
 /// and the CEO assistant read the report only (docs/architecture/hotel-statistics.md).
 fn allowed_to_write(auth: &AuthUser) -> Result<(), Response> {
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge])
+    auth.require_capability(Capability::HotelsEdit)
 }
 
 fn error(status: StatusCode, message: &str) -> Response {

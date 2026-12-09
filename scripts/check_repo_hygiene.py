@@ -57,6 +57,13 @@ AUDIT_INSERT_BUDGET = 6
 AUDIT_SEARCH_PATH = "crates/server/src/routes/"
 AUDIT_PATTERN = "INSERT INTO audit_log"
 
+# Non-increasing RBAC capability ratchet: new route handlers must authorize via
+# `auth.require_capability(Capability::...)` instead of adding new legacy
+# `require_any_role(&[...])` lists (remaining entries are Patient-portal checks
+# and narrow domain-specific exceptions).
+REQUIRE_ANY_ROLE_BUDGET = 109
+REQUIRE_ANY_ROLE_PATTERN = ".require_any_role("
+
 
 def git_ls_files() -> list[str]:
     result = subprocess.run(
@@ -81,19 +88,19 @@ def is_forbidden(path: str) -> bool:
     return False
 
 
-def count_audit_inserts() -> int:
-    """Count lines that contain the manual audit-insert pattern under
-    the handler routes directory. `git grep -c` reports per-file match
-    counts as `path:N`; we sum the right-hand side."""
+def count_route_pattern(pattern: str) -> int:
+    """Count lines that contain `pattern` under the handler routes directory.
+    `git grep -c` reports per-file match counts as `path:N`; we sum the
+    right-hand side."""
     result = subprocess.run(
-        ["git", "grep", "-c", "-F", AUDIT_PATTERN, "--", AUDIT_SEARCH_PATH],
+        ["git", "grep", "-c", "-F", pattern, "--", AUDIT_SEARCH_PATH],
         capture_output=True,
         text=True,
     )
     # Exit code 1 means "no matches found". Anything else is a real error.
     if result.returncode not in (0, 1):
         print(
-            f"git grep for audit pattern failed with code {result.returncode}: "
+            f"git grep for `{pattern}` failed with code {result.returncode}: "
             f"{result.stderr.strip()}",
             file=sys.stderr,
         )
@@ -109,7 +116,7 @@ def count_audit_inserts() -> int:
 
 
 def check_audit_ratchet() -> int:
-    actual = count_audit_inserts()
+    actual = count_route_pattern(AUDIT_PATTERN)
     if actual < 0:
         return 1
     if actual > AUDIT_INSERT_BUDGET:
@@ -129,6 +136,22 @@ def check_audit_ratchet() -> int:
             f"only {actual} `{AUDIT_PATTERN}` occurrences remain. Tighten "
             f"the ratchet by setting AUDIT_INSERT_BUDGET = {actual} in "
             f"scripts/check_repo_hygiene.py in this commit.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def check_rbac_capability_ratchet() -> int:
+    actual = count_route_pattern(REQUIRE_ANY_ROLE_PATTERN)
+    if actual < 0:
+        return 1
+    if actual > REQUIRE_ANY_ROLE_BUDGET:
+        print(
+            f"RBAC capability ratchet FAILED: {actual} `{REQUIRE_ANY_ROLE_PATTERN}` "
+            f"occurrences found under {AUDIT_SEARCH_PATH}, budget is "
+            f"{REQUIRE_ANY_ROLE_BUDGET}. Use `auth.require_capability(Capability::...)` "
+            f"for new route authorization.",
             file=sys.stderr,
         )
         return 1
@@ -169,6 +192,10 @@ def main() -> int:
     ratchet_status = check_audit_ratchet()
     if ratchet_status != 0:
         return ratchet_status
+
+    rbac_status = check_rbac_capability_ratchet()
+    if rbac_status != 0:
+        return rbac_status
 
     print("Repo hygiene check passed.")
     return 0

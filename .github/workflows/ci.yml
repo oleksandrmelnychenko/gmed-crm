@@ -29,12 +29,14 @@ jobs:
           bash -n scripts/deploy-dev-current.sh
           bash -n scripts/deploy-dev.sh
           bash -n scripts/deploy-prod.sh
+          bash -n scripts/ensure-prod-parser-user.sh
           bash -n scripts/ci-rust-tests.sh
           bash -n scripts/ci-install-playwright-chromium.sh
           python3 -m unittest discover -s scripts -p test_deploy_dev_current.py -v
           python3 -m unittest discover -s scripts -p test_preflight_prod_migrations.py -v
           python3 -m unittest discover -s scripts -p test_release_image_coverage.py -v
           python3 -m unittest discover -s scripts -p test_generate_api_contracts.py -v
+          python3 -m unittest discover -s scripts -p test_ensure_prod_parser_user.py -v
 
   # fmt and clippy run beside the test shards: clippy only type-checks, so it
   # shares no build output with the tests and would only lengthen a shard.

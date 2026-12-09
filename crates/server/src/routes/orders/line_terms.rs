@@ -22,6 +22,7 @@ use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::money;
 use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
 fn deserialize_optional_nullable_uuid<'de, D>(
@@ -57,7 +58,7 @@ pub(super) async fn update_leistung_terms(
 ) -> axum::response::Response {
     // Billing reviews the basket before invoicing and may give discounts
     // (client requirement 2026-12-01); the tax profile stays with PM and CEO.
-    if let Err(response) = auth.require_any_role(&[Role::PatientManager, Role::Billing]) {
+    if let Err(response) = auth.require_capability(Capability::OrdersEconomics) {
         return response;
     }
     match super::can_access_order_preparation(&state, &auth, order_id, None).await {

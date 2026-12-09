@@ -109,6 +109,60 @@ if [ "$shard" -eq 1 ]; then
       annotate_failure "$sql_log"
       status="$sql_status"
     fi
+
+    # Verify least-privilege parser role grants apply cleanly against the
+    # latest migrated schema and deny access to sensitive tables.
+    if [ -f scripts/sql/ensure-parser-role-grants.sql ]; then
+      parser_role_log="$(mktemp)"
+      set +e
+      {
+        cat <<'SQL'
+CREATE ROLE gmed_parser_ci LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION PASSWORD 'ci-parser-test';
+SQL
+        cat scripts/sql/ensure-parser-role-grants.sql
+        cat <<'SQL'
+SET ROLE gmed_parser_ci;
+SELECT id FROM clinical_document_imports LIMIT 1;
+SELECT id FROM document_auto_naming_jobs LIMIT 1;
+SELECT id, storage_key FROM documents LIMIT 1;
+SELECT id, first_name, last_name, patient_id FROM patients LIMIT 1;
+DO $$
+DECLARE
+  denied_tables text[] := ARRAY['users', 'refresh_tokens', 'audit_log', 'invoices', 'messages', 'leads'];
+  tbl text;
+BEGIN
+  FOREACH tbl IN ARRAY denied_tables LOOP
+    BEGIN
+      EXECUTE format('SELECT 1 FROM %I LIMIT 1', tbl);
+      RAISE EXCEPTION 'gmed_parser_ci unexpectedly allowed to SELECT from %', tbl;
+    EXCEPTION WHEN insufficient_privilege THEN
+      NULL;
+    END;
+  END LOOP;
+  BEGIN
+    EXECUTE 'SELECT birth_date FROM patients LIMIT 1';
+    RAISE EXCEPTION 'gmed_parser_ci unexpectedly allowed to read patients.birth_date';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  BEGIN
+    EXECUTE 'DELETE FROM documents WHERE false';
+    RAISE EXCEPTION 'gmed_parser_ci unexpectedly allowed to DELETE from documents';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $$;
+RESET ROLE;
+SQL
+      } | docker exec -i "$container" psql -h 127.0.0.1 -U postgres -d "$TEST_DATABASE_SHARED_TEMPLATE" \
+          -X -v ON_ERROR_STOP=1 -v parser_user=gmed_parser_ci -P pager=off >"$parser_role_log" 2>&1
+      parser_role_status="$?"
+      set -e
+      if [ "$parser_role_status" -ne 0 ]; then
+        annotate_failure "$parser_role_log"
+        status="$parser_role_status"
+      fi
+    fi
   fi
 fi
 

@@ -424,7 +424,7 @@ fn require_provider_document_view_role(auth: &AuthUser) -> Result<(), axum::resp
 #[allow(clippy::result_large_err)]
 fn require_provider_document_upload_role(auth: &AuthUser) -> Result<(), axum::response::Response> {
     // IT Admin has no documents or providers capabilities (RBAC-03 / TOM).
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge])
+    auth.require_capability(Capability::ProvidersEdit)
 }
 
 fn provider_document_upload_scope_allowed(

@@ -45,7 +45,6 @@ use crate::auth::middleware::AuthUser;
 use crate::money::{self, CommercialRounding};
 use crate::state::AppState;
 use gmed_domain::access::capabilities::Capability;
-use gmed_domain::role::Role;
 
 /// Kind of a basket item: a catalogue service.
 pub(crate) const KIND_SERVICE: &str = "service";
@@ -244,7 +243,7 @@ pub(crate) const BASKET_QUANTITY_ABOVE_DELIVERED: &str = "basket_quantity_above_
 
 /// Roles that fill and review the basket. Concierge keeps its receipt flow.
 fn require_basket_role(auth: &AuthUser) -> Result<(), axum::response::Response> {
-    auth.require_any_role(&[Role::PatientManager, Role::Billing])
+    auth.require_capability(Capability::OrdersEconomics)
 }
 
 /// A quantity or an amount as the forms send it: a JSON number or a string

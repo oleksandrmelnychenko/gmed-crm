@@ -861,13 +861,7 @@ async fn forecasting_workspace(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::Billing,
-        Role::Sales,
-    ]) {
+    if let Err(resp) = auth.require_capability(Capability::ReportsView) {
         return resp;
     }
 
@@ -1155,13 +1149,7 @@ async fn leads_by_status(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::Concierge,
-        Role::Sales,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::LeadsView) {
         return e;
     }
 

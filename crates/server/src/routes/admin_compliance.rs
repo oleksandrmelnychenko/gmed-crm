@@ -139,7 +139,7 @@ fn require_consent_reader(auth: &AuthUser) -> Result<(), axum::response::Respons
     if auth.can(Capability::ComplianceView) {
         return Ok(());
     }
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager])
+    auth.require_capability(Capability::PatientsEdit)
 }
 
 struct PrivacyRequestMeta {
@@ -450,7 +450,7 @@ async fn export_patient_data(
     Path(patient_id): Path<Uuid>,
     Query(query): Query<PatientExportQuery>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsEdit) {
         return e;
     }
 
@@ -2302,7 +2302,7 @@ async fn upsert_patient_consent(
     Path(patient_id): Path<Uuid>,
     Json(body): Json<UpsertPatientConsentRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsEdit) {
         return e;
     }
 

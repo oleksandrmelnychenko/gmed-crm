@@ -6,7 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use gmed_domain::role::Role;
+use gmed_domain::access::capabilities::Capability;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
@@ -117,8 +117,7 @@ fn supported_signature(mime: &str, bytes: &[u8]) -> bool {
 }
 
 async fn parse_invoice(Extension(auth): Extension<AuthUser>, request: Request) -> Response {
-    if let Err(response) = auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::Ceo])
-    {
+    if let Err(response) = auth.require_capability(Capability::InvoicesCreate) {
         return response;
     }
     if !check_rate_limit(

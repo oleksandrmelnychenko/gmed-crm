@@ -1027,12 +1027,7 @@ async fn list_debt_management_queue(
 ) -> axum::response::Response {
     // Read-only for the CEO Assistant (QA D2-07); changes stay with PM,
     // Billing and the CEO (`update_debt_management`).
-    if let Err(e) = auth.require_any_role(&[
-        Role::PatientManager,
-        Role::Billing,
-        Role::Ceo,
-        Role::CeoAssistant,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::InvoicesView) {
         return e;
     }
 
@@ -7155,7 +7150,7 @@ async fn update_order_commercial_basis(
     Path(order_id): Path<Uuid>,
     Json(body): Json<UpdateOrderCommercialBasisRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::OrdersEdit) {
         return resp;
     }
 
@@ -7689,7 +7684,7 @@ async fn update_status(
     Path(order_id): Path<Uuid>,
     Json(body): Json<StatusRequest>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(response) = auth.require_capability(Capability::OrdersEdit) {
         return response;
     }
     let requested_status = body.status.trim().to_lowercase();
@@ -8802,7 +8797,7 @@ async fn preview_order_cancellation(
     Extension(auth): Extension<AuthUser>,
     Path(order_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(response) = auth.require_capability(Capability::OrdersEdit) {
         return response;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -8836,7 +8831,7 @@ async fn update_phase(
     Path(order_id): Path<Uuid>,
     Json(body): Json<PhaseRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEdit) {
         return e;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -9104,7 +9099,7 @@ async fn update_process_gates(
     Path(order_id): Path<Uuid>,
     Json(body): Json<UpdateOrderProcessGatesRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEconomics) {
         return e;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -9206,7 +9201,7 @@ async fn update_debt_management(
     Path(order_id): Path<Uuid>,
     Json(body): Json<UpdateOrderDebtManagementRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEconomics) {
         return e;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -9394,7 +9389,7 @@ async fn update_planning_preparation(
     Path(order_id): Path<Uuid>,
     Json(body): Json<UpdateOrderPlanningPreparationRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEdit) {
         return e;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -9601,7 +9596,7 @@ async fn update_execution_flow(
     Path(order_id): Path<Uuid>,
     Json(body): Json<UpdateOrderExecutionFlowRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEdit) {
         return e;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -9805,7 +9800,7 @@ async fn update_followup_flow(
     Path(order_id): Path<Uuid>,
     Json(body): Json<UpdateOrderFollowupFlowRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEdit) {
         return e;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -10390,9 +10385,7 @@ async fn get_external_invoice_allocations(
     Path((order_id, external_invoice_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
     // Read: also the CEO Assistant (QA D2-07); allocating stays PM/Billing.
-    if let Err(response) =
-        auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::CeoAssistant])
-    {
+    if let Err(response) = auth.require_capability(Capability::InvoicesView) {
         return response;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -10420,7 +10413,7 @@ async fn create_external_invoice_allocation(
     Path((order_id, external_invoice_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<CreateExternalInvoiceAllocationRequest>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::PatientManager, Role::Billing]) {
+    if let Err(response) = auth.require_capability(Capability::OrdersEconomics) {
         return response;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -10727,7 +10720,7 @@ async fn reverse_external_invoice_allocation(
     Path((order_id, external_invoice_id, allocation_id)): Path<(Uuid, Uuid, Uuid)>,
     Json(body): Json<ReverseExternalInvoiceAllocationRequest>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::PatientManager, Role::Billing]) {
+    if let Err(response) = auth.require_capability(Capability::OrdersEconomics) {
         return response;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -10803,9 +10796,7 @@ async fn list_external_invoices(
     Path(order_id): Path<Uuid>,
 ) -> axum::response::Response {
     // Read: also the CEO Assistant (QA D2-07); recording stays PM/Billing.
-    if let Err(e) =
-        auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::CeoAssistant])
-    {
+    if let Err(e) = auth.require_capability(Capability::InvoicesView) {
         return e;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -10924,8 +10915,7 @@ async fn create_unassigned_external_invoice(
     body: CreateExternalInvoiceRequest,
     patient_id: Option<Uuid>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::Ceo])
-    {
+    if let Err(response) = auth.require_capability(Capability::OrdersEconomics) {
         return response;
     }
     if body.patient_id.is_some() && body.patient_id != patient_id {
@@ -11233,7 +11223,7 @@ async fn create_external_invoice(
     Path(order_id): Path<Uuid>,
     Json(body): Json<CreateExternalInvoiceRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Billing]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEconomics) {
         return e;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -11698,7 +11688,7 @@ async fn update_external_invoice(
     Path((order_id, external_invoice_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpdateExternalInvoiceRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Billing]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEconomics) {
         return e;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -12427,7 +12417,7 @@ async fn add_leistung(
     Path(order_id): Path<Uuid>,
     Json(body): Json<AddLeistungRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEdit) {
         return e;
     }
     match can_access_order_preparation(&state, &auth, order_id, None).await {
@@ -13187,7 +13177,7 @@ async fn sync_lead_wizard_leistungen(
     Path(order_id): Path<Uuid>,
     Json(body): Json<SyncLeadWizardLeistungenRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::OrdersEdit) {
         return resp;
     }
     match can_access_order_preparation(&state, &auth, order_id, None).await {
@@ -13404,7 +13394,7 @@ async fn update_leistung_planned_cost(
     Path((order_id, leistung_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpdateLeistungPlannedCostRequest>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::Billing]) {
+    if let Err(response) = auth.require_capability(Capability::InvoicesFinance) {
         return response;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -14304,7 +14294,7 @@ async fn set_leistung_service_date(
     Path((order_id, leistung_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<DeliverLeistungRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEdit) {
         return e;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -14425,7 +14415,7 @@ async fn approve_leistung(
     Extension(auth): Extension<AuthUser>,
     Path((order_id, leistung_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEdit) {
         return e;
     }
     match can_access_order(&state, &auth, order_id, None).await {
@@ -15468,7 +15458,7 @@ async fn create_order_amendment(
     Path(order_id): Path<Uuid>,
     Json(body): Json<CreateOrderAmendmentRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEconomics) {
         return e;
     }
 
@@ -15614,7 +15604,7 @@ async fn decide_order_amendment(
     Path((order_id, amendment_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<DecideOrderAmendmentRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEconomics) {
         return e;
     }
 
@@ -15854,7 +15844,7 @@ async fn bill_order_amendment(
     Path((order_id, amendment_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<BillOrderAmendmentRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEconomics) {
         return e;
     }
     let requested_treatment = match normalize_amendment_vat_treatment(body.vat_treatment.as_deref())
@@ -16254,7 +16244,7 @@ async fn group_order(
     Path(order_id): Path<Uuid>,
     Json(body): Json<GroupOrderRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEconomics) {
         return e;
     }
     if order_id == body.head_order_id {
@@ -16367,7 +16357,7 @@ async fn merge_orders(
     Path(order_id): Path<Uuid>,
     Json(body): Json<MergeOrdersRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEconomics) {
         return e;
     }
 
@@ -16524,7 +16514,7 @@ async fn ungroup_order(
     Extension(auth): Extension<AuthUser>,
     Path(order_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Billing, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::OrdersEconomics) {
         return e;
     }
     if let Err(resp) = ensure_order_access(&state, &auth, order_id, "Order not found").await {

@@ -6,6 +6,7 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,12 +37,7 @@ async fn list(
     Extension(auth): Extension<AuthUser>,
     Query(query): Query<ListQuery>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::Billing,
-        Role::PatientManager,
-    ]) {
+    if let Err(response) = auth.require_capability(Capability::InvoicesView) {
         return response.into_response();
     }
     let page = query.page.unwrap_or(1).clamp(1, 1_000_000);
@@ -129,7 +125,7 @@ async fn update_patient_payment(
     Path(invoice_id): Path<Uuid>,
     body: Result<Json<PatientPaymentRequest>, JsonRejection>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::Billing]) {
+    if let Err(response) = auth.require_capability(Capability::InvoicesFinance) {
         return response.into_response();
     }
     let body = match crate::routes::company_financial_accounts::read_body(body) {
@@ -365,7 +361,7 @@ async fn approve(
     Extension(auth): Extension<AuthUser>,
     Path(invoice_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::Billing]) {
+    if let Err(response) = auth.require_capability(Capability::InvoicesFinance) {
         return response.into_response();
     }
     // Confirmation changes no money. Payments still go through the settlement journal.

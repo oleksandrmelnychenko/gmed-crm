@@ -892,9 +892,7 @@ async fn get_interpreter_suggestions(
     Extension(auth): Extension<AuthUser>,
     Path(appointment_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(resp) =
-        auth.require_any_role(&[Role::PatientManager, Role::TeamleadInterpreter, Role::Ceo])
-    {
+    if let Err(resp) = auth.require_capability(Capability::InterpretersView) {
         return resp;
     }
 

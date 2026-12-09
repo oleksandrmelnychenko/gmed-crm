@@ -17,6 +17,7 @@ use crate::access;
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
 pub fn router() -> Router<AppState> {
@@ -1021,7 +1022,7 @@ fn require_workflow_read_role(auth: &AuthUser) -> Result<(), axum::response::Res
 }
 
 fn require_workflow_manage_role(auth: &AuthUser) -> Result<(), axum::response::Response> {
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge])
+    auth.require_capability(Capability::ServicesEdit)
 }
 
 /// The order checklist is the order pipeline. The concierge and the

@@ -12,6 +12,7 @@ use crate::access;
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 use sqlx::Row;
 
@@ -563,7 +564,7 @@ async fn create_case_text_snippet(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<CaseTextSnippetRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
 
@@ -637,7 +638,7 @@ async fn update_case_text_snippet(
     Path(snippet_id): Path<Uuid>,
     Json(body): Json<CaseTextSnippetRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
 
@@ -712,7 +713,7 @@ async fn create_case(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<CreateCaseRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
 
@@ -1439,7 +1440,7 @@ async fn update_anamnesis(
     Path(case_uuid): Path<Uuid>,
     Json(body): Json<UpdateAnamnesisRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
     match can_write_case(&state, &auth, case_uuid).await {
@@ -1509,7 +1510,7 @@ async fn update_intake_completion(
     Path(case_uuid): Path<Uuid>,
     Json(body): Json<UpdateIntakeCompletionRequest>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(response) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return response;
     }
     match can_write_case(&state, &auth, case_uuid).await {
@@ -1612,7 +1613,7 @@ async fn update_case_status(
     Path(case_uuid): Path<Uuid>,
     Json(body): Json<UpdateCaseStatusRequest>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(response) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return response;
     }
     if !is_valid_case_status(&body.status) {
@@ -1735,7 +1736,7 @@ async fn require_patient_clinical_access(
     auth: &AuthUser,
     patient_id: Uuid,
 ) -> Result<(), axum::response::Response> {
-    auth.require_any_role(&[Role::PatientManager, Role::Ceo])?;
+    auth.require_capability(Capability::PatientsMedicalEdit)?;
     let exists =
         sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM patients WHERE id = $1)")
             .bind(patient_id)
@@ -2135,7 +2136,7 @@ async fn save_pain_records(
     Path(case_uuid): Path<Uuid>,
     Json(body): Json<ItemsWrapper<PainItem>>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
     match can_write_case(&state, &auth, case_uuid).await {
@@ -2233,7 +2234,7 @@ async fn save_symptome(
     Path(case_uuid): Path<Uuid>,
     Json(body): Json<ItemsWrapper<SymptomItem>>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
     match can_write_case(&state, &auth, case_uuid).await {
@@ -2307,7 +2308,7 @@ async fn save_cardiology(
     Path(case_uuid): Path<Uuid>,
     Json(body): Json<CardiologyAssessmentRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
     match can_write_case(&state, &auth, case_uuid).await {
@@ -2395,7 +2396,7 @@ async fn save_gastroenterology(
     Path(case_uuid): Path<Uuid>,
     Json(body): Json<GastroenterologyAssessmentRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
     match can_write_case(&state, &auth, case_uuid).await {
@@ -2497,7 +2498,7 @@ async fn save_orthopedics(
     Path(case_uuid): Path<Uuid>,
     Json(body): Json<OrthopedicsAssessmentRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
     match can_write_case(&state, &auth, case_uuid).await {
@@ -2581,7 +2582,7 @@ async fn save_neurology(
     Path(case_uuid): Path<Uuid>,
     Json(body): Json<NeurologyAssessmentRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
     match can_write_case(&state, &auth, case_uuid).await {
@@ -2667,7 +2668,7 @@ async fn save_pulmonology(
     Path(case_uuid): Path<Uuid>,
     Json(body): Json<PulmonologyAssessmentRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
     match can_write_case(&state, &auth, case_uuid).await {
@@ -2753,7 +2754,7 @@ async fn save_urology(
     Path(case_uuid): Path<Uuid>,
     Json(body): Json<UrologyAssessmentRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(e) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return e;
     }
     match can_write_case(&state, &auth, case_uuid).await {

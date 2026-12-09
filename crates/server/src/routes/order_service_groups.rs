@@ -198,7 +198,7 @@ async fn create_order_service_group(
     Path(order_id): Path<Uuid>,
     Json(body): Json<CreateOrderServiceGroup>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(resp) = auth.require_capability(Capability::OrdersEdit) {
         return resp;
     }
     if let Err(resp) = ensure_order_access(&state, &auth, order_id).await {
@@ -491,7 +491,7 @@ async fn replace_order_service_group_participants(
     Path(service_group_id): Path<Uuid>,
     Json(body): Json<ReplaceParticipants>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(resp) = auth.require_capability(Capability::OrdersEdit) {
         return resp;
     }
     let order_id = match load_service_group_order_id(&state, service_group_id).await {
@@ -545,7 +545,7 @@ async fn generate_service_group_lines(
     Path(service_group_id): Path<Uuid>,
     Json(body): Json<GenerateLinesRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(resp) = auth.require_capability(Capability::OrdersEdit) {
         return resp;
     }
     let order_id = match load_service_group_order_id(&state, service_group_id).await {
@@ -702,7 +702,7 @@ async fn replace_appointment_doctor_participants(
     Path(appointment_id): Path<Uuid>,
     Json(body): Json<ReplaceAppointmentDoctorParticipants>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(resp) = auth.require_capability(Capability::OrdersEdit) {
         return resp;
     }
     if let Err(resp) = ensure_appointment_access(&state, &auth, appointment_id).await {

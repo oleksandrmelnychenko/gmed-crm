@@ -25,6 +25,15 @@ function usesAndroidKeystore() {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
 }
 
+/**
+ * Web browsers keep refresh tokens in an HttpOnly SameSite=Strict cookie set by
+ * `/api/v1/auth/*` so XSS cannot read or exfiltrate the long-lived token from
+ * `localStorage`. Android Capacitor keeps both tokens in the native Keystore.
+ */
+export function usesCookieRefreshTransport() {
+  return !usesAndroidKeystore();
+}
+
 function readLegacyBrowserSession(): AuthSession {
   if (typeof localStorage === "undefined") {
     return { accessToken: null, refreshToken: null };
@@ -96,16 +105,22 @@ export function hasStoredAuthTokens() {
   return Boolean(getStoredAccessToken() || getStoredRefreshToken());
 }
 
-export async function persistAuthTokens(accessToken: string, refreshToken: string) {
+export async function persistAuthTokens(
+  accessToken: string,
+  refreshToken?: string | null,
+) {
   if (usesAndroidKeystore()) {
-    await SecureStorage.setSession({ accessToken, refreshToken });
-    nativeSession = { accessToken, refreshToken };
+    const resolvedRefresh = refreshToken ?? nativeSession.refreshToken ?? "";
+    await SecureStorage.setSession({ accessToken, refreshToken: resolvedRefresh });
+    nativeSession = { accessToken, refreshToken: resolvedRefresh || null };
     clearLegacyBrowserSession();
     return;
   }
 
   localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
-  localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  // Web refresh tokens live exclusively in the HttpOnly auth cookie; scrub any
+  // pre-upgrade legacy token left in localStorage.
+  localStorage.removeItem(REFRESH_TOKEN_KEY);
 }
 
 export async function clearPersistedAuthTokens() {

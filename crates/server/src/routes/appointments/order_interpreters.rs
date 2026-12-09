@@ -29,6 +29,7 @@ use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::services::interpreter_booking_links as booking_links;
 use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
 /// A planning day rarely holds more than a handful of visits; the cap keeps
@@ -165,9 +166,7 @@ pub(super) async fn assign_order_interpreter(
     Json(body): Json<AssignOrderInterpreter>,
 ) -> axum::response::Response {
     // The same roles as the single assignment.
-    if let Err(e) =
-        auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::TeamleadInterpreter])
-    {
+    if let Err(e) = auth.require_capability(Capability::AppointmentsAssignInterpreter) {
         return e;
     }
 

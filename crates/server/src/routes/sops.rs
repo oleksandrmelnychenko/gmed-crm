@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
 pub fn router() -> Router<AppState> {
@@ -88,17 +89,7 @@ async fn list_sops(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-        Role::Sales,
-        Role::ItAdmin,
-    ]) {
+    if let Err(resp) = auth.require_capability(Capability::SopsView) {
         return resp;
     }
 
@@ -209,7 +200,7 @@ async fn review_queue(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::SopsReview) {
         return resp;
     }
 
@@ -603,7 +594,7 @@ async fn review_sop(
     Path(id): Path<Uuid>,
     Json(body): Json<ReviewSopRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::SopsReview) {
         return resp;
     }
 
@@ -730,7 +721,7 @@ async fn request_acknowledgement(
     Extension(auth): Extension<AuthUser>,
     Path(id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::SopsReview) {
         return resp;
     }
 
@@ -891,16 +882,7 @@ async fn acknowledge_sop(
     Extension(auth): Extension<AuthUser>,
     Path(id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-        Role::Sales,
-        Role::ItAdmin,
-    ]) {
+    if let Err(resp) = auth.require_capability(Capability::SopsView) {
         return resp;
     }
 

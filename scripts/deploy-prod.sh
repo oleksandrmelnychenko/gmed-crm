@@ -848,6 +848,13 @@ if [[ -x "$REPO_DIR/scripts/ensure-prod-metrics-user.sh" ]]; then
   docker restart gmed-postgres-exporter >/dev/null 2>&1 || true
 fi
 
+if [[ -x "$REPO_DIR/scripts/ensure-prod-parser-user.sh" ]]; then
+  "$REPO_DIR/scripts/ensure-prod-parser-user.sh"
+  if grep -q '^POSTGRES_PARSER_USER=' "$RELEASE_ENV" 2>/dev/null; then
+    docker compose "${COMPOSE_FILES[@]}" restart clinical-document-parser >/dev/null 2>&1 || true
+  fi
+fi
+
 # Capture a recoverable encrypted baseline immediately after the first
 # production bootstrap. Daily backups continue through /etc/cron.d/gmed-backup.
 bootstrap_backup_marker="${PROD_BOOTSTRAP_BACKUP_MARKER:-/etc/gmed/prod-bootstrap-backup}"

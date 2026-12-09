@@ -17,6 +17,7 @@ use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::routes::me::resolve_self_patient_id;
 use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
 pub fn router() -> Router<AppState> {
@@ -218,7 +219,7 @@ async fn create_patient_recommendation(
     Path(patient_id): Path<Uuid>,
     Json(body): Json<CreateRecommendationRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return resp;
     }
     if let Err(resp) = ensure_patient_change_access(&state, &auth, patient_id).await {
@@ -453,7 +454,7 @@ async fn update_patient_recommendation(
     Path((patient_id, recommendation_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<UpdateRecommendationRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return resp;
     }
     if let Err(resp) = ensure_patient_change_access(&state, &auth, patient_id).await {
@@ -799,7 +800,7 @@ async fn delete_patient_recommendation(
     Extension(auth): Extension<AuthUser>,
     Path((patient_id, recommendation_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return resp;
     }
     if let Err(resp) = ensure_patient_change_access(&state, &auth, patient_id).await {

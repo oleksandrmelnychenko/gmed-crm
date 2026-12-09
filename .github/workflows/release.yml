@@ -241,10 +241,12 @@ jobs:
       - name: Release image coverage and deploy script syntax
         run: |
           bash -n scripts/deploy-prod.sh
+          bash -n scripts/ensure-prod-parser-user.sh
           bash -n scripts/ci-rust-tests.sh
           bash -n scripts/ci-install-playwright-chromium.sh
           python -m unittest discover -s scripts -p test_release_image_coverage.py -v
           python -m unittest discover -s scripts -p test_generate_api_contracts.py -v
+          python -m unittest discover -s scripts -p test_ensure_prod_parser_user.py -v
 
       - name: API contract sync
         run: python scripts/generate_api_contracts.py --check

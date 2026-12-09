@@ -1156,17 +1156,29 @@ async fn complete_totp_login(
         json!({ "role": role, "second_factor": "totp" }),
     ));
 
-    with_no_store(
-        Json(json!({
-            "access_token": pair.access_token,
-            "refresh_token": pair.refresh_token,
-            "token_type": "Bearer",
-            "expires_in": pair.expires_in,
-            "password_change_required": pair.password_change_required,
-            "totp_enrolment_required": pair.totp_enrolment_required,
-        }))
-        .into_response(),
-    )
+    let cookie_only = super::auth::prefers_cookie_transport(&headers);
+    let mut payload = json!({
+        "access_token": pair.access_token,
+        "token_type": "Bearer",
+        "expires_in": pair.expires_in,
+        "password_change_required": pair.password_change_required,
+        "totp_enrolment_required": pair.totp_enrolment_required,
+    });
+    if !cookie_only && let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            "refresh_token".to_string(),
+            serde_json::Value::String(pair.refresh_token.clone()),
+        );
+    }
+    let mut response = with_no_store(Json(payload).into_response());
+    super::auth::attach_refresh_cookie(
+        &mut response,
+        &headers,
+        &state,
+        &pair.refresh_token,
+        &settings,
+    );
+    response
 }
 
 fn with_no_store(mut response: axum::response::Response) -> axum::response::Response {

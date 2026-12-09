@@ -6014,16 +6014,7 @@ pub fn spawn_concierge_task_reminder_scheduler(state: AppState) {
 
 #[allow(clippy::result_large_err)]
 fn require_operational_role(auth: &AuthUser) -> Result<(), axum::response::Response> {
-    auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::Billing,
-        Role::PatientManager,
-        Role::Sales,
-        Role::Concierge,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-    ])
+    auth.require_capability(Capability::TasksUse)
 }
 
 /// What opens a task to the caller beyond being its assignee or creator.

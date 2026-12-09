@@ -17,6 +17,7 @@ use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::money::CommercialRounding;
 use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
 pub fn router() -> Router<AppState> {
@@ -408,7 +409,7 @@ async fn set_interpreter_patient_preference(
 }
 
 fn require_history_role(auth: &AuthUser) -> Result<(), axum::response::Response> {
-    auth.require_any_role(&[Role::PatientManager, Role::TeamleadInterpreter, Role::Ceo])
+    auth.require_capability(Capability::InterpretersView)
 }
 
 /// `change` is true for setting a preference: an explicit deny of editing the

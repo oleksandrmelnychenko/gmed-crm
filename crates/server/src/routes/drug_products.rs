@@ -19,6 +19,7 @@ use crate::services::drug_matching::{
     load_german_equivalents, load_medication_german_equivalents, search_drug_products,
 };
 use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
 pub fn router() -> Router<AppState> {
@@ -185,7 +186,7 @@ async fn preview_drug_import(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<DrugImportPreviewRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(resp) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return resp;
     }
     if body.rows.len() > 500 {
@@ -277,7 +278,7 @@ async fn verify_drug_product(
     Path(product_id): Path<Uuid>,
     Json(body): Json<VerifyRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(resp) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return resp;
     }
     let status = body
@@ -344,7 +345,7 @@ async fn verify_drug_equivalent(
     Path(equivalent_id): Path<Uuid>,
     Json(body): Json<VerifyRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(resp) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return resp;
     }
     let status = body
@@ -516,7 +517,7 @@ async fn verify_patient_medication_drug_match(
     Path((patient_id, medication_id, match_id)): Path<(Uuid, Uuid, Uuid)>,
     Json(body): Json<VerifyRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::PatientManager, Role::Ceo]) {
+    if let Err(resp) = auth.require_capability(Capability::PatientsMedicalEdit) {
         return resp;
     }
     if let Err(resp) = ensure_patient_write_access(&state, &auth, patient_id).await {
@@ -673,7 +674,7 @@ fn require_staff_drug_access(auth: &AuthUser) -> Result<(), axum::response::Resp
 }
 
 fn require_patient_drug_access(auth: &AuthUser) -> Result<(), axum::response::Response> {
-    auth.require_any_role(&[Role::PatientManager, Role::Ceo])
+    auth.require_capability(Capability::PatientsMedicalEdit)
 }
 
 async fn ensure_patient_access(

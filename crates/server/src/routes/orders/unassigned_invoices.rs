@@ -11,7 +11,7 @@ use axum::{
     response::IntoResponse,
     routing::post,
 };
-use gmed_domain::role::Role;
+use gmed_domain::access::capabilities::Capability;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -109,7 +109,7 @@ async fn update(
     Path(invoice_id): Path<Uuid>,
     body: Result<Json<UpdateRequest>, JsonRejection>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::Billing]) {
+    if let Err(response) = auth.require_capability(Capability::InvoicesFinance) {
         return response.into_response();
     }
     let body = match crate::routes::company_financial_accounts::read_body(body) {
@@ -346,7 +346,7 @@ async fn cancel(
     Path(invoice_id): Path<Uuid>,
     body: Result<Json<CancelRequest>, JsonRejection>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::Billing]) {
+    if let Err(response) = auth.require_capability(Capability::InvoicesFinance) {
         return response.into_response();
     }
     let body = match crate::routes::company_financial_accounts::read_body(body) {

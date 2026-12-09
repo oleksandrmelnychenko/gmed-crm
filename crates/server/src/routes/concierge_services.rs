@@ -1322,13 +1322,7 @@ async fn get_concierge_service(
     Extension(auth): Extension<AuthUser>,
     Path(service_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::Concierge,
-        Role::Billing,
-    ]) {
+    if let Err(e) = auth.require_capability(Capability::ServicesView) {
         return e;
     }
 
@@ -1358,9 +1352,7 @@ async fn delete_concierge_service(
     Path(service_id): Path<Uuid>,
     Json(body): Json<DeleteConciergeServiceRequest>,
 ) -> axum::response::Response {
-    if let Err(response) =
-        auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge])
-    {
+    if let Err(response) = auth.require_capability(Capability::ServicesEdit) {
         return response;
     }
 
@@ -1550,8 +1542,7 @@ async fn concierge_service_billing_reversal_options(
     Extension(auth): Extension<AuthUser>,
     Path(service_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Billing])
-    {
+    if let Err(response) = auth.require_capability(Capability::InvoicesCreate) {
         return response;
     }
     let service = match load_service_row(&state, service_id).await {
@@ -1661,8 +1652,7 @@ async fn cancel_concierge_service_with_billing_reversal(
     Path(service_id): Path<Uuid>,
     Json(body): Json<CancelWithBillingReversalRequest>,
 ) -> axum::response::Response {
-    if let Err(response) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Billing])
-    {
+    if let Err(response) = auth.require_capability(Capability::InvoicesCreate) {
         return response;
     }
     let reason = body.reason.trim();
@@ -2013,9 +2003,7 @@ async fn keep_concierge_service_booking(
     Extension(auth): Extension<AuthUser>,
     Path(service_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(response) =
-        auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge])
-    {
+    if let Err(response) = auth.require_capability(Capability::ServicesEdit) {
         return response;
     }
     let service = match load_service_row(&state, service_id).await {
@@ -2091,9 +2079,7 @@ async fn link_concierge_service_order(
     Path(service_id): Path<Uuid>,
     Json(body): Json<LinkConciergeServiceOrderRequest>,
 ) -> axum::response::Response {
-    if let Err(response) =
-        auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge])
-    {
+    if let Err(response) = auth.require_capability(Capability::ServicesEdit) {
         return response;
     }
     let service = match load_service_row(&state, service_id).await {
@@ -2746,7 +2732,7 @@ async fn list_concierge_service_key_events(
     Extension(auth): Extension<AuthUser>,
     Path(service_id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ServicesEdit) {
         return e;
     }
 
@@ -2801,7 +2787,7 @@ async fn record_concierge_service_key_event(
     Path(service_id): Path<Uuid>,
     Json(body): Json<RecordConciergeServiceKeyEventRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ServicesEdit) {
         return e;
     }
     if !is_valid_key_action(&body.action) {
@@ -3136,7 +3122,7 @@ async fn record_concierge_service_partner_interaction(
     Path(service_id): Path<Uuid>,
     Json(body): Json<RecordConciergeServicePartnerInteractionRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ServicesEdit) {
         return e;
     }
     if !is_valid_partner_channel(&body.channel) {
@@ -3372,7 +3358,7 @@ async fn apply_partner_quote_as_cost_estimate(
     Extension(auth): Extension<AuthUser>,
     Path((service_id, interaction_id)): Path<(Uuid, Uuid)>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ServicesEdit) {
         return e;
     }
 
@@ -4889,7 +4875,7 @@ async fn create_concierge_service(
     Extension(auth): Extension<AuthUser>,
     Json(body): Json<CreateConciergeServiceRequest>,
 ) -> axum::response::Response {
-    if let Err(e) = auth.require_any_role(&[Role::Ceo, Role::PatientManager, Role::Concierge]) {
+    if let Err(e) = auth.require_capability(Capability::ServicesEdit) {
         return e;
     }
 

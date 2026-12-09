@@ -19,6 +19,7 @@ import {
   clearPersistedAuthTokens,
   getStoredAccessToken,
   persistAuthTokens,
+  usesCookieRefreshTransport,
 } from "@/lib/auth-storage";
 import { SessionIdleWarning } from "@/components/idle-warning-dialog";
 import { resolveIdleLogoutMinutes, useIdleLogout } from "@/lib/idle-logout";
@@ -91,7 +92,7 @@ type PendingLoginStatus = "pending" | "approved" | "rejected" | "error";
 
 interface AuthTokens {
   access_token: string;
-  refresh_token: string;
+  refresh_token?: string;
   token_type: string;
   expires_in: number;
 }
@@ -189,7 +190,7 @@ function getAccessToken() {
 }
 
 async function saveTokens(tokens: AuthTokens) {
-  await persistAuthTokens(tokens.access_token, tokens.refresh_token);
+  await persistAuthTokens(tokens.access_token, tokens.refresh_token ?? null);
   markApiSessionEnded(false);
   clearApiCache();
 }
@@ -532,9 +533,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [user]);
 
+  const authRequestInit = (): RequestInit =>
+    usesCookieRefreshTransport()
+      ? {
+          credentials: "include",
+          headers: { "X-Auth-Transport": "cookie" },
+        }
+      : {};
+
   const login = async (email: string, password: string) => {
     const result = await fetchJson<AuthTokens | PendingLoginResponse | TotpRequiredResponse>("/auth/login", {
       method: "POST",
+      ...authRequestInit(),
       body: JSON.stringify({ email, password }),
     });
 
@@ -558,6 +568,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const completeTotp = async (challengeId: string, code: string) => {
     const result = await fetchJson<AuthTokens | PendingLoginResponse>("/auth/totp", {
       method: "POST",
+      ...authRequestInit(),
       body: JSON.stringify({ challenge_id: challengeId, code }),
     });
     if (isPendingLoginResponse(result)) {
@@ -612,9 +623,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const pollSecret = pendingPollSecrets.get(pendingId);
     if (!pollSecret) return "rejected";
     try {
+      const pendingHeaders: Record<string, string> = {
+        Authorization: `Bearer ${pollSecret}`,
+      };
+      if (usesCookieRefreshTransport()) {
+        pendingHeaders["X-Auth-Transport"] = "cookie";
+      }
       const response = await fetchWithApiTimeout(buildApiUrl(`/auth/pending/${pendingId}`), {
         method: "GET",
-        headers: { Authorization: `Bearer ${pollSecret}` },
+        credentials: usesCookieRefreshTransport() ? "include" : "same-origin",
+        headers: pendingHeaders,
       });
       // The sign-in endpoints share a tight request budget: a refused poll
       // is not an answer, the next one asks again.
@@ -630,7 +648,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         refresh_token?: string;
         expires_in?: number;
       };
-      if (result.status === "approved" && result.access_token && result.refresh_token) {
+      if (
+        result.status === "approved" &&
+        result.access_token &&
+        (usesCookieRefreshTransport() || result.refresh_token)
+      ) {
         pendingPollSecrets.delete(pendingId);
         await saveTokens({
           access_token: result.access_token,
@@ -663,6 +685,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await fetchWithApiTimeout(buildApiUrl("/auth/logout"), {
         method: "POST",
+        credentials: usesCookieRefreshTransport() ? "include" : "same-origin",
         headers: accessToken
           ? { Authorization: `Bearer ${accessToken}` }
           : undefined,

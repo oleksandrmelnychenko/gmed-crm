@@ -2786,7 +2786,7 @@ async fn mark_document_signed(
     Path(document_id): Path<Uuid>,
     Json(body): Json<MarkDocumentSignedRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsManage) {
         return resp;
     }
 
@@ -15330,7 +15330,7 @@ pub(crate) async fn signature_document_access(
     id: Uuid,
     write: bool,
 ) -> Result<sqlx::postgres::PgRow, axum::response::Response> {
-    auth.require_any_role(&[Role::Ceo, Role::PatientManager])?;
+    auth.require_capability(Capability::DocumentsManage)?;
     let assignments = load_assignment_set(state, auth).await?;
     let row = fetch_document_row(state, id, auth.user_id)
         .await?
@@ -18689,7 +18689,7 @@ async fn generate_document(
     Extension(auth): Extension<AuthUser>,
     Json(mut body): Json<GenerateDocumentRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsManage) {
         return resp;
     }
     // § 2 of the framework contract prints the threshold: "abc" was printed as typed and
@@ -35428,15 +35428,7 @@ async fn get_document(
     Extension(auth): Extension<AuthUser>,
     Path(id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-    ]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsView) {
         return resp;
     }
 
@@ -35481,15 +35473,7 @@ async fn get_document_text_extraction(
     Extension(auth): Extension<AuthUser>,
     Path(id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-    ]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsView) {
         return resp;
     }
 
@@ -35646,15 +35630,7 @@ async fn list_document_versions(
     Extension(auth): Extension<AuthUser>,
     Path(id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-    ]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsView) {
         return resp;
     }
 
@@ -35839,15 +35815,7 @@ async fn list_document_translation_request_queue(
     Extension(auth): Extension<AuthUser>,
     Query(query): Query<DocumentTranslationQueueQuery>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-    ]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsView) {
         return resp;
     }
 
@@ -36053,15 +36021,7 @@ async fn list_document_translation_requests(
     Extension(auth): Extension<AuthUser>,
     Path(id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-    ]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsView) {
         return resp;
     }
 
@@ -40728,15 +40688,7 @@ async fn update_document(
     Path(id): Path<Uuid>,
     Json(body): Json<UpdateDocumentRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-    ]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsView) {
         return resp;
     }
 
@@ -42703,7 +42655,7 @@ async fn release_document_to_patient_portal(
     Path(id): Path<Uuid>,
     Json(body): Json<PortalReleaseRequest>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsManage) {
         return resp;
     }
     let channel =
@@ -42824,7 +42776,7 @@ async fn revoke_document_from_patient_portal(
     Extension(auth): Extension<AuthUser>,
     Path(id): Path<Uuid>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsManage) {
         return resp;
     }
 
@@ -43590,15 +43542,7 @@ async fn list_document_staff(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-    ]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsView) {
         return resp;
     }
 
@@ -43680,15 +43624,7 @@ async fn list_document_categories(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[
-        Role::Ceo,
-        Role::CeoAssistant,
-        Role::PatientManager,
-        Role::TeamleadInterpreter,
-        Role::Interpreter,
-        Role::Concierge,
-        Role::Billing,
-    ]) {
+    if let Err(resp) = auth.require_capability(Capability::DocumentsView) {
         return resp;
     }
 
