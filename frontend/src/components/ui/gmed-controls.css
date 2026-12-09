@@ -111,8 +111,8 @@
 }
 
 @media (max-width: 639px), (pointer: coarse) and (hover: none) {
-  .staff-portal-theme [data-slot="button"]:is([data-size="sm"], [data-size="default"], [data-size="lg"]) { min-height: 44px; }
-  .patient-portal-theme [data-slot="button"]:is([data-size="sm"], [data-size="default"], [data-size="lg"]) { min-height: 44px; }
+  .staff-portal-theme [data-slot="button"]:is([data-size="xs"], [data-size="sm"], [data-size="default"], [data-size="lg"]) { min-height: 44px; }
+  .patient-portal-theme [data-slot="button"]:is([data-size="xs"], [data-size="sm"], [data-size="default"], [data-size="lg"]) { min-height: 44px; }
   .gmed-picker-paper .MuiPickersLayout-actionBar .MuiButton-root {
     min-height: 44px;
   }
