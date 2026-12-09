@@ -769,8 +769,10 @@ async fn terminating_a_contract_without_activity_closes_the_empty_settlement() {
 }
 
 /// A stopped order releases what was still scheduled for it, like a manual
-/// order cancellation: upcoming appointments are cancelled, past ones keep
-/// their status, and pending amount amendments are rejected.
+/// order cancellation: upcoming appointments are cancelled, and so are past
+/// ones nothing shows to have taken place (QA T2-06); a past visit with a
+/// booked interpreter stays open for the report. Pending amount amendments
+/// are rejected.
 #[tokio::test]
 async fn contract_termination_cancels_upcoming_appointments_and_pending_amendments() {
     let Some(context) = support::suite_context(TEST_SECRET).await else {
@@ -839,6 +841,24 @@ async fn contract_termination_cancels_upcoming_appointments_and_pending_amendmen
     };
     let upcoming = appointment(today + chrono::Duration::days(7), "confirmed").await;
     let past = appointment(today - chrono::Duration::days(7), "confirmed").await;
+    // Past and unfinished, but an interpreter is booked on it: it may have
+    // taken place and stays open for the interpreter's report.
+    let interpreter_id = seed_user(&pool, &format!("{tag}-int"), "interpreter").await;
+    let past_booked: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO appointments (
+                patient_id, order_id, appointment_type, title, date, status, created_by,
+                interpreter_id, interpreter_response
+           ) VALUES ($1, $2, 'medical', 'Visit', $3, 'confirmed', $4, $5, 'accepted')
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .bind(order_id)
+    .bind(today - chrono::Duration::days(5))
+    .bind(admin_id)
+    .bind(interpreter_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let amendment: Uuid = sqlx::query_scalar(
         r#"INSERT INTO order_amendments (order_id, delta_amount, agreed_note, requested_by, vat_treatment, vat_rate)
            VALUES ($1, 80, 'Extra hour', $2, 'standard_vat', 19)
@@ -850,8 +870,9 @@ async fn contract_termination_cancels_upcoming_appointments_and_pending_amendmen
     .await
     .unwrap();
 
-    // The preview names the upcoming appointment the termination cancels,
-    // not the past one (QA 2026-10-11 C-15).
+    // The preview names the appointments the termination cancels, in date
+    // order: the past one that never took place and the upcoming one, not
+    // the past one with a booked interpreter (QA 2026-10-11 C-15, QA T2-06).
     let (status, preview) = json_request(
         &app,
         "GET",
@@ -864,10 +885,11 @@ async fn contract_termination_cancels_upcoming_appointments_and_pending_amendmen
     let previewed = preview["open_orders"][0]["cancelled_appointments"]
         .as_array()
         .expect("cancelled appointments in the preview");
-    assert_eq!(previewed.len(), 1, "preview: {preview:?}");
-    assert_eq!(previewed[0]["id"], upcoming.to_string());
+    assert_eq!(previewed.len(), 2, "preview: {preview:?}");
+    assert_eq!(previewed[0]["id"], past.to_string());
+    assert_eq!(previewed[1]["id"], upcoming.to_string());
     assert_eq!(
-        previewed[0]["date"],
+        previewed[1]["date"],
         (today + chrono::Duration::days(7)).to_string()
     );
 
@@ -891,7 +913,18 @@ async fn contract_termination_cancels_upcoming_appointments_and_pending_amendmen
         }
     };
     assert_eq!(appointment_status(upcoming).await, "cancelled");
-    assert_eq!(appointment_status(past).await, "confirmed");
+    assert_eq!(appointment_status(past).await, "cancelled");
+    assert_eq!(appointment_status(past_booked).await, "confirmed");
+    let mut cancelled_ids: Vec<String> = terminated["settlements"][0]["cancelled_appointment_ids"]
+        .as_array()
+        .expect("cancelled appointment ids")
+        .iter()
+        .map(|id| id.as_str().unwrap_or_default().to_string())
+        .collect();
+    cancelled_ids.sort();
+    let mut expected_ids = vec![past.to_string(), upcoming.to_string()];
+    expected_ids.sort();
+    assert_eq!(cancelled_ids, expected_ids, "terminate: {terminated:?}");
     let (amendment_status, decided_by): (String, Option<Uuid>) =
         sqlx::query_as("SELECT status, decided_by FROM order_amendments WHERE id = $1")
             .bind(amendment)

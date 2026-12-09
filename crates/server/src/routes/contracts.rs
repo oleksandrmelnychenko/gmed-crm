@@ -4284,10 +4284,10 @@ async fn terminate_framework_contract(
             Err(e) => return failed(e),
         };
     // A stopped order releases what was still scheduled for it, as a manual
-    // cancellation does: upcoming appointments (with their interpreter
-    // bookings, reminders and concierge work) are cancelled and pending
-    // amount amendments are rejected. Its quotes stay open: they anchor the
-    // final settlement invoice.
+    // cancellation does: upcoming appointments and past ones nothing shows to
+    // have taken place (QA T2-06), with their interpreter bookings, reminders
+    // and concierge work, are cancelled and pending amount amendments are
+    // rejected. Its quotes stay open: they anchor the final settlement invoice.
     let mut checklist_changes = Vec::new();
     for order in &mut terminated_orders {
         let order_id = order.order_id();
@@ -4303,14 +4303,14 @@ async fn terminate_framework_contract(
             Err(e) => return failed(e),
         }
         order.cancelled_appointment_ids =
-            match crate::routes::appointments::cancel_upcoming_order_appointments_in_tx(
+            match crate::routes::appointments::cancel_open_order_appointments_in_tx(
                 &mut tx,
                 order_id,
                 auth.user_id,
             )
             .await
             {
-                Ok(ids) => ids,
+                Ok(appointments) => appointments.cancelled,
                 Err(resp) => return resp,
             };
         order.rejected_amendment_ids = match sqlx::query_scalar::<_, Uuid>(

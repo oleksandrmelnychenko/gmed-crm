@@ -982,9 +982,10 @@ pub(crate) async fn preview_open_orders(
     for order_id in order_ids {
         if let Some(settlement) = compute_order_settlement(&mut transaction, order_id).await? {
             let mut preview = settlement.preview_json();
-            // The termination cancels the order's upcoming appointments too
-            // (QA 2026-10-11 C-15): the preview names them beforehand.
-            let appointments = crate::routes::appointments::upcoming_order_appointments_preview(
+            // The termination cancels the order's upcoming appointments and
+            // past ones nothing shows to have taken place (QA 2026-10-11 C-15,
+            // QA T2-06): the preview names them beforehand.
+            let appointments = crate::routes::appointments::order_appointments_to_cancel_preview(
                 &mut transaction,
                 order_id,
             )
@@ -1022,7 +1023,8 @@ pub(crate) struct TerminatedOrder {
     uninvoiced_gross: Decimal,
     cancelled_services: u64,
     flat_fees_due: u64,
-    /// Upcoming appointments cancelled with the order, like a manual cancel.
+    /// Appointments cancelled with the order, like a manual cancel: upcoming
+    /// ones and past ones nothing shows to have taken place (QA T2-06).
     pub(crate) cancelled_appointment_ids: Vec<Uuid>,
     /// Pending amount amendments rejected with the order.
     pub(crate) rejected_amendment_ids: Vec<Uuid>,

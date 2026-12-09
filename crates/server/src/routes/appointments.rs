@@ -4756,44 +4756,29 @@ async fn notify_interpreters_of_cancellation_in_tx(
     .map_err(failed)
 }
 
-/// Cancels an order's upcoming appointments (planned or confirmed, dated
-/// today or later) inside the caller's order-cancellation transaction, with
-/// the side effects of a manual cancellation: pending interpreter reports are
-/// rejected, checklists, tasks and reminders close and automatic concierge
-/// artifacts are closed. An appointment with an approved interpreter report
-/// whose billing is in force took place and stays (it is part of the order's
-/// settlement). Returns the cancelled appointments; the caller publishes them
-/// with [`publish_cancelled_order_appointments`] after commit.
-pub(crate) async fn cancel_upcoming_order_appointments_in_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    order_id: Uuid,
-    cancelled_by: Uuid,
-) -> Result<Vec<Uuid>, axum::response::Response> {
-    let appointment_ids = sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(format!(
-        r#"SELECT a.id
-           FROM appointments a
-           WHERE a.order_id = $1
-             AND a.status IN ('planned', 'confirmed')
-             AND COALESCE(a.end_date, a.date) >= $2
-             AND NOT {APPROVED_REPORT_BILLING_ACTIVE_SQL}
-           ORDER BY a.date, a.id
-           FOR UPDATE OF a"#
-    )))
-    .bind(order_id)
-    .bind(berlin_today())
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, %order_id, "load upcoming appointments of a cancelled order");
-        err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
-    })?;
-    cancel_open_appointments_in_tx(tx, &appointment_ids, cancelled_by).await
-}
+/// A past-dated appointment of an order that nothing shows to have taken
+/// place (QA T2-06): still planned or confirmed, no interpreter booked (or
+/// the booked one declined) and no interpreter report that is not rejected.
+/// Cancelling the order or terminating its contract cancels it; other past
+/// unfinished appointments stay open for the interpreter's report.
+const PAST_APPOINTMENT_NOT_TAKEN_PLACE_SQL: &str = r#"(
+    a.status IN ('planned', 'confirmed')
+    AND (a.interpreter_id IS NULL
+         OR a.interpreter_response IS NOT DISTINCT FROM 'declined')
+    AND NOT EXISTS (
+        SELECT 1
+        FROM interpreter_reports report
+        WHERE report.appointment_id = a.id
+          AND report.approval_status <> 'rejected'
+    )
+)"#;
 
-/// The appointments [`cancel_upcoming_order_appointments_in_tx`] would cancel
-/// for an order, read-only (id, date, start time): the contract termination
-/// preview names them before anything is cancelled.
-pub(crate) async fn upcoming_order_appointments_preview(
+/// The appointments [`cancel_open_order_appointments_in_tx`] would cancel for
+/// an order, read-only (id, date, start time): the contract termination
+/// preview names them before anything is cancelled. Upcoming ones (planned or
+/// confirmed, without an approved report in billing) and past ones nothing
+/// shows to have taken place.
+pub(crate) async fn order_appointments_to_cancel_preview(
     connection: &mut sqlx::PgConnection,
     order_id: Uuid,
 ) -> Result<Vec<(Uuid, chrono::NaiveDate, Option<chrono::NaiveTime>)>, sqlx::Error> {
@@ -4802,9 +4787,13 @@ pub(crate) async fn upcoming_order_appointments_preview(
             r#"SELECT a.id, a.date, a.time_start
            FROM appointments a
            WHERE a.order_id = $1
-             AND a.status IN ('planned', 'confirmed')
-             AND COALESCE(a.end_date, a.date) >= $2
-             AND NOT {APPROVED_REPORT_BILLING_ACTIVE_SQL}
+             AND (
+                 (a.status IN ('planned', 'confirmed')
+                  AND COALESCE(a.end_date, a.date) >= $2
+                  AND NOT {APPROVED_REPORT_BILLING_ACTIVE_SQL})
+                 OR (COALESCE(a.end_date, a.date) < $2
+                     AND {PAST_APPOINTMENT_NOT_TAKEN_PLACE_SQL})
+             )
            ORDER BY a.date, a.time_start NULLS LAST, a.id"#
         ),
     ))
@@ -4814,7 +4803,8 @@ pub(crate) async fn upcoming_order_appointments_preview(
     .await
 }
 
-/// What an order's cancellation did with its appointments (QA T2-06).
+/// What an order's cancellation (or its contract's termination) did with its
+/// appointments (QA T2-06).
 pub(crate) struct OrderAppointmentCancellation {
     /// Every appointment cancelled, upcoming and past, in date order.
     pub cancelled: Vec<Uuid>,
@@ -4826,12 +4816,18 @@ pub(crate) struct OrderAppointmentCancellation {
     pub kept_past: Vec<Uuid>,
 }
 
-/// Cancels an order's open appointments inside the order-cancellation
-/// transaction: the upcoming ones as [`cancel_upcoming_order_appointments_in_tx`]
-/// does, and past-dated ones still planned or confirmed that nothing shows to
-/// have taken place, i.e. without a booked interpreter and without a report
-/// that is not rejected (QA T2-06). Other past unfinished appointments stay
-/// open for the interpreter's report and are returned as `kept_past`.
+/// Cancels an order's open appointments inside the transaction that cancels
+/// the order or terminates its contract, with the side effects of a manual
+/// cancellation: pending interpreter reports are rejected, checklists, tasks
+/// and reminders close and automatic concierge artifacts are closed.
+/// Upcoming appointments (planned or confirmed, dated today or later) are
+/// cancelled unless an approved interpreter report whose billing is in force
+/// shows they took place (they are part of the order's settlement); past ones
+/// still planned or confirmed that nothing shows to have taken place are
+/// cancelled too (QA T2-06). Other past unfinished appointments stay open for
+/// the interpreter's report and are returned as `kept_past`. The caller
+/// publishes the cancelled ones with [`publish_cancelled_order_appointments`]
+/// after commit.
 pub(crate) async fn cancel_open_order_appointments_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     order_id: Uuid,
@@ -4841,17 +4837,7 @@ pub(crate) async fn cancel_open_order_appointments_in_tx(
         r#"SELECT a.id,
                   COALESCE(a.end_date, a.date) < $2 AS past,
                   COALESCE(a.end_date, a.date) >= $2
-                  OR (
-                      a.status IN ('planned', 'confirmed')
-                      AND (a.interpreter_id IS NULL
-                           OR a.interpreter_response IS NOT DISTINCT FROM 'declined')
-                      AND NOT EXISTS (
-                          SELECT 1
-                          FROM interpreter_reports report
-                          WHERE report.appointment_id = a.id
-                            AND report.approval_status <> 'rejected'
-                      )
-                  ) AS cancel
+                  OR {PAST_APPOINTMENT_NOT_TAKEN_PLACE_SQL} AS cancel
            FROM appointments a
            WHERE a.order_id = $1
              AND (
@@ -4894,7 +4880,7 @@ pub(crate) async fn cancel_open_order_appointments_in_tx(
 
 /// Cancels those of the given appointments that are still planned or
 /// confirmed, inside the caller's transaction, with the side effects of a
-/// manual cancellation (see [`cancel_upcoming_order_appointments_in_tx`]).
+/// manual cancellation (see [`cancel_open_order_appointments_in_tx`]).
 /// Returns the appointments it cancelled; the caller publishes them with
 /// [`publish_cancelled_order_appointments`] after commit.
 pub(crate) async fn cancel_open_appointments_in_tx(

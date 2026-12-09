@@ -334,8 +334,9 @@ export function ContractTerminationNote({
 }
 
 /**
- * The upcoming appointments a termination cancels with the order (QA
- * 2026-10-11 C-15): how many and when, before staff confirm.
+ * The appointments a termination cancels with the order (QA 2026-10-11 C-15):
+ * upcoming ones and past ones that never took place (QA T2-06), how many and
+ * when, before staff confirm.
  */
 export function CancelledAppointmentsNote({
   appointments,
@@ -348,7 +349,7 @@ export function CancelledAppointmentsNote({
   if (appointments.length === 0) {
     return (
       <p className="text-xs text-muted-foreground" data-testid="termination-appointments">
-        {tx("Будущих приёмов нет", "Keine künftigen Termine")}
+        {tx("Приёмов к отмене нет", "Keine Termine zu stornieren")}
       </p>
     );
   }
