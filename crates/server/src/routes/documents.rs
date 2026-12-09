@@ -34874,6 +34874,10 @@ const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.patient_id,
              AND ($27::text IS NULL OR document_signature_state(d.id) = $27)
              -- Validity filter (services::document_validity, 30 days =
              -- EXPIRING_DAYS); $25 is the Berlin day.
+             -- A signed Kostenvoranschlag is an accepted offer whose date no
+             -- longer runs out (QA 2026-12-08 T1-12).
+             AND ($24::text IS NULL
+                  OR NOT (d.generated_template_id = 'order_cost_estimate' AND d.signed_at IS NOT NULL))
              AND ($24::text IS NULL
                   OR ($24 = 'expired' AND d.valid_until < $25::date)
                   OR ($24 = 'expiring' AND d.valid_until >= $25::date

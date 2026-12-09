@@ -120,7 +120,8 @@ const RECIPIENTS_SQL: &str = r#"
 
 /// Documents of patients whose date is within the window or passed and
 /// that were not told at the stage due. Only the newest version of an active
-/// document with its file; not for anonymised or restricted records.
+/// document with its file; not for anonymised or restricted records. A signed
+/// Kostenvoranschlag is an accepted offer and never expires (QA 2026-12-08 T1-12).
 const CANDIDATES_SQL: &str = r#"
     SELECT d.id
     FROM documents d
@@ -129,6 +130,7 @@ const CANDIDATES_SQL: &str = r#"
       AND d.valid_until <= $1::date + $2::int
       AND d.status <> 'archived'
       AND d.file_deleted_at IS NULL
+      AND NOT (d.generated_template_id = 'order_cost_estimate' AND d.signed_at IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM documents newer WHERE newer.replaces_document_id = d.id)
       AND (p.legal_status->>'anonymized_at') IS NULL
       AND NOT COALESCE((p.legal_status->>'processing_restricted')::boolean, false)

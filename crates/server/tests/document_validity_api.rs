@@ -189,6 +189,20 @@ async fn document_validity_prefill_edit_filter_and_notices() {
     })
     .await;
 
+    // A signed Kostenvoranschlag with the same passed date is an accepted
+    // offer: neither the filter nor the daily job tracks it (QA 2026-12-08 T1-12).
+    let signed_estimate = seed_document(&pool, ctx.admin_id, patient_id, "other").await;
+    sqlx::query(
+        r#"UPDATE documents
+           SET valid_until = $2, generated_template_id = 'order_cost_estimate', signed_at = now()
+           WHERE id = $1"#,
+    )
+    .bind(signed_estimate)
+    .bind(expired_on)
+    .execute(&pool)
+    .await
+    .unwrap();
+
     // The list filter.
     let (status, expired) = json_request(
         &ctx.app,
