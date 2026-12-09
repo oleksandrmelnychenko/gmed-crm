@@ -330,6 +330,8 @@ export const de = {
   filter_op_has_none: "hat keines",
   filter_op_before: "vor",
   filter_op_after: "nach",
+  filter_op_less_than: "kleiner als",
+  filter_op_greater_than: "größer als",
   filter_op_between: "zwischen",
   filter_op_last_n_days: "letzte N Tage",
   filter_op_equals: "gleich",

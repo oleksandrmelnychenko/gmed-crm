@@ -49,12 +49,27 @@ function validInstant(ms: number): number | null {
 
 const DATE_OPERAND = /^\d{4}-\d{2}-\d{2}$/;
 const NUMBER_OPERAND = /^-?\d+(?:[.,]\d+)?$/;
+/** «1.000» / «12.345,67»: dots group thousands, the comma is the decimal sign. */
+const GERMAN_GROUPED_NUMBER = /^-?\d{1,3}(?:\.\d{3})+(?:,\d+)?$/;
+
+/**
+ * An amount typed into a filter, as GMED shows amounts: «1.000,00 €»,
+ * «1000,5», «1000.5» (QA T2-24). A dot followed by exactly three digits
+ * groups thousands («1.500» is 1500). Null when the text is no number.
+ */
+export function parseNumberOperand(raw: string): number | null {
+  // `\s` also takes the no-break spaces of formatted amounts.
+  const trimmed = raw.replace(/\s/g, "").replace("€", "");
+  if (GERMAN_GROUPED_NUMBER.test(trimmed)) {
+    return Number(trimmed.replace(/\./g, "").replace(",", "."));
+  }
+  return NUMBER_OPERAND.test(trimmed) ? Number(trimmed.replace(",", ".")) : null;
+}
 
 /** A number compared with a typed number; `Date.parse` would read "3" as a year. */
 function numericOperand(fieldValue: unknown, operand: unknown): number | null {
   if (typeof fieldValue !== "number" || typeof operand !== "string") return null;
-  const trimmed = operand.trim();
-  return NUMBER_OPERAND.test(trimmed) ? Number(trimmed.replace(",", ".")) : null;
+  return parseNumberOperand(operand);
 }
 
 function isUsableOperand(fieldValue: unknown, operand: unknown): boolean {
@@ -133,6 +148,9 @@ export function evaluatePredicate<T>(
       if (isEmpty(fieldValue)) return false;
       if (operand == null) return false;
       if (typeof operand === "boolean") return Boolean(fieldValue) === operand;
+      // An amount equals «1.000,00» as well as «1000» (QA T2-24).
+      const amount = numericOperand(fieldValue, operand);
+      if (amount != null) return Math.abs((fieldValue as number) - amount) < 0.005;
       // A date filter names a day; a timestamp column never equals that text (QA 2026-10-31).
       if (typeof operand === "string" && DATE_OPERAND.test(operand.trim())) {
         const order = compareByDay(fieldValue, operand.trim());

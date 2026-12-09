@@ -305,6 +305,8 @@ export interface Translations
   filter_op_has_none: string;
   filter_op_before: string;
   filter_op_after: string;
+  filter_op_less_than: string;
+  filter_op_greater_than: string;
   filter_op_between: string;
   filter_op_last_n_days: string;
   filter_op_equals: string;

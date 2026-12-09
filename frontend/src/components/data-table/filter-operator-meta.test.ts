@@ -6,6 +6,7 @@ import {
   OPERATORS_BY_FIELD_TYPE,
   defaultOperatorForFieldType,
   defaultValueForOperator,
+  labelForFieldOperator,
   labelForOperator,
   operatorExpectsArray,
   operatorExpectsDateRange,
@@ -99,6 +100,17 @@ describe("operator predicates", () => {
   it("operatorExpectsDays only last_n_days", () => {
     expect(operatorExpectsDays("last_n_days")).toBe(true);
     expect(operatorExpectsDays("between")).toBe(false);
+  });
+});
+
+describe("labelForFieldOperator", () => {
+  it("names amounts «less / greater than», dates «before / after» (QA T2-24)", () => {
+    expect(labelForFieldOperator("before", "number")).toBe(dictionary.filter_op_less_than);
+    expect(labelForFieldOperator("after", "number", { after: dictionary.filter_op_after })).toBe(
+      dictionary.filter_op_greater_than,
+    );
+    expect(labelForFieldOperator("before", "date")).toBe(dictionary.filter_op_before);
+    expect(labelForFieldOperator("equals", "number")).toBe(dictionary.filter_op_equals);
   });
 });
 

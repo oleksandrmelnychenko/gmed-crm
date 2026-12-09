@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyFilters, evaluatePredicate, type FilterContext } from "./filter-logic";
+import { applyFilters, evaluatePredicate, parseNumberOperand, type FilterContext } from "./filter-logic";
 import type { FilterPredicate } from "./types";
 
 type Row = {
@@ -122,6 +122,30 @@ describe("evaluatePredicate — is / is_not / equals", () => {
   });
   it("equals with an empty string is a no-op for default number filters", () => {
     expect(applyFilters(rows, [pred("age", "equals", "")], ctx)).toEqual(rows);
+  });
+  it("takes amounts as GMED shows them (QA T2-24)", () => {
+    const amount = { ...rows[0], age: 1000 };
+    expect(evaluatePredicate(amount, pred("age", "equals", "1.000,00"), ctx)).toBe(true);
+    expect(evaluatePredicate(amount, pred("age", "equals", "1.000,00 €"), ctx)).toBe(true);
+    expect(evaluatePredicate(amount, pred("age", "equals", "1000.00"), ctx)).toBe(true);
+    expect(evaluatePredicate(amount, pred("age", "before", "1.500"), ctx)).toBe(true);
+    expect(evaluatePredicate(amount, pred("age", "after", "999,99"), ctx)).toBe(true);
+    expect(evaluatePredicate(amount, pred("age", "between", { from: "500", to: "1.000,00" }), ctx)).toBe(true);
+    expect(evaluatePredicate(amount, pred("age", "between", { from: "1.000,01" }), ctx)).toBe(false);
+  });
+});
+
+describe("parseNumberOperand", () => {
+  it("reads the German grouping and decimal comma, and refuses other text", () => {
+    expect(parseNumberOperand("1.000,00")).toBe(1000);
+    expect(parseNumberOperand("12.345.678,9 €")).toBe(12345678.9);
+    expect(parseNumberOperand(`1.000,00${String.fromCharCode(0xa0)}€`)).toBe(1000);
+    expect(parseNumberOperand("1.500")).toBe(1500);
+    expect(parseNumberOperand("1.5")).toBe(1.5);
+    expect(parseNumberOperand("2,5")).toBe(2.5);
+    expect(parseNumberOperand("-40")).toBe(-40);
+    expect(parseNumberOperand("abc")).toBeNull();
+    expect(parseNumberOperand("1.00.0")).toBeNull();
   });
 });
 

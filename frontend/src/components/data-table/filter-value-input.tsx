@@ -13,6 +13,7 @@ import {
   operatorExpectsSingleDate,
   operatorTakesValue,
 } from "./filter-operator-meta";
+import { parseNumberOperand } from "./filter-logic";
 import type {
   ColumnDef,
   FilterFieldType,
@@ -71,6 +72,30 @@ export function FilterValueInput<T>({
   if (!operatorTakesValue(operator)) return null;
 
   const fieldType: FilterFieldType = column.filterType ?? "text";
+
+  // An amount range takes amounts, not dates (QA T2-24).
+  if (operatorExpectsDateRange(operator) && fieldType === "number") {
+    const range = (value ?? {}) as { from?: string; to?: string };
+    return (
+      <div className="flex max-w-full flex-wrap items-center gap-1.5">
+        <Input
+          inputMode="decimal"
+          value={range.from ?? ""}
+          aria-invalid={range.from && parseNumberOperand(range.from) == null ? true : undefined}
+          onChange={(e) => onChange({ ...range, from: e.target.value || undefined })}
+          className="h-9 w-28 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-24"
+        />
+        <span className="text-xs text-muted-foreground">→</span>
+        <Input
+          inputMode="decimal"
+          value={range.to ?? ""}
+          aria-invalid={range.to && parseNumberOperand(range.to) == null ? true : undefined}
+          onChange={(e) => onChange({ ...range, to: e.target.value || undefined })}
+          className="h-9 w-28 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-24"
+        />
+      </div>
+    );
+  }
 
   if (operatorExpectsDateRange(operator)) {
     const range = (value ?? {}) as { from?: string; to?: string };
@@ -182,9 +207,13 @@ export function FilterValueInput<T>({
   }
 
   const onTextChange = (e: ChangeEvent<HTMLInputElement>) => onChange(e.target.value);
+  const numberInvalid =
+    fieldType === "number" && typeof value === "string" && value.trim() !== "" && parseNumberOperand(value) == null;
   return (
     <Input
       value={typeof value === "string" ? value : ""}
+      inputMode={fieldType === "number" ? "decimal" : undefined}
+      aria-invalid={numberInvalid ? true : undefined}
       onChange={onTextChange}
       className="h-9 w-44 max-w-full text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7"
       placeholder={resolvedTranslations.valuePlaceholder}

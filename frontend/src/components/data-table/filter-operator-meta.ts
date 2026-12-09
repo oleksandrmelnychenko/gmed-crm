@@ -149,12 +149,29 @@ export function labelForOperator(
 }
 
 /**
+ * The operator label for a field: amounts are «меньше» / «больше», not the
+ * date words «до» / «после» (QA T2-24). Other fields use `labelForOperator`.
+ */
+export function labelForFieldOperator(
+  operator: FilterOperator,
+  fieldType: FilterFieldType | undefined,
+  overrides?: FilterOperatorLabels,
+): string {
+  if (fieldType === "number" && (operator === "before" || operator === "after")) {
+    const translations = translateCatalog(getLang());
+    return translations[operator === "before" ? "filter_op_less_than" : "filter_op_greater_than"];
+  }
+  return labelForOperator(operator, overrides);
+}
+
+/**
  * The helpers of this module that read the UI language themselves.
  * Components and hooks take them from `useFilterOperatorLabels()`, which binds them to
  * the current language, so their text follows a live language switch.
  */
 export const FILTER_OPERATOR_LANGUAGE_HELPERS = {
   labelForOperator,
+  labelForFieldOperator,
 };
 
 export function useFilterOperatorLabels() {

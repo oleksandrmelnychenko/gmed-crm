@@ -13,7 +13,7 @@ import {
   OPERATORS_BY_FIELD_TYPE,
   defaultOperatorForFieldType,
   defaultValueForOperator,
-  labelForOperator,
+  labelForFieldOperator,
   operatorTakesValue,
   type FilterOperatorLabels,
   useFilterOperatorLabels,
@@ -74,10 +74,10 @@ export function valueSummary(
     const range = (value ?? {}) as { from?: string; to?: string };
     if (range.from && range.to) return `${shownDate(range.from)} → ${shownDate(range.to)}`;
     if (range.from) {
-      return `${labelForOperator("after", translations?.operatorLabels)} ${shownDate(range.from)}`;
+      return `${labelForFieldOperator("after", fieldType, translations?.operatorLabels)} ${shownDate(range.from)}`;
     }
     if (range.to) {
-      return `${labelForOperator("before", translations?.operatorLabels)} ${shownDate(range.to)}`;
+      return `${labelForFieldOperator("before", fieldType, translations?.operatorLabels)} ${shownDate(range.to)}`;
     }
     return translations?.notSet ?? "";
   }
@@ -389,7 +389,7 @@ function FilterChip<T>({
   onClose,
   translations,
 }: ChipProps<T>) {
-  const { labelForOperator } = useFilterOperatorLabels();
+  const { labelForFieldOperator } = useFilterOperatorLabels();
   const { valueSummary } = useLanguageHelpers();
   const chipRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
@@ -398,7 +398,7 @@ function FilterChip<T>({
 
   const options = resolveOptions(column, rows);
   const operators = OPERATORS_BY_FIELD_TYPE[column.filterType ?? "text"];
-  const opLabel = labelForOperator(predicate.operator, translations?.operatorLabels);
+  const opLabel = labelForFieldOperator(predicate.operator, column.filterType, translations?.operatorLabels);
   const valSummary = valueSummary(predicate, options, translations, column.filterType);
 
   const changeOperator = (next: FilterOperator) => {
@@ -459,7 +459,7 @@ function FilterChip<T>({
           >
             {operators.map((op) => (
               <option key={op} value={op}>
-                {labelForOperator(op, translations?.operatorLabels)}
+                {labelForFieldOperator(op, column.filterType, translations?.operatorLabels)}
               </option>
             ))}
           </NativeComboboxSelect>

@@ -328,6 +328,8 @@ export const ru = {
   filter_op_has_none: "не имеет",
   filter_op_before: "до",
   filter_op_after: "после",
+  filter_op_less_than: "меньше",
+  filter_op_greater_than: "больше",
   filter_op_between: "между",
   filter_op_last_n_days: "за N дней",
   filter_op_equals: "равно",
