@@ -215,7 +215,7 @@ export function EmployeesPage() {
             // pages of 50, back to page 1 when the search changes.
             pagination={{ pageSize: DEFAULT_DATA_TABLE_PAGE_SIZE, resetKey: search }}
             toolbarStart={
-              <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:min-w-[240px] sm:max-w-sm">
+              <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 max-sm:basis-full sm:min-w-[240px] sm:max-w-sm">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input

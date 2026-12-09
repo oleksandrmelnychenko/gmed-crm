@@ -3045,7 +3045,7 @@ function useFinanceCatalogPageContent() {
                 {t.revenue_agency_service_new_title}
               </Button>
             ) : null}
-            <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[220px] sm:max-w-sm">
+            <ToolbarField label={t.common_search} className="w-full min-w-0 flex-1 max-sm:basis-full sm:w-auto sm:min-w-[220px] sm:max-w-sm">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
