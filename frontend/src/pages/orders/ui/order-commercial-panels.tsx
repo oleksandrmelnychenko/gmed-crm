@@ -660,7 +660,8 @@ export function OrderQuotesEmbeddedPanel({
                         onClick={() => requestSendQuote(quote.id)}
                       >
                         {rowBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
-                        {tx("Отправить", "Senden")}
+                        {/* It sets the status only, no e-mail or document (QA 2026-12-08, T1-08). */}
+                        {tx("Отметить как отправленную", "Als gesendet markieren")}
                       </Button>
                     ) : null}
                     {canDelete ? (

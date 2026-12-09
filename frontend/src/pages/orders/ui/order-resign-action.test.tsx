@@ -11,9 +11,11 @@ const state = vi.hoisted(() => ({
   fetch: vi.fn(),
   generate: vi.fn(),
   navigate: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { role: state.role } }) }));
+vi.mock("@/components/ui/toast", () => ({ toast: { error: state.toastError } }));
 vi.mock("@/lib/use-staff-navigate", () => ({ useStaffNavigate: () => ({ staffGo: state.navigate }) }));
 vi.mock("@/pages/documents/data/document-api", () => ({
   fetchDocuments: state.fetch,
@@ -47,6 +49,44 @@ describe("OrderResignAction", () => {
     state.fetch.mockReset().mockResolvedValue([]);
     state.generate.mockReset().mockResolvedValue({ id: "new-document" });
     state.navigate.mockReset();
+    state.toastError.mockReset();
+  });
+
+  it("also renews the order's outdated estimate, which the blocker asks to re-sign (QA T1-08)", async () => {
+    state.fetch.mockResolvedValue([
+      document({ id: "estimate", generated_template_id: "order_cost_estimate", terms_current: false }),
+      document({ id: "other-estimate", order_id: "order-2", generated_template_id: "order_cost_estimate", terms_current: false }),
+      document(),
+    ]);
+    render("ru");
+    state.click!();
+    await vi.waitFor(() => expect(state.navigate).toHaveBeenCalledOnce());
+    expect(state.generate).toHaveBeenCalledTimes(2);
+    expect(state.generate).toHaveBeenLastCalledWith({
+      template_id: "order_cost_estimate",
+      order_id: "order-1",
+      patient_id: "patient-1",
+      language: "de",
+      replace_document_id: "estimate",
+    });
+    expect(state.navigate).toHaveBeenCalledWith("/documents?order_id=order-1&document=new-document");
+  });
+
+  it("keeps the new Einzelauftrag and names the estimate's failure", async () => {
+    state.fetch.mockResolvedValue([
+      document({ id: "estimate", generated_template_id: "order_cost_estimate", terms_current: false }),
+      document(),
+    ]);
+    state.generate
+      .mockResolvedValueOnce({ id: "new-document" })
+      .mockRejectedValueOnce(new Error("Synthetic estimate error"));
+    render("de");
+    state.click!();
+    await vi.waitFor(() => expect(state.navigate).toHaveBeenCalledOnce());
+    expect(state.toastError).toHaveBeenCalledWith(
+      "Der Kostenvoranschlag wurde nicht erneuert: Synthetic estimate error",
+    );
+    expect(state.navigate).toHaveBeenCalledWith("/documents?order_id=order-1&document=new-document");
   });
 
   it.each([

@@ -2,9 +2,11 @@ import { useState } from "react";
 import { FilePlus2, LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import { useAuth } from "@/lib/auth";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { fetchDocuments, generateDocument } from "@/pages/documents/data/document-api";
+import { isOutdatedCurrentVersion } from "@/pages/documents/model/outdated-document-version";
 
 /** Only these roles generate documents (`POST /documents/generate`). */
 const GENERATING_ROLES = ["ceo", "patient_manager"];
@@ -13,7 +15,8 @@ const GENERATING_ROLES = ["ceo", "patient_manager"];
  * After a change of the signed terms reset the order signatures (QA C3-01),
  * the order needs a new Einzelauftrag for the client to sign again. This
  * makes it from the order workspace: a new version of the latest single
- * order document (or the first one), then opens it in the documents screen,
+ * order document (or the first one) and of an outdated Kostenvoranschlag,
+ * then opens the Einzelauftrag in the documents screen,
  * where it is sent for signature. The server fills the period and purpose
  * from the order.
  */
@@ -55,6 +58,36 @@ export function OrderResignAction({
         language: "de",
         replace_document_id: previous?.id,
       });
+      // The blocker asks to re-sign the Einzelauftrag and the estimate: an
+      // outdated Kostenvoranschlag of a patient's order gets its new version
+      // too (QA 2026-12-08, T1-08). Its failure keeps the new Einzelauftrag;
+      // the estimate stays «Устарел» in the documents.
+      const outdatedEstimate = patientId
+        ? documents.find(
+            (doc) =>
+              doc.order_id === orderId &&
+              doc.generated_template_id === "order_cost_estimate" &&
+              isOutdatedCurrentVersion(doc),
+          )
+        : undefined;
+      if (outdatedEstimate && patientId) {
+        try {
+          await generateDocument({
+            template_id: "order_cost_estimate",
+            order_id: orderId,
+            patient_id: patientId,
+            language: "de",
+            replace_document_id: outdatedEstimate.id,
+          });
+        } catch (cause) {
+          const reason = cause instanceof Error ? cause.message : String(cause);
+          toast.error(
+            de
+              ? `Der Kostenvoranschlag wurde nicht erneuert: ${reason}`
+              : `Смету обновить не удалось: ${reason}`,
+          );
+        }
+      }
       staffGo(`/documents?order_id=${encodeURIComponent(orderId)}&document=${encodeURIComponent(created.id)}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
