@@ -31,6 +31,7 @@ import { formatAppDate } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
+import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { cn } from "@/lib/utils";
 import { createQuote, deleteQuote, updateQuoteStatus } from "@/pages/contracts/data/contracts-api";
 import type { QuoteItem } from "@/pages/contracts/model/types";
@@ -772,6 +773,7 @@ export function OrderPatientInvoicesPanel({
   onChanged?: () => void;
 }) {
   const { user } = useAuth();
+  const { staffGo } = useStaffNavigate();
   const access = invoicesPermissions(user);
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
@@ -1538,8 +1540,10 @@ export function OrderPatientInvoicesPanel({
           lang={lang}
           receivedDefaultGross={Number(editDraftTarget.balance_due ?? editDraftTarget.total_gross ?? 0)}
           orderId={orderId}
-          canEditRecipient={false}
-          onEditRecipient={() => undefined}
+          // The recipient is changed in the invoice's sheet on /invoices
+          // (QA 2026-12-08, T4-07: the button was always disabled here).
+          canEditRecipient={access.canEditPayer}
+          onEditRecipient={() => staffGo(`/invoices?invoice=${encodeURIComponent(editDraftTarget.id)}`)}
           onSaved={() => {
             setEditDraftTarget(null);
             notifyChanged();
