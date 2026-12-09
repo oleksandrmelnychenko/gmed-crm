@@ -1741,7 +1741,10 @@ function useOrdersPageContent() {
     [orderServiceGroups],
   );
   const externalInvoiceMetrics = useMemo(() => {
-    const items = orderDetail?.external_invoices ?? [];
+    // A cancelled supplier invoice stays listed but counts nowhere (QA T3-16).
+    const items = (orderDetail?.external_invoices ?? []).filter(
+      (item) => item.status !== "cancelled",
+    );
     return {
       total: items.length,
       overdue: items.filter((item) => item.status === "overdue").length,
@@ -3563,6 +3566,10 @@ function useOrdersPageContent() {
       unitLabel: line?.agency_service_unit_label_snapshot ?? line?.agency_service_unit_label ?? null,
       unitPrice: line?.unit_price,
       currency: line?.currency || orderDetail?.currency || "EUR",
+      // An over-delivery shows its effect on the contract sum (QA T3-13).
+      vatRate: line?.vat_rate_snapshot ?? line?.vat_rate,
+      discountPercent: line?.discount_percent,
+      isCostPassthrough: line?.is_cost_passthrough ?? false,
       allowSplit: canSplitLeistungDelivery(line),
     });
   }
@@ -6117,7 +6124,7 @@ function useOrdersPageContent() {
                                             </Badge>
                                           ) : null}
                                           {taxonomyLabel ? (
-                                            <Badge variant="outline" className="rounded-full px-2 py-0 text-[11px] leading-5">
+                                            <Badge variant="outline" className="h-auto max-w-full whitespace-normal break-words rounded-full px-2 py-0 text-left text-[11px] leading-5">
                                               {taxonomyLabel}
                                             </Badge>
                                           ) : null}
