@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarArrowUp, CheckCircle2, ClipboardCheck, Clock3, FileText, Inbox, Languages, LoaderCircle, Receipt, Upload } from "lucide-react";
+import { CalendarArrowUp, CheckCircle2, ClipboardCheck, Clock3, Eye, FileText, Inbox, Languages, LoaderCircle, Lock, Receipt, Upload } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,19 @@ import {
   type OrderPipelineAppointment,
 } from "../model/order-pipeline";
 
+export type VisitClinicInvoiceTarget = {
+  id: string;
+  providerId: string | null;
+  providerName: string | null;
+  date: string | null;
+  completed: boolean;
+};
+
+type AfterVisitDocumentWithPortal = AfterVisitDocument & {
+  visibility?: string | null;
+  has_active_portal_release?: boolean | null;
+};
+
 type OrderAfterVisitsProps = {
   orderId: string;
   patientId: string;
@@ -54,6 +67,8 @@ type OrderAfterVisitsProps = {
   canCompleteVisits?: boolean;
   /** Calendar href to open a visit detail with return_to preserved. */
   appointmentsHref?: string;
+  /** Open the order external invoice sheet pre-filled for this visit (only when permitted). */
+  onUploadClinicInvoice?: (visit: VisitClinicInvoiceTarget) => void;
   /** Document uploaded, linked, or visit completed: notify parent order workspace. */
   onChanged?: () => void;
 };
@@ -61,12 +76,101 @@ type OrderAfterVisitsProps = {
 type Loaded = {
   orderId: string;
   appointments: OrderPipelineAppointment[];
-  documents: AfterVisitDocument[];
+  documents: AfterVisitDocumentWithPortal[];
   invoices: VisitInvoice[];
 };
 
 function documentName(document: AfterVisitDocument) {
   return document.auto_name?.trim() || document.original_filename || document.id;
+}
+
+export function buildVisitClinicInvoiceTarget(
+  visit: Pick<OrderPipelineAppointment, "id" | "provider_id" | "provider_name" | "date" | "status">,
+): VisitClinicInvoiceTarget {
+  return {
+    id: visit.id,
+    providerId: visit.provider_id ?? null,
+    providerName: visit.provider_name ?? null,
+    date: visit.date ?? null,
+    completed: visit.status === "completed",
+  };
+}
+
+export function VisitClinicInvoiceUploadButton({
+  visit,
+  lang,
+  disabled,
+  onUploadClinicInvoice,
+}: {
+  visit: Pick<OrderPipelineAppointment, "id" | "provider_id" | "provider_name" | "date" | "status">;
+  lang: string;
+  disabled?: boolean;
+  onUploadClinicInvoice: (visit: VisitClinicInvoiceTarget) => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="gap-1.5"
+      data-testid="order-after-visit-upload-invoice"
+      disabled={disabled}
+      onClick={() => onUploadClinicInvoice(buildVisitClinicInvoiceTarget(visit))}
+    >
+      <Upload aria-hidden="true" className="size-3.5" />
+      {lang === "de" ? "Rechnung hochladen" : "Загрузить счёт"}
+    </Button>
+  );
+}
+
+export function portalBadgeMeta(
+  document: AfterVisitDocumentWithPortal,
+  de: boolean,
+): { icon: "eye" | "clock" | "lock"; label: string; title: string; className: string } | null {
+  if (document.has_active_portal_release) {
+    return {
+      icon: "eye",
+      label: de ? "Im Portal" : "В портале",
+      title: de
+        ? "Für den Patienten im Portal freigegeben"
+        : "Опубликован для пациента в портале",
+      className:
+        "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300",
+    };
+  }
+  if (document.visibility === "patient_visible") {
+    if (document.status === "draft") {
+      return {
+        icon: "clock",
+        label: de ? "Portal-Entwurf" : "Черновик портала",
+        title: de
+          ? "Für das Portal vorgesehen, aber noch Entwurf"
+          : "Предназначен для портала, но ещё в статусе черновика",
+        className:
+          "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300",
+      };
+    }
+    return {
+      icon: "eye",
+      label: de ? "Im Portal" : "В портале",
+      title: de
+        ? "Für den Patienten im Portal sichtbar"
+        : "Виден пациенту в портале",
+      className:
+        "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300",
+    };
+  }
+  if (document.visibility === "internal") {
+    return {
+      icon: "lock",
+      label: de ? "Nur intern" : "Только GMED",
+      title: de
+        ? "Internes Dokument — nicht im Patientenportal sichtbar"
+        : "Внутренний документ — не виден пациенту в портале",
+      className: "border-border bg-muted/50 text-muted-foreground",
+    };
+  }
+  return null;
 }
 
 function fileBaseName(name: string) {
@@ -90,6 +194,7 @@ export function OrderAfterVisits({
   includeUpcoming = false,
   canCompleteVisits = false,
   appointmentsHref = "",
+  onUploadClinicInvoice,
   onChanged,
 }: OrderAfterVisitsProps) {
   const de = lang === "de";
@@ -108,7 +213,7 @@ export function OrderAfterVisits({
     setError(null);
     Promise.all([
       apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`),
-      apiFetch<AfterVisitDocument[]>(`/documents?order_id=${orderId}`).catch(() => []),
+      apiFetch<AfterVisitDocumentWithPortal[]>(`/documents?order_id=${orderId}`).catch(() => []),
       apiFetch<{ items: VisitInvoice[] }>(`/orders/${orderId}/visit-invoices`)
         .then((result) => (Array.isArray(result?.items) ? result.items : []))
         .catch(() => []),
@@ -404,13 +509,34 @@ export function OrderAfterVisits({
                   </h5>
                   {papers.length > 0 ? (
                     <ul className="space-y-1.5 text-sm">
-                      {papers.map((paper) => (
-                        <li key={paper.id} className="min-w-0">
-                          <StaffLink to={`/documents?document=${encodeURIComponent(paper.id)}`} className="break-words font-medium hover:underline">
-                            {documentName(paper)}
-                          </StaffLink>
-                        </li>
-                      ))}
+                      {papers.map((paper) => {
+                        const portalMeta = portalBadgeMeta(paper as AfterVisitDocumentWithPortal, de);
+                        return (
+                          <li key={paper.id} className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <StaffLink to={`/documents?document=${encodeURIComponent(paper.id)}`} className="break-words font-medium hover:underline">
+                                {documentName(paper)}
+                              </StaffLink>
+                              {portalMeta ? (
+                                <span
+                                  data-testid="order-after-visit-doc-portal-badge"
+                                  title={portalMeta.title}
+                                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none ${portalMeta.className}`}
+                                >
+                                  {portalMeta.icon === "eye" ? (
+                                    <Eye aria-hidden="true" className="size-2.5" />
+                                  ) : portalMeta.icon === "clock" ? (
+                                    <Clock3 aria-hidden="true" className="size-2.5" />
+                                  ) : (
+                                    <Lock aria-hidden="true" className="size-2.5" />
+                                  )}
+                                  {portalMeta.label}
+                                </span>
+                              ) : null}
+                            </div>
+                          </li>
+                        );
+                      })}
                     </ul>
                   ) : <p className="text-xs text-muted-foreground">{tx("Документы ещё не добавлены", "Noch keine Dokumente")}</p>}
                   {canEdit && (
@@ -455,6 +581,14 @@ export function OrderAfterVisits({
                       ))}
                     </ul>
                   ) : <p className="text-xs text-muted-foreground">{tx("Счёт не привязан", "Keine Rechnung zugeordnet")}</p>}
+                  {onUploadClinicInvoice ? (
+                    <VisitClinicInvoiceUploadButton
+                      visit={visit}
+                      lang={lang}
+                      disabled={Boolean(busyKey)}
+                      onUploadClinicInvoice={onUploadClinicInvoice}
+                    />
+                  ) : null}
                   {canEdit && addable.length > 0 && (
                     <NativeComboboxSelect
                       aria-label={tx("Привязать счёт", "Rechnung zuordnen")}

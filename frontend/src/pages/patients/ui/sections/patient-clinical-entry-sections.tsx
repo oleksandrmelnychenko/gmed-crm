@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { ClipboardList, Flower2, LoaderCircle, PauseCircle, Pencil, Pill, PlayCircle, Plus, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
+import { ClipboardList, Flower2, LoaderCircle, PauseCircle, Pencil, Pill, PlayCircle, Plus, ShieldAlert, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { DataTable } from "@/components/data-table/data-table";
@@ -23,6 +23,23 @@ import { cn } from "@/lib/utils";
 import {
   darreichungsformLabel,
 } from "@/pages/patients/data/medication-options";
+import {
+  ALLERGY_CATEGORY_META,
+  CRITICAL_ALLERGY_CATEGORIES,
+  allergyCategoryLabel,
+  buildAllergyWarningsFromChecklist,
+  createEmptyAllergyChecklistDraft,
+  defaultAllergyLabelForCategory,
+  isAllergyChecklistDraftValid,
+  isCriticalAllergyCategory,
+  normalizeAllergyCategory,
+  sortAllergiesCriticalFirst,
+  splitAllergiesByPriority,
+  type AllergyCategory,
+  type AllergyChecklistDraft,
+  type AllergyChecklistEntry,
+  type AllergyLang,
+} from "@/pages/patients/model/allergy-categories";
 import { allergySeverityLabel } from "@/pages/patients/model/allergy-severity";
 import { AllergySeveritySelect } from "./allergy-severity-select";
 import {
@@ -133,7 +150,14 @@ function blankMedication(): ClinicalMedication {
 }
 
 function blankWarning(kind: ClinicalWarningKind): ClinicalWarning {
-  return { kind, label: "", reaction: null, severity: null, note: null };
+  return {
+    kind,
+    allergy_category: null,
+    label: "",
+    reaction: null,
+    severity: null,
+    note: null,
+  };
 }
 
 function fieldToneClasses(tone: SectionTone) {
@@ -479,6 +503,672 @@ function ClinicalListSection<T extends { id?: string | null }>({
   );
 }
 
+function AllergyCategoryChecklistRow({
+  category,
+  entry,
+  lang,
+  tx,
+  onChange,
+}: {
+  category: AllergyCategory;
+  entry: AllergyChecklistEntry;
+  lang: AllergyLang;
+  tx: Bilingual;
+  onChange: (patch: Partial<AllergyChecklistEntry>) => void;
+}) {
+  const meta = ALLERGY_CATEGORY_META[category];
+  const defaultLabel = defaultAllergyLabelForCategory(category, lang);
+
+  return (
+    <div
+      data-testid={`allergy-checklist-item-${category}`}
+      className={cn(
+        "rounded-lg border px-3 py-2 transition-colors",
+        entry.checked
+          ? meta.critical
+            ? "border-destructive/45 bg-background shadow-xs"
+            : "border-primary/40 bg-background shadow-xs"
+          : meta.critical
+            ? "border-destructive/20 bg-background/70"
+            : "border-border/60 bg-background/70",
+      )}
+    >
+      <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-foreground">
+        <input
+          type="checkbox"
+          data-testid={`allergy-checklist-checkbox-${category}`}
+          className={cn(
+            "size-4 rounded border-border",
+            meta.critical ? "accent-destructive" : "accent-primary",
+          )}
+          checked={entry.checked}
+          onChange={(event) => onChange({ checked: event.target.checked })}
+        />
+        <span className={cn(meta.critical && entry.checked && "text-destructive")}>
+          {meta.label[lang]}
+        </span>
+        {meta.detailRequired ? (
+          <span className="text-[11px] font-normal text-muted-foreground">
+            {tx("укажите название", "Bezeichnung angeben")}
+          </span>
+        ) : (
+          <span className="text-[11px] font-normal text-muted-foreground">
+            {tx("в 1 клик", "1-Klick")}
+          </span>
+        )}
+      </label>
+
+      {entry.checked ? (
+        <div className="mt-2.5 space-y-2 border-t border-border/50 pt-2.5">
+          <Field label={meta.detailLabel[lang]} required={meta.detailRequired}>
+            <Input
+              data-testid={`allergy-checklist-detail-${category}`}
+              required={meta.detailRequired}
+              value={entry.detail}
+              onChange={(event) => onChange({ detail: event.target.value })}
+              className={inputClass}
+              placeholder={meta.placeholder[lang]}
+            />
+          </Field>
+          {!meta.detailRequired && defaultLabel ? (
+            <p className="text-[11px] text-muted-foreground">
+              {tx(
+                `Если оставить пустым, сохранится «${defaultLabel}».`,
+                `Ohne Angabe wird „${defaultLabel}“ gespeichert.`,
+              )}
+            </p>
+          ) : null}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Field label={tx("Реакция", "Reaktion")}>
+              <Input
+                value={entry.reaction}
+                onChange={(event) => onChange({ reaction: event.target.value })}
+                className={inputClass}
+                placeholder={tx("Сыпь, отёк", "Hautausschlag, Schwellung")}
+              />
+            </Field>
+            <Field label={tx("Тяжесть", "Schweregrad")}>
+              <AllergySeveritySelect
+                value={entry.severity}
+                lang={lang}
+                className={inputClass}
+                onChange={(severity) => onChange({ severity })}
+              />
+            </Field>
+          </div>
+          <Field label={tx("Примечание", "Notiz")}>
+            <Input
+              value={entry.note}
+              onChange={(event) => onChange({ note: event.target.value })}
+              className={inputClass}
+            />
+          </Field>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function PatientAllergySection({
+  items,
+  canManage,
+  lang,
+  onSave,
+  variant = "compact",
+}: {
+  items: ClinicalWarning[];
+  canManage: boolean;
+  lang: string;
+  onSave: (next: ClinicalWarning[]) => Promise<unknown>;
+  variant?: "compact" | "card";
+}) {
+  const uiLang: AllergyLang = lang === "de" ? "de" : "ru";
+  const tx: Bilingual = (ru, de) => (uiLang === "de" ? de : ru);
+
+  const [list, setList] = useState<ClinicalWarning[]>(items);
+  const [addOpen, setAddOpen] = useState(false);
+  const [checklist, setChecklist] = useState<AllergyChecklistDraft>(createEmptyAllergyChecklistDraft);
+  const [editing, setEditing] = useState<{ index: number; draft: ClinicalWarning } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!addOpen && !editing) setList(items);
+  }, [items, addOpen, editing]);
+
+  const indexed = list.map((item, index) => ({
+    item,
+    index,
+    allergy_category: item.allergy_category ?? null,
+  }));
+  const { critical, other } = splitAllergiesByPriority(indexed);
+  const checklistValid = isAllergyChecklistDraftValid(checklist, uiLang);
+
+  function updateChecklistCategory(
+    category: AllergyCategory,
+    patch: Partial<AllergyChecklistEntry>,
+  ) {
+    setChecklist((current) => ({
+      ...current,
+      [category]: { ...current[category], ...patch },
+    }));
+  }
+
+  async function persist(next: ClinicalWarning[]) {
+    const sorted = sortAllergiesCriticalFirst(next);
+    setBusy(true);
+    try {
+      const saved = await onSave(sorted);
+      setList(Array.isArray(saved) ? sortAllergiesCriticalFirst(saved as ClinicalWarning[]) : sorted);
+      setAddOpen(false);
+      setEditing(null);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : tx("Не удалось сохранить", "Speichern fehlgeschlagen"),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submitChecklist() {
+    if (!checklistValid) return;
+    const additions = buildAllergyWarningsFromChecklist(checklist, uiLang);
+    if (additions.length === 0) return;
+    void persist([...list, ...additions]);
+  }
+
+  function submitEdit() {
+    if (!editing || editing.draft.label.trim() === "") return;
+    const cleaned = trimDraftStrings({
+      ...editing.draft,
+      kind: "allergie" as const,
+      allergy_category: normalizeAllergyCategory(editing.draft.allergy_category),
+    });
+    const next = [...list];
+    next[editing.index] = cleaned;
+    void persist(next);
+  }
+
+  const renderActions = (warning: ClinicalWarning, index: number) =>
+    canManage ? (
+      <div className="flex shrink-0 gap-1">
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          className="size-7 rounded-md p-0"
+          aria-label={tx("Редактировать", "Bearbeiten")}
+          title={tx("Редактировать", "Bearbeiten")}
+          onClick={() =>
+            setEditing({
+              index,
+              draft: {
+                ...warning,
+                allergy_category: normalizeAllergyCategory(warning.allergy_category),
+              },
+            })
+          }
+        >
+          <Pencil className="size-3.5" />
+        </Button>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          className="size-7 rounded-md p-0 text-destructive"
+          aria-label={tx("Удалить", "Löschen")}
+          title={tx("Удалить", "Löschen")}
+          disabled={busy}
+          onClick={() => void persist(list.filter((_, itemIndex) => itemIndex !== index))}
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
+      </div>
+    ) : null;
+
+  const renderRow = (warning: ClinicalWarning, index: number, isCritical: boolean) => {
+    const categoryText = allergyCategoryLabel(warning.allergy_category, uiLang);
+    const severityText = warning.severity ? allergySeverityLabel(warning.severity, uiLang) : null;
+    return (
+      <div
+        key={warning.id ?? `${warning.label}-${index}`}
+        data-testid={isCritical ? "allergy-row-critical" : "allergy-row-other"}
+        className={cn(
+          "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg border px-3 py-2",
+          isCritical
+            ? "border-destructive/35 bg-background/95 dark:bg-card"
+            : "border-border/60 bg-background",
+        )}
+      >
+        <div className="min-w-0 space-y-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {categoryText ? (
+              <Badge
+                variant="outline"
+                className={cn(
+                  "h-5 rounded-full px-2 text-[10px] font-semibold",
+                  isCritical
+                    ? "border-destructive/40 bg-destructive/10 text-destructive"
+                    : "border-border bg-muted/60 text-muted-foreground",
+                )}
+              >
+                {categoryText}
+              </Badge>
+            ) : null}
+            <span
+              className={cn(
+                "min-w-0 max-w-full break-words text-sm",
+                isCritical
+                  ? "font-semibold text-destructive dark:text-red-300"
+                  : "font-medium text-foreground",
+              )}
+            >
+              {warning.label}
+            </span>
+            {severityText ? (
+              <span
+                className={cn(
+                  "min-w-0 max-w-full break-words rounded-full px-1.5 py-0.5 text-[11px] font-medium",
+                  isCritical
+                    ? "bg-destructive/10 text-destructive"
+                    : "bg-muted text-muted-foreground",
+                )}
+              >
+                {severityText}
+              </span>
+            ) : null}
+          </div>
+          {warning.reaction ? (
+            <p className="min-w-0 max-w-full break-words text-xs text-foreground/85">
+              {warning.reaction}
+            </p>
+          ) : null}
+          {warning.note ? (
+            <p className="min-w-0 max-w-full break-words text-[11px] text-muted-foreground">
+              {warning.note}
+            </p>
+          ) : null}
+        </div>
+        {renderActions(warning, index)}
+      </div>
+    );
+  };
+
+  const isCard = variant === "card";
+  const headerIcon = critical.length > 0 ? ShieldAlert : Flower2;
+
+  return (
+    <section
+      data-testid="patient-allergy-section"
+      className={cn(
+        "overflow-hidden border bg-card",
+        isCard ? "rounded-xl" : "rounded-lg",
+        critical.length > 0 ? "border-destructive/40" : "border-border/70",
+      )}
+    >
+      <header
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-2 border-b",
+          isCard ? "px-4 py-3" : "px-3 py-2",
+          critical.length > 0
+            ? "border-destructive/25 bg-destructive/[0.04]"
+            : "border-border/60",
+        )}
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h3
+            className={cn(
+              "min-w-0 break-words font-semibold tracking-tight",
+              isCard ? "text-sm" : "text-[13px]",
+              critical.length > 0 ? "text-destructive" : "text-foreground",
+            )}
+          >
+            <SectionHeading icon={headerIcon}>{tx("Аллергии", "Allergien")}</SectionHeading>
+          </h3>
+          <Badge
+            variant="outline"
+            className={cn(
+              "rounded-full bg-background tabular-nums",
+              isCard ? "text-[11px]" : "h-5 px-2 text-[10px] font-medium",
+            )}
+          >
+            {list.length}
+          </Badge>
+          {critical.length > 0 ? (
+            <Badge
+              variant="outline"
+              data-testid="allergy-critical-count-badge"
+              className="rounded-full border-destructive/40 bg-destructive/10 px-2 text-[10px] font-semibold text-destructive"
+            >
+              {tx(
+                `${critical.length} мед. значим.`,
+                `${critical.length} med. relevant`,
+              )}
+            </Badge>
+          ) : null}
+        </div>
+        {canManage ? (
+          <Button
+            type="button"
+            size="sm"
+            variant={isCard ? "outline" : "default"}
+            className={cn("rounded-lg", isCard ? "h-8" : "px-3")}
+            onClick={() => {
+              setChecklist(createEmptyAllergyChecklistDraft());
+              setAddOpen(true);
+            }}
+          >
+            <Plus className="size-3.5" />
+            {tx("Добавить", "Hinzufügen")}
+          </Button>
+        ) : null}
+      </header>
+
+      <div className="space-y-3 p-3">
+        {list.length === 0 ? (
+          <p className={cn("px-1 text-center text-xs text-muted-foreground", isCard ? "py-4" : "py-2")}>
+            {tx("Пока нет записей", "Noch keine Einträge")}
+          </p>
+        ) : (
+          <>
+            {critical.length > 0 ? (
+              <div
+                data-testid="allergy-group-critical"
+                className="space-y-1.5 rounded-xl border-2 border-destructive/40 bg-destructive/[0.06] p-2.5 dark:border-destructive/50 dark:bg-destructive/15"
+              >
+                <div className="flex items-center gap-1.5 px-0.5 text-xs font-semibold text-destructive">
+                  <ShieldAlert aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span>
+                    {tx(
+                      "Медицински значимые аллергии",
+                      "Medizinisch relevante Allergien",
+                    )}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {critical.map(({ item, index }) => renderRow(item, index, true))}
+                </div>
+              </div>
+            ) : null}
+
+            {other.length > 0 ? (
+              <div
+                data-testid="allergy-group-other"
+                className="space-y-1.5 rounded-xl border border-border/70 bg-muted/25 p-2.5"
+              >
+                <p className="px-0.5 text-xs font-medium text-muted-foreground">
+                  {tx("Другие аллергии", "Sonstige Allergien")}
+                </p>
+                <div className="space-y-1.5">
+                  {other.map(({ item, index }) => renderRow(item, index, false))}
+                </div>
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+
+      {/* Multi-category checklist dialog for adding allergies */}
+      <Dialog
+        open={addOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setAddOpen(false);
+        }}
+      >
+        <DialogContent
+          overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
+          className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[680px] sm:pb-0"
+          data-testid="allergy-checklist-dialog"
+        >
+          <DialogHeader className="shrink-0 border-b border-border/50 bg-card px-4 py-3 pr-14 text-left">
+            <DialogTitle className="text-[15px] font-semibold">
+              <SectionHeading icon={ShieldAlert}>
+                {tx("Добавить: Аллергии", "Hinzufügen: Allergien")}
+              </SectionHeading>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              {tx(
+                "Отметьте одну или несколько категорий. Медицински значимые аллергии всегда отображаются сверху и выделены красным.",
+                "Wählen Sie eine oder mehrere Kategorien aus. Medizinisch relevante Allergien werden immer oben rot hervorgehoben.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-muted px-3 py-3 sm:px-4">
+            <div className="space-y-2 rounded-xl border border-destructive/35 bg-destructive/[0.04] p-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-destructive">
+                <ShieldAlert aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>
+                  {tx(
+                    "Медицински значимые аллергии",
+                    "Medizinisch relevante Allergien",
+                  )}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {CRITICAL_ALLERGY_CATEGORIES.map((category) => (
+                  <AllergyCategoryChecklistRow
+                    key={category}
+                    category={category}
+                    entry={checklist[category]}
+                    lang={uiLang}
+                    tx={tx}
+                    onChange={(patch) => updateChecklistCategory(category, patch)}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-border/60 bg-card p-3">
+              <p className="text-xs font-semibold text-muted-foreground">
+                {tx("Другие аллергии", "Sonstige Allergien")}
+              </p>
+              <AllergyCategoryChecklistRow
+                category="other"
+                entry={checklist.other}
+                lang={uiLang}
+                tx={tx}
+                onChange={(patch) => updateChecklistCategory("other", patch)}
+              />
+            </div>
+          </div>
+          <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border/50 bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-9 rounded-lg text-xs"
+              onClick={() => setAddOpen(false)}
+            >
+              {tx("Отмена", "Abbrechen")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-9 rounded-lg text-xs"
+              disabled={busy || !checklistValid}
+              onClick={submitChecklist}
+            >
+              {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
+              {busy ? tx("Сохранение…", "Wird gespeichert…") : tx("Сохранить", "Speichern")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit dialog for a single existing allergy (including legacy uncategorized rows) */}
+      <Dialog
+        open={Boolean(editing)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setEditing(null);
+        }}
+      >
+        <DialogContent
+          overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]"
+          className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[680px] sm:pb-0"
+          data-testid="allergy-edit-dialog"
+        >
+          <DialogHeader className="shrink-0 border-b border-border/50 bg-card px-4 py-3 pr-14 text-left">
+            <DialogTitle className="text-[15px] font-semibold">
+              <SectionHeading
+                icon={
+                  editing && isCriticalAllergyCategory(editing.draft.allergy_category)
+                    ? ShieldAlert
+                    : Flower2
+                }
+              >
+                {tx("Редактировать: Аллергии", "Bearbeiten: Allergien")}
+              </SectionHeading>
+            </DialogTitle>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-muted px-3 py-3 sm:px-4">
+            {editing ? (
+              <div className="min-w-0 space-y-3 rounded-xl border border-border/50 bg-card p-3.5">
+                <AdminSectionTitle icon={ClipboardList}>
+                  {tx("Общие сведения", "Allgemeine Angaben")}
+                </AdminSectionTitle>
+                <Field label={tx("Категория", "Kategorie")}>
+                  <NativeComboboxSelect
+                    data-testid="allergy-edit-category-select"
+                    aria-label={tx("Категория", "Kategorie")}
+                    className={inputClass}
+                    value={normalizeAllergyCategory(editing.draft.allergy_category) ?? ""}
+                    onChange={(event) => {
+                      const nextCategory = normalizeAllergyCategory(event.target.value);
+                      const fallback = nextCategory
+                        ? defaultAllergyLabelForCategory(nextCategory, uiLang)
+                        : null;
+                      setEditing((current) =>
+                        current
+                          ? {
+                              ...current,
+                              draft: {
+                                ...current.draft,
+                                allergy_category: nextCategory,
+                                label:
+                                  current.draft.label.trim() === "" && fallback
+                                    ? fallback
+                                    : current.draft.label,
+                              },
+                            }
+                          : current,
+                      );
+                    }}
+                  >
+                    <option value="">
+                      {tx("— не указана —", "— nicht angegeben —")}
+                    </option>
+                    <optgroup
+                      label={tx(
+                        "Медицински значимые аллергии",
+                        "Medizinisch relevante Allergien",
+                      )}
+                    >
+                      {CRITICAL_ALLERGY_CATEGORIES.map((category) => (
+                        <option key={category} value={category}>
+                          {ALLERGY_CATEGORY_META[category].label[uiLang]}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={tx("Другие аллергии", "Sonstige Allergien")}>
+                      <option value="other">{ALLERGY_CATEGORY_META.other.label[uiLang]}</option>
+                    </optgroup>
+                  </NativeComboboxSelect>
+                </Field>
+                <Field required label={tx("Аллерген", "Allergen")}>
+                  <Input
+                    required
+                    value={editing.draft.label}
+                    onChange={(event) =>
+                      setEditing((current) =>
+                        current
+                          ? { ...current, draft: { ...current.draft, label: event.target.value } }
+                          : current,
+                      )
+                    }
+                    className={inputClass}
+                    placeholder={tx("Пенициллин", "Penicillin")}
+                  />
+                </Field>
+                <Field label={tx("Реакция", "Reaktion")}>
+                  <Input
+                    value={editing.draft.reaction ?? ""}
+                    onChange={(event) =>
+                      setEditing((current) =>
+                        current
+                          ? {
+                              ...current,
+                              draft: {
+                                ...current.draft,
+                                reaction: blankToNull(event.target.value),
+                              },
+                            }
+                          : current,
+                      )
+                    }
+                    className={inputClass}
+                    placeholder={tx("Сыпь, отёк", "Hautausschlag, Schwellung")}
+                  />
+                </Field>
+                <Field label={tx("Тяжесть", "Schweregrad")}>
+                  <AllergySeveritySelect
+                    value={editing.draft.severity}
+                    lang={uiLang}
+                    className={inputClass}
+                    onChange={(severity) =>
+                      setEditing((current) =>
+                        current ? { ...current, draft: { ...current.draft, severity } } : current,
+                      )
+                    }
+                  />
+                </Field>
+                <Field label={tx("Примечание", "Notiz")}>
+                  <Input
+                    value={editing.draft.note ?? ""}
+                    onChange={(event) =>
+                      setEditing((current) =>
+                        current
+                          ? {
+                              ...current,
+                              draft: { ...current.draft, note: blankToNull(event.target.value) },
+                            }
+                          : current,
+                      )
+                    }
+                    className={inputClass}
+                  />
+                </Field>
+              </div>
+            ) : null}
+          </div>
+          <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border/50 bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-9 rounded-lg text-xs"
+              onClick={() => setEditing(null)}
+            >
+              {tx("Отмена", "Abbrechen")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-9 rounded-lg text-xs"
+              disabled={busy || !editing || editing.draft.label.trim() === ""}
+              onClick={submitEdit}
+            >
+              {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
+              {busy ? tx("Сохранение…", "Wird gespeichert…") : tx("Сохранить", "Speichern")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}
+
 export function PatientClinicalWarningSection({
   kind,
   items,
@@ -492,44 +1182,39 @@ export function PatientClinicalWarningSection({
   lang: string;
   onSave: (next: ClinicalWarning[]) => Promise<unknown>;
 }) {
+  if (kind === "allergie") {
+    return (
+      <PatientAllergySection
+        items={items}
+        canManage={canManage}
+        lang={lang}
+        onSave={onSave}
+        variant="compact"
+      />
+    );
+  }
+
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
-  const isAllergy = kind === "allergie";
   return (
     <ClinicalListSection<ClinicalWarning>
-      icon={isAllergy ? Flower2 : TriangleAlert}
-      title={isAllergy ? tx("Аллергии", "Allergien") : "CAVE"}
+      icon={TriangleAlert}
+      title="CAVE"
       items={items}
-      blank={() => blankWarning(kind)}
+      blank={() => blankWarning("cave")}
       isValid={(warning) => warning.label.trim() !== ""}
       canManage={canManage}
-      tone={isAllergy ? "warning" : "danger"}
+      tone="danger"
       tx={tx}
       onSave={onSave}
       rowView={(warning) => (
         <div className="min-w-0 space-y-1">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className={cn(
-              "min-w-0 max-w-full break-words text-sm font-medium",
-              isAllergy ? "text-orange-950" : "text-rose-950",
-            )}>
+            <span className="min-w-0 max-w-full break-words text-sm font-medium text-rose-950">
               {warning.label}
             </span>
-            {isAllergy && warning.severity ? (
-              <span className="min-w-0 max-w-full break-words text-[11px] text-orange-800">
-                {allergySeverityLabel(warning.severity, lang === "de" ? "de" : "ru")}
-              </span>
-            ) : null}
           </div>
-          {isAllergy && warning.reaction ? (
-            <p className="min-w-0 max-w-full break-words text-[11px] text-orange-800">
-              {warning.reaction}
-            </p>
-          ) : null}
           {warning.note ? (
-            <p className={cn(
-              "min-w-0 max-w-full break-words text-[11px]",
-              isAllergy ? "text-orange-800" : "text-rose-800",
-            )}>
+            <p className="min-w-0 max-w-full break-words text-[11px] text-rose-800">
               {warning.note}
             </p>
           ) : null}
@@ -538,36 +1223,15 @@ export function PatientClinicalWarningSection({
       form={(draft, set) => (
         <div className="min-w-0 space-y-3 rounded-xl border border-border/50 bg-card p-3.5">
           <AdminSectionTitle icon={ClipboardList}>{tx("Общие сведения", "Allgemeine Angaben")}</AdminSectionTitle>
-          <Field required label={isAllergy ? tx("Аллерген", "Allergen") : "CAVE"}>
+          <Field required label="CAVE">
             <Input
               required
               value={draft.label}
               onChange={(event) => set({ label: event.target.value })}
               className={inputClass}
-              placeholder={isAllergy ? tx("Пенициллин", "Penicillin") : tx("Антикоагуляция", "Antikoagulation")}
+              placeholder={tx("Антикоагуляция", "Antikoagulation")}
             />
           </Field>
-          {isAllergy ? (
-            <>
-              <Field label={tx("Реакция", "Reaktion")}>
-                <Input
-                  value={draft.reaction ?? ""}
-                  onChange={(event) => set({ reaction: blankToNull(event.target.value) })}
-                  className={inputClass}
-                  placeholder={tx("Сыпь, отёк", "Hautausschlag, Schwellung")}
-                />
-              </Field>
-              <Field label={tx("Тяжесть", "Schweregrad")}>
-                {/* A fixed choice, printed in each document's language (QA B3-03). */}
-                <AllergySeveritySelect
-                  value={draft.severity}
-                  lang={lang === "de" ? "de" : "ru"}
-                  className={inputClass}
-                  onChange={(severity) => set({ severity })}
-                />
-              </Field>
-            </>
-          ) : null}
           <Field label={tx("Примечание", "Notiz")}>
             <Input
               value={draft.note ?? ""}

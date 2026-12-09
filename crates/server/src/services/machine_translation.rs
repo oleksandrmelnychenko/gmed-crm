@@ -23,6 +23,7 @@ const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 const MAX_PROTECTED_ITEMS: usize = 200;
 const MAX_PROTECTED_ITEM_CHARS: usize = 256;
+const MAX_GLOSSARY_ENTRIES: usize = 500;
 const MIN_PROD_API_KEY_CHARS: usize = 32;
 /// CPU inference of a long document takes minutes, not seconds.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(170);
@@ -30,7 +31,17 @@ const CIRCUIT_BREAKER_FAILURE_THRESHOLD: u32 = 5;
 const CIRCUIT_BREAKER_COOLDOWN: Duration = Duration::from_secs(15);
 
 /// Languages the bundled models translate between.
-const SUPPORTED_LANGUAGES: &[&str] = &["de", "en", "ru", "uk"];
+const SUPPORTED_LANGUAGES: &[&str] = &["de", "en", "es", "ru", "uk"];
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GlossaryOverrideEntry {
+    pub entry_kind: String,
+    pub source_language: String,
+    pub target_language: Option<String>,
+    pub source_text: String,
+    pub target_text: String,
+    pub case_sensitive: bool,
+}
 
 #[derive(Debug, Default)]
 struct CircuitBreaker {
@@ -325,6 +336,26 @@ impl MachineTranslator {
         target_language: &str,
         protected: &[String],
     ) -> Result<MachineTranslation, MachineTranslationError> {
+        self.translate_protected_with_glossary(
+            text,
+            source_language,
+            target_language,
+            protected,
+            &[],
+        )
+        .await
+    }
+
+    /// Like `translate_protected`, additionally forwarding active dynamic
+    /// glossary overrides so staff-reviewed terminology applies immediately.
+    pub async fn translate_protected_with_glossary(
+        &self,
+        text: &str,
+        source_language: Option<&str>,
+        target_language: &str,
+        protected: &[String],
+        glossary_entries: &[GlossaryOverrideEntry],
+    ) -> Result<MachineTranslation, MachineTranslationError> {
         let TranslatorState::Ready {
             base_url,
             api_key,
@@ -351,12 +382,17 @@ impl MachineTranslator {
         }
 
         let bounded_protected = bounded_protected_terms(protected);
-        let body = json!({
+        let mut body = json!({
             "text": text,
             "source_language": source,
             "target_language": target,
             "protected": bounded_protected,
         });
+        if !glossary_entries.is_empty() {
+            let bounded_glossary: Vec<&GlossaryOverrideEntry> =
+                glossary_entries.iter().take(MAX_GLOSSARY_ENTRIES).collect();
+            body["glossary_entries"] = json!(bounded_glossary);
+        }
         let mut request = client
             .post(format!("{base_url}/v1/translate"))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -451,6 +487,18 @@ impl MachineTranslator {
         source_language: Option<&str>,
         target_language: &str,
     ) -> Result<MachineTranslationBatch, MachineTranslationError> {
+        self.translate_batch_with_glossary(texts, source_language, target_language, &[])
+            .await
+    }
+
+    /// Like `translate_batch`, forwarding active dynamic glossary overrides.
+    pub async fn translate_batch_with_glossary(
+        &self,
+        texts: &[String],
+        source_language: Option<&str>,
+        target_language: &str,
+        glossary_entries: &[GlossaryOverrideEntry],
+    ) -> Result<MachineTranslationBatch, MachineTranslationError> {
         let TranslatorState::Ready {
             base_url,
             api_key,
@@ -478,12 +526,17 @@ impl MachineTranslator {
             return Err(MachineTranslationError::TooLarge);
         }
 
-        let body = json!({
+        let mut body = json!({
             "texts": texts,
             "source_language": source,
             "target_language": target,
             "protected": [],
         });
+        if !glossary_entries.is_empty() {
+            let bounded_glossary: Vec<&GlossaryOverrideEntry> =
+                glossary_entries.iter().take(MAX_GLOSSARY_ENTRIES).collect();
+            body["glossary_entries"] = json!(bounded_glossary);
+        }
         let mut request = client
             .post(format!("{base_url}/v1/translate/batch"))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -661,7 +714,10 @@ mod tests {
         assert_eq!(normalize_language("de-DE").unwrap(), "de");
         assert_eq!(normalize_language(" RU ").unwrap(), "ru");
         assert_eq!(normalize_language("uk_UA").unwrap(), "uk");
+        assert_eq!(normalize_language("es-ES").unwrap(), "es");
+        assert_eq!(normalize_language("en").unwrap(), "en");
         assert!(normalize_language("de-ru").is_err());
+        assert!(normalize_language("de-es").is_err());
         assert!(normalize_language("fr").is_err());
         assert!(normalize_language("").is_err());
     }

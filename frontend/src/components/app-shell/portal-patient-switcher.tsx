@@ -2,7 +2,12 @@ import { ArrowLeftRight, CheckCircle2, UsersRound } from "lucide-react";
 
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { StatusChip } from "@/components/ui/status-chip";
-import type { Lang } from "@/lib/i18n";
+import {
+  normalizePortalLang,
+  portalText,
+  usePortalLang,
+  type PortalLang,
+} from "@/lib/portal-i18n";
 import type { PortalPatient } from "@/lib/portal-patient-context";
 import { cn } from "@/lib/utils";
 
@@ -19,26 +24,52 @@ function personInitials(name: string): string {
 
 export function portalPatientRoleLabel(
   patient: Pick<PortalPatient, "access_kind">,
-  lang: Lang,
+  lang: PortalLang | string,
 ): string {
-  const de = lang === "de";
   if (patient.access_kind === "guardian") {
-    return de ? "Kind / Vertretung" : "Ребёнок / подопечный";
+    return portalText(lang, {
+      de: "Kind / Vertretung",
+      ru: "Ребёнок / подопечный",
+      en: "Child / dependent",
+      es: "Hijo/a o representado/a",
+    });
   }
-  return de ? "Mein Profil" : "Мой профиль";
+  return portalText(lang, {
+    de: "Mein Profil",
+    ru: "Мой профиль",
+    en: "My profile",
+    es: "Mi perfil",
+  });
 }
 
-function switcherHeading(patients: readonly PortalPatient[], lang: Lang): string {
-  const de = lang === "de";
+function switcherHeading(
+  patients: readonly PortalPatient[],
+  lang: PortalLang | string,
+): string {
   const hasSelf = patients.some((p) => p.access_kind !== "guardian");
   const hasChild = patients.some((p) => p.access_kind === "guardian");
   if (hasSelf && hasChild) {
-    return de ? "Profil wechseln: Sie oder Ihr Kind" : "Переключить кабинет: вы или ребёнок";
+    return portalText(lang, {
+      de: "Profil wechseln: Sie oder Ihr Kind",
+      ru: "Переключить кабинет: вы или ребёнок",
+      en: "Switch profile: you or your child",
+      es: "Cambiar de perfil: usted o su hijo/a",
+    });
   }
   if (hasChild) {
-    return de ? "Kind / vertretenes Profil wählen" : "Выберите ребёнка / подопечного";
+    return portalText(lang, {
+      de: "Kind / vertretenes Profil wählen",
+      ru: "Выберите ребёнка / подопечного",
+      en: "Choose child / dependent profile",
+      es: "Seleccionar perfil del/de la menor o representado/a",
+    });
   }
-  return de ? "Profil im Portal wählen" : "Выберите профиль кабинета";
+  return portalText(lang, {
+    de: "Profil im Portal wählen",
+    ru: "Выберите профиль кабинета",
+    en: "Choose portal profile",
+    es: "Seleccionar perfil del portal",
+  });
 }
 
 /**
@@ -54,11 +85,34 @@ export function PortalPatientSwitcherBanner({
 }: {
   patients: readonly PortalPatient[];
   selectedPatientId: string | null;
-  lang: Lang;
+  lang?: PortalLang | string;
   onSelect: (patientId: string) => void;
 }) {
-  const de = lang === "de";
-  const heading = switcherHeading(patients, lang);
+  const { portalLang } = usePortalLang();
+  const effectiveLang = lang ? normalizePortalLang(lang, portalLang) : portalLang;
+  const heading = switcherHeading(patients, effectiveLang);
+  const copy = portalText(effectiveLang, {
+    de: {
+      patient: "Patient / Patientin",
+      selectPlaceholder: "Bitte auswählen",
+      open: "Öffnen",
+    },
+    ru: {
+      patient: "Пациент",
+      selectPlaceholder: "Выберите пациента",
+      open: "Открыть",
+    },
+    en: {
+      patient: "Patient",
+      selectPlaceholder: "Please select",
+      open: "Open",
+    },
+    es: {
+      patient: "Paciente",
+      selectPlaceholder: "Seleccione un paciente",
+      open: "Abrir",
+    },
+  });
 
   return (
     <section
@@ -80,7 +134,7 @@ export function PortalPatientSwitcherBanner({
             htmlFor="portal-patient"
             className="text-xs font-medium text-muted-foreground"
           >
-            {de ? "Patient / Patientin" : "Пациент"}
+            {copy.patient}
           </label>
           <NativeComboboxSelect
             id="portal-patient"
@@ -91,11 +145,11 @@ export function PortalPatientSwitcherBanner({
             }}
           >
             <option value="" disabled>
-              {de ? "Bitte auswählen" : "Выберите пациента"}
+              {copy.selectPlaceholder}
             </option>
             {patients.map((patient) => (
               <option key={patient.id} value={patient.id}>
-                {patient.name} · {portalPatientRoleLabel(patient, lang)}
+                {patient.name} · {portalPatientRoleLabel(patient, effectiveLang)}
               </option>
             ))}
           </NativeComboboxSelect>
@@ -110,7 +164,7 @@ export function PortalPatientSwitcherBanner({
         {patients.map((patient) => {
           const active = patient.id === selectedPatientId;
           const isGuardian = patient.access_kind === "guardian";
-          const roleText = portalPatientRoleLabel(patient, lang);
+          const roleText = portalPatientRoleLabel(patient, effectiveLang);
           return (
             <button
               key={patient.id}
@@ -165,7 +219,7 @@ export function PortalPatientSwitcherBanner({
               ) : (
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary/90 transition-colors group-hover:bg-primary/10">
                   <ArrowLeftRight aria-hidden="true" className="size-3" />
-                  <span>{de ? "Öffnen" : "Открыть"}</span>
+                  <span>{copy.open}</span>
                 </span>
               )}
             </button>
@@ -190,30 +244,29 @@ export function PortalSidebarPatientSwitcher({
 }: {
   patients: readonly PortalPatient[];
   selectedPatientId: string | null;
-  lang: Lang;
+  lang?: PortalLang | string;
   collapsed: boolean;
   onSelect: (patientId: string) => void;
 }) {
-  const de = lang === "de";
+  const { portalLang } = usePortalLang();
+  const effectiveLang = lang ? normalizePortalLang(lang, portalLang) : portalLang;
   if (patients.length <= 1) return null;
 
   if (collapsed) {
     const nextPatient =
       patients.find((p) => p.id !== selectedPatientId) ?? patients[0];
+    const switchLabel = portalText(effectiveLang, {
+      de: `Zu ${nextPatient?.name ?? ""} wechseln`,
+      ru: `Переключиться на: ${nextPatient?.name ?? ""}`,
+      en: `Switch to ${nextPatient?.name ?? ""}`,
+      es: `Cambiar a ${nextPatient?.name ?? ""}`,
+    });
     return (
       <button
         type="button"
         onClick={() => nextPatient && onSelect(nextPatient.id)}
-        title={
-          de
-            ? `Zu ${nextPatient?.name ?? ""} wechseln`
-            : `Переключиться на: ${nextPatient?.name ?? ""}`
-        }
-        aria-label={
-          de
-            ? `Zu ${nextPatient?.name ?? ""} wechseln`
-            : `Переключиться на: ${nextPatient?.name ?? ""}`
-        }
+        title={switchLabel}
+        aria-label={switchLabel}
         className="mx-auto mt-2 flex size-10 cursor-pointer items-center justify-center rounded-lg border border-primary/30 bg-primary/10 text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
       >
         <ArrowLeftRight aria-hidden="true" className="size-4" />
@@ -229,7 +282,12 @@ export function PortalSidebarPatientSwitcher({
       <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-muted-foreground">
         <UsersRound aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
         <span className="truncate">
-          {de ? "Profil im Portal" : "Кабинет профиля"}
+          {portalText(effectiveLang, {
+            de: "Profil im Portal",
+            ru: "Кабинет профиля",
+            en: "Portal profile",
+            es: "Perfil del portal",
+          })}
         </span>
       </div>
       <div className="space-y-1">
@@ -267,7 +325,7 @@ export function PortalSidebarPatientSwitcher({
                   {patient.name}
                 </span>
                 <span className="block truncate text-[10px] font-normal text-muted-foreground">
-                  {portalPatientRoleLabel(patient, lang)}
+                  {portalPatientRoleLabel(patient, effectiveLang)}
                 </span>
               </span>
               {active ? (

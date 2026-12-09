@@ -173,10 +173,9 @@ async fn save_appearance(
 
 pub const PROFILE_NAME_MAX: usize = 200;
 pub const PROFILE_PHONE_MAX: usize = 40;
-/// The staff console speaks RU and DE; the lead cabinet and the e-mails also
-/// UA and EN (owner decision 2026-10-24: a parent's own language is kept on
-/// the account and used for the e-mails).
-pub const SUPPORTED_LANGUAGES: &[&str] = &["ru", "de", "uk", "en"];
+/// The staff console speaks RU and DE; the patient/lead portals and e-mails
+/// also support UK, EN and ES.
+pub const SUPPORTED_LANGUAGES: &[&str] = &["ru", "de", "uk", "en", "es"];
 
 #[derive(Deserialize)]
 struct ChangePasswordRequest {
@@ -242,7 +241,7 @@ pub fn validate_profile(
             } else if SUPPORTED_LANGUAGES.contains(&trimmed.as_str()) {
                 Some(Some(trimmed))
             } else {
-                return Err("Language must be de, ru, uk or en");
+                return Err("Language must be de, ru, uk, en or es");
             }
         }
     };
@@ -643,7 +642,7 @@ mod tests {
 
     #[test]
     fn the_four_mail_languages_are_accepted() {
-        for code in ["de", "ru", "uk", "en", " UK "] {
+        for code in ["de", "ru", "uk", "en", "es", " UK ", " ES "] {
             let input = validate_profile(None, None, Some(code)).unwrap();
             assert_eq!(
                 input.preferred_language,

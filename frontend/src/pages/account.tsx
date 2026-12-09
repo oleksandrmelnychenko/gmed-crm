@@ -26,6 +26,14 @@ import { apiFetch, clearApiCache } from "@/lib/api";
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang, type Lang } from "@/lib/i18n";
+import {
+  PORTAL_LANGUAGES,
+  PORTAL_LANGUAGE_LABELS,
+  normalizePortalLang,
+  setPortalLang,
+  usePortalLang,
+  type PortalLang,
+} from "@/lib/portal-i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { formatRoleLabel } from "@/lib/role-labels";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
@@ -33,18 +41,107 @@ import { publishLeadCabinetLang, storeLeadCabinetLang, useInterfaceLang } from "
 import { leadAccountText } from "@/pages/patient-lead/lead-shell-text";
 import { TwoFactorSection } from "@/pages/two-factor";
 
+type AccountLanguageValue = ProfileLanguage | PortalLang;
+
+const PATIENT_ACCOUNT_TRANSLATIONS: Record<"en" | "es", Record<string, string>> = {
+  en: {
+    account_title: "My account",
+    account_subtitle: "Profile, password, security, and active sessions",
+    account_profile_title: "Profile",
+    account_profile_email: "Email",
+    account_profile_role: "Role",
+    account_profile_name: "Name",
+    account_profile_phone: "Phone",
+    account_profile_language: "Preferred language",
+    account_profile_save: "Save",
+    account_profile_saved: "Profile saved.",
+    account_password_title: "Change password",
+    account_password_current: "Current password",
+    account_password_new: "New password",
+    account_password_confirm: "Confirm new password",
+    account_password_policy_hint: "Use at least 8 characters with uppercase, lowercase, a digit, and a symbol.",
+    account_password_submit: "Update password",
+    account_password_changed: "Password updated.",
+    account_password_error_current_required: "Please enter your current password.",
+    account_password_error_too_short: "Password must be at least 8 characters.",
+    account_password_error_too_long: "Password is too long.",
+    account_password_error_policy: "Password must include uppercase, lowercase, a digit, and a symbol.",
+    account_password_error_mismatch: "New passwords do not match.",
+    account_password_error_same_as_current: "New password must differ from the current password.",
+    account_password_error_invalid_current: "Current password is incorrect.",
+    account_password_error_reused: "This password was used recently. Please choose another.",
+    twofactor_title: "Two-factor authentication",
+    account_sessions_title: "Active sessions",
+    account_sessions_logout_all: "Sign out everywhere",
+    account_sessions_empty: "No active sessions.",
+    account_sessions_unknown_device: "Unknown device",
+    account_sessions_current: "Current session",
+    account_sessions_last_seen: "Last activity",
+    nav_my_privacy: "Privacy",
+    nav_legal_notice: "Legal notice",
+  },
+  es: {
+    account_title: "Mi cuenta",
+    account_subtitle: "Perfil, contraseña, seguridad y sesiones activas",
+    account_profile_title: "Perfil",
+    account_profile_email: "Correo electrónico",
+    account_profile_role: "Rol",
+    account_profile_name: "Nombre",
+    account_profile_phone: "Teléfono",
+    account_profile_language: "Idioma preferido",
+    account_profile_save: "Guardar",
+    account_profile_saved: "Perfil guardado.",
+    account_password_title: "Cambiar contraseña",
+    account_password_current: "Contraseña actual",
+    account_password_new: "Nueva contraseña",
+    account_password_confirm: "Confirmar nueva contraseña",
+    account_password_policy_hint: "Use al menos 8 caracteres con mayúsculas, minúsculas, un número y un símbolo.",
+    account_password_submit: "Actualizar contraseña",
+    account_password_changed: "Contraseña actualizada.",
+    account_password_error_current_required: "Introduzca su contraseña actual.",
+    account_password_error_too_short: "La contraseña debe tener al menos 8 caracteres.",
+    account_password_error_too_long: "La contraseña es demasiado larga.",
+    account_password_error_policy: "La contraseña debe incluir mayúsculas, minúsculas, un número y un símbolo.",
+    account_password_error_mismatch: "Las nuevas contraseñas no coinciden.",
+    account_password_error_same_as_current: "La nueva contraseña debe ser diferente de la actual.",
+    account_password_error_invalid_current: "La contraseña actual es incorrecta.",
+    account_password_error_reused: "Esta contraseña se utilizó recientemente. Elija otra.",
+    twofactor_title: "Autenticación en dos pasos",
+    account_sessions_title: "Sesiones activas",
+    account_sessions_logout_all: "Cerrar sesión en todos los dispositivos",
+    account_sessions_empty: "No hay sesiones activas.",
+    account_sessions_unknown_device: "Dispositivo desconocido",
+    account_sessions_current: "Sesión actual",
+    account_sessions_last_seen: "Última actividad",
+    nav_my_privacy: "Privacidad",
+    nav_legal_notice: "Aviso legal",
+  },
+};
+
 function useUiText() {
   const { t, lang } = useLang();
+  const { portalLang } = usePortalLang();
   // The lead cabinet's account page speaks the cabinet language, EN and UA
   // included (QA 2026-11-12, B S3-1: it was German there).
   const { user } = useAuth();
   const cabinetLang = useInterfaceLang();
   const leadCabinet = isLeadPortalUser(user);
+  const patientPortal = user?.role === "patient";
   const l = useCallback(
-    (key: string) => (leadCabinet ? leadAccountText(cabinetLang, key) : null) ?? t.uiText[key] ?? key,
-    [cabinetLang, leadCabinet, t],
+    (key: string) => {
+      if (leadCabinet) {
+        const leadCopy = leadAccountText(cabinetLang, key);
+        if (leadCopy) return leadCopy;
+      }
+      if (patientPortal && (portalLang === "en" || portalLang === "es")) {
+        const portalCopy = PATIENT_ACCOUNT_TRANSLATIONS[portalLang][key];
+        if (portalCopy) return portalCopy;
+      }
+      return t.uiText[key] ?? key;
+    },
+    [cabinetLang, leadCabinet, patientPortal, portalLang, t],
   );
-  return { l, lang, t };
+  return { l, lang, portalLang, t };
 }
 
 function AccountSection({ title, icon: Icon, accessory, children }: { title: string; icon: LucideIcon; accessory?: ReactNode; children: ReactNode }) {
@@ -104,9 +201,9 @@ export function AccountPage() {
           <div className="flex flex-wrap gap-2 px-1 text-sm text-muted-foreground lg:gap-x-4 lg:gap-y-1 lg:text-xs">
             {/* The patient portal has no menu entries for these two (owner 2026-11-28). */}
             {user?.role === "patient" ? (
-              <StaffLink to="/privacy" data-testid="account-privacy-link" className="inline-flex min-h-11 items-center rounded-lg px-2 underline underline-offset-2 hover:bg-muted/50 hover:text-foreground lg:min-h-0 lg:px-0 pointer-coarse:min-h-11 pointer-coarse:px-2">{t.nav_my_privacy}</StaffLink>
+              <StaffLink to="/privacy" data-testid="account-privacy-link" className="inline-flex min-h-11 items-center rounded-lg px-2 underline underline-offset-2 hover:bg-muted/50 hover:text-foreground lg:min-h-0 lg:px-0 pointer-coarse:min-h-11 pointer-coarse:px-2">{l("nav_my_privacy") || t.nav_my_privacy}</StaffLink>
             ) : null}
-            <StaffLink to="/legal" className="inline-flex min-h-11 items-center rounded-lg px-2 underline underline-offset-2 hover:bg-muted/50 hover:text-foreground lg:min-h-0 lg:px-0 pointer-coarse:min-h-11 pointer-coarse:px-2">{t.nav_legal_notice}</StaffLink>
+            <StaffLink to="/legal" className="inline-flex min-h-11 items-center rounded-lg px-2 underline underline-offset-2 hover:bg-muted/50 hover:text-foreground lg:min-h-0 lg:px-0 pointer-coarse:min-h-11 pointer-coarse:px-2">{l("nav_legal_notice") || t.nav_legal_notice}</StaffLink>
           </div>
         )}
       </div>
@@ -121,6 +218,13 @@ const LEAD_CABINET_LANGUAGE_OPTIONS: readonly { value: ProfileLanguage; label: s
   { value: "uk", label: "Українська" },
   { value: "ru", label: "Русский" },
 ];
+
+/** The four languages of the patient portal, each named in itself. */
+const PATIENT_PORTAL_LANGUAGE_OPTIONS: readonly { value: PortalLang; label: string }[] =
+  PORTAL_LANGUAGES.map((code) => ({
+    value: code,
+    label: PORTAL_LANGUAGE_LABELS[code].native,
+  }));
 
 export type InterpreterSelfProfile = {
   status?: string | null;
@@ -422,30 +526,35 @@ function InterpreterSelfProfileSection({ userId }: { userId: string }) {
 }
 
 function ProfileSection() {
-  const { l, lang, setLangFromProfile } = useProfileLanguage();
+  const { l, lang, portalLang, setLangFromProfile } = useProfileLanguage();
   const { t } = useLang();
   const { user, refreshUser } = useAuth();
   const portalUser = user?.role === "patient";
   // The lead cabinet speaks DE, EN, UA and RU: its account offers the same
   // four, not the console's two (QA 2026-11-10).
   const leadCabinet = isLeadPortalUser(user);
+  const activeUiLang: AccountLanguageValue = portalUser ? portalLang : lang;
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  // What the select was set to since the page showed `lang`: a switch of the
+  // What the select was set to since the page showed `activeUiLang`: a switch of the
   // interface language elsewhere (the header) makes the select follow it
   // again instead of naming the language saved earlier (QA 2026-11-10).
-  const [picked, setPicked] = useState<{ value: ProfileLanguage; under: Lang } | null>(null);
-  // A UA/EN language from the lead cabinet is kept unless the select is used.
-  const [keptLanguage, setKeptLanguage] = useState<ProfileLanguage | null>(null);
+  const [picked, setPicked] = useState<{
+    value: AccountLanguageValue;
+    under: AccountLanguageValue;
+  } | null>(null);
+  // A UA/EN/ES language from the lead cabinet or portal is kept unless the select is used.
+  const [keptLanguage, setKeptLanguage] = useState<AccountLanguageValue | null>(null);
   const [busy, setBusy] = useState(false);
   // Messages are kept as keys and worded when shown, so a saved language
   // switch does not leave "saved" in the language before it.
   const [problem, setProblem] = useState<ProfileFormErrorKey | "">("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
-  const pickedLanguage = picked && picked.under === lang ? picked.value : null;
-  const language: ProfileLanguage = pickedLanguage ?? (leadCabinet ? keptLanguage : null) ?? lang;
+  const pickedLanguage = picked && picked.under === activeUiLang ? picked.value : null;
+  const language: AccountLanguageValue =
+    pickedLanguage ?? (leadCabinet ? keptLanguage : null) ?? activeUiLang;
 
   useEffect(() => {
     let cancelled = false;
@@ -455,7 +564,8 @@ function ProfileSection() {
         setProfile(loaded);
         setName(loaded.name ?? "");
         setPhone(loaded.phone ?? "");
-        setKeptLanguage(isConsoleLang(loaded.preferred_language) ? null : loaded.preferred_language ?? null);
+        const loadedLang = loaded.preferred_language as AccountLanguageValue | null | undefined;
+        setKeptLanguage(isConsoleLang(loadedLang) ? null : loadedLang ?? null);
       })
       .catch((cause) => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
@@ -486,19 +596,27 @@ function ProfileSection() {
     if (formProblem) return;
     setBusy(true);
     try {
+      const preferredLanguageToSave: AccountLanguageValue = portalUser
+        ? (pickedLanguage ?? activeUiLang)
+        : (pickedLanguage ?? keptLanguage ?? lang);
       const stored = await apiFetch<AccountProfile>("/me/profile", {
         method: "PUT",
         body: JSON.stringify({
           name: name.trim(),
           phone: phone.trim(),
           // The select as shown; an untouched UA/EN of a former lead is kept.
-          preferred_language: pickedLanguage ?? keptLanguage ?? lang,
+          preferred_language: preferredLanguageToSave,
         }),
       });
       setProfile(stored);
       setPicked(null);
-      setKeptLanguage(isConsoleLang(stored.preferred_language) ? null : stored.preferred_language ?? null);
-      setLangFromProfile(stored.preferred_language);
+      const storedLang = stored.preferred_language as AccountLanguageValue | null | undefined;
+      setKeptLanguage(isConsoleLang(storedLang) ? null : storedLang ?? null);
+      if (portalUser && storedLang) {
+        setPortalLang(normalizePortalLang(storedLang, portalLang));
+      } else {
+        setLangFromProfile(stored.preferred_language);
+      }
       // The cabinet around the page follows the language chosen here.
       if (leadCabinet && user?.id && stored.preferred_language) {
         storeLeadCabinetLang(user.id, stored.preferred_language);
@@ -563,16 +681,25 @@ function ProfileSection() {
               options={
                 leadCabinet
                   ? LEAD_CABINET_LANGUAGE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))
-                  : [
-                      { value: "ru", label: l("account_language_ru") },
-                      { value: "de", label: l("account_language_de") },
-                    ]
+                  : portalUser
+                    ? PATIENT_PORTAL_LANGUAGE_OPTIONS.map((option) => ({ value: option.value, label: option.label }))
+                    : [
+                        { value: "ru", label: l("account_language_ru") },
+                        { value: "de", label: l("account_language_de") },
+                      ]
               }
               onValueChange={(value) => {
+                if (portalUser) {
+                  const next = PATIENT_PORTAL_LANGUAGE_OPTIONS.find((option) => option.value === value)?.value;
+                  if (!next) return;
+                  setKeptLanguage(null);
+                  setPicked({ value: next, under: activeUiLang });
+                  return;
+                }
                 const next = LEAD_CABINET_LANGUAGE_OPTIONS.find((option) => option.value === value)?.value;
                 if (!next || (!leadCabinet && !isConsoleLang(next))) return;
                 setKeptLanguage(null);
-                setPicked({ value: next, under: lang });
+                setPicked({ value: next, under: activeUiLang });
               }}
             />
           </Field>
@@ -589,7 +716,7 @@ function ProfileSection() {
 }
 
 function useProfileLanguage() {
-  const { l, lang } = useUiText();
+  const { l, lang, portalLang } = useUiText();
   const { setLang } = useLang();
   const setLangFromProfile = useCallback(
     (preferred: ProfileLanguage | null | undefined) => {
@@ -599,7 +726,7 @@ function useProfileLanguage() {
     },
     [lang, setLang],
   );
-  return { l, lang, setLangFromProfile };
+  return { l, lang, portalLang, setLangFromProfile };
 }
 
 /**

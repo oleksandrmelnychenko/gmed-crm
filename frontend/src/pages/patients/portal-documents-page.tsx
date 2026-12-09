@@ -20,10 +20,12 @@ import {
   Mail,
   Receipt,
   RefreshCw,
+  TriangleAlert,
   Upload,
 } from "lucide-react";
 
 import { AdminDialogScaffold } from "@/components/admin-dialog-scaffold";
+import { autoTranslationLegalCopy } from "@/components/screen-translation";
 import { PortalSection as Section, PortalComplete, PortalDateChip } from "./ui/portal-page-layout";
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/components/ui/status-chip";
@@ -53,7 +55,8 @@ import {
 } from "@/components/ui-shell";
 import { clearApiCache } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { formatPluralCount, useLang, useLanguageBound } from "@/lib/i18n";
+import { formatPluralCount, useLang, useLanguageBound, type Translations } from "@/lib/i18n";
+import { usePortalLang } from "@/lib/portal-i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { localizeRequiredDocumentLabel } from "@/lib/required-document-labels";
 import { portalRequiredDocumentProgress } from "./model/portal-required-documents";
@@ -151,6 +154,173 @@ function isIdentityRuleKey(key: string) {
   return IDENTITY_RULE_KEYS.has(key.trim().toLowerCase().replace(/[\s-]+/g, "_"));
 }
 
+const TRANSLATED_NAME_PREFIX_RE =
+  /^(?:Перевод|Переклад|Übersetzung|Uebersetzung|Translation)(?:\s+[A-Za-z]{2,3})?\s*[-–—:]\s*(.+)$/i;
+
+/** Returns true when a portal document represents a translation rather than a German original. */
+export function isPortalTranslatedDocument(
+  item: Pick<PortalDocumentItem, "art" | "category" | "is_medical">,
+): boolean {
+  return portalDocumentCategoryKey(item) === "translations";
+}
+
+/** Extracts the underlying source title from default server naming (`Перевод RU - Arztbrief`). */
+export function stripTranslatedDocumentPrefix(autoName: string): string | null {
+  const match = TRANSLATED_NAME_PREFIX_RE.exec(autoName.trim());
+  const extracted = match?.[1]?.trim();
+  return extracted ? extracted : null;
+}
+
+function normalizeDocumentTitleKey(value: string | null | undefined): string {
+  return (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Finds the German original document released alongside a translated portal
+ * document so the patient can switch between translation and original in one click.
+ */
+export function findPortalOriginalDocument(
+  item: PortalDocumentItem,
+  documents: PortalDocumentItem[],
+  translationRequests: PortalTranslationRequestItem[],
+): PortalDocumentItem | null {
+  if (!isPortalTranslatedDocument(item)) return null;
+  const candidates = documents.filter(
+    (candidate) => candidate.id !== item.id && !isPortalTranslatedDocument(candidate),
+  );
+  if (candidates.length === 0) return null;
+
+  const explicitSourceId =
+    (item as PortalDocumentItem & { translation_source_document_id?: string | null })
+      .translation_source_document_id ??
+    translationRequests.find(
+      (request) =>
+        (request as PortalTranslationRequestItem & { translated_document_id?: string | null })
+          .translated_document_id === item.id,
+    )?.document_id ??
+    null;
+  if (explicitSourceId) {
+    const direct = candidates.find((candidate) => candidate.id === explicitSourceId);
+    if (direct) return direct;
+  }
+
+  const baseTitle = stripTranslatedDocumentPrefix(item.auto_name);
+  if (!baseTitle) return null;
+  const normalizedBase = normalizeDocumentTitleKey(baseTitle);
+  const requestedDocIds = new Set(translationRequests.map((request) => request.document_id));
+
+  const titleMatches = candidates.filter(
+    (candidate) => normalizeDocumentTitleKey(candidate.auto_name) === normalizedBase,
+  );
+  if (titleMatches.length > 0) {
+    return (
+      titleMatches.find(
+        (candidate) =>
+          requestedDocIds.has(candidate.id) &&
+          ((item.order_id && candidate.order_id === item.order_id) ||
+            (item.appointment_id && candidate.appointment_id === item.appointment_id)),
+      ) ??
+      titleMatches.find((candidate) => requestedDocIds.has(candidate.id)) ??
+      titleMatches.find(
+        (candidate) =>
+          (item.order_id && candidate.order_id === item.order_id) ||
+          (item.appointment_id && candidate.appointment_id === item.appointment_id),
+      ) ??
+      titleMatches[0]
+    );
+  }
+
+  const matchedRequest = translationRequests.find(
+    (request) => normalizeDocumentTitleKey(request.document_name) === normalizedBase,
+  );
+  if (matchedRequest) {
+    return candidates.find((candidate) => candidate.id === matchedRequest.document_id) ?? null;
+  }
+
+  return null;
+}
+
+/**
+ * Legal auto-translation disclaimer banner for the portal document preview
+ * dialog, plus one-click toggle between a translation and its German original.
+ */
+export function PortalDocumentTranslationNotice({
+  isTranslated,
+  originalDocument,
+  returnToTranslation,
+  lang,
+  onOpenOriginal,
+  onReturnToTranslation,
+}: {
+  isTranslated: boolean;
+  originalDocument: PortalDocumentItem | null;
+  returnToTranslation: PortalDocumentItem | null;
+  lang: string;
+  onOpenOriginal: (original: PortalDocumentItem) => void;
+  onReturnToTranslation: (translation: PortalDocumentItem) => void;
+}) {
+  const copy = autoTranslationLegalCopy(lang);
+
+  if (isTranslated) {
+    return (
+      <div
+        role="note"
+        data-testid="portal-document-preview-translation-disclaimer"
+        className="flex flex-col gap-2 border-b border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs leading-relaxed text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:px-5 dark:border-amber-900/70 dark:bg-amber-950/35 dark:text-amber-100"
+      >
+        <div className="flex min-w-0 items-start gap-2">
+          <TriangleAlert
+            aria-hidden="true"
+            className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300"
+          />
+          <p className="min-w-0">{copy.disclaimer}</p>
+        </div>
+        {originalDocument ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="portal-document-preview-open-original"
+            onClick={() => onOpenOriginal(originalDocument)}
+            className="min-h-10 shrink-0 gap-1.5 rounded-lg border-amber-300 bg-background/90 text-xs text-amber-950 hover:bg-amber-100 sm:h-8 sm:min-h-0 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-100 dark:hover:bg-amber-900/50 pointer-coarse:min-h-11"
+          >
+            <FileText aria-hidden="true" className="size-3.5 shrink-0" />
+            {copy.openOriginalWithLang}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (returnToTranslation) {
+    return (
+      <div
+        role="status"
+        data-testid="portal-document-preview-original-bar"
+        className="flex flex-col gap-2 border-b border-sky-200 bg-sky-50/80 px-4 py-2 text-xs text-sky-950 sm:flex-row sm:items-center sm:justify-between sm:px-5 dark:border-sky-900/70 dark:bg-sky-950/35 dark:text-sky-100"
+      >
+        <span className="inline-flex items-center gap-1.5 font-medium">
+          <FileText aria-hidden="true" className="size-3.5 shrink-0" />
+          {copy.viewingOriginalLabel}
+        </span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="portal-document-preview-back-to-translation"
+          onClick={() => onReturnToTranslation(returnToTranslation)}
+          className="min-h-10 shrink-0 gap-1.5 rounded-lg text-xs sm:h-8 sm:min-h-0 pointer-coarse:min-h-11"
+        >
+          <Languages aria-hidden="true" className="size-3.5 shrink-0" />
+          {copy.backToTranslation}
+        </Button>
+      </div>
+    );
+  }
+
+  return null;
+}
+
 type PortalDocumentPreview = {
   kind: "released" | "upload";
   id: string;
@@ -235,6 +405,184 @@ type PatientDocumentsPageProps = {
   initialWorkspace?: Awaited<ReturnType<typeof fetchPortalDocumentsWorkspace>>;
 };
 
+const PORTAL_DOCUMENTS_EN: Partial<Translations> = {
+  documents_failed_open_preview: "Failed to open document preview.",
+  documents_loading_document: "Loading document…",
+  documents_preview: "Preview",
+  portal_documents_analyses: "Lab results",
+  portal_documents_cancel: "Cancel",
+  portal_documents_category: "Category",
+  portal_documents_choose_a_file_first: "Please choose a file first.",
+  portal_documents_conclusions: "Medical reports",
+  portal_documents_confirm_receipt: "Confirm receipt",
+  portal_documents_confirmed: "Confirmed",
+  portal_documents_correspondence: "Correspondence",
+  portal_documents_document_receipt_confirmed: "Document receipt confirmed.",
+  portal_documents_download: "Download",
+  portal_documents_failed_to_confirm_release: "Failed to confirm receipt.",
+  portal_documents_failed_to_download_document: "Failed to download document.",
+  portal_documents_failed_to_download_uploaded_document: "Failed to download uploaded document.",
+  portal_documents_failed_to_load_documents: "Failed to load documents.",
+  portal_documents_failed_to_request_translation: "Failed to request translation.",
+  portal_documents_failed_to_upload_document: "Failed to upload document.",
+  portal_documents_file: "File",
+  portal_documents_filename: "Filename",
+  portal_documents_fulfilled: "Fulfilled",
+  portal_documents_general: "General",
+  portal_documents_identity_document: "Identity document",
+  portal_documents_insurance_document: "Insurance document",
+  portal_documents_invoices: "Invoices",
+  portal_documents_missing_required_document_one: "{count} required document is missing",
+  portal_documents_missing_required_document_many: "{count} required documents are missing",
+  portal_documents_my_documents: "My documents",
+  portal_documents_my_uploads: "My uploads",
+  portal_documents_needs_confirmation: "Needs confirmation",
+  portal_documents_no_documents_in_this_category: "No documents in this category.",
+  portal_documents_no_portal_uploads_yet: "No uploaded documents yet.",
+  portal_documents_note: "Note",
+  portal_documents_optional_context_for_the_care_team: "Optional context for your care team",
+  portal_documents_optional_title: "Optional title",
+  portal_documents_outdated: "Outdated",
+  portal_documents_pending_confirmations: "Pending confirmations",
+  portal_documents_refresh: "Refresh",
+  portal_documents_released: "Released",
+  portal_documents_released_at: "Released on",
+  portal_documents_released_to_me: "Shared with me",
+  portal_documents_request_translation: "Request translation",
+  portal_documents_required_documents: "Required documents",
+  portal_documents_select_document: "Select a document",
+  portal_documents_send_files_to_the_care_team_payment_proofs_stay_internal_and_can:
+    "Send files securely to your care team.",
+  portal_documents_send_request: "Send request",
+  portal_documents_send_upload: "Upload file",
+  portal_documents_source: "Source",
+  portal_documents_target_language: "Target language",
+  portal_documents_title: "Title",
+  portal_documents_translation: "Translation",
+  portal_documents_translation_request_sent_to_the_care_team: "Translation request sent to your care team.",
+  portal_documents_translations: "Translations",
+  portal_documents_upload_documents: "Upload documents",
+  portal_documents_upload_identity_document: "Upload passport / ID",
+  portal_documents_upload_sent_to_the_care_team: "File sent to your care team.",
+  portal_documents_uploaded: "Uploaded",
+  portal_documents_use_the_upload_form_below_to_send_the_missing_items_to_your_care:
+    "Use the upload form to send the missing items to your care team.",
+  portal_documents_your_care_team_will_publish_files_here_once_they_are_cleared_for:
+    "Your care team will publish files here once they are cleared for release.",
+  portal_documents_your_minimum_document_pack_is_complete: "Your required document pack is complete.",
+};
+
+const PORTAL_DOCUMENTS_ES: Partial<Translations> = {
+  documents_failed_open_preview: "No se pudo abrir la vista previa del documento.",
+  documents_loading_document: "Cargando documento…",
+  documents_preview: "Vista previa",
+  portal_documents_analyses: "Análisis",
+  portal_documents_cancel: "Cancelar",
+  portal_documents_category: "Categoría",
+  portal_documents_choose_a_file_first: "Seleccione primero un archivo.",
+  portal_documents_conclusions: "Informes médicos",
+  portal_documents_confirm_receipt: "Confirmar recepción",
+  portal_documents_confirmed: "Confirmado",
+  portal_documents_correspondence: "Correspondencia",
+  portal_documents_document_receipt_confirmed: "Recepción del documento confirmada.",
+  portal_documents_download: "Descargar",
+  portal_documents_failed_to_confirm_release: "No se pudo confirmar la recepción.",
+  portal_documents_failed_to_download_document: "No se pudo descargar el documento.",
+  portal_documents_failed_to_download_uploaded_document: "No se pudo descargar el archivo subido.",
+  portal_documents_failed_to_load_documents: "No se pudieron cargar los documentos.",
+  portal_documents_failed_to_request_translation: "No se pudo solicitar la traducción.",
+  portal_documents_failed_to_upload_document: "No se pudo subir el documento.",
+  portal_documents_file: "Archivo",
+  portal_documents_filename: "Nombre del archivo",
+  portal_documents_fulfilled: "Completados",
+  portal_documents_general: "General",
+  portal_documents_identity_document: "Documento de identidad",
+  portal_documents_insurance_document: "Documento de seguro",
+  portal_documents_invoices: "Facturas",
+  portal_documents_missing_required_document_one: "Falta {count} documento obligatorio",
+  portal_documents_missing_required_document_many: "Faltan {count} documentos obligatorios",
+  portal_documents_my_documents: "Mis documentos",
+  portal_documents_my_uploads: "Mis archivos subidos",
+  portal_documents_needs_confirmation: "Requiere confirmación",
+  portal_documents_no_documents_in_this_category: "No hay documentos en esta categoría.",
+  portal_documents_no_portal_uploads_yet: "Aún no ha subido archivos.",
+  portal_documents_note: "Nota",
+  portal_documents_optional_context_for_the_care_team: "Contexto opcional para su equipo médico",
+  portal_documents_optional_title: "Título opcional",
+  portal_documents_outdated: "Desactualizado",
+  portal_documents_pending_confirmations: "Confirmaciones pendientes",
+  portal_documents_refresh: "Actualizar",
+  portal_documents_released: "Publicado",
+  portal_documents_released_at: "Publicado el",
+  portal_documents_released_to_me: "Documentos compartidos conmigo",
+  portal_documents_request_translation: "Solicitar traducción",
+  portal_documents_required_documents: "Documentos obligatorios",
+  portal_documents_select_document: "Seleccione un documento",
+  portal_documents_send_files_to_the_care_team_payment_proofs_stay_internal_and_can:
+    "Envíe archivos de forma segura a su equipo médico.",
+  portal_documents_send_request: "Enviar solicitud",
+  portal_documents_send_upload: "Subir archivo",
+  portal_documents_source: "Origen",
+  portal_documents_target_language: "Idioma de destino",
+  portal_documents_title: "Título",
+  portal_documents_translation: "Traducción",
+  portal_documents_translation_request_sent_to_the_care_team:
+    "Solicitud de traducción enviada a su equipo médico.",
+  portal_documents_translations: "Traducciones",
+  portal_documents_upload_documents: "Subir documentos",
+  portal_documents_upload_identity_document: "Subir pasaporte / DNI",
+  portal_documents_upload_sent_to_the_care_team: "Archivo enviado a su equipo médico.",
+  portal_documents_uploaded: "Subido",
+  portal_documents_use_the_upload_form_below_to_send_the_missing_items_to_your_care:
+    "Utilice el formulario para enviar los documentos pendientes a su equipo médico.",
+  portal_documents_your_care_team_will_publish_files_here_once_they_are_cleared_for:
+    "Su equipo médico publicará aquí los archivos cuando estén autorizados.",
+  portal_documents_your_minimum_document_pack_is_complete:
+    "Su paquete de documentos obligatorios está completo.",
+};
+
+const PORTAL_DOCUMENTS_UI_EN: Record<string, string> = {
+  portal_documents_category_all: "All",
+  portal_documents_category_correspondence: "Correspondence",
+  portal_documents_category_consents: "Consents",
+  portal_documents_category_analyses: "Lab results",
+  portal_documents_category_conclusions: "Medical reports",
+  portal_documents_category_invoices: "Invoices",
+  portal_documents_category_translations: "Translations",
+  portal_documents_own_complete_consents_pending: "All your documents have been uploaded.",
+  portal_documents_consent_sent_by_gmed: "Consent forms are sent by GMED for signature.",
+  portal_translation_language_ru: "Russian",
+  portal_translation_language_uk: "Ukrainian",
+  portal_translation_language_en: "English",
+  portal_translation_language_es: "Spanish",
+  portal_translation_language_de: "German",
+  portal_upload_types_hint: "PDF, images (JPG, PNG, HEIC), Office documents, TXT, CSV, or DICOM up to 25 MB.",
+  portal_upload_type_not_allowed: "This file type is not supported.",
+  portal_upload_empty_file: "The selected file is empty.",
+  portal_upload_too_large: "The file exceeds the 25 MB limit.",
+};
+
+const PORTAL_DOCUMENTS_UI_ES: Record<string, string> = {
+  portal_documents_category_all: "Todos",
+  portal_documents_category_correspondence: "Correspondencia",
+  portal_documents_category_consents: "Consentimientos",
+  portal_documents_category_analyses: "Análisis",
+  portal_documents_category_conclusions: "Informes médicos",
+  portal_documents_category_invoices: "Facturas",
+  portal_documents_category_translations: "Traducciones",
+  portal_documents_own_complete_consents_pending: "Todos sus documentos ya están subidos.",
+  portal_documents_consent_sent_by_gmed: "GMED envía los consentimientos para su firma.",
+  portal_translation_language_ru: "Ruso",
+  portal_translation_language_uk: "Ucraniano",
+  portal_translation_language_en: "Inglés",
+  portal_translation_language_es: "Español",
+  portal_translation_language_de: "Alemán",
+  portal_upload_types_hint: "PDF, imágenes (JPG, PNG, HEIC), documentos de Office, TXT, CSV o DICOM hasta 25 MB.",
+  portal_upload_type_not_allowed: "Este tipo de archivo no está permitido.",
+  portal_upload_empty_file: "El archivo seleccionado está vacío.",
+  portal_upload_too_large: "El archivo supera el límite de 25 MB.",
+};
+
 function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPageProps = {}) {
   const {
     formatPortalFileSize,
@@ -242,11 +590,17 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
     portalStatusLabel,
   } = usePortalLabels();
   const { portalDocumentSourceLabel, portalDocumentValueLabel } = useLanguageHelpers();
-  const { lang, t } = useLang();
+  const { lang, t: baseT } = useLang();
+  const { portalLang, ptx } = usePortalLang();
+  const t = useMemo<Translations>(() => {
+    if (portalLang === "en") return { ...baseT, ...PORTAL_DOCUMENTS_EN };
+    if (portalLang === "es") return { ...baseT, ...PORTAL_DOCUMENTS_ES };
+    return baseT;
+  }, [baseT, portalLang]);
   const { user } = useAuth();
   // A translation is usually wanted into the patient's own language (owner
   // decision 2026-11-10): the dialog starts with it.
-  const ownTranslationLanguage = portalTranslationDefaultLanguage(user?.preferred_language, lang);
+  const ownTranslationLanguage = portalTranslationDefaultLanguage(user?.preferred_language, portalLang);
   const uploadFileInputRef = useRef<HTMLInputElement>(null);
   const renameTimersRef = useRef<number[]>([]);
   const previewUrlRef = useRef<string | null>(null);
@@ -254,6 +608,8 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
   const [preview, setPreview] = useState<PortalDocumentPreview | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState("");
+  const [previewOriginTranslation, setPreviewOriginTranslation] = useState<PortalDocumentItem | null>(null);
+  const translationLegalCopy = autoTranslationLegalCopy(portalLang);
   // Every read of the documents workspace takes a number; only the newest
   // answer is shown. A list request that started before an upload and answers
   // after it no longer replaces the list with the new file by the old one
@@ -312,7 +668,14 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
     uploads,
     version,
   } = documentsState;
-  const l = useCallback((key: string) => t.uiText[key] ?? key, [t]);
+  const l = useCallback(
+    (key: string) => {
+      if (portalLang === "en" && key in PORTAL_DOCUMENTS_UI_EN) return PORTAL_DOCUMENTS_UI_EN[key];
+      if (portalLang === "es" && key in PORTAL_DOCUMENTS_UI_ES) return PORTAL_DOCUMENTS_UI_ES[key];
+      return baseT.uiText[key] ?? key;
+    },
+    [baseT, portalLang],
+  );
   const requiredProgress = portalRequiredDocumentProgress(
     documentAlerts ?? { required_documents: [], missing_documents: [] },
   );
@@ -552,13 +915,14 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
       previewUrlRef.current = null;
     }
     setPreview(null);
+    setPreviewOriginTranslation(null);
     setPreviewBusy(false);
     setPreviewError("");
   }
 
   async function openPreview(
     target:
-      | { kind: "released"; item: PortalDocumentItem }
+      | { kind: "released"; item: PortalDocumentItem; fromTranslation?: PortalDocumentItem | null }
       | { kind: "upload"; item: PortalUploadedDocumentItem },
   ) {
     const requestId = previewRequestRef.current + 1;
@@ -567,6 +931,7 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
       revokeDocumentPreviewObjectUrl(previewUrlRef.current);
       previewUrlRef.current = null;
     }
+    setPreviewOriginTranslation(target.kind === "released" ? (target.fromTranslation ?? null) : null);
 
     const filename = target.item.original_filename ?? target.item.auto_name;
     const basePreview: PortalDocumentPreview =
@@ -628,6 +993,22 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
   const activePreviewUploadItem =
     preview?.kind === "upload"
       ? (uploads.find((upload) => upload.id === preview.id) ?? preview.uploadItem ?? null)
+      : null;
+  const activePreviewIsTranslated = activePreviewReleasedItem
+    ? isPortalTranslatedDocument(activePreviewReleasedItem)
+    : false;
+  const activePreviewOriginalDocument = useMemo(
+    () =>
+      activePreviewReleasedItem && activePreviewIsTranslated
+        ? findPortalOriginalDocument(activePreviewReleasedItem, documents, translationRequests)
+        : null,
+    [activePreviewIsTranslated, activePreviewReleasedItem, documents, translationRequests],
+  );
+  const activePreviewReturnTranslation =
+    previewOriginTranslation &&
+    activePreviewReleasedItem &&
+    activePreviewReleasedItem.id !== previewOriginTranslation.id
+      ? previewOriginTranslation
       : null;
 
   async function handleUploadDownload(item: PortalUploadedDocumentItem) {
@@ -735,11 +1116,16 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
               <div className="space-y-3">
                 <div>
                   <p className="font-semibold">
-                    {formatPluralCount(lang, requiredProgress.ownMissing.length, {
-                      one: t.portal_documents_missing_required_document_one,
-                      few: t.portal_documents_missing_required_document_many,
-                      many: t.portal_documents_missing_required_document_many,
-                    })}
+                    {portalLang === "en" || portalLang === "es"
+                      ? (requiredProgress.ownMissing.length === 1
+                          ? t.portal_documents_missing_required_document_one
+                          : t.portal_documents_missing_required_document_many
+                        ).replace("{count}", String(requiredProgress.ownMissing.length))
+                      : formatPluralCount(lang, requiredProgress.ownMissing.length, {
+                          one: t.portal_documents_missing_required_document_one,
+                          few: t.portal_documents_missing_required_document_many,
+                          many: t.portal_documents_missing_required_document_many,
+                        })}
                   </p>
                   <p className="mt-1 text-sm">
                     {t.portal_documents_use_the_upload_form_below_to_send_the_missing_items_to_your_care}
@@ -845,6 +1231,10 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
               <div className="space-y-2">
                 {visibleDocuments.map((item) => {
                   const busy = busyId === item.id;
+                  const isTranslated = isPortalTranslatedDocument(item);
+                  const linkedOriginal = isTranslated
+                    ? findPortalOriginalDocument(item, documents, translationRequests)
+                    : null;
                   const documentTranslationRequests = translationRequests.filter(
                     (request) => request.document_id === item.id,
                   );
@@ -866,6 +1256,16 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
                               <StatusBadge className={documentTone(item)}>
                                 {item.confirmed ? t.portal_documents_confirmed : item.requires_confirmation ? t.portal_documents_needs_confirmation : t.portal_documents_released}
                               </StatusBadge>
+                              {isTranslated ? (
+                                <StatusChip
+                                  tone="warning"
+                                  title={translationLegalCopy.shortTooltip}
+                                  data-testid="portal-document-translation-badge"
+                                >
+                                  <Languages aria-hidden="true" className="size-3" />
+                                  {t.portal_documents_translation}
+                                </StatusChip>
+                              ) : null}
                               {item.outdated ? (
                                 // QA 2026-11-11, F4: an estimate the order no longer matches read «Aktiv».
                                 <StatusBadge tone="neutral">{t.portal_documents_outdated}</StatusBadge>
@@ -931,6 +1331,42 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
                         ) : null}
                       </div>
                       </div>
+
+                      {isTranslated ? (
+                        <div
+                          role="note"
+                          data-testid="portal-document-translation-disclaimer"
+                          className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs leading-relaxed text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/70 dark:bg-amber-950/35 dark:text-amber-100"
+                        >
+                          <div className="flex min-w-0 items-start gap-1.5">
+                            <TriangleAlert
+                              aria-hidden="true"
+                              className="mt-0.5 size-3.5 shrink-0 text-amber-700 dark:text-amber-300"
+                            />
+                            <p className="min-w-0">{translationLegalCopy.disclaimer}</p>
+                          </div>
+                          {linkedOriginal ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              data-testid="portal-document-card-open-original"
+                              disabled={busy}
+                              onClick={() =>
+                                void openPreview({
+                                  kind: "released",
+                                  item: linkedOriginal,
+                                  fromTranslation: item,
+                                })
+                              }
+                              className="min-h-9 shrink-0 gap-1.5 rounded-lg border-amber-300 bg-background/90 text-xs text-amber-950 hover:bg-amber-100 sm:h-7 sm:min-h-0 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-100 dark:hover:bg-amber-900/50 pointer-coarse:min-h-11"
+                            >
+                              <FileText aria-hidden="true" className="size-3.5 shrink-0" />
+                              {translationLegalCopy.openOriginalWithLang}
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : null}
 
                       {documentTranslationRequests.length > 0 ? (
                         <div className="space-y-2">
@@ -1268,6 +1704,22 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
               ) : null}
             </div>
           </DialogHeader>
+          <PortalDocumentTranslationNotice
+            isTranslated={activePreviewIsTranslated}
+            originalDocument={activePreviewOriginalDocument}
+            returnToTranslation={activePreviewReturnTranslation}
+            lang={portalLang}
+            onOpenOriginal={(original) =>
+              void openPreview({
+                kind: "released",
+                item: original,
+                fromTranslation: activePreviewReleasedItem,
+              })
+            }
+            onReturnToTranslation={(translation) =>
+              void openPreview({ kind: "released", item: translation })
+            }
+          />
           <div className="min-h-0 flex-1 bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]">
             {previewBusy ? (
               <div className="flex h-full min-h-72 items-center justify-center rounded-lg border border-border bg-card text-sm text-muted-foreground">
@@ -1308,9 +1760,12 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
               >
                 <FileWarning className="size-8 text-muted-foreground" />
                 <p className="max-w-md text-sm text-muted-foreground">
-                  {lang === "de"
-                    ? "Dieses Dateiformat kann nicht direkt im Browser angezeigt werden. Laden Sie die Datei herunter, um sie zu öffnen."
-                    : "Этот формат нельзя показать прямо в браузере. Скачайте файл, чтобы открыть его."}
+                  {ptx({
+                    de: "Dieses Dateiformat kann nicht direkt im Browser angezeigt werden. Laden Sie die Datei herunter, um sie zu öffnen.",
+                    ru: "Этот формат нельзя показать прямо в браузере. Скачайте файл, чтобы открыть его.",
+                    en: "This file format cannot be displayed directly in the browser. Download the file to open it.",
+                    es: "Este formato de archivo no se puede mostrar directamente en el navegador. Descargue el archivo para abrirlo.",
+                  })}
                 </p>
                 <Button
                   type="button"

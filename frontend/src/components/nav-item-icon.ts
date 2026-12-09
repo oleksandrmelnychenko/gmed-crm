@@ -99,6 +99,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   "admin/compliance": BadgeCheck,
   "admin/custom-fields": SlidersHorizontal,
   "admin/announcements": Megaphone,
+  "admin/translation-glossary": Languages,
 };
 
 export function navItemIcon(id: string): LucideIcon {

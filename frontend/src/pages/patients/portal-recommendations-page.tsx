@@ -1,4 +1,13 @@
-import { ScreenTranslateButton, useScreenTranslation } from "@/components/screen-translation";
+import {
+  ScreenTranslateButton,
+  ScreenTranslationDisclaimer,
+  useScreenTranslation,
+} from "@/components/screen-translation";
+import {
+  FieldAudienceBadge,
+  fieldAudienceInputClass,
+  FieldLabelWithAudience,
+} from "@/components/ui/field-audience-badge";
 import { PortalInfoRow, PortalListItem, PortalDateChip } from "./ui/portal-page-layout";
 import { startTransition, useEffect, useMemo, useReducer, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { CalendarPlus, CheckCircle2, ClipboardPenLine, ListChecks, LoaderCircle, MessageCircle, RefreshCw, XCircle } from "lucide-react";
@@ -28,7 +37,8 @@ import { appDateKeyOf, formatAppDate } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { usePortalPatientId } from "@/lib/portal-patient-context";
 import { isPortalSubscriptionPaused } from "@/lib/portal-subscription";
-import { uiText, useLang, useLanguageBound } from "@/lib/i18n";
+import { useLang, useLanguageBound } from "@/lib/i18n";
+import { portalText, usePortalLang, type PortalLang } from "@/lib/portal-i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { appointmentRequestStands } from "@/pages/patients/model/portal-shared";
 import {
@@ -89,25 +99,196 @@ const INITIAL_PATIENT_RECOMMENDATIONS_STATE: PatientRecommendationsState = {
 function recommendationPeriodParts(
   item: Pick<PortalRecommendationItem, "recommended_on" | "valid_from" | "valid_to">,
   formatDate: (value?: string | null) => string,
-  text: (key: string, values?: Record<string, string>) => string,
+  lang: PortalLang,
 ): string[] {
   const parts: string[] = [];
   if (item.recommended_on) {
-    parts.push(text("portal_recommendation_recommended_on", { date: formatDate(item.recommended_on) }));
+    const date = formatDate(item.recommended_on);
+    parts.push(
+      portalText(lang, {
+        ru: `Рекомендовано ${date}`,
+        de: `Empfohlen am ${date}`,
+        en: `Recommended on ${date}`,
+        es: `Recomendado el ${date}`,
+      }),
+    );
   }
   if (item.valid_from && item.valid_to) {
+    const from = formatDate(item.valid_from);
+    const to = formatDate(item.valid_to);
     parts.push(
-      text("portal_recommendation_valid_period", {
-        from: formatDate(item.valid_from),
-        to: formatDate(item.valid_to),
+      portalText(lang, {
+        ru: `Актуально ${from} – ${to}`,
+        de: `Gültig ${from} – ${to}`,
+        en: `Valid ${from} – ${to}`,
+        es: `Vigente del ${from} al ${to}`,
       }),
     );
   } else if (item.valid_to) {
-    parts.push(text("portal_recommendation_valid_to", { date: formatDate(item.valid_to) }));
+    const date = formatDate(item.valid_to);
+    parts.push(
+      portalText(lang, {
+        ru: `Актуально до ${date}`,
+        de: `Gültig bis ${date}`,
+        en: `Valid until ${date}`,
+        es: `Vigente hasta el ${date}`,
+      }),
+    );
   } else if (item.valid_from) {
-    parts.push(text("portal_recommendation_valid_from", { date: formatDate(item.valid_from) }));
+    const date = formatDate(item.valid_from);
+    parts.push(
+      portalText(lang, {
+        ru: `Актуально с ${date}`,
+        de: `Gültig ab ${date}`,
+        en: `Valid from ${date}`,
+        es: `Vigente desde el ${date}`,
+      }),
+    );
   }
   return parts;
+}
+
+export function portalRecommendationsText(lang: PortalLang) {
+  return {
+    title: portalText(lang, {
+      ru: "Медицинские рекомендации",
+      de: "Medizinische Empfehlungen",
+      en: "Medical recommendations",
+      es: "Recomendaciones médicas",
+    }),
+    active: portalText(lang, {
+      ru: "Активные",
+      de: "Aktiv",
+      en: "Active",
+      es: "Activas",
+    }),
+    refresh: portalText(lang, {
+      ru: "Обновить",
+      de: "Aktualisieren",
+      en: "Refresh",
+      es: "Actualizar",
+    }),
+    pausedNote: portalText(lang, {
+      ru: "Абонемент на паузе — новые запросы на запись временно недоступны.",
+      de: "Ihr Abonnement ist pausiert – neue Terminanfragen sind vorübergehend nicht möglich.",
+      en: "Your membership is paused — new appointment requests are temporarily unavailable.",
+      es: "Su suscripción está en pausa; las nuevas solicitudes de cita no están disponibles temporalmente.",
+    }),
+    emptyTitle: portalText(lang, {
+      ru: "Пока нет доступных медицинских рекомендаций.",
+      de: "Derzeit liegen noch keine medizinischen Empfehlungen vor.",
+      en: "No medical recommendations available yet.",
+      es: "Todavía no hay recomendaciones médicas disponibles.",
+    }),
+    careTeam: portalText(lang, {
+      ru: "Медицинская команда GMED",
+      de: "GMED-Betreuungsteam",
+      en: "GMED care team",
+      es: "Equipo médico de GMED",
+    }),
+    due: portalText(lang, {
+      ru: "Срок",
+      de: "Fällig",
+      en: "Due",
+      es: "Plazo",
+    }),
+    yourDecision: portalText(lang, {
+      ru: "Ваше решение",
+      de: "Ihre Entscheidung",
+      en: "Your decision",
+      es: "Su decisión",
+    }),
+    appointmentRequestLabel: portalText(lang, {
+      ru: "Запрос на визит",
+      de: "Terminanfrage",
+      en: "Appointment request",
+      es: "Solicitud de cita",
+    }),
+    schedule: portalText(lang, {
+      ru: "Записаться",
+      de: "Termin anfragen",
+      en: "Request appointment",
+      es: "Solicitar cita",
+    }),
+    requestCreated: portalText(lang, {
+      ru: "Запрос отправлен",
+      de: "Anfrage gesendet",
+      en: "Request sent",
+      es: "Solicitud enviada",
+    }),
+    alreadyDone: portalText(lang, {
+      ru: "Уже пройдено",
+      de: "Bereits erledigt",
+      en: "Already completed",
+      es: "Ya realizado",
+    }),
+    needConsultation: portalText(lang, {
+      ru: "Нужна консультация",
+      de: "Rücksprache gewünscht",
+      en: "Need consultation",
+      es: "Necesito consulta",
+    }),
+    decline: portalText(lang, {
+      ru: "Отказаться",
+      de: "Ablehnen",
+      en: "Decline",
+      es: "Rechazar",
+    }),
+    declineConfirmTitle: portalText(lang, {
+      ru: "Отказаться от этой рекомендации?",
+      de: "Diese Empfehlung ablehnen?",
+      en: "Decline this recommendation?",
+      es: "¿Rechazar esta recomendación?",
+    }),
+    declineConfirmBody: portalText(lang, {
+      ru: "Рекомендация будет закрыта, а связанный запрос на запись (если он был создан) — отменён.",
+      de: "Die Empfehlung wird geschlossen und eine eventuell offene Terminanfrage wird zurückgezogen.",
+      en: "The recommendation will be closed and any open appointment request will be withdrawn.",
+      es: "La recomendación se cerrará y cualquier solicitud de cita abierta quedará anulada.",
+    }),
+    declineConfirmYes: portalText(lang, {
+      ru: "Да, отказаться",
+      de: "Ja, ablehnen",
+      en: "Yes, decline",
+      es: "Sí, rechazar",
+    }),
+    declineConfirmNo: portalText(lang, {
+      ru: "Оставить",
+      de: "Behalten",
+      en: "Keep",
+      es: "Mantener",
+    }),
+    declinedNote: portalText(lang, {
+      ru: "Вы отказались от этой рекомендации. Если передумали, можно запросить консультацию.",
+      de: "Sie haben diese Empfehlung abgelehnt. Bei Fragen können Sie jederzeit eine Rücksprache anfragen.",
+      en: "You declined this recommendation. If you change your mind, you can request a consultation.",
+      es: "Rechazó esta recomendación. Si cambia de opinión, puede solicitar una consulta.",
+    }),
+    appointmentRequestCreated: portalText(lang, {
+      ru: "Запрос на запись создан и передан команде GMED.",
+      de: "Ihre Terminanfrage wurde erstellt und an das GMED-Team übermittelt.",
+      en: "Your appointment request has been created and sent to the GMED team.",
+      es: "Su solicitud de cita se ha creado y enviado al equipo de GMED.",
+    }),
+    decisionSaved: portalText(lang, {
+      ru: "Ваше решение сохранено.",
+      de: "Ihre Entscheidung wurde gespeichert.",
+      en: "Your decision has been saved.",
+      es: "Su decisión se ha guardado.",
+    }),
+    failedToLoad: portalText(lang, {
+      ru: "Не удалось загрузить рекомендации.",
+      de: "Empfehlungen konnten nicht geladen werden.",
+      en: "Failed to load recommendations.",
+      es: "No se pudieron cargar las recomendaciones.",
+    }),
+    failedToSaveAction: portalText(lang, {
+      ru: "Не удалось сохранить действие.",
+      de: "Die Aktion konnte nicht gespeichert werden.",
+      en: "Failed to save your action.",
+      es: "No se pudo guardar su acción.",
+    }),
+  };
 }
 
 function patientRecommendationsReducer(
@@ -122,15 +303,15 @@ function patientRecommendationsReducer(
 }
 
 export function PatientRecommendationsPage() {
+  const { portalLang } = usePortalLang();
+  const copy = portalRecommendationsText(portalLang);
   const {
     formatPortalDate,
     portalStatusLabel,
     recommendationDecisionLabel,
     recommendationTypeLabel,
-  } = usePortalLabels();
+  } = usePortalLabels(portalLang);
   const { user } = useAuth();
-  const { lang, t } = useLang();
-  const text = (key: string, values?: Record<string, string>) => uiText(key, lang, values);
   const [recommendationsState, dispatchRecommendationsState] = useReducer(
     patientRecommendationsReducer,
     INITIAL_PATIENT_RECOMMENDATIONS_STATE,
@@ -187,7 +368,7 @@ export function PatientRecommendationsPage() {
       } catch (err) {
         if (cancelled) return;
         dispatchRecommendationsState({
-          error: err instanceof Error ? err.message : t.portal_recommendations_failed_to_load,
+          error: err instanceof Error ? err.message : copy.failedToLoad,
           loading: false,
           refreshing: false,
         });
@@ -198,7 +379,7 @@ export function PatientRecommendationsPage() {
     return () => {
       cancelled = true;
     };
-  }, [isPatientPortalUser, version, t.portal_recommendations_failed_to_load]);
+  }, [copy.failedToLoad, isPatientPortalUser, version]);
 
   const activeCount = useMemo(
     () => recommendations.filter((item) => item.status === "active").length,
@@ -220,11 +401,11 @@ export function PatientRecommendationsPage() {
     try {
       const successNotice =
         decision === "schedule"
-          ? t.portal_recommendations_appointment_request_created
-          : t.portal_recommendations_decision_saved;
+          ? copy.appointmentRequestCreated
+          : copy.decisionSaved;
       if (decision === "schedule") {
         // The request text the patient re-reads is written in the cabinet's language.
-        await requestRecommendationAppointment(recommendationId, { language: lang });
+        await requestRecommendationAppointment(recommendationId, { language: portalLang });
       } else {
         await decidePortalRecommendation(recommendationId, { decision });
       }
@@ -238,7 +419,7 @@ export function PatientRecommendationsPage() {
     } catch (err) {
       dispatchRecommendationsState({
         busyId: null,
-        error: err instanceof Error ? err.message : t.portal_recommendations_failed_to_save_action,
+        error: err instanceof Error ? err.message : copy.failedToSaveAction,
       });
     }
   }
@@ -247,7 +428,7 @@ export function PatientRecommendationsPage() {
   // of the portal, machine-made and marked so (owner 2026-11-28).
   const translation = useScreenTranslation(
     recommendations.flatMap((item) => [item.title, item.description]),
-    lang,
+    portalLang,
   );
   const { tr } = translation;
 
@@ -266,12 +447,12 @@ export function PatientRecommendationsPage() {
   return (
     <TabShell className="mt-0 min-h-0 space-y-3">
       <PageHeader
-        title={t.portal_recommendations_title}
+        title={copy.title}
         actions={
           <>
-            <ScreenTranslateButton translation={translation} lang={lang} />
+            <ScreenTranslateButton translation={translation} lang={portalLang} />
 
-            <span className="self-center max-lg:col-span-full max-lg:justify-self-start"><CountBadge>{t.portal_recommendations_active}: {activeCount}</CountBadge></span>
+            <span className="self-center max-lg:col-span-full max-lg:justify-self-start"><CountBadge>{copy.active}: {activeCount}</CountBadge></span>
             <Button
               variant="outline"
               className={cn(tokens.control.primaryButton, "min-h-11 sm:min-h-9 pointer-coarse:min-h-11")}
@@ -282,15 +463,17 @@ export function PatientRecommendationsPage() {
               }}
             >
               <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />
-              {t.portal_recommendations_refresh}
+              {copy.refresh}
             </Button>
           </>
         }
       />
 
+      <ScreenTranslationDisclaimer translation={translation} lang={portalLang} />
+
       {subscriptionPaused ? (
         <Banner tone="warning" withIcon>
-          <span data-testid="portal-recommendations-paused">{uiText("portal_paused_appointments_note", lang)}</span>
+          <span data-testid="portal-recommendations-paused">{copy.pausedNote}</span>
         </Banner>
       ) : null}
       {notice ? <SuccessBanner>{notice}</SuccessBanner> : null}
@@ -299,7 +482,7 @@ export function PatientRecommendationsPage() {
       {recommendations.length === 0 ? (
         <PortalListItem className="space-y-1">
           <p className="text-sm font-semibold text-foreground">
-            {t.portal_recommendations_empty_title}
+            {copy.emptyTitle}
           </p>
         </PortalListItem>
       ) : (
@@ -308,7 +491,7 @@ export function PatientRecommendationsPage() {
             const recommendationId = item.recommendation_id || item.id;
             const disabled = busyId?.startsWith(`${recommendationId}:`) ?? false;
             const isClosed = ["completed", "declined", "cancelled", "superseded"].includes(item.status);
-            const periodParts = recommendationPeriodParts(item, formatPortalDate, text);
+            const periodParts = recommendationPeriodParts(item, formatPortalDate, portalLang);
             // The patient's own decline can be taken back: asking for a
             // consultation puts the recommendation back to "active".
             const declinedByPatient = item.status === "declined" && item.patient_decision === "declined";
@@ -330,11 +513,11 @@ export function PatientRecommendationsPage() {
                     <p className="mt-1 text-sm text-muted-foreground">
                       {[item.source_doctor_name, item.source_appointment_title, item.source_document_name, item.source_order_number]
                         .filter(Boolean)
-                        .join(" / ") || t.portal_recommendations_care_team}
+                        .join(" / ") || copy.careTeam}
                     </p>
                   </div>
                   {item.due_at ? (
-                    <PortalDateChip>{t.portal_recommendations_due} {formatPortalDate(item.due_at)}</PortalDateChip>
+                    <PortalDateChip>{copy.due} {formatPortalDate(item.due_at)}</PortalDateChip>
                   ) : null}
                 </div>
 
@@ -352,10 +535,10 @@ export function PatientRecommendationsPage() {
 
                 {item.patient_decision ? (
                   <PortalInfoRow
-                    label={t.portal_recommendations_your_decision}
+                    label={copy.yourDecision}
                     // The status after the decision is the visit request's, and says so: «Нужна
                     // консультация / Отменено» read as if the decision was cancelled.
-                    value={`${recommendationDecisionLabel(item.patient_decision)}${item.appointment_request_status ? ` · ${lang === "de" ? "Terminanfrage" : "Запрос на визит"}: ${portalStatusLabel(item.appointment_request_status)}` : ""}`}
+                    value={`${recommendationDecisionLabel(item.patient_decision)}${item.appointment_request_status ? ` · ${copy.appointmentRequestLabel}: ${portalStatusLabel(item.appointment_request_status)}` : ""}`}
                   />
                 ) : null}
 
@@ -367,7 +550,7 @@ export function PatientRecommendationsPage() {
                       busy={busyId === `${recommendationId}:schedule`}
                       disabled={disabled || subscriptionPaused || appointmentRequestStands(item)}
                       icon={<CalendarPlus className="size-4 shrink-0" />}
-                      label={appointmentRequestStands(item) ? t.portal_recommendations_request_created : t.portal_recommendations_schedule}
+                      label={appointmentRequestStands(item) ? copy.requestCreated : copy.schedule}
                       onClick={() => void handleDecision(recommendationId, "schedule")}
                     />
                     <ActionButton
@@ -375,7 +558,7 @@ export function PatientRecommendationsPage() {
                       busy={busyId === `${recommendationId}:already_done`}
                       disabled={disabled}
                       icon={<CheckCircle2 className="size-4 shrink-0" />}
-                      label={t.portal_recommendations_already_done}
+                      label={copy.alreadyDone}
                       onClick={() => void handleDecision(recommendationId, "already_done")}
                     />
                     <ActionButton
@@ -383,7 +566,7 @@ export function PatientRecommendationsPage() {
                       busy={busyId === `${recommendationId}:need_consultation`}
                       disabled={disabled}
                       icon={<MessageCircle className="size-4 shrink-0" />}
-                      label={t.portal_recommendations_need_consultation}
+                      label={copy.needConsultation}
                       onClick={() => void handleDecision(recommendationId, "need_consultation")}
                     />
                     <ActionButton
@@ -392,7 +575,7 @@ export function PatientRecommendationsPage() {
                       busy={busyId === `${recommendationId}:declined`}
                       disabled={disabled || confirmingDecline}
                       icon={<XCircle className="size-4 shrink-0" />}
-                      label={t.portal_recommendations_decline}
+                      label={copy.decline}
                       onClick={() => dispatchRecommendationsState({ confirmDeclineId: recommendationId })}
                     />
                   </div>
@@ -403,15 +586,15 @@ export function PatientRecommendationsPage() {
                   // it is asked for once more (global QA 2026-11-10).
                   <div
                     role="alertdialog"
-                    aria-label={text("portal_recommendation_decline_confirm_title")}
+                    aria-label={copy.declineConfirmTitle}
                     className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5"
                     data-testid="portal-recommendation-decline-confirm"
                   >
                     <p className="text-sm font-semibold text-foreground">
-                      {text("portal_recommendation_decline_confirm_title")}
+                      {copy.declineConfirmTitle}
                     </p>
                     <p className="text-sm text-muted-foreground">
-                      {text("portal_recommendation_decline_confirm_body")}
+                      {copy.declineConfirmBody}
                     </p>
                     <div className="flex flex-wrap gap-2 sm:gap-1.5">
                       <Button
@@ -422,7 +605,7 @@ export function PatientRecommendationsPage() {
                         onClick={() => void handleDecision(recommendationId, "declined")}
                       >
                         {busyId === `${recommendationId}:declined` ? <LoaderCircle className="size-4 animate-spin" /> : <XCircle className="size-4" />}
-                        {text("portal_recommendation_decline_confirm_yes")}
+                        {copy.declineConfirmYes}
                       </Button>
                       <Button
                         type="button"
@@ -431,7 +614,7 @@ export function PatientRecommendationsPage() {
                         disabled={disabled}
                         onClick={() => dispatchRecommendationsState({ confirmDeclineId: null })}
                       >
-                        {text("portal_recommendation_decline_confirm_no")}
+                        {copy.declineConfirmNo}
                       </Button>
                     </div>
                   </div>
@@ -443,14 +626,14 @@ export function PatientRecommendationsPage() {
                     data-testid="portal-recommendation-declined-note"
                   >
                     <p className="min-w-0 flex-1 basis-56 text-sm text-muted-foreground">
-                      {text("portal_recommendation_declined_note")}
+                      {copy.declinedNote}
                     </p>
                     <ActionButton
                       variant="outline"
                       busy={busyId === `${recommendationId}:need_consultation`}
                       disabled={disabled}
                       icon={<MessageCircle className="size-4" />}
-                      label={t.portal_recommendations_need_consultation}
+                      label={copy.needConsultation}
                       onClick={() => void handleDecision(recommendationId, "need_consultation")}
                     />
                   </div>
@@ -619,6 +802,7 @@ function resolveStaffRecommendationsStateAction<T>(action: SetStateAction<T>, cu
 }
 
 function useStaffRecommendationsWorkspaceContent() {
+  const { t, lang } = useLang();
   const {
     formatPortalDate,
     portalOrderPhaseLabel,
@@ -626,10 +810,9 @@ function useStaffRecommendationsWorkspaceContent() {
     recommendationDecisionLabel,
     recommendationPriorityLabel,
     recommendationTypeLabel,
-  } = usePortalLabels();
+  } = usePortalLabels(lang);
   const { formatDocumentOption } = useLanguageHelpers();
   const { user } = useAuth();
-  const { t, lang } = useLang();
   const [staffState, dispatchStaffState] = useReducer(
     staffRecommendationsReducer,
     undefined,
@@ -963,11 +1146,24 @@ function useStaffRecommendationsWorkspaceContent() {
             }
           >
             <div className="grid gap-3 md:grid-cols-2">
-              <Field label={t.patient_recommendations_staff_field_title}>
+              <Field
+                label={
+                  <FieldLabelWithAudience
+                    audience={form.portal_visible ? "patient" : "internal"}
+                    lang={lang}
+                  >
+                    {t.patient_recommendations_staff_field_title}
+                  </FieldLabelWithAudience>
+                }
+              >
                 <input
                   value={form.title}
                   onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))}
-                  className={cn(inputClass, "w-full border border-input px-3 text-sm")}
+                  className={cn(
+                    inputClass,
+                    "w-full border border-input px-3 text-sm",
+                    fieldAudienceInputClass(form.portal_visible ? "patient" : "internal"),
+                  )}
                   placeholder={t.patient_recommendations_staff_title_placeholder}
                 />
               </Field>
@@ -1080,15 +1276,27 @@ function useStaffRecommendationsWorkspaceContent() {
                 </NativeComboboxSelect>
               </Field>
             </div>
-            <Field label={t.patient_recommendations_staff_field_description}>
+            <Field
+              label={
+                <FieldLabelWithAudience
+                  audience={form.portal_visible ? "patient" : "internal"}
+                  lang={lang}
+                >
+                  {t.patient_recommendations_staff_field_description}
+                </FieldLabelWithAudience>
+              }
+            >
               <textarea
                 value={form.description}
                 onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))}
-                className={textareaClass}
+                className={cn(
+                  textareaClass,
+                  fieldAudienceInputClass(form.portal_visible ? "patient" : "internal"),
+                )}
                 placeholder={t.patient_recommendations_staff_description_placeholder}
               />
             </Field>
-            <label className="flex items-center gap-3 rounded-xl border border-border/60 bg-muted/25 px-4 py-3 text-sm text-foreground">
+            <label className="flex flex-wrap items-center gap-3 rounded-xl border border-border/60 bg-muted/25 px-4 py-3 text-sm text-foreground">
               <input
                 type="checkbox"
                 checked={form.portal_visible}
@@ -1097,7 +1305,8 @@ function useStaffRecommendationsWorkspaceContent() {
                 }
                 className={checkboxClass}
               />
-              {t.patient_recommendations_staff_release_to_portal}
+              <span>{t.patient_recommendations_staff_release_to_portal}</span>
+              <FieldAudienceBadge audience={form.portal_visible ? "patient" : "internal"} lang={lang} />
             </label>
             <div className="flex flex-wrap gap-2">
               <Button type="submit" className="rounded-lg" disabled={saving || patientLoading}>

@@ -238,11 +238,13 @@ export function AppointmentPreviewSheetLoadingState({
 
 export function Field({
   label,
+  labelAccessory,
   children,
   className,
   required = false,
 }: {
   label: string;
+  labelAccessory?: ReactNode;
   children: ReactNode;
   compact?: boolean;
   className?: string;
@@ -250,13 +252,16 @@ export function Field({
 }) {
   return (
     <label className={cn("flex flex-col gap-1.5", className)}>
-      <span className={tokens.text.label}>
-        {label}
-        {required ? (
-          <span aria-hidden="true" className="ml-1 text-[var(--brand)]">
-            *
-          </span>
-        ) : null}
+      <span className={cn(tokens.text.label, labelAccessory && "flex flex-wrap items-center gap-1.5")}>
+        <span>
+          {label}
+          {required ? (
+            <span aria-hidden="true" className="ml-1 text-[var(--brand)]">
+              *
+            </span>
+          ) : null}
+        </span>
+        {labelAccessory}
       </span>
       {children}
     </label>

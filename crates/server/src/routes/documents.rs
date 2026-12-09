@@ -3267,6 +3267,8 @@ struct UpdateDocumentRequest {
     #[serde(default)]
     source_institution: NullableJsonField,
     #[serde(default)]
+    source_provider_id: NullableJsonField,
+    #[serde(default)]
     addressee_person: NullableJsonField,
     #[serde(default)]
     addressee_institution: NullableJsonField,
@@ -3398,6 +3400,69 @@ fn nullable_trimmed_text(
             }))
         }
         NullableJsonField::Value(_) => Err(err(StatusCode::UNPROCESSABLE_ENTITY, invalid_message)),
+    }
+}
+
+fn nullable_uuid_field(
+    field: &NullableJsonField,
+    invalid_message: &'static str,
+) -> Result<Option<Option<Uuid>>, axum::response::Response> {
+    match field {
+        NullableJsonField::Missing => Ok(None),
+        NullableJsonField::Null => Ok(Some(None)),
+        NullableJsonField::Value(serde_json::Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Ok(Some(None))
+            } else {
+                Uuid::parse_str(trimmed)
+                    .map(|id| Some(Some(id)))
+                    .map_err(|_| err(StatusCode::UNPROCESSABLE_ENTITY, invalid_message))
+            }
+        }
+        NullableJsonField::Value(_) => Err(err(StatusCode::UNPROCESSABLE_ENTITY, invalid_message)),
+    }
+}
+
+/// Resolves `documents.source_institution` from an explicit text value or a
+/// linked catalog provider name fallback so PDFs, search, and existing UI
+/// displays always show the clinic/provider name when `source_provider_id` is set.
+fn resolve_source_institution(
+    explicit: Option<&str>,
+    provider_name: Option<&str>,
+) -> Option<String> {
+    explicit
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            provider_name
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
+        .map(ToOwned::to_owned)
+}
+
+async fn resolve_source_provider_name(
+    state: &AppState,
+    provider_id: Option<Uuid>,
+) -> Result<Option<String>, axum::response::Response> {
+    let Some(provider_id) = provider_id else {
+        return Ok(None);
+    };
+    match sqlx::query_scalar::<_, String>("SELECT name FROM providers WHERE id = $1")
+        .bind(provider_id)
+        .fetch_optional(&state.db)
+        .await
+    {
+        Ok(Some(name)) => Ok(Some(name)),
+        Ok(None) => Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Selected provider does not exist",
+        )),
+        Err(error) => {
+            tracing::error!(%error, %provider_id, "lookup document source provider");
+            Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Database error"))
+        }
     }
 }
 
@@ -7224,6 +7289,9 @@ fn normalize_document_language(value: Option<&str>) -> Option<&'static str> {
         | Some("de-ch") => Some("de"),
         Some("uk") | Some("uk-ua") | Some("ua") | Some("ukrainian") => Some("uk"),
         Some("en") | Some("en-gb") | Some("en-us") | Some("english") => Some("en"),
+        Some("es") | Some("es-es") | Some("es_es") | Some("spanish") | Some("spanisch") => {
+            Some("es")
+        }
         Some("ru") | Some("ru-ru") | Some("russian") => Some("ru"),
         Some("de-ru") | Some("de_ru") => Some("de-ru"),
         _ => None,
@@ -8512,6 +8580,7 @@ fn treatment_plan_machine_translation_note(second_language: Option<&str>) -> &'s
         Some("ru") => "Часть текста переведена автоматически.",
         Some("uk") => "Частину тексту перекладено автоматично.",
         Some("en") => "Part of the text was translated automatically.",
+        Some("es") => "Parte del texto fue traducida automáticamente.",
         _ => "Ein Teil des Textes wurde maschinell übersetzt.",
     }
 }
@@ -8523,6 +8592,7 @@ fn treatment_plan_title(second_language: Option<&str>) -> &'static str {
         Some("ru") => "Untersuchungsplan / Программа медицинских обследований",
         Some("uk") => "Untersuchungsplan / Програма медичних обстежень",
         Some("en") => "Untersuchungsplan / Medical examination programme",
+        Some("es") => "Untersuchungsplan / Plan de exámenes médicos",
         _ => "Untersuchungsplan",
     }
 }
@@ -15116,6 +15186,8 @@ fn document_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
         "document_date": row.try_get::<Option<NaiveDate>, _>("document_date").unwrap_or_default(),
         "source_person": row.try_get::<Option<String>, _>("source_person").unwrap_or_default(),
         "source_institution": row.try_get::<Option<String>, _>("source_institution").unwrap_or_default(),
+        "source_provider_id": row.try_get::<Option<Uuid>, _>("source_provider_id").unwrap_or_default(),
+        "source_provider_name": row.try_get::<Option<String>, _>("source_provider_name").unwrap_or_default(),
         "addressee_person": row.try_get::<Option<String>, _>("addressee_person").unwrap_or_default(),
         "addressee_institution": row.try_get::<Option<String>, _>("addressee_institution").unwrap_or_default(),
         "financial_status": row.try_get::<Option<String>, _>("financial_status").unwrap_or_default(),
@@ -15387,7 +15459,8 @@ async fn fetch_document_row(
                     JOIN documents src ON src.id = dt.document_id
                     WHERE dt.translated_document_id = d.id
                     ORDER BY dt.created_at DESC LIMIT 1) AS translation_source_document_id,
-                  d.document_date, d.source_person, d.source_institution, d.addressee_person,
+                  d.document_date, d.source_person, d.source_institution, d.source_provider_id,
+                  source_provider.name AS source_provider_name, d.addressee_person,
                   d.addressee_institution, d.financial_status, d.payment_due_date, d.payment_date,
                   d.payment_method, d.valid_until, d.generated_template_id, d.generated_bindings,
                   d.generated_manual_text,
@@ -15503,6 +15576,7 @@ async fn fetch_document_row(
            LEFT JOIN users u ON u.id = d.uploaded_by
            LEFT JOIN users extractor ON extractor.id = d.text_extracted_by
            LEFT JOIN users deleter ON deleter.id = d.file_deleted_by
+           LEFT JOIN providers source_provider ON source_provider.id = d.source_provider_id
            LEFT JOIN LATERAL (
                 SELECT COALESCE(
                     array_agg(DISTINCT provider_id) FILTER (WHERE provider_id IS NOT NULL),
@@ -34709,7 +34783,8 @@ const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.patient_id,
                     JOIN documents src ON src.id = dt.document_id
                     WHERE dt.translated_document_id = d.id
                     ORDER BY dt.created_at DESC LIMIT 1) AS translation_source_document_id,
-                  d.document_date, d.source_person, d.source_institution, d.addressee_person,
+                  d.document_date, d.source_person, d.source_institution, d.source_provider_id,
+                  source_provider.name AS source_provider_name, d.addressee_person,
                   d.addressee_institution, d.financial_status, d.payment_due_date, d.payment_date,
                   d.payment_method, d.valid_until, d.generated_template_id, d.generated_bindings,
                   d.generated_manual_text,
@@ -34810,6 +34885,7 @@ const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.patient_id,
            LEFT JOIN appointments a ON a.id = d.appointment_id
            LEFT JOIN users u ON u.id = d.uploaded_by
            LEFT JOIN users deleter ON deleter.id = d.file_deleted_by
+           LEFT JOIN providers source_provider ON source_provider.id = d.source_provider_id
            LEFT JOIN LATERAL (
                 SELECT COALESCE(
                     array_agg(DISTINCT provider_id) FILTER (WHERE provider_id IS NOT NULL),
@@ -34842,6 +34918,7 @@ const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.patient_id,
                        d.generated_template_id, d.notes, d.klinik, d.mime_type,
                        d.document_direction, d.document_variant, d.document_language,
                        d.access_category, d.source_person, d.source_institution,
+                       source_provider.name,
                        d.addressee_person, d.addressee_institution, d.financial_status,
                        p.patient_id, p.first_name, p.last_name,
                        l.first_name, l.last_name, l.email, l.phone,
@@ -35278,7 +35355,8 @@ async fn list_document_intake_queue(
                     JOIN documents src ON src.id = dt.document_id
                     WHERE dt.translated_document_id = d.id
                     ORDER BY dt.created_at DESC LIMIT 1) AS translation_source_document_id,
-                  d.document_date, d.source_person, d.source_institution, d.addressee_person,
+                  d.document_date, d.source_person, d.source_institution, d.source_provider_id,
+                  source_provider.name AS source_provider_name, d.addressee_person,
                   d.addressee_institution, d.financial_status, d.payment_due_date, d.payment_date,
                   d.payment_method, d.valid_until, d.generated_template_id, d.generated_bindings,
                   d.generated_manual_text,
@@ -35364,7 +35442,14 @@ async fn list_document_intake_queue(
                       AND pa.revoked_at IS NULL
                       AND portal_user.is_active = true
                       AND portal_user.role = 'patient'
-                  ) AS has_active_patient_portal_user
+                  ) AS has_active_patient_portal_user,
+                  EXISTS(
+                    SELECT 1
+                    FROM document_shares portal_release
+                    WHERE portal_release.document_id = d.id
+                      AND portal_release.channel = 'patient_portal'
+                      AND portal_release.revoked_at IS NULL
+                  ) AS has_active_portal_release
            FROM documents d
            LEFT JOIN patients p ON p.id = d.patient_id
            LEFT JOIN leads l ON l.id = d.lead_id
@@ -35372,6 +35457,7 @@ async fn list_document_intake_queue(
            LEFT JOIN appointments a ON a.id = d.appointment_id
            LEFT JOIN users u ON u.id = d.uploaded_by
            LEFT JOIN users deleter ON deleter.id = d.file_deleted_by
+           LEFT JOIN providers source_provider ON source_provider.id = d.source_provider_id
            WHERE d.status <> 'archived'
              AND (
                 -- no category or no specific document type
@@ -35680,7 +35766,8 @@ async fn list_document_versions(
                     JOIN documents src ON src.id = dt.document_id
                     WHERE dt.translated_document_id = d.id
                     ORDER BY dt.created_at DESC LIMIT 1) AS translation_source_document_id,
-                  d.document_date, d.source_person, d.source_institution, d.addressee_person,
+                  d.document_date, d.source_person, d.source_institution, d.source_provider_id,
+                  source_provider.name AS source_provider_name, d.addressee_person,
                   d.addressee_institution, d.financial_status, d.payment_due_date, d.payment_date,
                   d.payment_method, d.valid_until, d.generated_template_id, d.generated_bindings,
                   d.generated_manual_text,
@@ -35762,13 +35849,21 @@ async fn list_document_versions(
                       AND pa.revoked_at IS NULL
                       AND portal_user.is_active = true
                       AND portal_user.role = 'patient'
-                  ) AS has_active_patient_portal_user
+                  ) AS has_active_patient_portal_user,
+                  EXISTS(
+                    SELECT 1
+                    FROM document_shares portal_release
+                    WHERE portal_release.document_id = d.id
+                      AND portal_release.channel = 'patient_portal'
+                      AND portal_release.revoked_at IS NULL
+                  ) AS has_active_portal_release
            FROM documents d
            LEFT JOIN patients p ON p.id = d.patient_id
            LEFT JOIN orders o ON o.id = d.order_id
            LEFT JOIN appointments a ON a.id = d.appointment_id
            LEFT JOIN users u ON u.id = d.uploaded_by
            LEFT JOIN users deleter ON deleter.id = d.file_deleted_by
+           LEFT JOIN providers source_provider ON source_provider.id = d.source_provider_id
            WHERE d.version_root_document_id = $1
            ORDER BY d.version_number DESC, d.created_at DESC"#,
     )
@@ -37114,9 +37209,17 @@ async fn create_document_translation_machine_draft(
         .try_get::<Uuid, _>("document_id")
         .unwrap_or_else(|_| Uuid::nil());
     let protected = document_translation_protected_terms(&state, request_document_id).await;
+    let glossary =
+        crate::routes::translation_glossary::load_active_glossary_entries(&state.db).await;
     let translation = match state
         .machine_translation
-        .translate_protected(&source_text, source_language, target_language, &protected)
+        .translate_protected_with_glossary(
+            &source_text,
+            source_language,
+            target_language,
+            &protected,
+            &glossary,
+        )
         .await
     {
         Ok(translation) => translation,
@@ -37478,9 +37581,17 @@ async fn preview_document_translation(
     };
 
     let protected = document_translation_protected_terms(&state, id).await;
+    let glossary =
+        crate::routes::translation_glossary::load_active_glossary_entries(&state.db).await;
     let translation = match state
         .machine_translation
-        .translate_protected(&source_text, source_language, target_language, &protected)
+        .translate_protected_with_glossary(
+            &source_text,
+            source_language,
+            target_language,
+            &protected,
+            &glossary,
+        )
         .await
     {
         Ok(translation) => translation,
@@ -39820,6 +39931,7 @@ async fn upload_document_with_mode(
     let mut document_date: Option<NaiveDate> = None;
     let mut source_person: Option<String> = None;
     let mut source_institution: Option<String> = None;
+    let mut source_provider_id: Option<Uuid> = None;
     let mut addressee_person: Option<String> = None;
     let mut addressee_institution: Option<String> = None;
     let mut financial_status: Option<String> = None;
@@ -39961,6 +40073,20 @@ async fn upload_document_with_mode(
             }
             "source_person" => source_person = parse_optional_text_field(field).await,
             "source_institution" => source_institution = parse_optional_text_field(field).await,
+            "source_provider_id" => {
+                source_provider_id = match parse_optional_text_field(field).await {
+                    Some(raw) => match Uuid::parse_str(&raw) {
+                        Ok(id) => Some(id),
+                        Err(_) => {
+                            return err(
+                                StatusCode::UNPROCESSABLE_ENTITY,
+                                "Invalid source provider",
+                            );
+                        }
+                    },
+                    None => None,
+                };
+            }
             "addressee_person" => addressee_person = parse_optional_text_field(field).await,
             "addressee_institution" => {
                 addressee_institution = parse_optional_text_field(field).await
@@ -40400,6 +40526,15 @@ async fn upload_document_with_mode(
     }
     let needs_categorization =
         document_needs_categorization(Some(resolved_art.as_str()), resolved_category.as_deref());
+    let source_provider_name = match resolve_source_provider_name(&state, source_provider_id).await
+    {
+        Ok(value) => value,
+        Err(resp) => return resp,
+    };
+    let resolved_source_institution = resolve_source_institution(
+        source_institution.as_deref().or(klinik.as_deref()),
+        source_provider_name.as_deref(),
+    );
     let persist_input = NewStoredDocument {
         document_id: None,
         document_number: None,
@@ -40430,7 +40565,7 @@ async fn upload_document_with_mode(
         } else {
             source_person.as_deref().or(ursprung.as_deref())
         },
-        source_institution: source_institution.as_deref().or(klinik.as_deref()),
+        source_institution: resolved_source_institution.as_deref(),
         addressee_person: addressee_person.as_deref(),
         addressee_institution: addressee_institution.as_deref(),
         financial_status: financial_status.as_deref(),
@@ -40485,6 +40620,34 @@ async fn upload_document_with_mode(
     {
         // The file is stored; staff can set the date in the detail.
         tracing::warn!(%error, %document_id, "store document validity on upload");
+    }
+    if let Some(provider_id) = source_provider_id {
+        if let Err(error) =
+            sqlx::query("UPDATE documents SET source_provider_id = $2 WHERE id = $1")
+                .bind(document_id)
+                .bind(provider_id)
+                .execute(&state.db)
+                .await
+        {
+            tracing::warn!(%error, %document_id, "store document source provider on upload");
+        }
+    } else if source_institution.is_none()
+        && let Some(previous) = replacement.as_ref()
+        && let Err(error) = sqlx::query(
+            "UPDATE documents d
+             SET source_provider_id = prev.source_provider_id,
+                 source_institution = COALESCE(d.source_institution, prev.source_institution)
+             FROM documents prev
+             WHERE d.id = $1
+               AND prev.id = $2
+               AND prev.source_provider_id IS NOT NULL",
+        )
+        .bind(document_id)
+        .bind(previous.version.document_id)
+        .execute(&state.db)
+        .await
+    {
+        tracing::warn!(%error, %document_id, "inherit document source provider on replacement");
     }
 
     let should_auto_name = !auto_name_was_supplied || auto_name_generated;
@@ -40974,12 +41137,37 @@ async fn update_document(
             .unwrap_or_default(),
         Err(resp) => return resp,
     };
+    let current_source_provider_id: Option<Uuid> =
+        current.try_get("source_provider_id").unwrap_or_default();
+    let (source_provider_id, source_provider_updated) =
+        match nullable_uuid_field(&body.source_provider_id, "Invalid source provider") {
+            Ok(Some(value)) => (value, value != current_source_provider_id),
+            Ok(None) => (current_source_provider_id, false),
+            Err(resp) => return resp,
+        };
+    let source_provider_name = match resolve_source_provider_name(&state, source_provider_id).await
+    {
+        Ok(value) => value,
+        Err(resp) => return resp,
+    };
+    let current_source_institution = current
+        .try_get::<Option<String>, _>("source_institution")
+        .unwrap_or_default();
     let source_institution =
         match nullable_trimmed_text(&body.source_institution, "Invalid source institution") {
-            Ok(Some(value)) => value,
-            Ok(None) => current
-                .try_get::<Option<String>, _>("source_institution")
-                .unwrap_or_default(),
+            Ok(Some(explicit)) => {
+                resolve_source_institution(explicit.as_deref(), source_provider_name.as_deref())
+            }
+            Ok(None) => {
+                if source_provider_updated && source_provider_name.is_some() {
+                    source_provider_name.clone()
+                } else {
+                    resolve_source_institution(
+                        current_source_institution.as_deref(),
+                        source_provider_name.as_deref(),
+                    )
+                }
+            }
             Err(resp) => return resp,
         };
     let addressee_person =
@@ -41218,6 +41406,7 @@ async fn update_document(
                document_date = $18,
                source_person = $19,
                source_institution = $20,
+               source_provider_id = $29,
                addressee_person = $21,
                addressee_institution = $22,
                financial_status = $23,
@@ -41255,6 +41444,7 @@ async fn update_document(
     .bind(payment_method.as_deref())
     .bind(valid_until)
     .bind(resolved_lead_id)
+    .bind(source_provider_id)
     .execute(&mut *update_tx)
     .await;
     if let Ok(_) = &update_result
@@ -51428,5 +51618,58 @@ mod tests {
             posted,
             &assigned,
         ));
+    }
+
+    #[test]
+    fn resolve_source_institution_falls_back_to_provider_name() {
+        assert_eq!(
+            super::resolve_source_institution(Some("  Charité Berlin  "), Some("Other Clinic")),
+            Some("Charité Berlin".to_string())
+        );
+        assert_eq!(
+            super::resolve_source_institution(Some("   "), Some("  Klinikum rechts der Isar  ")),
+            Some("Klinikum rechts der Isar".to_string())
+        );
+        assert_eq!(
+            super::resolve_source_institution(None, Some("LMU Klinikum")),
+            Some("LMU Klinikum".to_string())
+        );
+        assert_eq!(super::resolve_source_institution(None, Some("   ")), None);
+        assert_eq!(super::resolve_source_institution(None, None), None);
+    }
+
+    #[test]
+    fn nullable_uuid_field_handles_missing_null_blank_valid_and_invalid() {
+        let valid_id = Uuid::new_v4();
+        assert_eq!(
+            super::nullable_uuid_field(&super::NullableJsonField::Missing, "bad").unwrap(),
+            None
+        );
+        assert_eq!(
+            super::nullable_uuid_field(&super::NullableJsonField::Null, "bad").unwrap(),
+            Some(None)
+        );
+        assert_eq!(
+            super::nullable_uuid_field(
+                &super::NullableJsonField::Value(serde_json::json!("  ")),
+                "bad",
+            )
+            .unwrap(),
+            Some(None)
+        );
+        assert_eq!(
+            super::nullable_uuid_field(
+                &super::NullableJsonField::Value(serde_json::json!(valid_id.to_string())),
+                "bad",
+            )
+            .unwrap(),
+            Some(Some(valid_id))
+        );
+        let err = super::nullable_uuid_field(
+            &super::NullableJsonField::Value(serde_json::json!("not-a-uuid")),
+            "Invalid source provider",
+        )
+        .unwrap_err();
+        assert_eq!(err.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

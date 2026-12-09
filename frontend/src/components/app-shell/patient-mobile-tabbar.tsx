@@ -14,6 +14,7 @@ import { StaffLink } from "@/components/staff-link";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { useNavState } from "@/lib/nav-state";
+import { usePortalLang } from "@/lib/portal-i18n";
 import { usePortalPatientId } from "@/lib/portal-patient-context";
 import {
   hasPortalSubscription,
@@ -175,7 +176,8 @@ function useVirtualKeyboardOpen() {
  */
 export function PatientMobileTabbar({ hidden = false }: { hidden?: boolean }) {
   const { user } = useAuth();
-  const { lang, t } = useLang();
+  const { t } = useLang();
+  const { ptx } = usePortalLang();
   const { collapsed, toggle, close } = useNavState();
   const { pathname } = useLocation();
   const patientId = usePortalPatientId(user?.id);
@@ -203,25 +205,52 @@ export function PatientMobileTabbar({ hidden = false }: { hidden?: boolean }) {
   const chatActive = normalizedPath === "/chat" || normalizedPath.startsWith("/chat/");
   const onSecondaryRoute = !PRIMARY_ROUTES.has(normalizedPath);
 
-  const labels = lang === "de"
-    ? {
-        toolbar: "Schnellnavigation",
-        home: "Übersicht",
-        appointments: "Termine",
-        documents: "Dokumente",
-        chat: "Chat",
-        menu: "Menü",
-        locked: "Gesperrt",
-      }
-    : {
-        toolbar: "Быстрая навигация",
-        home: "Главная",
-        appointments: "Визиты",
-        documents: "Документы",
-        chat: "Чат",
-        menu: "Меню",
-        locked: "Закрыто",
-      };
+  const labels = ptx({
+    de: {
+      toolbar: "Schnellnavigation",
+      home: "Übersicht",
+      appointments: "Termine",
+      documents: "Dokumente",
+      chat: "Chat",
+      menu: "Menü",
+      locked: "Gesperrt",
+      toggleSidebar: t.ui_toggle_sidebar,
+      chatTitle: t.nav_chat,
+    },
+    ru: {
+      toolbar: "Быстрая навигация",
+      home: "Главная",
+      appointments: "Визиты",
+      documents: "Документы",
+      chat: "Чат",
+      menu: "Меню",
+      locked: "Закрыто",
+      toggleSidebar: t.ui_toggle_sidebar,
+      chatTitle: t.nav_chat,
+    },
+    en: {
+      toolbar: "Quick navigation",
+      home: "Overview",
+      appointments: "Visits",
+      documents: "Documents",
+      chat: "Chat",
+      menu: "Menu",
+      locked: "Locked",
+      toggleSidebar: "Toggle menu",
+      chatTitle: "Chat",
+    },
+    es: {
+      toolbar: "Navegación rápida",
+      home: "Resumen",
+      appointments: "Citas",
+      documents: "Documentos",
+      chat: "Chat",
+      menu: "Menú",
+      locked: "Bloqueado",
+      toggleSidebar: "Mostrar u ocultar menú",
+      chatTitle: "Chat",
+    },
+  });
 
   const tabBase =
     "relative flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[11px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none";
@@ -327,7 +356,7 @@ export function PatientMobileTabbar({ hidden = false }: { hidden?: boolean }) {
               type="button"
               onClick={toggle}
               aria-expanded={!collapsed}
-              aria-label={t.ui_toggle_sidebar}
+              aria-label={labels.toggleSidebar}
               data-testid="patient-tabbar-menu"
               className={cn(tabBase, tabTone(!collapsed || onSecondaryRoute))}
             >
@@ -346,7 +375,7 @@ export function PatientMobileTabbar({ hidden = false }: { hidden?: boolean }) {
       {chatLockOpen ? (
         <PortalSubscriptionLock
           paused={subscriptionPaused}
-          label={t.nav_chat}
+          label={labels.chatTitle}
           onClose={() => setChatLockOpen(false)}
         />
       ) : null}

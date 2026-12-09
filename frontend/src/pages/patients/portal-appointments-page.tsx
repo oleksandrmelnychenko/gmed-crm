@@ -28,6 +28,11 @@ import {
   UserRound,
 } from "lucide-react";
 
+import {
+  ScreenTranslateButton,
+  ScreenTranslationDisclaimer,
+  useScreenTranslation,
+} from "@/components/screen-translation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -54,7 +59,8 @@ import {
 import { useAuth } from "@/lib/auth";
 import { usePortalPatientId } from "@/lib/portal-patient-context";
 import { isPortalSubscriptionPaused } from "@/lib/portal-subscription";
-import { formatPluralCount, uiText, useLang, useLanguageBound } from "@/lib/i18n";
+import { formatPluralCount, uiText, useLang, useLanguageBound, type Translations } from "@/lib/i18n";
+import { usePortalLang, type PortalLang } from "@/lib/portal-i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import {
   createPortalAppointmentRequest,
@@ -176,6 +182,204 @@ function portalOrderPhaseLabel(
   return sharedPortalOrderPhaseLabel(value);
 }
 
+const PORTAL_APPOINTMENTS_EN: Partial<Translations> = {
+  appointments_until: "until",
+  common_cancel: "Cancel",
+  portal_appointments_1_month: "1 month",
+  portal_appointments_1_week: "1 week",
+  portal_appointments_6_month: "6 months",
+  portal_appointments_additional_note: "Additional note",
+  portal_appointments_afternoon: "Afternoon",
+  portal_appointments_appointment: "Visit",
+  portal_appointments_appointment_request_sent_to_the_care_team:
+    "Appointment request sent to your care team.",
+  portal_appointments_cardiology_diagnostics_transfer_hotel_etc:
+    "Cardiology, diagnostics, transfer, hotel, etc.",
+  portal_appointments_care_path: "Care path",
+  portal_appointments_clinic_city_or_remote_request: "Clinic, city, or remote consultation",
+  portal_appointments_closure_anchor: "Treatment completion",
+  portal_appointments_control: "Control",
+  portal_appointments_doctor_directed: "Doctor-directed",
+  portal_appointments_evening: "Evening",
+  portal_appointments_failed_to_load_appointment_workspace: "Failed to load visits.",
+  portal_appointments_failed_to_send_appointment_request: "Failed to send appointment request.",
+  portal_appointments_flexible: "Flexible",
+  portal_appointments_follow_up: "Follow-up",
+  portal_appointments_follow_up_milestones: "Follow-up milestones",
+  portal_appointments_group_request_details: "Request details",
+  portal_appointments_group_schedule_preferences: "Preferred schedule",
+  portal_appointments_group_visit_context: "Visit context",
+  portal_appointments_in_progress: "In progress",
+  portal_appointments_location_preference: "Preferred location",
+  portal_appointments_medical: "Medical",
+  portal_appointments_midday: "Midday",
+  portal_appointments_morning: "Morning",
+  portal_appointments_my_appointments: "My visits",
+  portal_appointments_next_slot: "Next visit",
+  portal_appointments_no_appointments_yet: "No visits scheduled yet.",
+  portal_appointments_no_follow_up_milestones_are_visible_yet: "No follow-up milestones yet.",
+  portal_appointments_no_requests_submitted_yet: "No requests submitted yet.",
+  portal_appointments_non_medical: "Non-medical",
+  portal_appointments_on: "on",
+  portal_appointments_open_requests: "Open requests",
+  portal_appointments_optional_logistical_or_clinical_context:
+    "Optional logistical or clinical notes",
+  portal_appointments_package_end: "Package end",
+  portal_appointments_preferred_from: "Preferred from",
+  portal_appointments_preferred_period: "Preferred period",
+  portal_appointments_preferred_to: "Preferred until",
+  portal_appointments_preventive: "Preventive",
+  portal_appointments_ready: "Completed",
+  portal_appointments_reason: "Reason",
+  portal_appointments_refresh: "Refresh",
+  portal_appointments_regular: "Regular",
+  portal_appointments_request_a_visit: "Request a visit",
+  portal_appointments_request_history: "Request history",
+  portal_appointments_requested: "Requested",
+  portal_appointments_results_handoff: "Results handoff",
+  portal_appointments_review_note: "Care team note",
+  portal_appointments_scheduled_as: "Scheduled as",
+  portal_appointments_scheduled_visits: "Scheduled visits",
+  portal_appointments_send_appointment_request: "Request a visit",
+  portal_appointments_shared_documents_count_one: "{count} shared document",
+  portal_appointments_shared_documents_count_few: "{count} shared documents",
+  portal_appointments_shared_documents_count_many: "{count} shared documents",
+  portal_appointments_specialty_or_topic: "Specialty or topic",
+  portal_appointments_time_window: "Time of day",
+  portal_appointments_type: "Type",
+  portal_appointments_upcoming_visits: "Upcoming visits",
+  portal_appointments_what_do_you_need_and_what_should_the_team_consider:
+    "What do you need and what should the team keep in mind?",
+};
+
+const PORTAL_APPOINTMENTS_ES: Partial<Translations> = {
+  appointments_until: "hasta",
+  common_cancel: "Cancelar",
+  portal_appointments_1_month: "1 mes",
+  portal_appointments_1_week: "1 semana",
+  portal_appointments_6_month: "6 meses",
+  portal_appointments_additional_note: "Nota adicional",
+  portal_appointments_afternoon: "Tarde",
+  portal_appointments_appointment: "Cita",
+  portal_appointments_appointment_request_sent_to_the_care_team:
+    "Solicitud de cita enviada a su equipo médico.",
+  portal_appointments_cardiology_diagnostics_transfer_hotel_etc:
+    "Cardiología, diagnóstico, traslado, hotel, etc.",
+  portal_appointments_care_path: "Tipo de atención",
+  portal_appointments_clinic_city_or_remote_request: "Clínica, ciudad o consulta en línea",
+  portal_appointments_closure_anchor: "Fin del tratamiento",
+  portal_appointments_control: "Control",
+  portal_appointments_doctor_directed: "Indicado por el médico",
+  portal_appointments_evening: "Noche",
+  portal_appointments_failed_to_load_appointment_workspace: "No se pudieron cargar las citas.",
+  portal_appointments_failed_to_send_appointment_request: "No se pudo enviar la solicitud de cita.",
+  portal_appointments_flexible: "Flexible",
+  portal_appointments_follow_up: "Seguimiento",
+  portal_appointments_follow_up_milestones: "Hitos de seguimiento",
+  portal_appointments_group_request_details: "Detalles de la solicitud",
+  portal_appointments_group_schedule_preferences: "Preferencias de horario",
+  portal_appointments_group_visit_context: "Contexto de la cita",
+  portal_appointments_in_progress: "En curso",
+  portal_appointments_location_preference: "Ubicación preferida",
+  portal_appointments_medical: "Médica",
+  portal_appointments_midday: "Mediodía",
+  portal_appointments_morning: "Mañana",
+  portal_appointments_my_appointments: "Mis citas",
+  portal_appointments_next_slot: "Próxima cita",
+  portal_appointments_no_appointments_yet: "Aún no hay citas programadas.",
+  portal_appointments_no_follow_up_milestones_are_visible_yet: "Aún no hay hitos de seguimiento.",
+  portal_appointments_no_requests_submitted_yet: "Aún no se han enviado solicitudes.",
+  portal_appointments_non_medical: "No médica",
+  portal_appointments_on: "el",
+  portal_appointments_open_requests: "Solicitudes abiertas",
+  portal_appointments_optional_logistical_or_clinical_context:
+    "Notas logísticas o clínicas opcionales",
+  portal_appointments_package_end: "Fin del paquete",
+  portal_appointments_preferred_from: "Fecha preferida desde",
+  portal_appointments_preferred_period: "Período preferido",
+  portal_appointments_preferred_to: "Fecha preferida hasta",
+  portal_appointments_preventive: "Preventiva",
+  portal_appointments_ready: "Completado",
+  portal_appointments_reason: "Motivo",
+  portal_appointments_refresh: "Actualizar",
+  portal_appointments_regular: "Habitual",
+  portal_appointments_request_a_visit: "Solicitar una cita",
+  portal_appointments_request_history: "Historial de solicitudes",
+  portal_appointments_requested: "Solicitada",
+  portal_appointments_results_handoff: "Entrega de resultados",
+  portal_appointments_review_note: "Nota del equipo",
+  portal_appointments_scheduled_as: "Programada como",
+  portal_appointments_scheduled_visits: "Citas programadas",
+  portal_appointments_send_appointment_request: "Solicitar una cita",
+  portal_appointments_shared_documents_count_one: "{count} documento compartido",
+  portal_appointments_shared_documents_count_few: "{count} documentos compartidos",
+  portal_appointments_shared_documents_count_many: "{count} documentos compartidos",
+  portal_appointments_specialty_or_topic: "Especialidad o tema",
+  portal_appointments_time_window: "Franja horaria",
+  portal_appointments_type: "Tipo",
+  portal_appointments_upcoming_visits: "Próximas citas",
+  portal_appointments_what_do_you_need_and_what_should_the_team_consider:
+    "¿Qué necesita y qué debe tener en cuenta el equipo?",
+};
+
+const PORTAL_APPOINTMENTS_UI_EN: Record<string, string> = {
+  portal_paused_appointments_note:
+    "Your subscription is paused: scheduled visits remain visible, while new requests are unavailable.",
+  portal_appointment_request_title_medical: "Medical visit request",
+  portal_appointment_request_title_non_medical: "Non-medical appointment request",
+  portal_request_visit_cancelled_badge: "Visit cancelled",
+  portal_request_cancelled_reason: "Cancellation reason",
+  portal_request_withdrawn_notice: "Appointment request withdrawn.",
+  portal_request_visit_cancelled_note: "The scheduled visit «{title}» ({date}) was cancelled.",
+  portal_request_withdraw: "Withdraw request",
+  portal_request_withdraw_confirm: "Confirm withdrawal",
+  portal_request_withdraw_failed: "Failed to withdraw the appointment request.",
+  [PORTAL_REQUEST_DATE_PROBLEM_KEYS.inverted]: "The end date cannot be earlier than the start date.",
+  [PORTAL_REQUEST_DATE_PROBLEM_KEYS.past]: "The preferred date cannot be in the past.",
+  [PORTAL_REQUEST_DATE_OR_REASON_KEY]: "Please specify a preferred date or the reason for your request.",
+};
+
+const PORTAL_APPOINTMENTS_UI_ES: Record<string, string> = {
+  portal_paused_appointments_note:
+    "Su suscripción está en pausa: las citas programadas siguen visibles, pero no se pueden enviar nuevas solicitudes.",
+  portal_appointment_request_title_medical: "Solicitud de cita médica",
+  portal_appointment_request_title_non_medical: "Solicitud de cita no médica",
+  portal_request_visit_cancelled_badge: "Cita cancelada",
+  portal_request_cancelled_reason: "Motivo de cancelación",
+  portal_request_withdrawn_notice: "Solicitud de cita retirada.",
+  portal_request_visit_cancelled_note: "La cita programada «{title}» ({date}) fue cancelada.",
+  portal_request_withdraw: "Retirar solicitud",
+  portal_request_withdraw_confirm: "Confirmar retirada",
+  portal_request_withdraw_failed: "No se pudo retirar la solicitud de cita.",
+  [PORTAL_REQUEST_DATE_PROBLEM_KEYS.inverted]:
+    "La fecha de fin no puede ser anterior a la fecha de inicio.",
+  [PORTAL_REQUEST_DATE_PROBLEM_KEYS.past]: "La fecha preferida no puede estar en el pasado.",
+  [PORTAL_REQUEST_DATE_OR_REASON_KEY]:
+    "Indique una fecha preferida o el motivo de su solicitud.",
+};
+
+function appointmentUiText(
+  key: string,
+  portalLang: PortalLang,
+  fallbackLang: "de" | "ru",
+  params?: Record<string, string>,
+): string {
+  const override =
+    portalLang === "en"
+      ? PORTAL_APPOINTMENTS_UI_EN[key]
+      : portalLang === "es"
+        ? PORTAL_APPOINTMENTS_UI_ES[key]
+        : undefined;
+  if (override !== undefined) {
+    if (!params) return override;
+    return Object.entries(params).reduce(
+      (result, [token, value]) => result.replaceAll(`{${token}}`, value),
+      override,
+    );
+  }
+  return uiText(key, fallbackLang, params);
+}
+
 /**
  * Withdraws an open appointment request (asks once more before doing it).
  * The server cancels it and tells the care team.
@@ -190,6 +394,7 @@ function WithdrawRequestButton({
   onError: (message: string) => void;
 }) {
   const { lang, t } = useLang();
+  const { portalLang, ptx } = usePortalLang();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -206,7 +411,7 @@ function WithdrawRequestButton({
       await withdrawPortalAppointmentRequest(requestId);
       onWithdrawn();
     } catch {
-      onError(uiText("portal_request_withdraw_failed", lang));
+      onError(appointmentUiText("portal_request_withdraw_failed", portalLang, lang));
     } finally {
       setBusy(false);
       setConfirming(false);
@@ -223,7 +428,7 @@ function WithdrawRequestButton({
           disabled={busy}
           onClick={() => setConfirming(false)}
         >
-          {t.common_cancel}
+          {ptx({ de: t.common_cancel, ru: t.common_cancel, en: "Cancel", es: "Cancelar" })}
         </Button>
       ) : null}
       <Button
@@ -236,8 +441,8 @@ function WithdrawRequestButton({
       >
         {busy ? <LoaderCircle className="mr-2 size-3.5 animate-spin" /> : null}
         {confirming
-          ? uiText("portal_request_withdraw_confirm", lang)
-          : uiText("portal_request_withdraw", lang)}
+          ? appointmentUiText("portal_request_withdraw_confirm", portalLang, lang)
+          : appointmentUiText("portal_request_withdraw", portalLang, lang)}
       </Button>
     </div>
   );
@@ -252,7 +457,13 @@ function usePatientAppointmentsPageContent() {
     portalStatusLabel,
   } = usePortalLabels();
   const { portalOrderPhaseLabel } = useLanguageHelpers();
-  const { lang, t } = useLang();
+  const { lang, t: baseT } = useLang();
+  const { portalLang, ptx } = usePortalLang();
+  const t = useMemo<Translations>(() => {
+    if (portalLang === "en") return { ...baseT, ...PORTAL_APPOINTMENTS_EN };
+    if (portalLang === "es") return { ...baseT, ...PORTAL_APPOINTMENTS_ES };
+    return baseT;
+  }, [baseT, portalLang]);
   const { user } = useAuth();
   // A paused subscription shows what is agreed, read-only: no new request
   // and no change to an open one (owner decision 2026-11-10).
@@ -417,12 +628,12 @@ function usePatientAppointmentsPageContent() {
       appDateKey(),
     );
     if (dateProblem) {
-      showRequestError(uiText(PORTAL_REQUEST_DATE_PROBLEM_KEYS[dateProblem], lang));
+      showRequestError(appointmentUiText(PORTAL_REQUEST_DATE_PROBLEM_KEYS[dateProblem], portalLang, lang));
       return;
     }
     // Said here, as the server would (QA 2026-12-08, T9-09).
     if (portalRequestNeedsDateOrReason(requestForm.preferredDateFrom, requestForm.preferredDateTo, requestForm.reason)) {
-      showRequestError(uiText(PORTAL_REQUEST_DATE_OR_REASON_KEY, lang));
+      showRequestError(appointmentUiText(PORTAL_REQUEST_DATE_OR_REASON_KEY, portalLang, lang));
       return;
     }
     submitRequestInFlightRef.current = true;
@@ -466,6 +677,16 @@ function usePatientAppointmentsPageContent() {
     }
   }
 
+  const translation = useScreenTranslation(
+    [
+      ...orderedAppointments.map((item) => item.title),
+      ...followupMilestones.map((item) => item.followup_summary),
+      ...requests.flatMap((item) => [item.review_note, item.converted_appointment_title]),
+    ],
+    portalLang,
+  );
+  const { tr } = translation;
+
   if (loading) {
     return (
       <div className="min-h-[320px]">
@@ -482,7 +703,7 @@ function usePatientAppointmentsPageContent() {
         title={t.portal_appointments_my_appointments}
         actions={
           <>
-
+            <ScreenTranslateButton translation={translation} lang={portalLang} />
             <Button
               variant="outline"
               className="min-h-11 rounded-lg sm:h-9 sm:min-h-0 pointer-coarse:min-h-11"
@@ -500,12 +721,14 @@ function usePatientAppointmentsPageContent() {
         }
       />
 
+      <ScreenTranslationDisclaimer translation={translation} lang={portalLang} />
+
       {notice ? <SuccessBanner>{notice}</SuccessBanner> : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
 
       {subscriptionPaused ? (
         <Banner tone="warning" withIcon>
-          <span data-testid="portal-appointments-paused">{uiText("portal_paused_appointments_note", lang)}</span>
+          <span data-testid="portal-appointments-paused">{appointmentUiText("portal_paused_appointments_note", portalLang, lang)}</span>
         </Banner>
       ) : null}
 
@@ -535,12 +758,17 @@ function usePatientAppointmentsPageContent() {
                       it the list read as out of date order (verification 2026-11-10). */}
                   {index > 0 && index === firstPastVisitIndex ? (
                     <p className="pt-1 text-xs font-semibold text-muted-foreground" data-testid="portal-appointments-past-heading">
-                      {lang === "de" ? "Vergangene Termine" : "Прошедшие визиты"}
+                      {ptx({
+                        de: "Vergangene Termine",
+                        ru: "Прошедшие визиты",
+                        en: "Past visits",
+                        es: "Citas pasadas",
+                      })}
                     </p>
                   ) : null}
                   <ListItem className="space-y-2.5">
                     <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-                      <h2 className="min-w-0 text-base font-semibold leading-snug text-foreground">{item.title}</h2>
+                      <h2 className="min-w-0 text-base font-semibold leading-snug text-foreground">{tr(item.title)}</h2>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <StatusBadge status={item.status} className={appointmentStatusTone(item.status)}>
                           {portalStatusLabel(item.status)}
@@ -622,11 +850,17 @@ function usePatientAppointmentsPageContent() {
                       label: t.portal_appointments_results_handoff,
                       value: portalStatusLabel(item.results_handoff_status),
                       tone: followupStatusTone(item.results_handoff_status),
-                      hint: formatPluralCount(lang, item.results_portal_shares, {
-                        one: t.portal_appointments_shared_documents_count_one,
-                        few: t.portal_appointments_shared_documents_count_few,
-                        many: t.portal_appointments_shared_documents_count_many,
-                      }),
+                      hint:
+                        portalLang === "en" || portalLang === "es"
+                          ? (item.results_portal_shares === 1
+                              ? t.portal_appointments_shared_documents_count_one
+                              : t.portal_appointments_shared_documents_count_many
+                            ).replace("{count}", String(item.results_portal_shares))
+                          : formatPluralCount(lang, item.results_portal_shares, {
+                              one: t.portal_appointments_shared_documents_count_one,
+                              few: t.portal_appointments_shared_documents_count_few,
+                              many: t.portal_appointments_shared_documents_count_many,
+                            }),
                     },
                   ];
 
@@ -676,7 +910,7 @@ function usePatientAppointmentsPageContent() {
 
                       {item.followup_summary ? (
                         <div className={cn("rounded-lg px-3 py-2 text-sm text-muted-foreground", tokens.surface.mutedCard)}>
-                          {item.followup_summary}
+                          {tr(item.followup_summary)}
                         </div>
                       ) : null}
                     </ListItem>
@@ -722,8 +956,8 @@ function usePatientAppointmentsPageContent() {
                         <div className="min-w-0">
                           <p className="text-sm font-semibold text-foreground">
                             {item.appointment_type === "non_medical"
-                              ? uiText("portal_appointment_request_title_non_medical", lang)
-                              : uiText("portal_appointment_request_title_medical", lang)}
+                              ? appointmentUiText("portal_appointment_request_title_non_medical", portalLang, lang)
+                              : appointmentUiText("portal_appointment_request_title_medical", portalLang, lang)}
                           </p>
                           {item.care_path_kind || item.requested_at ? (
                             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -734,7 +968,7 @@ function usePatientAppointmentsPageContent() {
                         </div>
                         {convertedVisitCancelled ? (
                           <StatusBadge status="cancelled" className={appointmentRequestStatusTone("cancelled")}>
-                            {uiText("portal_request_visit_cancelled_badge", lang)}
+                            {appointmentUiText("portal_request_visit_cancelled_badge", portalLang, lang)}
                           </StatusBadge>
                         ) : (
                           <StatusBadge status={item.status} className={appointmentRequestStatusTone(item.status)}>
@@ -778,12 +1012,12 @@ function usePatientAppointmentsPageContent() {
                       ) : null}
                       {item.review_note ? (
                         <div className={cn("rounded-lg px-3 py-2 text-sm text-muted-foreground", tokens.surface.mutedCard)}>
-                          {t.portal_appointments_review_note}: {item.review_note}
+                          {t.portal_appointments_review_note}: {tr(item.review_note)}
                         </div>
                       ) : null}
                       {item.status === "cancelled" && item.cancellation_reason ? (
                         <div className={cn("rounded-lg px-3 py-2 text-sm text-muted-foreground", tokens.surface.mutedCard)}>
-                          {uiText("portal_request_cancelled_reason", lang)}: {item.cancellation_reason}
+                          {appointmentUiText("portal_request_cancelled_reason", portalLang, lang)}: {item.cancellation_reason}
                         </div>
                       ) : null}
                       {!subscriptionPaused && (item.status === "requested" || item.status === "approved") ? (
@@ -792,7 +1026,7 @@ function usePatientAppointmentsPageContent() {
                           onWithdrawn={() => {
                             clearApiCache("/me/appointment-requests");
                             dispatchPageState((current) => ({
-                              notice: uiText("portal_request_withdrawn_notice", lang),
+                              notice: appointmentUiText("portal_request_withdrawn_notice", portalLang, lang),
                               version: current.version + 1,
                             }));
                           }}
@@ -804,8 +1038,11 @@ function usePatientAppointmentsPageContent() {
                           className={cn("rounded-lg px-3 py-2 text-sm text-muted-foreground", tokens.surface.mutedCard)}
                           data-testid="portal-request-visit-cancelled"
                         >
-                          {uiText("portal_request_visit_cancelled_note", lang, {
-                            title: item.converted_appointment_title || t.portal_appointments_appointment,
+                          {appointmentUiText("portal_request_visit_cancelled_note", portalLang, lang, {
+                            title:
+                              (item.converted_appointment_title
+                                ? tr(item.converted_appointment_title)
+                                : null) || t.portal_appointments_appointment,
                             date: formatPortalDate(item.converted_appointment_date),
                           })}
                         </div>
@@ -813,7 +1050,9 @@ function usePatientAppointmentsPageContent() {
                         <p className="text-xs text-muted-foreground">
                           {t.portal_appointments_scheduled_as}{" "}
                           <span className="font-medium text-foreground">
-                            {item.converted_appointment_title || t.portal_appointments_appointment}
+                            {(item.converted_appointment_title
+                              ? tr(item.converted_appointment_title)
+                              : null) || t.portal_appointments_appointment}
                           </span>
                           {item.converted_appointment_date ? ` ${t.portal_appointments_on} ${formatPortalDate(item.converted_appointment_date)}` : null}
                         </p>

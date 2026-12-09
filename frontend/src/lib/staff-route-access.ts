@@ -120,6 +120,15 @@ const ROLES_ADMIN_CUSTOM_FIELDS = [
   "ceo",
 ] as const satisfies readonly StaffRole[];
 
+const ROLES_TRANSLATION_GLOSSARY = [
+  "ceo",
+  "ceo_assistant",
+  "patient_manager",
+  "teamlead_interpreter",
+  "interpreter",
+  "it_admin",
+] as const satisfies readonly StaffRole[];
+
 // Role constants below are aligned with the canonical "list" handler each
 // staff workspace page hits on mount. See
 // `docs/testing/phase-f-ssot-drift-audit.md` for the cross-reference table.
@@ -455,6 +464,13 @@ const STAFF_ROUTE_RULES: RouteRule[] = [
     roles: ["ceo"],
     capability: "personnel.view",
     nav: { section: "accounting", labelKey: "nav_personnel", after: "admin/datev" },
+  },
+  {
+    id: "admin/translation-glossary",
+    match: "prefix",
+    path: "/admin/translation-glossary",
+    roles: ROLES_TRANSLATION_GLOSSARY,
+    nav: { section: "main", labelKey: "nav_translation_glossary", after: "sops" },
   },
   { id: "admin", match: "prefix", path: "/admin", roles: ROLES_ADMIN },
   {

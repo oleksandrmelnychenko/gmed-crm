@@ -101,6 +101,7 @@ LANGUAGE_NAMES: dict[str, tuple[str, str]] = {
     "ru": ("Russian", "ru"),
     "uk": ("Ukrainian", "uk"),
     "en": ("English", "en"),
+    "es": ("Spanish", "es"),
 }
 
 MAX_LLM_BLOCK_CHARS = max(200, min(2000, int(os.environ.get("MT_LLM_MAX_BLOCK_CHARS", "900"))))
@@ -531,6 +532,7 @@ class TranslateGemmaEngine:
         protected: list[str] | tuple[str, ...] = (),
         *,
         deadline: float | None = None,
+        glossary_entries: list[object] | tuple[object, ...] | None = None,
     ) -> TranslationResult:
         if len(text) > MAX_SOURCE_CHARS:
             raise TooLarge()
@@ -546,13 +548,14 @@ class TranslateGemmaEngine:
         if not self.client.available():
             raise ModelUnavailable("translategemma")
 
-        flowed = reflow(sanitized, source, lambda line: self.glossary.is_heading(line, source))
+        active_glossary = self.glossary.with_overrides(glossary_entries) if glossary_entries else self.glossary
+        flowed = reflow(sanitized, source, lambda line: active_glossary.is_heading(line, source))
         names = clean_protected(list(protected) + auto_protected(flowed, source))
-        layout, blocks = self._plan(flowed, source, target_language, names)
+        layout, blocks = self._plan(flowed, source, target_language, names, active_glossary)
         if len(blocks) > MAX_LLM_BLOCKS:
             raise TooLarge()
 
-        self._translate_blocks(blocks, source, target_language, deadline=deadline)
+        self._translate_blocks(blocks, source, target_language, active_glossary, deadline=deadline)
         output = "".join(item if isinstance(item, str) else (item.translated or "") for item in layout)
         if len(output) > MAX_OUTPUT_CHARS:
             raise TranslationError("output_too_large")
@@ -564,6 +567,7 @@ class TranslateGemmaEngine:
         source_language: str,
         target_language: str,
         protected: list[str],
+        glossary: Glossary,
     ) -> tuple[list[str | _Block], list[_Block]]:
         layout: list[str | _Block] = []
         blocks: list[_Block] = []
@@ -580,22 +584,26 @@ class TranslateGemmaEngine:
             stripped = piece[len(lead) :].strip()
             trail = piece[len(piece.rstrip()) :]
             layout.append(lead)
-            heading = self.glossary.heading(stripped, source_language, target_language)
+            heading = glossary.heading(stripped, source_language, target_language)
             if heading is not None or not stripped:
                 layout.append(heading or "")
                 layout.append(trail)
                 continue
             # Standalone reviewed clinical abbreviation (e.g. "o.B.") resolves directly.
-            direct_terms = self.glossary.term_spans(stripped, source_language, target_language)
+            direct_terms = glossary.term_spans(stripped, source_language, target_language)
             if direct_terms:
                 masked_direct, values_direct = mask(stripped, protected, direct_terms, numbers=True)
                 if not _LETTER.search(_PLACEHOLDER.sub("", masked_direct)):
                     layout.append(_match_initial_case(stripped, restore(masked_direct, values_direct)))
                     layout.append(trail)
                     continue
-            expanded = _expand_outside_protected(stripped, source_language, protected, self.glossary)
+            expanded = _expand_outside_protected(
+                stripped, source_language, protected, glossary, target_language=target_language,
+            )
             for chunk, gap in chunk_block(expanded, protected, max_chars=self.max_block_chars):
-                title_terms = self.glossary.title_span(chunk, protected, source_language, target_language)
+                title_terms = glossary.term_spans(
+                    chunk, source_language, target_language, overrides_only=True,
+                ) + glossary.title_span(chunk, protected, source_language, target_language)
                 masked_probe, values_probe = mask(chunk, protected, title_terms, numbers=True)
                 if not _LETTER.search(_PLACEHOLDER.sub("", masked_probe)):
                     layout.append(_match_initial_case(chunk, restore(masked_probe, values_probe)))
@@ -612,6 +620,7 @@ class TranslateGemmaEngine:
         blocks: list[_Block],
         source: str,
         target: str,
+        glossary: Glossary,
         *,
         deadline: float | None = None,
     ) -> None:
@@ -619,11 +628,11 @@ class TranslateGemmaEngine:
             return
         if len(blocks) == 1 or self.parallel <= 1:
             for block in blocks:
-                self._translate_one(block, source, target, deadline=deadline)
+                self._translate_one(block, source, target, glossary, deadline=deadline)
             return
         with ThreadPoolExecutor(max_workers=min(self.parallel, len(blocks))) as pool:
             futures = [
-                pool.submit(self._translate_one, block, source, target, deadline=deadline)
+                pool.submit(self._translate_one, block, source, target, glossary, deadline=deadline)
                 for block in blocks
             ]
             for future in futures:
@@ -639,11 +648,12 @@ class TranslateGemmaEngine:
         block: _Block,
         source: str,
         target: str,
+        glossary: Glossary,
         *,
         deadline: float | None = None,
     ) -> None:
         _check_deadline(deadline)
-        # Pass 1: mask only protected names/addresses and sentence-initial titles;
+        # Pass 1: mask only protected names/addresses, dynamic override terms, and sentence-initial titles;
         # leave digits natural so TranslateGemma produces grammatical cases.
         masked, values = mask(block.source, block.protected, block.title_terms, numbers=False)
         out = self._infer(masked, source, target, deadline=deadline)
@@ -651,7 +661,7 @@ class TranslateGemmaEngine:
             restored = restore(out, values)
             repaired, nums_ok = repair_numbers(block.source, restored)
             if nums_ok:
-                block.translated = self._finalize(block.source, repaired, target)
+                block.translated = self._finalize(block.source, repaired, target, glossary)
                 return
 
         # Pass 2: fallback — mask both protected names and digits if the model
@@ -662,7 +672,9 @@ class TranslateGemmaEngine:
         if strict_masked != masked:
             strict_out = self._infer(strict_masked, source, target, deadline=deadline)
             if strict_out and placeholders_valid(strict_out, len(strict_values)):
-                block.translated = self._finalize(block.source, restore(strict_out, strict_values), target)
+                block.translated = self._finalize(
+                    block.source, restore(strict_out, strict_values), target, glossary,
+                )
                 return
 
         # Pass 3: unmasked fallback, verifying protected names survive verbatim.
@@ -673,10 +685,10 @@ class TranslateGemmaEngine:
             block.translated = block.source
             return
         repaired_unmasked, _ = repair_numbers(block.source, unmasked_out)
-        block.translated = self._finalize(block.source, repaired_unmasked, target)
+        block.translated = self._finalize(block.source, repaired_unmasked, target, glossary)
 
-    def _finalize(self, source: str, translated: str, target: str) -> str:
-        repaired = self.glossary.repair(source, translated, target)
+    def _finalize(self, source: str, translated: str, target: str, glossary: Glossary) -> str:
+        repaired = glossary.repair(source, translated, target)
         return _match_initial_case(source, repaired)
 
 
@@ -719,6 +731,7 @@ class HybridMTEngine:
         protected: list[str] | tuple[str, ...] = (),
         *,
         deadline: float | None = None,
+        glossary_entries: list[object] | tuple[object, ...] | None = None,
     ) -> TranslationResult:
         if self.llm is not None and self.llm.ready_on_disk():
             try:
@@ -728,6 +741,7 @@ class HybridMTEngine:
                     target_language,
                     protected,
                     deadline=deadline,
+                    glossary_entries=glossary_entries,
                 )
             except ModelUnavailable:
                 if not self.fallback_on_error:
@@ -739,6 +753,7 @@ class HybridMTEngine:
             target_language,
             protected,
             deadline=deadline,
+            glossary_entries=glossary_entries,
         )
 
 

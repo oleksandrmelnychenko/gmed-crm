@@ -17,6 +17,7 @@ import { formatAppDate } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { FieldAudienceBadge, fieldAudienceInputClass } from "@/components/ui/field-audience-badge";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   CONFIRMED_DISMISS_REASON,
@@ -869,7 +870,17 @@ function useCreateAppointmentSheetContent({
                     </NativeComboboxSelect>
                   </Field>
                 ) : null}
-                <Field compact required label={t.appointments_title_col}>
+                <Field
+                  compact
+                  required
+                  label={t.appointments_title_col}
+                  labelAccessory={
+                    <FieldAudienceBadge
+                      audience={form.appointmentType === "internal" ? "internal" : "patient"}
+                      lang={lang}
+                    />
+                  }
+                >
                   <Input
                     value={form.title}
                     onChange={(event) =>
@@ -878,7 +889,10 @@ function useCreateAppointmentSheetContent({
                         title: event.target.value,
                       }))
                     }
-                    className={createSheetInputClassName}
+                    className={cn(
+                      createSheetInputClassName,
+                      fieldAudienceInputClass(form.appointmentType === "internal" ? "internal" : "patient"),
+                    )}
                   />
                 </Field>
                 <div className="grid grid-cols-1 gap-4 @lg:grid-cols-2 @2xl:grid-cols-4">
@@ -1369,7 +1383,11 @@ function useCreateAppointmentSheetContent({
                     />
                   </Field>
                 </div>
-                <Field compact label={t.patients_notes}>
+                <Field
+                  compact
+                  label={t.patients_notes}
+                  labelAccessory={<FieldAudienceBadge audience="internal" lang={lang} />}
+                >
                   <textarea
                     value={form.notes}
                     onChange={(event) =>
@@ -1378,7 +1396,7 @@ function useCreateAppointmentSheetContent({
                         notes: event.target.value,
                       }))
                     }
-                    className={createSheetTextareaClassName}
+                    className={cn(createSheetTextareaClassName, fieldAudienceInputClass("internal"))}
                     rows={4}
                   />
                 </Field>

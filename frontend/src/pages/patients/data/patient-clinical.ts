@@ -50,10 +50,20 @@ export type ExaminationStatus = "final" | "pending";
 /** Allergy vs. general CAVE warning. */
 export type ClinicalWarningKind = "allergie" | "cave";
 
+export type AllergyCategory =
+  | "medication"
+  | "plaster"
+  | "contrast_media"
+  | "iodine"
+  | "latex"
+  | "other";
+
 export type ClinicalWarning = {
   /** Server uuid; null/absent for a newly added entry. */
   id?: string | null;
   kind: ClinicalWarningKind;
+  /** Medical allergy category; allergie only, null/absent for legacy or CAVE entries. */
+  allergy_category?: AllergyCategory | null;
   /** Allergen name / warning text; REQUIRED. */
   label: string;
   /** Allergy reaction; allergie only. */

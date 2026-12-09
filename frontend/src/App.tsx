@@ -245,6 +245,12 @@ const AdminDatevPage = lazy(() =>
   })),
 );
 
+const AdminTranslationGlossaryPage = lazy(() =>
+  import("@/pages/admin-translation-glossary").then((module) => ({
+    default: module.AdminTranslationGlossaryPage,
+  })),
+);
+
 const PersonnelPage = lazy(() =>
   import("@/pages/personnel/page").then((module) => ({
     default: module.PersonnelPage,
@@ -585,6 +591,10 @@ const appRoutes = createRoutesFromElements(
       <Route path="admin/notifications/*" element={<StaffRouteRedirect to="/" replace />} />
       <Route path="admin/custom-fields" element={<AdminCustomFieldsPage />} />
       <Route path="admin/announcements" element={<AdminAnnouncementsPage />} />
+      <Route
+        path="admin/translation-glossary"
+        element={<AdminTranslationGlossaryPage />}
+      />
       <Route path="*" element={<NotFoundPage />} />
     </Route>
   </Route>,

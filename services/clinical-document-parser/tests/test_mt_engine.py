@@ -694,3 +694,279 @@ def test_model_directory_blocks_traversal_and_symlink_escape(tmp_path):
     assert not backend.available("sym-model")
     with pytest.raises(ModelUnavailable):
         backend.directory("sym-model")
+
+
+# -- Spanish (es) & dynamic glossary overrides ---------------------------------
+
+def test_spanish_routes_and_pivot_translation():
+    assert route("de", "es") == [Hop("de-es")]
+    assert route("es", "de") == [Hop("es-de")]
+    assert route("en", "es") == [Hop("en-es")]
+    assert route("es", "en") == [Hop("es-en")]
+    assert route("ru", "es") == [Hop("zle-en"), Hop("en-es")]
+    assert route("uk", "es") == [Hop("zle-en"), Hop("en-es")]
+    assert route("es", "ru") == [Hop("es-en"), Hop("en-zle", ">>rus<<")]
+    assert route("es", "uk") == [Hop("es-en"), Hop("en-zle", ">>ukr<<")]
+
+    backend = FakeBackend()
+    de_to_es = engine(backend).translate("Der Patient ist stabil.", "de", "es", [])
+    assert de_to_es.text == "[DE-ES]Der Patient ist stabil."
+
+    ru_to_es = engine(backend).translate("Пациент стабилен.", "ru", "es", [])
+    assert ru_to_es.text == "[EN-ES][ZLE-EN]Пациент стабилен."
+
+    es_to_uk = engine(backend).translate("El paciente está estable.", "es", "uk", [])
+    assert es_to_uk.text == "[EN-ZLE>>ukr<<][ES-EN]El paciente está estable."
+
+
+@pytest.mark.parametrize(("text", "language"), [
+    ("El paciente presenta fiebre y tos desde ayer con tratamiento antibiótico.", "es"),
+    ("Diagnóstico de neumonía adquirida en la comunidad. Control en consulta.", "es"),
+    ("¿Tiene dolor en el pecho o falta de aire durante la noche?", "es"),
+    ("Mit freundlichen Grüßen, Überprüfung der Hüfte für den Patienten.", "de"),
+    ("Für die Kontrolle über vier Wochen mit täglicher Übung.", "de"),
+])
+def test_spanish_language_detection_without_german_regression(text, language):
+    assert detect_language(text) == language
+
+
+def test_static_glossary_spanish_headings_titles_and_terms():
+    backend = FakeBackend()
+    eng = engine(backend)
+    assert eng.translate("o.B.", "de", "es", []).text == "sin hallazgos patológicos."
+    assert backend.calls == []
+
+    result = eng.translate(
+        "Diagnosen:\nNebendiagnosen:\nFrau Muster zeigte eine Raumforderung.",
+        "de",
+        "es",
+        [],
+    )
+    assert result.text.startswith("Diagnósticos:\nDiagnósticos secundarios:\n")
+    assert "Sra. Muster" in result.text
+    assert "lesión ocupante de espacio" in result.text
+
+
+def test_dynamic_glossary_overrides_precedence_and_non_mutation():
+    baseline = Glossary.load(DEFAULT_GLOSSARY_PATH)
+    overrides = [
+        {
+            "entry_kind": "term",
+            "source_language": "de",
+            "target_language": "ru",
+            "source_text": "Raumforderung",
+            "target_text": "новообразование (клинический термин)",
+            "case_sensitive": False,
+        },
+        {
+            "entry_kind": "term",
+            "source_language": "de",
+            "target_language": "ru",
+            "source_text": "Bronchitis",
+            "target_text": "бронхит",
+            "case_sensitive": False,
+        },
+        {
+            "entry_kind": "term",
+            "source_language": "de",
+            "target_language": "ru",
+            "source_text": "akute Bronchitis",
+            "target_text": "острый бронхит (приоритет)",
+            "case_sensitive": False,
+        },
+        {
+            "entry_kind": "term",
+            "source_language": "de",
+            "target_language": "en",
+            "source_text": "AST",
+            "target_text": "aspartate aminotransferase",
+            "case_sensitive": True,
+        },
+        {
+            "entry_kind": "heading",
+            "source_language": "de",
+            "target_language": "es",
+            "source_text": "Diagnosen",
+            "target_text": "Diagnósticos principales",
+            "case_sensitive": False,
+        },
+        {
+            "entry_kind": "abbreviation",
+            "source_language": "de",
+            "target_language": None,
+            "source_text": "KHK",
+            "target_text": "Koronare Herzkrankheit",
+            "case_sensitive": True,
+        },
+        {
+            "entry_kind": "rewrite",
+            "source_language": "de",
+            "target_language": "es",
+            "source_text": "stark reduziert",
+            "target_text": "deutlich vermindert",
+            "case_sensitive": False,
+        },
+    ]
+
+    backend = FakeBackend()
+    eng = MTEngine(backend, baseline)
+
+    # Dynamic term overrides static mt_glossary.json and longest phrase wins.
+    res_ru = eng.translate(
+        "KHK und akute Bronchitis mit Raumforderung.",
+        "de",
+        "ru",
+        [],
+        glossary_entries=overrides,
+    )
+    assert "Koronare Herzkrankheit" in res_ru.text
+    assert "острый бронхит (приоритет)" in res_ru.text
+    assert "новообразование (клинический термин)" in res_ru.text
+    assert "объёмное образование" not in res_ru.text
+
+    # Case-sensitive term matches exact case only.
+    res_en_match = eng.translate("Labor AST erhöht.", "de", "en", [], glossary_entries=overrides)
+    res_en_lower = eng.translate("Labor ast erhöht.", "de", "en", [], glossary_entries=overrides)
+    assert "aspartate aminotransferase" in res_en_match.text
+    assert "aspartate aminotransferase" not in res_en_lower.text
+
+    # Dynamic heading override and target-scoped rewrite apply for es only.
+    res_es = eng.translate(
+        "Diagnosen:\nAppetit stark reduziert.",
+        "de",
+        "es",
+        [],
+        glossary_entries=overrides,
+    )
+    assert res_es.text.startswith("Diagnósticos principales:\n")
+    assert "deutlich vermindert" in res_es.text
+
+    # Target-scoped rewrite ("es") must not fire for "ru" or target_language=None.
+    overridden = baseline.with_overrides(overrides)
+    assert overridden.expand("Appetit stark reduziert.", "de", "es") == "Appetit deutlich vermindert."
+    assert overridden.expand("Appetit stark reduziert.", "de", "ru") == "Appetit stark reduziert."
+    assert overridden.expand("Appetit stark reduziert.", "de") == "Appetit stark reduziert."
+
+    # Baseline glossary on the shared engine must remain completely unmutated.
+    assert baseline.heading("Diagnosen:", "de", "es") == "Diagnósticos:"
+    res_baseline = eng.translate("Die MRT zeigte eine Raumforderung.", "de", "ru", [])
+    assert "объёмное образование" in res_baseline.text
+    assert "новообразование (клинический термин)" not in res_baseline.text
+
+
+def test_dynamic_glossary_overrides_escape_regex_metacharacters():
+    overrides = [
+        {
+            "entry_kind": "term",
+            "source_language": "de",
+            "target_language": "en",
+            "source_text": "C+ (Grad 1)",
+            "target_text": r"\1 Grade 1 \g<0>",
+            "case_sensitive": True,
+        },
+        {
+            "entry_kind": "term",
+            "source_language": "de",
+            "target_language": "en",
+            "source_text": "(a+)+$",
+            "target_text": "literal-regex-pattern",
+            "case_sensitive": False,
+        },
+        {
+            "entry_kind": "rewrite",
+            "source_language": "de",
+            "target_language": None,
+            "source_text": "St.p. [OP]",
+            "target_text": r"Zustand nach \1 Operation",
+            "case_sensitive": False,
+        },
+    ]
+
+    eng = engine()
+    res = eng.translate(
+        "St.p. [OP] mit Befund C+ (Grad 1) und Muster (a+)+$.",
+        "de",
+        "en",
+        [],
+        glossary_entries=overrides,
+    )
+    assert r"Zustand nach \1 Operation" in res.text
+    assert r"\1 Grade 1 \g<0>" in res.text
+    assert "literal-regex-pattern" in res.text
+
+    # Evil ReDoS input must not match or hang when pattern is escaped literally.
+    redos_res = eng.translate("Befund " + ("a" * 40) + "!", "de", "en", [], glossary_entries=overrides)
+    assert "literal-regex-pattern" not in redos_res.text
+
+
+def test_translategemma_and_hybrid_support_spanish_and_dynamic_overrides():
+    from app.mt_llm import HybridMTEngine, TranslateGemmaEngine, build_translategemma_prompt
+
+    prompt = build_translategemma_prompt("Patient stabil.", "de", "es")
+    assert "German (de) to Spanish (es)" in prompt
+    assert "Please translate the following German text into Spanish:" in prompt
+
+    class StubClient:
+        def __init__(self, available: bool = True):
+            self._available = available
+            self.prompts: list[str] = []
+
+        def available(self) -> bool:
+            return self._available
+
+        def complete(self, prompt: str, *, max_tokens: int, deadline: float | None = None) -> str:
+            self.prompts.append(prompt)
+            body = prompt.split("\n\n\n", 1)[1].split("<end_of_turn>", 1)[0]
+            return f"[TG]{body}"
+
+    overrides = [
+        {
+            "entry_kind": "heading",
+            "source_language": "de",
+            "target_language": "es",
+            "source_text": "Diagnosen",
+            "target_text": "Diagnósticos clínicos",
+            "case_sensitive": False,
+        },
+        {
+            "entry_kind": "term",
+            "source_language": "de",
+            "target_language": "es",
+            "source_text": "Kontrolltermin",
+            "target_text": "cita de seguimiento",
+            "case_sensitive": False,
+        },
+    ]
+
+    baseline = Glossary.load(DEFAULT_GLOSSARY_PATH)
+    llm_client = StubClient(available=True)
+    llm = TranslateGemmaEngine(llm_client, baseline, parallel=1)
+    hybrid = HybridMTEngine(engine(FakeBackend()), llm=llm, fallback_on_error=True)
+
+    with_override = hybrid.translate(
+        "Diagnosen:\nNächster Kontrolltermin in 2 Wochen.",
+        "de",
+        "es",
+        [],
+        glossary_entries=overrides,
+    )
+    assert with_override.text.startswith("Diagnósticos clínicos:\n")
+    assert "cita de seguimiento" in with_override.text
+    assert "Kontrolltermin" not in llm_client.prompts[-1]
+
+    # Subsequent call without overrides must use the baseline glossary untouched.
+    without_override = hybrid.translate("Diagnosen:\nNächster Kontrolltermin in 2 Wochen.", "de", "es", [])
+    assert without_override.text.startswith("Diagnósticos:\n")
+    assert "cita de seguimiento" not in without_override.text
+
+    # When LLM is unavailable, HybridMTEngine falls back to Opus and still forwards glossary_entries.
+    fallback_hybrid = HybridMTEngine(engine(FakeBackend()), llm=TranslateGemmaEngine(StubClient(False), baseline), fallback_on_error=True)
+    fb_res = fallback_hybrid.translate(
+        "Diagnosen:\nNächster Kontrolltermin in 2 Wochen.",
+        "de",
+        "es",
+        [],
+        glossary_entries=overrides,
+    )
+    assert fb_res.text.startswith("Diagnósticos clínicos:\n")
+    assert "cita de seguimiento" in fb_res.text

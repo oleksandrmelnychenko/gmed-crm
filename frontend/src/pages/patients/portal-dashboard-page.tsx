@@ -1,4 +1,8 @@
-import { ScreenTranslateButton, useScreenTranslation } from "@/components/screen-translation";
+import {
+  ScreenTranslateButton,
+  ScreenTranslationDisclaimer,
+  useScreenTranslation,
+} from "@/components/screen-translation";
 import { PortalListItem as ListItem, PortalDateChip, PortalSection as Section, PortalComplete } from "./ui/portal-page-layout";
 import { startTransition, useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import {
@@ -31,7 +35,8 @@ import {
 } from "@/components/ui-shell";
 import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKey } from "@/lib/app-time-zone";
-import { formatPluralCount, useLang } from "@/lib/i18n";
+import { formatPluralCount, useLang, type Translations } from "@/lib/i18n";
+import { usePortalLang } from "@/lib/portal-i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { localizeRequiredDocumentLabel } from "@/lib/required-document-labels";
 import {
@@ -215,6 +220,122 @@ function patientDashboardReducer(
   };
 }
 
+const PORTAL_DASHBOARD_EN: Partial<Translations> = {
+  nav_portal_overview: "Overview",
+  portal_dashboard_amount: "Amount",
+  portal_dashboard_contact_care_team: "Contact care team",
+  portal_dashboard_due: "Due",
+  portal_dashboard_due_2: "Due by",
+  portal_dashboard_export_my_data: "Export my data",
+  portal_dashboard_failed_to_export_patient_data: "Failed to export patient data.",
+  portal_dashboard_failed_to_load_portal_workspace: "Failed to load the portal overview.",
+  portal_dashboard_fulfilled: "Fulfilled",
+  portal_dashboard_general_feedback: "General feedback",
+  portal_dashboard_missing_required_document_one: "{count} required document is still missing",
+  portal_dashboard_missing_required_document_many: "{count} required documents are still missing",
+  portal_dashboard_my_services: "My services",
+  portal_dashboard_next_actions: "Next steps",
+  portal_dashboard_next_action_appointment_request: "Appointment request",
+  portal_dashboard_next_action_concierge_service: "Concierge service",
+  portal_dashboard_next_action_document_confirmation: "Document confirmation",
+  portal_dashboard_next_action_document_confirmation_hint: "Please review the released document and confirm receipt.",
+  portal_dashboard_next_action_feedback_request: "Feedback",
+  portal_dashboard_next_action_invoice_payment: "Invoice payment",
+  portal_dashboard_next_action_invoice_payment_hint: "Open invoice awaiting settlement.",
+  portal_dashboard_next_action_package_approval: "Package approval",
+  portal_dashboard_next_action_privacy_request: "Privacy request",
+  portal_dashboard_next_action_recommendation_decision: "Medical recommendation",
+  portal_dashboard_next_action_upcoming_appointment: "Upcoming visit",
+  portal_dashboard_no_due_date: "No due date",
+  portal_dashboard_no_feedback_submitted_yet: "No feedback submitted yet.",
+  portal_dashboard_no_invoices_released_to_the_portal_yet: "No invoices released to the portal yet.",
+  portal_dashboard_no_open_portal_actions_right_now: "No open actions right now.",
+  portal_dashboard_no_privacy_requests_submitted_yet: "No privacy requests submitted yet.",
+  portal_dashboard_no_recommendations_released_yet: "No medical recommendations released yet.",
+  portal_dashboard_no_services_yet: "No services yet.",
+  portal_dashboard_open: "Open",
+  portal_dashboard_open_all: "View all",
+  portal_dashboard_open_appointments: "Open visits",
+  portal_dashboard_open_documents: "Open documents",
+  portal_dashboard_open_invoices: "Open invoices",
+  portal_dashboard_open_recommendations: "Open recommendations",
+  portal_dashboard_priority: "Priority",
+  portal_dashboard_privacy_request_history: "Privacy requests",
+  portal_dashboard_recent_feedback: "Recent feedback",
+  portal_dashboard_recommendations: "Medical recommendations",
+  portal_dashboard_refresh: "Refresh",
+  portal_dashboard_requested: "Requested",
+  portal_dashboard_required_documents: "Required documents",
+  portal_dashboard_upload_the_missing_items_in_the_portal_so_your_care_team_can_con:
+    "Please upload the missing documents in the portal so your care team can proceed.",
+  portal_invoices_hidden: "Hidden",
+};
+
+const PORTAL_DASHBOARD_ES: Partial<Translations> = {
+  nav_portal_overview: "Resumen",
+  portal_dashboard_amount: "Importe",
+  portal_dashboard_contact_care_team: "Contactar con el equipo",
+  portal_dashboard_due: "Vencimiento",
+  portal_dashboard_due_2: "Vence el",
+  portal_dashboard_export_my_data: "Exportar mis datos",
+  portal_dashboard_failed_to_export_patient_data: "No se pudieron exportar los datos del paciente.",
+  portal_dashboard_failed_to_load_portal_workspace: "No se pudo cargar el resumen del portal.",
+  portal_dashboard_fulfilled: "Completados",
+  portal_dashboard_general_feedback: "Comentario general",
+  portal_dashboard_missing_required_document_one: "Falta {count} documento obligatorio",
+  portal_dashboard_missing_required_document_many: "Faltan {count} documentos obligatorios",
+  portal_dashboard_my_services: "Mis servicios",
+  portal_dashboard_next_actions: "Próximos pasos",
+  portal_dashboard_next_action_appointment_request: "Solicitud de cita",
+  portal_dashboard_next_action_concierge_service: "Servicio de conserjería",
+  portal_dashboard_next_action_document_confirmation: "Confirmación de documento",
+  portal_dashboard_next_action_document_confirmation_hint: "Revise el documento publicado y confirme su recepción.",
+  portal_dashboard_next_action_feedback_request: "Valoración",
+  portal_dashboard_next_action_invoice_payment: "Pago de factura",
+  portal_dashboard_next_action_invoice_payment_hint: "Factura pendiente de pago.",
+  portal_dashboard_next_action_package_approval: "Aprobación de paquete",
+  portal_dashboard_next_action_privacy_request: "Solicitud de privacidad",
+  portal_dashboard_next_action_recommendation_decision: "Recomendación médica",
+  portal_dashboard_next_action_upcoming_appointment: "Próxima cita",
+  portal_dashboard_no_due_date: "Sin fecha límite",
+  portal_dashboard_no_feedback_submitted_yet: "Aún no se han enviado comentarios.",
+  portal_dashboard_no_invoices_released_to_the_portal_yet: "Aún no hay facturas publicadas en el portal.",
+  portal_dashboard_no_open_portal_actions_right_now: "No hay tareas pendientes en este momento.",
+  portal_dashboard_no_privacy_requests_submitted_yet: "Aún no se han enviado solicitudes de privacidad.",
+  portal_dashboard_no_recommendations_released_yet: "Aún no hay recomendaciones médicas publicadas.",
+  portal_dashboard_no_services_yet: "Aún no hay servicios.",
+  portal_dashboard_open: "Pendiente",
+  portal_dashboard_open_all: "Ver todo",
+  portal_dashboard_open_appointments: "Abrir citas",
+  portal_dashboard_open_documents: "Abrir documentos",
+  portal_dashboard_open_invoices: "Abrir facturas",
+  portal_dashboard_open_recommendations: "Abrir recomendaciones",
+  portal_dashboard_priority: "Prioritarias",
+  portal_dashboard_privacy_request_history: "Solicitudes de privacidad",
+  portal_dashboard_recent_feedback: "Comentarios recientes",
+  portal_dashboard_recommendations: "Recomendaciones médicas",
+  portal_dashboard_refresh: "Actualizar",
+  portal_dashboard_requested: "Solicitado",
+  portal_dashboard_required_documents: "Documentos obligatorios",
+  portal_dashboard_upload_the_missing_items_in_the_portal_so_your_care_team_can_con:
+    "Suba los documentos que faltan en el portal para que su equipo médico pueda continuar.",
+  portal_invoices_hidden: "Oculto",
+};
+
+const PORTAL_DASHBOARD_UI_EN: Record<string, string> = {
+  portal_documents_own_complete_consents_pending: "All your documents have been uploaded.",
+  portal_documents_consent_sent_by_gmed: "Consent forms are sent by GMED for signature.",
+  portal_recommendation_valid_to: "Valid until {date}",
+  feedback_nps_label: "NPS",
+};
+
+const PORTAL_DASHBOARD_UI_ES: Record<string, string> = {
+  portal_documents_own_complete_consents_pending: "Todos sus documentos ya están subidos.",
+  portal_documents_consent_sent_by_gmed: "GMED envía los consentimientos para su firma.",
+  portal_recommendation_valid_to: "Válido hasta {date}",
+  feedback_nps_label: "NPS",
+};
+
 function usePatientDashboardPageContent() {
   const {
     conciergeServiceKindLabel,
@@ -226,7 +347,13 @@ function usePatientDashboardPageContent() {
     recommendationPriorityLabel,
     recommendationTypeLabel,
   } = usePortalLabels();
-  const { lang, t } = useLang();
+  const { lang, t: baseT } = useLang();
+  const { portalLang, ptx } = usePortalLang();
+  const t = useMemo<Translations>(() => {
+    if (portalLang === "en") return { ...baseT, ...PORTAL_DASHBOARD_EN };
+    if (portalLang === "es") return { ...baseT, ...PORTAL_DASHBOARD_ES };
+    return baseT;
+  }, [baseT, portalLang]);
   const [dashboardState, dispatchDashboardState] = useReducer(
     patientDashboardReducer,
     INITIAL_PATIENT_DASHBOARD_STATE,
@@ -258,7 +385,14 @@ function usePatientDashboardPageContent() {
       .catch(() => { if (!cancelled) setVitals([]); });
     return () => { cancelled = true; };
   }, [version]);
-  const l = useCallback((key: string) => t.uiText[key] ?? key, [t]);
+  const l = useCallback(
+    (key: string) => {
+      if (portalLang === "en" && key in PORTAL_DASHBOARD_UI_EN) return PORTAL_DASHBOARD_UI_EN[key];
+      if (portalLang === "es" && key in PORTAL_DASHBOARD_UI_ES) return PORTAL_DASHBOARD_UI_ES[key];
+      return baseT.uiText[key] ?? key;
+    },
+    [baseT, portalLang],
+  );
 
   const refreshWorkspace = useCallback(() => {
     clearApiCache("/me/appointments");
@@ -401,7 +535,7 @@ function usePatientDashboardPageContent() {
         : null,
       title: item.title,
       detail: portalAppointmentPlaceLabel(item),
-      kindLabel: lang === "de" ? "Termin" : "Визит",
+      kindLabel: ptx({ de: "Termin", ru: "Визит", en: "Visit", es: "Cita" }),
       href: "/appointments",
       overdue: false,
     }));
@@ -412,12 +546,17 @@ function usePatientDashboardPageContent() {
       span: null,
       title: item.title,
       detail: item.source_doctor_name ?? "",
-      kindLabel: lang === "de" ? "Ärztliche Empfehlung" : "Назначение врача",
+      kindLabel: ptx({
+        de: "Ärztliche Empfehlung",
+        ru: "Назначение врача",
+        en: "Medical recommendation",
+        es: "Recomendación médica",
+      }),
       href: "/recommendations",
       overdue: (item.due_at ?? "").slice(0, 10) < today,
     }));
     return [...visits, ...instructions].toSorted((a, b) => `${a.date} ${a.time ?? ""}`.localeCompare(`${b.date} ${b.time ?? ""}`)).slice(0, 8);
-  }, [activeRecommendations, lang, upcomingAppointmentItems]);
+  }, [activeRecommendations, ptx, upcomingAppointmentItems]);
   const recentRequests = useMemo(() => requests.slice(0, 4), [requests]);
 
   // An upcoming visit names its place like "Upcoming visits" does (clinic and
@@ -452,7 +591,7 @@ function usePatientDashboardPageContent() {
       ...topNextActions.flatMap((item) => [item.title, item.kind === "recommendation" ? nextActionText(item) : null]),
       ...recentServices.map((item) => item.title),
     ],
-    lang,
+    portalLang,
   );
   const { tr } = translation;
 
@@ -471,7 +610,7 @@ function usePatientDashboardPageContent() {
         actions={
           // Two actions only: the sections are in the side navigation.
           <>
-            <ScreenTranslateButton translation={translation} lang={lang} />
+            <ScreenTranslateButton translation={translation} lang={portalLang} />
             <Button
               variant="outline"
               // On a phone the label wraps cleanly instead of clipping or crowding.
@@ -494,6 +633,8 @@ function usePatientDashboardPageContent() {
         }
       />
 
+      <ScreenTranslationDisclaimer translation={translation} lang={portalLang} />
+
       {error ? (
         <Banner tone="error" withIcon>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -507,7 +648,7 @@ function usePatientDashboardPageContent() {
                 onClick={refreshWorkspace}
               >
                 <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
-                {lang === "de" ? "Erneut versuchen" : "Повторить"}
+                {ptx({ de: "Erneut versuchen", ru: "Повторить", en: "Try again", es: "Reintentar" })}
               </Button>
             ) : null}
           </div>
@@ -518,9 +659,12 @@ function usePatientDashboardPageContent() {
         <Banner tone="warning" withIcon>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>
-              {lang === "de"
-                ? "Einige Bereiche konnten nicht geladen werden."
-                : "Часть разделов не удалось загрузить."}
+              {ptx({
+                de: "Einige Bereiche konnten nicht geladen werden.",
+                ru: "Часть разделов не удалось загрузить.",
+                en: "Some sections could not be loaded.",
+                es: "No se pudieron cargar algunas secciones.",
+              })}
             </span>
             <Button
               type="button"
@@ -530,7 +674,7 @@ function usePatientDashboardPageContent() {
               onClick={refreshWorkspace}
             >
               <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
-              {lang === "de" ? "Erneut versuchen" : "Повторить"}
+              {ptx({ de: "Erneut versuchen", ru: "Повторить", en: "Try again", es: "Reintentar" })}
             </Button>
           </div>
         </Banner>
@@ -584,12 +728,24 @@ function usePatientDashboardPageContent() {
         {/* Visits and the doctors' dated instructions in one list by date (owner 2026-11-28). */}
         <Section
           icon={CalendarDays}
-          title={lang === "de" ? "Anstehende Termine" : "Предстоящие события"}
+          title={ptx({
+            de: "Anstehende Termine",
+            ru: "Предстоящие события",
+            en: "Upcoming events",
+            es: "Próximos eventos",
+          })}
           data-testid="portal-upcoming-events"
         >
           <div className="space-y-2">
             {upcomingEvents.length === 0 ? (
-              <EmptyCell>{lang === "de" ? "Keine anstehenden Termine." : "Предстоящих событий нет."}</EmptyCell>
+              <EmptyCell>
+                {ptx({
+                  de: "Keine anstehenden Termine.",
+                  ru: "Предстоящих событий нет.",
+                  en: "No upcoming events.",
+                  es: "No hay próximos eventos.",
+                })}
+              </EmptyCell>
             ) : (
               upcomingEvents.map((item, index) => (
                 <ListItem key={`${item.key}-${index}`}>
@@ -610,7 +766,7 @@ function usePatientDashboardPageContent() {
                       {item.overdue ? (
                         <StatusChip tone="warning">
                           <CircleAlert aria-hidden="true" className="size-3.5" />
-                          {lang === "de" ? "Überfällig" : "Просрочено"}
+                          {ptx({ de: "Überfällig", ru: "Просрочено", en: "Overdue", es: "Vencido" })}
                         </StatusChip>
                       ) : null}
                     </div>
@@ -625,7 +781,12 @@ function usePatientDashboardPageContent() {
         <Section
           className="lg:col-span-2"
           icon={ReceiptText}
-          title={lang === "de" ? "Offene Rechnungen" : "Неоплаченные счета"}
+          title={ptx({
+            de: "Offene Rechnungen",
+            ru: "Неоплаченные счета",
+            en: "Open invoices",
+            es: "Facturas pendientes",
+          })}
           accessory={
             <StaffLink to="/invoices" className="inline-flex min-h-10 items-center rounded-md px-1.5 text-sm font-medium text-primary hover:underline sm:min-h-0 sm:px-0 pointer-coarse:min-h-11 pointer-coarse:px-1.5 lg:pointer-fine:min-h-0 lg:pointer-fine:px-0">
               {t.portal_dashboard_open_all}
@@ -653,7 +814,7 @@ function usePatientDashboardPageContent() {
                   </div>
                   <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">{portalInvoiceIsThirdParty(item) ? (
                     <StatusChip tone="neutral" data-testid="portal-dashboard-invoice-payer">
-                      {portalThirdPartyPayerLabel(item.third_party_payer_name, item.status === "paid", lang)}
+                      {portalThirdPartyPayerLabel(item.third_party_payer_name, item.status === "paid", portalLang)}
                     </StatusChip>
                   ) : (
                     <StatusChip tone={isOpenInvoice(item) ? "warning" : "success"}>
@@ -784,11 +945,16 @@ function usePatientDashboardPageContent() {
                   {t.portal_dashboard_required_documents}
                 </p>
                 <p className="mt-2 text-sm font-semibold text-foreground">
-                  {formatPluralCount(lang, requiredDocuments.ownMissing.length, {
-                    one: t.portal_dashboard_missing_required_document_one,
-                    few: t.portal_dashboard_missing_required_document_many,
-                    many: t.portal_dashboard_missing_required_document_many,
-                  })}
+                  {portalLang === "en" || portalLang === "es"
+                    ? (requiredDocuments.ownMissing.length === 1
+                        ? t.portal_dashboard_missing_required_document_one
+                        : t.portal_dashboard_missing_required_document_many
+                      ).replace("{count}", String(requiredDocuments.ownMissing.length))
+                    : formatPluralCount(lang, requiredDocuments.ownMissing.length, {
+                        one: t.portal_dashboard_missing_required_document_one,
+                        few: t.portal_dashboard_missing_required_document_many,
+                        many: t.portal_dashboard_missing_required_document_many,
+                      })}
                 </p>
                 <p className={cn("mt-1", tokens.text.muted)}>
                   {t.portal_dashboard_upload_the_missing_items_in_the_portal_so_your_care_team_can_con}
@@ -936,7 +1102,7 @@ function usePatientDashboardPageContent() {
                         {item.appointment_title || item.provider_name || t.portal_dashboard_general_feedback}
                       </p>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <StatusChip>{t.uiText.feedback_nps_label} {item.nps_score}</StatusChip>
+                        <StatusChip>{l("feedback_nps_label")} {item.nps_score}</StatusChip>
                         <PortalDateChip timestamp={item.submitted_at} />
                       </div>
                     </div>

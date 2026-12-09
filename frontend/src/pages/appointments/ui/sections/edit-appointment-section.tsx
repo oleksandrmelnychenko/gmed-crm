@@ -28,6 +28,7 @@ import {
 import { StatusChip } from "@/components/ui/status-chip";
 
 import { Button } from "@/components/ui/button";
+import { FieldAudienceBadge, fieldAudienceInputClass } from "@/components/ui/field-audience-badge";
 import { Input } from "@/components/ui/input";
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { isInternalOverlayInteractionEvent } from "@/components/ui/dismissal-guard";
@@ -46,6 +47,7 @@ import {
 import { appointmentActionErrorMessage } from "@/pages/appointments/model/error-message";
 import { usePatientOrderOptions } from "@/pages/appointments/data/use-patient-order-options";
 import { useLang, useLanguageBound } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import {
   appointmentSelectControlClassName,
   appointmentSlateInputClassName,
@@ -1008,7 +1010,17 @@ function useEditAppointmentSectionContentContent({
         <section className="space-y-3 rounded-xl border border-border/50 bg-card/40 p-3.5">
         <h3><SectionHeading icon={CalendarClock}>{appointmentText("appointments_appointment_and_timing")}</SectionHeading></h3>
         <div className="grid grid-cols-1 gap-4 @lg:grid-cols-3">
-        <Field compact required label={t.appointments_title_col}>
+        <Field
+          compact
+          required
+          label={t.appointments_title_col}
+          labelAccessory={
+            <FieldAudienceBadge
+              audience={form.appointmentType === "internal" ? "internal" : "patient"}
+              lang={lang}
+            />
+          }
+        >
           <Input
             value={form.title}
             required
@@ -1019,7 +1031,11 @@ function useEditAppointmentSectionContentContent({
                 title: event.target.value,
               }))
             }
-            className={inputClassName}
+            className={cn(
+              inputClassName,
+              fieldAudienceInputClass(form.appointmentType === "internal" ? "internal" : "patient"),
+              !form.title.trim() && "border-destructive",
+            )}
           />
         </Field>
         <Field compact label={t.appointments_type}>
@@ -1441,7 +1457,11 @@ function useEditAppointmentSectionContentContent({
             />
           </Field>
         </div>
-        <Field compact label={t.patients_notes}>
+        <Field
+          compact
+          label={t.patients_notes}
+          labelAccessory={<FieldAudienceBadge audience="internal" lang={lang} />}
+        >
           <textarea
             value={form.notes}
             onChange={(event) =>
@@ -1450,14 +1470,18 @@ function useEditAppointmentSectionContentContent({
                 notes: event.target.value,
               }))
             }
-            className={textareaClass}
+            className={cn(textareaClass, fieldAudienceInputClass("internal"))}
             rows={3}
           />
         </Field>
         {/* The patient's treatment plan names neither the doctor nor the
             clinic (owner 2026-11-14): this line replaces the generated
             «Untersuchung und Beratung – <Fachrichtung>». */}
-        <Field compact label={lang === "de" ? "Text für den Patienten (Untersuchungsplan)" : "Текст для пациента (программа обследований)"}>
+        <Field
+          compact
+          label={lang === "de" ? "Text für den Patienten (Untersuchungsplan)" : "Текст для пациента (программа обследований)"}
+          labelAccessory={<FieldAudienceBadge audience="patient" lang={lang} />}
+        >
           <Input
             value={form.patientPlanText ?? ""}
             maxLength={300}
@@ -1467,10 +1491,14 @@ function useEditAppointmentSectionContentContent({
                 patientPlanText: event.target.value,
               }))
             }
-            className={inputClassName}
+            className={cn(inputClassName, fieldAudienceInputClass("patient"))}
           />
         </Field>
-        <Field compact label={lang === "de" ? "Hinweis für den Patienten zum Tag" : "Указание пациенту на этот день"}>
+        <Field
+          compact
+          label={lang === "de" ? "Hinweis für den Patienten zum Tag" : "Указание пациенту на этот день"}
+          labelAccessory={<FieldAudienceBadge audience="patient" lang={lang} />}
+        >
           <Input
             value={form.patientPreparationNote ?? ""}
             maxLength={300}
@@ -1480,7 +1508,7 @@ function useEditAppointmentSectionContentContent({
                 patientPreparationNote: event.target.value,
               }))
             }
-            className={inputClassName}
+            className={cn(inputClassName, fieldAudienceInputClass("patient"))}
           />
         </Field>
         </section>

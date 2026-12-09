@@ -23,6 +23,7 @@ import type { ColumnDef } from "@/components/data-table/types";
 import { notifyOrderBudgetChanged } from "@/components/order-budget/order-budget";
 import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
+import { fieldAudienceInputClass, FieldLabelWithAudience } from "@/components/ui/field-audience-badge";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FilePicker } from "@/components/ui/file-picker";
@@ -1811,9 +1812,22 @@ export function BasketItemDialog({
                   ))}
                 </NativeComboboxSelect>
               </Field>
-              <Field htmlFor={ids.description} label={tx("Счёт: кем выставлен, №", "Rechnung: Aussteller, Nr.")} required className="sm:col-span-2">
+              <Field
+                htmlFor={ids.description}
+                label={
+                  <FieldLabelWithAudience audience={billable ? "patient" : "internal"} lang={lang}>
+                    {tx("Счёт: кем выставлен, №", "Rechnung: Aussteller, Nr.")}
+                  </FieldLabelWithAudience>
+                }
+                required
+                className="sm:col-span-2"
+              >
                 <Input id={ids.description} value={description} maxLength={400} disabled={!factsEditable}
                   aria-invalid={shown(problems.description) || undefined}
+                  className={cn(
+                    fieldAudienceInputClass(billable ? "patient" : "internal"),
+                    shown(problems.description) && "border-destructive",
+                  )}
                   onChange={(event) => setDescription(event.target.value)} />
                 <FieldProblem show={shown(problems.description)} testId="basket-item-problem-description">
                   {tx("Укажите, кем выставлен счёт.", "Bitte den Aussteller der Rechnung angeben.")}
@@ -1986,16 +2000,43 @@ export function BasketItemDialog({
               ))}
             </NativeComboboxSelect>
           </Field>
-          <Field htmlFor={ids.note} label={tx("Примечание в счёте", "Hinweis auf der Rechnung")} className="sm:col-span-2">
-            <Input id={ids.note} value={note} maxLength={300} onChange={(event) => setNote(event.target.value)} />
+          <Field
+            htmlFor={ids.note}
+            label={
+              <FieldLabelWithAudience audience={billable ? "patient" : "internal"} lang={lang}>
+                {tx("Примечание в счёте", "Hinweis auf der Rechnung")}
+              </FieldLabelWithAudience>
+            }
+            className="sm:col-span-2"
+          >
+            <Input
+              id={ids.note}
+              value={note}
+              maxLength={300}
+              className={fieldAudienceInputClass(billable ? "patient" : "internal")}
+              onChange={(event) => setNote(event.target.value)}
+            />
           </Field>
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
             <input type="checkbox" checked={!billable} onChange={(event) => setBillable(!event.target.checked)} />
             {tx("Не выставлять пациенту", "Nicht an Patient berechnen")}
           </label>
           {!billable ? (
-            <Field htmlFor={ids.reason} label={tx("Причина", "Grund")} required={reasonRequired} className="sm:col-span-2">
+            <Field
+              htmlFor={ids.reason}
+              label={
+                <FieldLabelWithAudience audience="internal" lang={lang}>
+                  {tx("Причина", "Grund")}
+                </FieldLabelWithAudience>
+              }
+              required={reasonRequired}
+              className="sm:col-span-2"
+            >
               <Input id={ids.reason} value={reason} maxLength={300} aria-invalid={shown(problems.reason) || undefined}
+                className={cn(
+                  fieldAudienceInputClass("internal"),
+                  shown(problems.reason) && "border-destructive",
+                )}
                 onChange={(event) => setReason(event.target.value)} />
               <FieldProblem show={shown(problems.reason)} testId="basket-item-problem-reason">
                 {tx("Укажите причину.", "Bitte den Grund angeben.")}

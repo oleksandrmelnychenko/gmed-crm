@@ -46,6 +46,7 @@ struct Entry {
     lines: Vec<String>,
     source: Vec<String>,
     indent: f32,
+    critical: bool,
 }
 struct Section {
     title: String,
@@ -221,6 +222,19 @@ fn code(context: &ClinicalReportContext, raw: &str) -> String {
 /// texts older entries carry in German or Russian ("leicht", "средняя" …), so
 /// a German PDF never prints "Schweregrad: средняя" (QA 2026-10-12 B3-03).
 /// Any other text is printed as entered.
+fn allergy_category_label(context: &ClinicalReportContext, raw: &str) -> Option<&'static str> {
+    let (ru, de) = match raw.trim().to_ascii_lowercase().as_str() {
+        "medication" => ("Медикаменты", "Medikamente"),
+        "plaster" => ("Пластырь", "Pflaster"),
+        "contrast_media" => ("Контрастное вещество", "Kontrastmittel"),
+        "iodine" => ("Йод", "Jod"),
+        "latex" => ("Латекс", "Latex"),
+        "other" => ("Другие", "Sonstige"),
+        _ => return None,
+    };
+    Some(context.tx(ru, de))
+}
+
 fn allergy_severity(context: &ClinicalReportContext, raw: &str) -> String {
     let (ru, de) = match raw.trim().to_lowercase().as_str() {
         "mild" | "leicht" | "лёгкая" | "легкая" | "слабая" => {
@@ -321,31 +335,61 @@ fn section(
 fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
     let data = &context.data;
     let mut sections = Vec::new();
-    let mut warnings: Vec<_> = records(data, "warnings")
-        .iter()
-        .map(|row| Entry {
-            title: format!(
-                "{}: {}",
-                code(context, &value(row, "kind")),
-                value(row, "label")
-            ),
-            lines: {
-                let mut lines = fields(
-                    context,
-                    row,
-                    &[
-                        ("reaction", "Реакция", "Reaktion"),
-                        ("note", "Примечание", "Hinweis"),
-                    ],
-                );
-                field(
-                    &mut lines,
-                    context.tx("Тяжесть", "Schweregrad"),
-                    allergy_severity(context, &value(row, "severity")),
-                );
-                lines
-            },
-            ..Entry::default()
+    let mut warning_rows: Vec<&Value> = records(data, "warnings").iter().collect();
+    warning_rows.sort_by_key(|row| {
+        let kind = value(row, "kind");
+        let category = value(row, "allergy_category");
+        let cat_opt = (!category.is_empty()).then_some(category.as_str());
+        (
+            u8::from(kind != "allergie"),
+            crate::routes::patients::allergy_category_sort_rank(cat_opt),
+        )
+    });
+    let mut warnings: Vec<_> = warning_rows
+        .into_iter()
+        .map(|row| {
+            let kind = value(row, "kind");
+            let label = value(row, "label");
+            let category = value(row, "allergy_category");
+            let cat_opt = (!category.is_empty()).then_some(category.as_str());
+            let is_critical = kind == "allergie"
+                && crate::routes::patients::is_critical_allergy_category(cat_opt);
+            let title = if kind == "allergie" {
+                match allergy_category_label(context, &category) {
+                    Some(cat_label) if is_critical => format!(
+                        "! {} — {} ({cat_label}): {label}",
+                        context.tx("ВАЖНО", "WICHTIG"),
+                        code(context, &kind),
+                    ),
+                    Some(cat_label) => {
+                        format!("{} ({cat_label}): {label}", code(context, &kind))
+                    }
+                    None => format!("{}: {label}", code(context, &kind)),
+                }
+            } else {
+                format!("{}: {label}", code(context, &kind))
+            };
+            Entry {
+                title,
+                lines: {
+                    let mut lines = fields(
+                        context,
+                        row,
+                        &[
+                            ("reaction", "Реакция", "Reaktion"),
+                            ("note", "Примечание", "Hinweis"),
+                        ],
+                    );
+                    field(
+                        &mut lines,
+                        context.tx("Тяжесть", "Schweregrad"),
+                        allergy_severity(context, &value(row, "severity")),
+                    );
+                    lines
+                },
+                critical: is_critical,
+                ..Entry::default()
+            }
         })
         .collect();
     let legacy_warning = value(&data["patient"], "clinical_warnings");
@@ -439,6 +483,7 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
                     } else {
                         0.0
                     },
+                    critical: false,
                 }
             })
             .collect(),
@@ -482,6 +527,7 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
                 lines,
                 source: source(context, row),
                 indent: 0.0,
+                critical: false,
             }
         })
         .collect::<Vec<_>>();
@@ -504,6 +550,7 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
             lines,
             source: source(context, row),
             indent: 0.0,
+            critical: false,
         }
     }));
     section(
@@ -613,6 +660,7 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
                     lines,
                     source: source(context, row),
                     indent: 0.0,
+                    critical: false,
                 }
             })
             .collect(),
@@ -625,6 +673,7 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
             lines: vec![clean_note(&value(row, "note"))],
             source: source(context, row),
             indent: 0.0,
+            critical: false,
         })
         .collect();
     let legacy_follow_up = clean_note(&value(narrative, "verlauf"));
@@ -665,6 +714,7 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
                 lines: vec![text],
                 source: source(context, narrative),
                 indent: 0.0,
+                critical: false,
             });
         }
     }
@@ -717,6 +767,7 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
                     lines,
                     source: source(context, row),
                     indent: 0.0,
+                    critical: false,
                 }
             })
             .collect(),
@@ -795,6 +846,7 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
                 lines,
                 source: source(context, row),
                 indent: 0.0,
+                critical: false,
             }
         })
         .collect::<Vec<_>>();
@@ -860,6 +912,7 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
                 ),
                 source: source(context, row),
                 indent: 0.0,
+                critical: false,
             })
             .collect(),
     );
@@ -953,7 +1006,7 @@ impl Layout<'_> {
         }
         lines
     }
-    fn text(&mut self, x: f32, y: f32, text: &str, size: f32, bold: bool, muted: bool) {
+    fn text_with_color(&mut self, x: f32, y: f32, text: &str, size: f32, bold: bool, col: Color) {
         if text.is_empty() {
             return;
         }
@@ -970,16 +1023,18 @@ impl Layout<'_> {
             Op::SetTextCursor {
                 pos: Point::new(Mm(x), Mm(y)),
             },
-            Op::SetFillColor {
-                col: if muted {
-                    color(0.38, 0.39, 0.41)
-                } else {
-                    color(0.08, 0.09, 0.10)
-                },
-            },
+            Op::SetFillColor { col },
             unicode_show_text_op(text),
             Op::EndTextSection,
         ]);
+    }
+    fn text(&mut self, x: f32, y: f32, text: &str, size: f32, bold: bool, muted: bool) {
+        let col = if muted {
+            color(0.38, 0.39, 0.41)
+        } else {
+            color(0.08, 0.09, 0.10)
+        };
+        self.text_with_color(x, y, text, size, bold, col);
     }
     fn rect(&mut self, x: f32, y: f32, width: f32, height: f32, col: Color) {
         self.ops.push(Op::SetFillColor { col });
@@ -1131,6 +1186,28 @@ impl Layout<'_> {
         }
         Ok(())
     }
+    fn critical_title(&mut self, text: &str, indent: f32) -> Result<(), &'static str> {
+        for line in self.wrap(text, 10.5, WIDTH - 6.0 - indent, true) {
+            self.ensure(5.0)?;
+            self.rect(
+                LEFT + indent,
+                self.y - 1.2,
+                1.2,
+                4.4,
+                color(0.76, 0.14, 0.16),
+            );
+            self.text_with_color(
+                LEFT + 3.0 + indent,
+                self.y,
+                &line,
+                10.5,
+                true,
+                color(0.68, 0.10, 0.13),
+            );
+            self.y -= 4.8;
+        }
+        Ok(())
+    }
     /// The height an entry needs on the current page before it starts: a
     /// short entry stays on one page with its source lines; a long one
     /// starts where its title and first lines still fit.
@@ -1175,7 +1252,11 @@ impl Layout<'_> {
             let start_height = self.entry_start_height(&entry);
             self.ensure(start_height)?;
             if !entry.title.is_empty() {
-                self.indented_paragraph(&entry.title, 10.5, true, false, entry.indent)?;
+                if entry.critical {
+                    self.critical_title(&entry.title, entry.indent)?;
+                } else {
+                    self.indented_paragraph(&entry.title, 10.5, true, false, entry.indent)?;
+                }
             }
             for line in entry.lines {
                 self.indented_paragraph(&line, 10.0, false, false, entry.indent)?;
@@ -1324,6 +1405,47 @@ mod tests {
         .collect::<Vec<_>>()
         .join(" ");
         assert!(report.contains("Schweregrad: Mittel"), "{report}");
+    }
+
+    #[test]
+    fn clinical_report_sorts_critical_allergies_first_with_localized_categories() {
+        for (russian, expected_med, expected_km, expected_other) in [
+            (
+                false,
+                "! WICHTIG — Allergie (Medikamente): Penicillin",
+                "! WICHTIG — Allergie (Kontrastmittel): Jod-KM",
+                "Allergie (Sonstige): Birkenpollen",
+            ),
+            (
+                true,
+                "! ВАЖНО — Аллергия (Медикаменты): Penicillin",
+                "! ВАЖНО — Аллергия (Контрастное вещество): Jod-KM",
+                "Аллергия (Другие): Birkenpollen",
+            ),
+        ] {
+            let mut context = example(russian);
+            context.data["warnings"] = json!([
+                {"kind": "allergie", "label": "Birkenpollen", "allergy_category": "other", "severity": "mild"},
+                {"kind": "allergie", "label": "Jod-KM", "allergy_category": "contrast_media", "severity": "severe"},
+                {"kind": "allergie", "label": "Penicillin", "allergy_category": "medication", "severity": "life_threatening"},
+            ]);
+            let report =
+                pdf_extract::extract_text_from_mem(&build_clinical_report_pdf(&context).unwrap())
+                    .unwrap()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+            let med_pos = report
+                .find(expected_med)
+                .unwrap_or_else(|| panic!("missing {expected_med:?} in {report}"));
+            let km_pos = report
+                .find(expected_km)
+                .unwrap_or_else(|| panic!("missing {expected_km:?} in {report}"));
+            let other_pos = report
+                .find(expected_other)
+                .unwrap_or_else(|| panic!("missing {expected_other:?} in {report}"));
+            assert!(med_pos < km_pos && km_pos < other_pos, "{report}");
+        }
     }
 
     fn example(russian: bool) -> ClinicalReportContext {

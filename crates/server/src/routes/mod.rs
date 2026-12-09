@@ -98,6 +98,7 @@ pub mod tasks;
 pub mod tax_profiles;
 pub mod text_translations;
 pub mod totp;
+pub mod translation_glossary;
 pub mod user_notifications;
 pub mod users;
 pub mod workflow_checklists;
@@ -113,6 +114,7 @@ pub fn protected_router() -> Router<AppState> {
         .merge(email_check::router())
         .merge(invoice_imports::router())
         .merge(text_translations::router())
+        .merge(translation_glossary::router())
         .merge(auth::protected_router())
         .merge(totp::protected_router())
         .merge(users::router())

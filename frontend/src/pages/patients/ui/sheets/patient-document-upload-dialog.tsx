@@ -23,8 +23,12 @@ import {
   selectClass,
 } from "@/components/ui-shell";
 
-import { clearApiCache } from "@/lib/api";
+import { apiFetch, clearApiCache } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { hasCapability } from "@/lib/permissions";
 import { releaseDocumentToPortal } from "@/pages/documents/data/document-api";
+import type { ProviderOption } from "@/pages/documents/model/types";
+import { DocumentSourceInstitutionField } from "@/pages/documents/ui/document-source-institution-field";
 import { useCanRenewOutdatedDocuments } from "@/pages/documents/ui/outdated-document-renewal";
 import { cn } from "@/lib/utils";
 import { uploadPatientDocument } from "../../data/patient-detail-mutations";
@@ -133,7 +137,13 @@ function PatientDocumentUploadDialog({
   onError,
   initialForm,
 }: PatientDocumentUploadDialogProps) {
+  const { user } = useAuth();
+  const canViewProviders = hasCapability(user, "providers.view");
   const [form, setForm] = useState<DocumentUploadFormState>(() => initialForm ?? blankDocumentUploadForm());
+  const [sourceProviderId, setSourceProviderId] = useState("");
+  const [sourceInstitution, setSourceInstitution] = useState("");
+  const [providers, setProviders] = useState<ProviderOption[]>([]);
+  const [loadingProviders, setLoadingProviders] = useState(false);
   const [releaseToPortalNow, setReleaseToPortalNow] = useState(false);
   const [busy, setBusy] = useState(false);
   const submitInFlightRef = useRef(false);
@@ -144,13 +154,42 @@ function PatientDocumentUploadDialog({
   useEffect(() => {
     if (!open) {
       setForm(blankDocumentUploadForm());
+      setSourceProviderId("");
+      setSourceInstitution("");
       setReleaseToPortalNow(false);
       setBusy(false);
     } else if (initialForm) {
       setForm(initialForm);
+      setSourceProviderId("");
+      setSourceInstitution("");
       setReleaseToPortalNow(false);
     }
   }, [open, initialForm]);
+
+  useEffect(() => {
+    if (!open || !canViewProviders) {
+      setProviders([]);
+      setLoadingProviders(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingProviders(true);
+    void apiFetch<ProviderOption[]>("/providers?active_only=true", {
+      cacheTtlMs: 60_000,
+    })
+      .then((rows) => {
+        if (!cancelled) setProviders(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setProviders([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingProviders(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, canViewProviders]);
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     setForm((current) => ({
@@ -172,9 +211,14 @@ function PatientDocumentUploadDialog({
       setBusy(true);
       onError("");
       try {
-        const created = await uploadPatientDocument(
-          buildPatientDocumentUploadFormData(form, patientId, form.file),
-        );
+        const formData = buildPatientDocumentUploadFormData(form, patientId, form.file);
+        if (sourceProviderId.trim()) {
+          formData.append("source_provider_id", sourceProviderId.trim());
+        }
+        if (sourceInstitution.trim()) {
+          formData.append("source_institution", sourceInstitution.trim());
+        }
+        const created = await uploadPatientDocument(formData);
         const shouldReleaseNow =
           releaseToPortalNow &&
           canReleaseToPortal &&
@@ -224,6 +268,8 @@ function PatientDocumentUploadDialog({
       onSaved,
       patientId,
       releaseToPortalNow,
+      sourceInstitution,
+      sourceProviderId,
     ]
   );
 
@@ -268,8 +314,18 @@ function PatientDocumentUploadDialog({
         form={form}
         formatDate={formatDate}
         l={l}
+        lang={lang}
+        loadingProviders={loadingProviders}
         orders={orders}
+        providers={providers}
+        resetKey={open ? form.replacesDocumentId || "new" : "closed"}
         setForm={setForm}
+        sourceInstitution={sourceInstitution}
+        sourceProviderId={sourceProviderId}
+        onSourceChange={({ sourceProviderId: nextProviderId, sourceInstitution: nextInstitution }) => {
+          setSourceProviderId(nextProviderId);
+          setSourceInstitution(nextInstitution);
+        }}
       />
       <DocumentAdditionalSection
         form={form}
@@ -537,8 +593,15 @@ type DocumentContextSectionProps = {
   form: DocumentUploadFormState;
   formatDate: PatientDocumentUploadDialogProps["formatDate"];
   l: Localize;
+  lang: string;
+  loadingProviders: boolean;
   orders: OrderItem[];
+  providers: ProviderOption[];
+  resetKey: string;
   setForm: DocumentUploadFormSetter;
+  sourceInstitution: string;
+  sourceProviderId: string;
+  onSourceChange: (next: { sourceProviderId: string; sourceInstitution: string }) => void;
 };
 
 function DocumentContextSection({
@@ -546,8 +609,15 @@ function DocumentContextSection({
   form,
   formatDate,
   l,
+  lang,
+  loadingProviders,
   orders,
+  providers,
+  resetKey,
   setForm,
+  sourceInstitution,
+  sourceProviderId,
+  onSourceChange,
 }: DocumentContextSectionProps) {
   return (
     <FormSection icon={Link2} title={l("patients_context")}>
@@ -593,6 +663,17 @@ function DocumentContextSection({
             ))}
           </NativeComboboxSelect>
         </FormField>
+        <DocumentSourceInstitutionField
+          id="patient-document-upload-source-institution"
+          lang={lang}
+          providers={providers}
+          loadingProviders={loadingProviders}
+          sourceProviderId={sourceProviderId}
+          sourceInstitution={sourceInstitution}
+          resetKey={resetKey}
+          className="md:col-span-2"
+          onChange={onSourceChange}
+        />
       </div>
     </FormSection>
   );

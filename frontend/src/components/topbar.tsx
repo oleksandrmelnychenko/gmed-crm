@@ -29,6 +29,14 @@ import { useNewLeadCounter } from "@/lib/use-nav-counters";
 import { useAppearanceTheme } from "@/lib/use-appearance-theme";
 import { cn } from "@/lib/utils";
 import { formatUnknownValue, useLang, type Translations } from "@/lib/i18n";
+import {
+  persistPortalLanguage,
+  PORTAL_LANGUAGE_LABELS,
+  PORTAL_LANGUAGES,
+  portalText,
+  usePortalLang,
+  type PortalLang,
+} from "@/lib/portal-i18n";
 import { formatCount, type PluralWords } from "@/lib/i18n/plural";
 import { formatAppDateTime, isoToBerlinLocalInput } from "@/lib/app-time-zone";
 import {
@@ -226,6 +234,7 @@ export function Topbar() {
   const location = useLocation();
   const navigate = useNavigate();
   const { lang, setLang, t } = useLang();
+  const { portalLang, setPortalLang } = usePortalLang();
   const { collapsed: navCollapsed, compactViewport, toggle: toggleNav } = useNavState();
   const { theme } = useAppearanceTheme();
   const realtimeConnection = useRealtimeConnectionStatus();
@@ -238,7 +247,37 @@ export function Topbar() {
   // The lead cabinet speaks DE, EN, UA and RU; its shell follows (QA 2026-10-24, A-7).
   const cabinetLang = useLeadCabinetLang(user, lang);
   const leadShell = leadCabinet ? leadShellText(cabinetLang) : null;
-  const portalName = leadShell?.portalName ?? t.portal_dashboard_patient_portal;
+  const portalShellCopy = portalText(portalLang, {
+    de: {
+      portalName: t.portal_dashboard_patient_portal,
+      menu: "Menü",
+      toggleSidebar: t.ui_toggle_sidebar,
+      notifications: t.topbar_notifications,
+      languageSwitcher: "Sprache wählen",
+    },
+    ru: {
+      portalName: t.portal_dashboard_patient_portal,
+      menu: "Меню",
+      toggleSidebar: t.ui_toggle_sidebar,
+      notifications: t.topbar_notifications,
+      languageSwitcher: "Выбрать язык",
+    },
+    en: {
+      portalName: "Patient Portal",
+      menu: "Menu",
+      toggleSidebar: "Toggle menu",
+      notifications: "Notifications",
+      languageSwitcher: "Select language",
+    },
+    es: {
+      portalName: "Portal del paciente",
+      menu: "Menú",
+      toggleSidebar: "Mostrar u ocultar menú",
+      notifications: "Notificaciones",
+      languageSwitcher: "Seleccionar idioma",
+    },
+  });
+  const portalName = leadShell?.portalName ?? portalShellCopy.portalName;
   // Notifications need no order tariff (owner decision 9, 2026-11-13); only
   // the lead cabinet has none.
   const notificationsLocked = leadCabinet;
@@ -467,6 +506,18 @@ export function Topbar() {
     });
   }, 150);
 
+  const selectPatientPortalLang = (next: PortalLang) => {
+    setPortalLang(next);
+    if (user && user.preferred_language !== next) {
+      void persistPortalLanguage(next)
+        .then(() => {
+          clearApiCache();
+          return refreshUser();
+        })
+        .catch(() => undefined);
+    }
+  };
+
   const toggleLang = () => {
     const next = lang === "de" ? "ru" : "de";
     setLang(next);
@@ -528,15 +579,15 @@ export function Topbar() {
             <button
               type="button"
               onClick={handleToggleNav}
-              title={leadShell?.toggleSidebar ?? t.ui_toggle_sidebar}
-              aria-label={leadShell?.toggleSidebar ?? t.ui_toggle_sidebar}
+              title={leadShell?.toggleSidebar ?? portalShellCopy.toggleSidebar}
+              aria-label={leadShell?.toggleSidebar ?? portalShellCopy.toggleSidebar}
               aria-expanded={compactViewport ? !navCollapsed : undefined}
               data-testid="portal-menu-button"
               className="flex h-11 min-w-11 items-center gap-1.5 rounded-lg border border-border/70 px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none lg:size-8 lg:min-w-0 lg:justify-center lg:border-transparent lg:px-0 lg:text-muted-foreground pointer-coarse:h-11 pointer-coarse:min-w-11"
             >
               <Menu aria-hidden="true" className="size-[18px] lg:hidden" />
               <PanelLeft aria-hidden="true" className="hidden size-[17px] lg:block" />
-              <span className="lg:sr-only">{leadShell?.menu ?? (lang === "de" ? "Menü" : "Меню")}</span>
+              <span className="lg:sr-only">{leadShell?.menu ?? portalShellCopy.menu}</span>
             </button>
           ) : (
             <TopbarIconButton
@@ -681,7 +732,7 @@ export function Topbar() {
                 closeTopbarPanels();
                 setNotifOpen(next);
               }}
-              title={t.topbar_notifications}
+              title={isPatientPortal ? portalShellCopy.notifications : t.topbar_notifications}
             >
               <Bell aria-hidden="true" className="size-[18px] lg:size-[17px]" />
               {bellCount > 0 && (
@@ -708,31 +759,50 @@ export function Topbar() {
             />
           ) : null}
 
-          {/* Lang; staff below lg reach it through the "more" menu. The lead cabinet has
-              its own four-language switch: this DE/RU toggle would show "Русский" while
-              the cabinet is in Ukrainian or English (owner 2026-10-23). */}
-          {leadCabinet ? null : (
+          {/* Lang; patients switch across DE/RU/EN/ES directly, staff keep DE/RU
+              (and below lg reach it through the "more" menu). The lead cabinet has
+              its own four-language switch (owner 2026-10-23). */}
+          {leadCabinet ? null : isPatientPortal ? (
+            <div
+              role="group"
+              aria-label={portalShellCopy.languageSwitcher}
+              data-testid="portal-language-switcher"
+              className="inline-flex items-center rounded-lg border border-border/70 bg-muted/40 p-0.5"
+            >
+              {PORTAL_LANGUAGES.map((code) => {
+                const active = portalLang === code;
+                const info = PORTAL_LANGUAGE_LABELS[code];
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={info.native}
+                    title={info.native}
+                    data-testid={`portal-lang-${code}`}
+                    onClick={() => selectPatientPortalLang(code)}
+                    className={cn(
+                      "inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md px-1.5 font-mono text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-7 sm:min-h-0 sm:px-2 pointer-coarse:min-h-10",
+                      active
+                        ? "bg-card text-foreground shadow-xs ring-1 ring-border/70"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {info.short}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
             <button
               type="button"
               onClick={toggleLang}
               title={t.topbar_language_toggle}
               aria-label={t.topbar_language_toggle}
-              className={cn(
-                "items-center justify-center gap-1.5 rounded-lg text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
-                isPatientPortal
-                  ? "flex min-h-11 min-w-11 px-2.5 lg:h-8 lg:min-h-0 lg:min-w-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-                  : "hidden h-8 px-2 sm:px-2.5 lg:flex pointer-coarse:min-h-11",
-              )}
+              className="hidden h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none sm:px-2.5 lg:flex pointer-coarse:min-h-11"
             >
               <Globe aria-hidden="true" className="size-4 lg:size-3.5" />
-              {isPatientPortal ? (
-                <>
-                  <span className="font-mono text-xs font-semibold uppercase sm:hidden">{lang}</span>
-                  <span className="hidden sm:inline">{t.common_lang_native}</span>
-                </>
-              ) : (
-                t.common_lang_native
-              )}
+              {t.common_lang_native}
             </button>
           )}
 

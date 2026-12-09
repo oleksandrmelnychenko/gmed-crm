@@ -1,6 +1,8 @@
+import { useMemo } from "react";
 import { STATUS_TONE } from "@/components/record-workspace/primitives/status-tones";
 import { apiFetchFile } from "@/lib/api";
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
+import { useOptionalAuthUser } from "@/lib/auth";
 import { formatMoneyAmount } from "@/lib/money";
 import {
   formatEnumLabelFromKeys,
@@ -8,13 +10,22 @@ import {
   t as translateCatalog,
   type TranslationKey,
   uiText,
-  useLanguageBound,
+  useLang,
 } from "@/lib/i18n";
+import {
+  getPortalLang,
+  normalizePortalLang,
+  portalText as selectPortalCopy,
+  usePortalLang,
+  type PortalLang,
+} from "@/lib/portal-i18n";
 import { knownDocumentCodeLabel } from "@/lib/required-document-labels";
 import {
   createPreviewObjectUrlFromFile,
   type DocumentPreviewObjectUrl,
 } from "@/pages/documents/data/document-api";
+
+export { portalTranslationDefaultLanguage } from "./portal-translation-languages";
 
 export type PortalDocumentItem = {
   id: string;
@@ -489,12 +500,21 @@ export function portalInvoiceNothingToPay(
 export function portalThirdPartyPayerLabel(
   payer: string | null | undefined,
   settled: boolean,
-  lang: string,
+  lang: PortalLang | string,
 ): string {
   const name = payer?.trim();
-  if (lang === "de") {
+  const normalized = normalizePortalLang(lang, "ru");
+  if (normalized === "de") {
     if (settled) return `Bezahlt von ${name || "einem Dritten"}`;
     return `Zahlt ${name || "ein Dritter"}`;
+  }
+  if (normalized === "en") {
+    if (settled) return `Paid by ${name || "a third party"}`;
+    return `Payable by ${name || "a third party"}`;
+  }
+  if (normalized === "es") {
+    if (settled) return `Pagado por ${name || "un tercero"}`;
+    return `Paga ${name || "un tercero"}`;
   }
   if (settled) return `Оплачено: ${name || "третье лицо"}`;
   return `Оплачивает ${name || "третье лицо"}`;
@@ -1024,19 +1044,311 @@ export type PortalFeedbackSummary = {
   clinic_ranking: PortalFeedbackRanking[];
 };
 
-function portalText(key: string) {
-  return translateCatalog(getLang()).uiText[key] ?? key;
+const PORTAL_EN_LABELS: Record<string, string> = {
+  common_not_set: "Not set",
+  common_unknown_value: "Unknown value",
+  patients_portal_allow_pop_ups_to_preview_the_pdf: "Please allow pop-ups in your browser to preview the PDF.",
+  portal_nps_band_promoter: "Promoter",
+  portal_nps_band_passive: "Passive",
+  portal_nps_band_detractor: "Detractor",
+  portal_status_active: "Active",
+  portal_status_approved: "Approved",
+  portal_status_archived: "Archived",
+  portal_status_booked: "Booked",
+  portal_status_cancelled: "Cancelled",
+  portal_status_closed: "Closed",
+  portal_status_completed: "Completed",
+  portal_status_confirmed: "Confirmed",
+  portal_status_converted: "Converted",
+  portal_status_declined: "Declined",
+  portal_status_draft: "Draft",
+  portal_status_executed: "Executed",
+  portal_status_expired: "Expired",
+  portal_status_in_progress: "In progress",
+  portal_status_in_service: "In service",
+  portal_status_not_required: "Not required",
+  portal_status_not_started: "Not started",
+  portal_status_open: "Open",
+  portal_status_overdue: "Overdue",
+  portal_status_paid: "Paid",
+  portal_status_partially_paid: "Partially paid",
+  portal_status_credited: "Credited",
+  portal_status_pending: "Pending",
+  portal_status_planned: "Planned",
+  portal_status_ready: "Ready",
+  portal_status_rejected: "Rejected",
+  portal_status_released: "Released",
+  portal_status_requested: "Requested",
+  portal_status_retention_hold: "Retention hold",
+  portal_status_reviewed: "Reviewed",
+  portal_status_scheduled: "Scheduled",
+  portal_status_sent: "Sent",
+  portal_status_signed: "Signed",
+  portal_status_superseded: "Superseded",
+  portal_status_terminated: "Terminated",
+  portal_document_label_administrative: "Administrative",
+  portal_document_label_analyses: "Lab results",
+  portal_document_label_clinical: "Clinical",
+  portal_document_label_conclusions: "Findings",
+  portal_document_label_contract: "Contract",
+  portal_document_label_correspondence: "Correspondence",
+  portal_document_label_discharge_report: "Discharge report",
+  portal_document_label_general: "General",
+  portal_document_label_identity: "Identity document",
+  portal_document_label_imaging: "Imaging",
+  portal_document_label_insurance_document: "Insurance document",
+  portal_document_label_invoice: "Invoice",
+  portal_document_label_lab: "Laboratory",
+  portal_document_label_medical: "Medical",
+  portal_document_label_medical_report: "Medical report",
+  portal_document_label_payment_proof: "Payment proof",
+  portal_document_label_provider_instructions: "Clinic instructions",
+  portal_document_label_translation: "Translation",
+  documents_source_clinical_import: "Clinical import",
+  portal_document_source_patient_portal: "Uploaded by you",
+  portal_document_source_portal_release: "Shared by GMED",
+  portal_document_source_provider: "Clinic / provider",
+  portal_document_source_staff_workspace: "GMED team",
+  portal_invoice_type_advance: "Advance",
+  portal_invoice_type_final: "Final",
+  portal_invoice_type_interim: "Interim",
+  portal_privacy_request_erasure: "Erasure",
+  portal_privacy_request_restriction: "Restriction",
+  portal_privacy_request_third_party_revoke: "Revoke third-party access",
+  portal_privacy_request_access: "Data access",
+  portal_privacy_request_rectification: "Rectification",
+  portal_privacy_request_portability: "Data portability",
+  portal_privacy_request_objection: "Objection",
+  compliance_privacy_source_patient_request: "Patient request",
+  compliance_privacy_source_legal_hold: "Legal hold",
+  portal_privacy_source_patient_portal: "Patient portal",
+  portal_privacy_source_staff_workspace: "GMED team",
+  portal_recommendation_type_consultation: "Consultation",
+  portal_recommendation_type_document: "Document",
+  portal_recommendation_type_follow_up: "Follow-up",
+  portal_recommendation_type_imaging: "Imaging",
+  portal_recommendation_type_lab_test: "Lab test",
+  portal_recommendation_type_medication_review: "Medication review",
+  portal_recommendation_type_other: "Other",
+  portal_recommendation_priority_high: "High",
+  portal_recommendation_priority_low: "Low",
+  portal_recommendation_priority_normal: "Normal",
+  portal_recommendation_priority_urgent: "Urgent",
+  portal_recommendation_decision_already_done: "Already completed",
+  portal_recommendation_decision_declined: "Declined",
+  portal_recommendation_decision_need_consultation: "Consultation requested",
+  portal_recommendation_decision_schedule: "Appointment requested",
+  portal_appointment_type_internal: "Internal",
+  portal_appointment_type_medical: "Medical",
+  portal_appointment_type_non_medical: "Non-medical",
+  portal_care_path_control: "Check-up",
+  portal_care_path_followup: "Follow-up",
+  portal_care_path_preventive: "Preventive",
+  portal_care_path_regular: "Regular",
+  portal_time_of_day_afternoon: "Afternoon",
+  portal_time_of_day_evening: "Evening",
+  portal_time_of_day_flexible: "Flexible",
+  portal_time_of_day_midday: "Midday",
+  portal_time_of_day_morning: "Morning",
+  portal_order_phase_closure: "Closure",
+  portal_order_phase_discovery: "Discovery",
+  portal_order_phase_execution: "Execution",
+  portal_order_phase_followup: "Follow-up",
+  portal_order_phase_intake: "Intake",
+  portal_concierge_kind_chauffeur: "Chauffeur",
+  portal_concierge_kind_flight: "Flight",
+  portal_concierge_kind_hotel: "Hotel",
+  portal_concierge_kind_other: "Other",
+  portal_concierge_kind_transfer: "Transfer",
+  portal_concierge_kind_translation_support: "Interpreter support",
+  portal_concierge_kind_vip_terminal: "VIP terminal",
+  portal_concierge_source_appointment_bootstrap: "Appointment plan",
+  portal_concierge_source_patient_portal: "Patient portal",
+  portal_concierge_source_staff: "GMED team",
+  patient_invoice_service_type_cost_passthrough: "Pass-through cost",
+  patient_invoice_service_type_medical: "Medical",
+  patient_invoice_service_type_non_medical: "Non-medical",
+  patient_invoice_service_type_other: "Other",
+  patient_invoice_ledger_direction_expense: "Expense",
+  patient_invoice_ledger_direction_income: "Income",
+  patient_invoice_ledger_direction_revenue: "Revenue",
+  patient_invoice_ledger_category_cost_passthrough_revenue: "Pass-through revenue",
+  finance_accounting_category_patient_credit: "Patient credit",
+  patient_invoice_ledger_category_provider_expense: "Provider expense",
+  patient_invoice_ledger_category_service_revenue: "Service revenue",
+  feedback_status_submitted: "Submitted",
+  feedback_status_reviewed: "Reviewed",
+  feedback_status_archived: "Archived",
+};
+
+const PORTAL_ES_LABELS: Record<string, string> = {
+  common_not_set: "Sin especificar",
+  common_unknown_value: "Valor desconocido",
+  patients_portal_allow_pop_ups_to_preview_the_pdf: "Permita las ventanas emergentes en su navegador para ver el PDF.",
+  portal_nps_band_promoter: "Promotor",
+  portal_nps_band_passive: "Pasivo",
+  portal_nps_band_detractor: "Detractor",
+  portal_status_active: "Activo",
+  portal_status_approved: "Aprobado",
+  portal_status_archived: "Archivado",
+  portal_status_booked: "Reservado",
+  portal_status_cancelled: "Cancelado",
+  portal_status_closed: "Cerrado",
+  portal_status_completed: "Completado",
+  portal_status_confirmed: "Confirmado",
+  portal_status_converted: "Convertido",
+  portal_status_declined: "Rechazado",
+  portal_status_draft: "Borrador",
+  portal_status_executed: "Ejecutado",
+  portal_status_expired: "Caducado",
+  portal_status_in_progress: "En curso",
+  portal_status_in_service: "En servicio",
+  portal_status_not_required: "No requerido",
+  portal_status_not_started: "Sin iniciar",
+  portal_status_open: "Abierto",
+  portal_status_overdue: "Vencido",
+  portal_status_paid: "Pagado",
+  portal_status_partially_paid: "Pagado parcialmente",
+  portal_status_credited: "Abonado",
+  portal_status_pending: "Pendiente",
+  portal_status_planned: "Planificado",
+  portal_status_ready: "Listo",
+  portal_status_rejected: "Rechazado",
+  portal_status_released: "Publicado",
+  portal_status_requested: "Solicitado",
+  portal_status_retention_hold: "Retención legal",
+  portal_status_reviewed: "Revisado",
+  portal_status_scheduled: "Programado",
+  portal_status_sent: "Enviado",
+  portal_status_signed: "Firmado",
+  portal_status_superseded: "Sustituido",
+  portal_status_terminated: "Rescindido",
+  portal_document_label_administrative: "Administrativo",
+  portal_document_label_analyses: "Análisis",
+  portal_document_label_clinical: "Clínico",
+  portal_document_label_conclusions: "Informes",
+  portal_document_label_contract: "Contrato",
+  portal_document_label_correspondence: "Correspondencia",
+  portal_document_label_discharge_report: "Informe de alta",
+  portal_document_label_general: "General",
+  portal_document_label_identity: "Documento de identidad",
+  portal_document_label_imaging: "Diagnóstico por imagen",
+  portal_document_label_insurance_document: "Documento del seguro",
+  portal_document_label_invoice: "Factura",
+  portal_document_label_lab: "Laboratorio",
+  portal_document_label_medical: "Médico",
+  portal_document_label_medical_report: "Informe médico",
+  portal_document_label_payment_proof: "Comprobante de pago",
+  portal_document_label_provider_instructions: "Indicaciones de la clínica",
+  portal_document_label_translation: "Traducción",
+  documents_source_clinical_import: "Importación clínica",
+  portal_document_source_patient_portal: "Subido por usted",
+  portal_document_source_portal_release: "Compartido por GMED",
+  portal_document_source_provider: "Clínica / proveedor",
+  portal_document_source_staff_workspace: "Equipo GMED",
+  portal_invoice_type_advance: "Anticipo",
+  portal_invoice_type_final: "Final",
+  portal_invoice_type_interim: "Intermedia",
+  portal_privacy_request_erasure: "Supresión",
+  portal_privacy_request_restriction: "Limitación",
+  portal_privacy_request_third_party_revoke: "Revocar acceso de terceros",
+  portal_privacy_request_access: "Acceso a datos",
+  portal_privacy_request_rectification: "Rectificación",
+  portal_privacy_request_portability: "Portabilidad de datos",
+  portal_privacy_request_objection: "Oposición",
+  compliance_privacy_source_patient_request: "Solicitud del paciente",
+  compliance_privacy_source_legal_hold: "Retención legal",
+  portal_privacy_source_patient_portal: "Portal del paciente",
+  portal_privacy_source_staff_workspace: "Equipo GMED",
+  portal_recommendation_type_consultation: "Consulta",
+  portal_recommendation_type_document: "Documento",
+  portal_recommendation_type_follow_up: "Seguimiento",
+  portal_recommendation_type_imaging: "Diagnóstico por imagen",
+  portal_recommendation_type_lab_test: "Análisis de laboratorio",
+  portal_recommendation_type_medication_review: "Revisión de medicación",
+  portal_recommendation_type_other: "Otro",
+  portal_recommendation_priority_high: "Alta",
+  portal_recommendation_priority_low: "Baja",
+  portal_recommendation_priority_normal: "Normal",
+  portal_recommendation_priority_urgent: "Urgente",
+  portal_recommendation_decision_already_done: "Ya realizado",
+  portal_recommendation_decision_declined: "Rechazado",
+  portal_recommendation_decision_need_consultation: "Consulta solicitada",
+  portal_recommendation_decision_schedule: "Cita solicitada",
+  portal_appointment_type_internal: "Interno",
+  portal_appointment_type_medical: "Médico",
+  portal_appointment_type_non_medical: "No médico",
+  portal_care_path_control: "Control",
+  portal_care_path_followup: "Seguimiento",
+  portal_care_path_preventive: "Preventivo",
+  portal_care_path_regular: "Habitual",
+  portal_time_of_day_afternoon: "Tarde",
+  portal_time_of_day_evening: "Noche",
+  portal_time_of_day_flexible: "Flexible",
+  portal_time_of_day_midday: "Mediodía",
+  portal_time_of_day_morning: "Mañana",
+  portal_order_phase_closure: "Cierre",
+  portal_order_phase_discovery: "Aclaración",
+  portal_order_phase_execution: "Ejecución",
+  portal_order_phase_followup: "Seguimiento",
+  portal_order_phase_intake: "Recepción",
+  portal_concierge_kind_chauffeur: "Chófer",
+  portal_concierge_kind_flight: "Vuelo",
+  portal_concierge_kind_hotel: "Hotel",
+  portal_concierge_kind_other: "Otro",
+  portal_concierge_kind_transfer: "Traslado",
+  portal_concierge_kind_translation_support: "Asistencia de intérprete",
+  portal_concierge_kind_vip_terminal: "Terminal VIP",
+  portal_concierge_source_appointment_bootstrap: "Plan de citas",
+  portal_concierge_source_patient_portal: "Portal del paciente",
+  portal_concierge_source_staff: "Equipo GMED",
+  patient_invoice_service_type_cost_passthrough: "Gasto repercutido",
+  patient_invoice_service_type_medical: "Médico",
+  patient_invoice_service_type_non_medical: "No médico",
+  patient_invoice_service_type_other: "Otro",
+  patient_invoice_ledger_direction_expense: "Gasto",
+  patient_invoice_ledger_direction_income: "Ingreso",
+  patient_invoice_ledger_direction_revenue: "Facturación",
+  patient_invoice_ledger_category_cost_passthrough_revenue: "Ingresos repercutidos",
+  finance_accounting_category_patient_credit: "Saldo a favor del paciente",
+  patient_invoice_ledger_category_provider_expense: "Gasto de proveedor",
+  patient_invoice_ledger_category_service_revenue: "Ingresos por servicios",
+  feedback_status_submitted: "Enviado",
+  feedback_status_reviewed: "Revisado",
+  feedback_status_archived: "Archivado",
+};
+
+function resolvePortalLang(lang?: PortalLang | string): PortalLang {
+  return lang ? normalizePortalLang(lang, getLang()) : getPortalLang();
 }
 
-function portalTranslations() {
-  return translateCatalog(getLang());
+function portalText(key: string, lang?: PortalLang | string): string {
+  const resolved = resolvePortalLang(lang);
+  if (resolved === "en" && PORTAL_EN_LABELS[key]) return PORTAL_EN_LABELS[key];
+  if (resolved === "es" && PORTAL_ES_LABELS[key]) return PORTAL_ES_LABELS[key];
+  return translateCatalog(resolved === "de" ? "de" : "ru").uiText[key] ?? key;
+}
+
+function portalTranslations(lang?: PortalLang | string) {
+  const resolved = resolvePortalLang(lang);
+  return translateCatalog(resolved === "de" ? "de" : "ru");
 }
 
 function portalEnumLabel(
   value: string | null | undefined,
   labelKeys: Partial<Record<string, TranslationKey>>,
+  lang?: PortalLang | string,
 ) {
-  return formatEnumLabelFromKeys(value, labelKeys, portalTranslations());
+  const resolved = resolvePortalLang(lang);
+  if (resolved === "en" || resolved === "es") {
+    const table = resolved === "en" ? PORTAL_EN_LABELS : PORTAL_ES_LABELS;
+    const normalized = value?.trim();
+    if (!normalized) return table.common_not_set;
+    const key = labelKeys[normalized];
+    if (key && table[key]) return table[key];
+    return table.common_unknown_value;
+  }
+  return formatEnumLabelFromKeys(value, labelKeys, portalTranslations(resolved));
 }
 
 const PORTAL_STATUS_LABEL_KEYS = {
@@ -1237,77 +1549,83 @@ const PATIENT_INVOICE_LEDGER_CATEGORY_LABEL_KEYS = {
   service_revenue: "patient_invoice_ledger_category_service_revenue",
 } satisfies Partial<Record<string, TranslationKey>>;
 
-export function portalNotSetLabel() {
-  return portalTranslations().common_not_set;
+export function portalNotSetLabel(lang?: PortalLang | string) {
+  const resolved = resolvePortalLang(lang);
+  if (resolved === "en") return PORTAL_EN_LABELS.common_not_set;
+  if (resolved === "es") return PORTAL_ES_LABELS.common_not_set;
+  return portalTranslations(resolved).common_not_set;
 }
 
-export function portalStatusLabel(value?: string | null) {
-  return portalEnumLabel(value, PORTAL_STATUS_LABEL_KEYS);
+export function portalStatusLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_STATUS_LABEL_KEYS, lang);
 }
 
-export function documentCategoryLabel(value?: string | null) {
-  return portalDocumentValueLabel(value);
+export function documentCategoryLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalDocumentValueLabel(value, lang);
 }
 
-export function invoiceTypeLabel(value: string) {
-  return portalEnumLabel(value, PORTAL_INVOICE_TYPE_LABEL_KEYS);
+export function invoiceTypeLabel(value: string, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_INVOICE_TYPE_LABEL_KEYS, lang);
 }
 
 /** A document type or category: the portal wording, else the staff document label. */
-export function portalDocumentValueLabel(value?: string | null) {
+export function portalDocumentValueLabel(value?: string | null, lang?: PortalLang | string) {
+  const resolved = resolvePortalLang(lang);
   if (value && !(value in PORTAL_DOCUMENT_VALUE_LABEL_KEYS)) {
-    const lang = getLang();
-    const known = knownDocumentCodeLabel(value, (key) => uiText(key, lang));
+    const catalogLang = resolved === "de" ? "de" : "ru";
+    const known = knownDocumentCodeLabel(value, (key) => uiText(key, catalogLang));
     if (known) return known;
   }
-  return portalEnumLabel(value, PORTAL_DOCUMENT_VALUE_LABEL_KEYS);
+  return portalEnumLabel(value, PORTAL_DOCUMENT_VALUE_LABEL_KEYS, resolved);
 }
 
 export function portalDocumentSourceLabel(
   source?: string | null,
   clinic?: string | null,
+  lang?: PortalLang | string,
 ) {
+  const resolved = resolvePortalLang(lang);
   // Staff-side origins (a paper or electronic signature, a template, an
   // upload by the team) are internal: the patient reads the release by the
   // team, never "unknown value" (QA 2026-10-11 B-13).
   if (!source || !(source in PORTAL_DOCUMENT_SOURCE_LABEL_KEYS)) {
-    return clinic || portalTranslations().portal_document_source_portal_release;
+    return clinic || portalText("portal_document_source_portal_release", resolved);
   }
-  return portalEnumLabel(source, PORTAL_DOCUMENT_SOURCE_LABEL_KEYS);
+  return portalEnumLabel(source, PORTAL_DOCUMENT_SOURCE_LABEL_KEYS, resolved);
 }
 
-export function portalOrderPhaseLabel(value?: string | null) {
-  return portalEnumLabel(value, PORTAL_ORDER_PHASE_LABEL_KEYS);
+export function portalOrderPhaseLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_ORDER_PHASE_LABEL_KEYS, lang);
 }
 
-export function privacyRequestSourceLabel(value?: string | null) {
-  return portalEnumLabel(value, PORTAL_PRIVACY_SOURCE_LABEL_KEYS);
+export function privacyRequestSourceLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_PRIVACY_SOURCE_LABEL_KEYS, lang);
 }
 
-export function patientInvoiceServiceTypeLabel(value?: string | null) {
-  return portalEnumLabel(value, PATIENT_INVOICE_SERVICE_TYPE_LABEL_KEYS);
+export function patientInvoiceServiceTypeLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PATIENT_INVOICE_SERVICE_TYPE_LABEL_KEYS, lang);
 }
 
-export function patientInvoiceLedgerDirectionLabel(value?: string | null) {
-  return portalEnumLabel(value, PATIENT_INVOICE_LEDGER_DIRECTION_LABEL_KEYS);
+export function patientInvoiceLedgerDirectionLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PATIENT_INVOICE_LEDGER_DIRECTION_LABEL_KEYS, lang);
 }
 
-export function patientInvoiceLedgerCategoryLabel(value?: string | null) {
-  return portalEnumLabel(value, PATIENT_INVOICE_LEDGER_CATEGORY_LABEL_KEYS);
+export function patientInvoiceLedgerCategoryLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PATIENT_INVOICE_LEDGER_CATEGORY_LABEL_KEYS, lang);
 }
 
 /**
  * "DD.MM.YYYY HH:mm" in Berlin time. A calendar date (an invoice due date)
  * has no time and shows as "DD.MM.YYYY", never as UTC midnight.
  */
-export function formatPortalDateTime(value?: string | null) {
-  if (!value) return portalNotSetLabel();
+export function formatPortalDateTime(value?: string | null, lang?: PortalLang | string) {
+  if (!value) return portalNotSetLabel(lang);
   return formatAppDateTime(value) || value;
 }
 
 /** "DD.MM.YYYY" in every language. */
-export function formatPortalDate(value?: string | null) {
-  if (!value) return portalNotSetLabel();
+export function formatPortalDate(value?: string | null, lang?: PortalLang | string) {
+  if (!value) return portalNotSetLabel(lang);
   return formatAppDate(value) || value;
 }
 
@@ -1368,20 +1686,24 @@ export function portalRequestNeedsDateOrReason(
 
 export const PORTAL_REQUEST_DATE_OR_REASON_KEY = "api_appointment_request_date_or_reason_required";
 
-export function formatPortalFileSize(value?: number | null) {
-  if (!value || value <= 0) return portalNotSetLabel();
+export function formatPortalFileSize(value?: number | null, lang?: PortalLang | string) {
+  if (!value || value <= 0) return portalNotSetLabel(lang);
   if (value < 1024) return `${value} B`;
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function formatPortalCurrency(value: unknown, currency?: string | null) {
-  if (value === null || value === undefined) return portalNotSetLabel();
+export function formatPortalCurrency(
+  value: unknown,
+  currency?: string | null,
+  lang?: PortalLang | string,
+) {
+  if (value === null || value === undefined) return portalNotSetLabel(lang);
   return formatMoneyAmount(value, currency || "EUR");
 }
 
-export function privacyRequestLabel(value: string) {
-  return portalEnumLabel(value, PORTAL_PRIVACY_REQUEST_LABEL_KEYS);
+export function privacyRequestLabel(value: string, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_PRIVACY_REQUEST_LABEL_KEYS, lang);
 }
 
 export function privacyStatusTone(status: string) {
@@ -1399,8 +1721,8 @@ const PORTAL_FEEDBACK_STATUS_LABEL_KEYS = {
   archived: "feedback_status_archived",
 } satisfies Partial<Record<string, TranslationKey>>;
 
-export function feedbackStatusLabel(status?: string | null) {
-  return portalEnumLabel(status, PORTAL_FEEDBACK_STATUS_LABEL_KEYS);
+export function feedbackStatusLabel(status?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(status, PORTAL_FEEDBACK_STATUS_LABEL_KEYS, lang);
 }
 
 /**
@@ -1411,11 +1733,12 @@ export function feedbackStatusLabel(status?: string | null) {
 export function portalDocumentTypeLabels(
   art?: string | null,
   category?: string | null,
+  lang?: PortalLang | string,
 ): string[] {
   const labels: string[] = [];
   for (const value of [art, category]) {
     if (!value?.trim()) continue;
-    const label = portalDocumentValueLabel(value);
+    const label = portalDocumentValueLabel(value, lang);
     if (!labels.some((existing) => existing.toLowerCase() === label.toLowerCase())) {
       labels.push(label);
     }
@@ -1444,13 +1767,20 @@ export function feedbackStatusTone(status: string) {
 }
 
 /** One decimal with a decimal comma ("4,5"), as on the staff feedback page. */
-export function formatPortalAverage(value?: number | null) {
-  if (typeof value !== "number" || Number.isNaN(value)) return portalNotSetLabel();
+export function formatPortalAverage(value?: number | null, lang?: PortalLang | string) {
+  if (typeof value !== "number" || Number.isNaN(value)) return portalNotSetLabel(lang);
   return value.toFixed(1).replace(".", ",");
 }
 
-export function npsBandLabel(value: number) {
-  const translations = portalTranslations();
+export function npsBandLabel(value: number, lang?: PortalLang | string) {
+  const resolved = resolvePortalLang(lang);
+  if (resolved === "en" || resolved === "es") {
+    const table = resolved === "en" ? PORTAL_EN_LABELS : PORTAL_ES_LABELS;
+    if (value >= 9) return table.portal_nps_band_promoter;
+    if (value >= 7) return table.portal_nps_band_passive;
+    return table.portal_nps_band_detractor;
+  }
+  const translations = portalTranslations(resolved);
   if (value >= 9) return translations.portal_nps_band_promoter;
   if (value >= 7) return translations.portal_nps_band_passive;
   return translations.portal_nps_band_detractor;
@@ -1483,16 +1813,16 @@ export function recommendationStatusTone(status: string) {
   return STATUS_TONE.info;
 }
 
-export function recommendationTypeLabel(value?: string | null) {
-  return portalEnumLabel(value, PORTAL_RECOMMENDATION_TYPE_LABEL_KEYS);
+export function recommendationTypeLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_RECOMMENDATION_TYPE_LABEL_KEYS, lang);
 }
 
-export function recommendationPriorityLabel(value?: string | null) {
-  return portalEnumLabel(value, PORTAL_RECOMMENDATION_PRIORITY_LABEL_KEYS);
+export function recommendationPriorityLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_RECOMMENDATION_PRIORITY_LABEL_KEYS, lang);
 }
 
-export function recommendationDecisionLabel(value?: string | null) {
-  return portalEnumLabel(value, PORTAL_RECOMMENDATION_DECISION_LABEL_KEYS);
+export function recommendationDecisionLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_RECOMMENDATION_DECISION_LABEL_KEYS, lang);
 }
 
 export function nextActionTone(kind: string, priority?: string | null) {
@@ -1530,20 +1860,20 @@ export function followupStatusTone(status: string) {
   return STATUS_TONE.neutral;
 }
 
-export function appointmentTypeLabel(value?: string | null) {
-  return portalEnumLabel(value, PORTAL_APPOINTMENT_TYPE_LABEL_KEYS);
+export function appointmentTypeLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_APPOINTMENT_TYPE_LABEL_KEYS, lang);
 }
 
-export function appointmentCarePathKindLabel(value?: string | null) {
-  return portalEnumLabel(value, PORTAL_CARE_PATH_LABEL_KEYS);
+export function appointmentCarePathKindLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_CARE_PATH_LABEL_KEYS, lang);
 }
 
-export function appointmentTimeOfDayLabel(value?: string | null) {
-  return portalEnumLabel(value || "flexible", PORTAL_TIME_OF_DAY_LABEL_KEYS);
+export function appointmentTimeOfDayLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value || "flexible", PORTAL_TIME_OF_DAY_LABEL_KEYS, lang);
 }
 
-export function conciergeServiceKindLabel(value?: string | null) {
-  return portalEnumLabel(value, PORTAL_CONCIERGE_KIND_LABEL_KEYS);
+export function conciergeServiceKindLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_CONCIERGE_KIND_LABEL_KEYS, lang);
 }
 
 export function conciergeServiceStatusTone(status: string) {
@@ -1555,8 +1885,8 @@ export function conciergeServiceStatusTone(status: string) {
   return STATUS_TONE.warning;
 }
 
-export function conciergeServiceSourceLabel(value?: string | null) {
-  return portalEnumLabel(value, PORTAL_CONCIERGE_SOURCE_LABEL_KEYS);
+export function conciergeServiceSourceLabel(value?: string | null, lang?: PortalLang | string) {
+  return portalEnumLabel(value, PORTAL_CONCIERGE_SOURCE_LABEL_KEYS, lang);
 }
 
 async function fetchPortalBlob(path: string) {
@@ -1723,8 +2053,57 @@ export const PORTAL_LANGUAGE_HELPERS = {
   recommendationTypeLabel,
 };
 
-export function usePortalLabels() {
-  return useLanguageBound(PORTAL_LANGUAGE_HELPERS);
+function buildPortalLabels(effectiveLang: PortalLang) {
+  return {
+    appointmentCarePathKindLabel: (value?: string | null) =>
+      appointmentCarePathKindLabel(value, effectiveLang),
+    appointmentTimeOfDayLabel: (value?: string | null) =>
+      appointmentTimeOfDayLabel(value, effectiveLang),
+    appointmentTypeLabel: (value?: string | null) => appointmentTypeLabel(value, effectiveLang),
+    conciergeServiceKindLabel: (value?: string | null) =>
+      conciergeServiceKindLabel(value, effectiveLang),
+    conciergeServiceSourceLabel: (value?: string | null) =>
+      conciergeServiceSourceLabel(value, effectiveLang),
+    feedbackStatusLabel: (status?: string | null) => feedbackStatusLabel(status, effectiveLang),
+    formatPortalAverage: (value?: number | null) => formatPortalAverage(value, effectiveLang),
+    formatPortalCurrency: (value: unknown, currency?: string | null) =>
+      formatPortalCurrency(value, currency, effectiveLang),
+    formatPortalDate: (value?: string | null) => formatPortalDate(value, effectiveLang),
+    formatPortalDateTime: (value?: string | null) => formatPortalDateTime(value, effectiveLang),
+    formatPortalFileSize: (value?: number | null) => formatPortalFileSize(value, effectiveLang),
+    invoiceTypeLabel: (value: string) => invoiceTypeLabel(value, effectiveLang),
+    npsBandLabel: (value: number) => npsBandLabel(value, effectiveLang),
+    patientInvoiceLedgerCategoryLabel: (value?: string | null) =>
+      patientInvoiceLedgerCategoryLabel(value, effectiveLang),
+    patientInvoiceLedgerDirectionLabel: (value?: string | null) =>
+      patientInvoiceLedgerDirectionLabel(value, effectiveLang),
+    portalDocumentTypeLabels: (art?: string | null, category?: string | null) =>
+      portalDocumentTypeLabels(art, category, effectiveLang),
+    portalNotSetLabel: () => portalNotSetLabel(effectiveLang),
+    portalOrderPhaseLabel: (value?: string | null) =>
+      portalOrderPhaseLabel(value, effectiveLang),
+    portalStatusLabel: (value?: string | null) => portalStatusLabel(value, effectiveLang),
+    privacyRequestLabel: (value: string) => privacyRequestLabel(value, effectiveLang),
+    recommendationDecisionLabel: (value?: string | null) =>
+      recommendationDecisionLabel(value, effectiveLang),
+    recommendationPriorityLabel: (value?: string | null) =>
+      recommendationPriorityLabel(value, effectiveLang),
+    recommendationTypeLabel: (value?: string | null) =>
+      recommendationTypeLabel(value, effectiveLang),
+  };
+}
+
+export function usePortalLabels(explicitLang?: PortalLang | string) {
+  const { lang } = useLang();
+  const { portalLang } = usePortalLang();
+  const user = useOptionalAuthUser();
+  const effectiveLang: PortalLang = explicitLang
+    ? normalizePortalLang(explicitLang, lang)
+    : user?.role === "patient"
+      ? portalLang
+      : lang;
+
+  return useMemo(() => buildPortalLabels(effectiveLang), [effectiveLang]);
 }
 
 /** What Mollie reports after the return to «Мои счета». */
@@ -1742,39 +2121,61 @@ export type PortalMollieStatus =
 /** The notice after the return from Mollie: paid, still processing, failed, or poll error. */
 export function portalMollieReturnNotice(
   status: PortalMollieStatus | string,
-  lang: string,
+  lang: PortalLang | string,
   bookingProblem?: string | null,
 ): { tone: "success" | "info" | "error"; text: string } {
-  const de = lang === "de";
+  const resolved = normalizePortalLang(lang, "ru");
   if (bookingProblem && bookingProblem !== "authorized_capture_required") {
     return {
       tone: "error",
-      text: de
-        ? "Die Zahlung ist bei Mollie eingegangen, konnte dieser Rechnung jedoch nicht automatisch zugeordnet werden. Unsere Buchhaltung prüft den Vorgang."
-        : "Оплата прошла в Mollie, но не могла быть автоматически зачислена на этот счёт. Бухгалтерия проверит операцию.",
+      text: selectPortalCopy(resolved, {
+        de: "Die Zahlung ist bei Mollie eingegangen, konnte dieser Rechnung jedoch nicht automatisch zugeordnet werden. Unsere Buchhaltung prüft den Vorgang.",
+        ru: "Оплата прошла в Mollie, но не могла быть автоматически зачислена на этот счёт. Бухгалтерия проверит операцию.",
+        en: "The payment was received by Mollie, but could not be matched to this invoice automatically. Our billing team will review it.",
+        es: "El pago se recibió en Mollie, pero no pudo asignarse automáticamente a esta factura. Nuestro equipo de facturación lo revisará.",
+      }),
     };
   }
   if (status === "paid") {
-    return { tone: "success", text: de ? "Zahlung erhalten. Vielen Dank!" : "Оплата получена. Спасибо!" };
+    return {
+      tone: "success",
+      text: selectPortalCopy(resolved, {
+        de: "Zahlung erhalten. Vielen Dank!",
+        ru: "Оплата получена. Спасибо!",
+        en: "Payment received. Thank you!",
+        es: "Pago recibido. ¡Muchas gracias!",
+      }),
+    };
   }
   if (status === "error") {
     return {
       tone: "error",
-      text: de
-        ? "Der Zahlungsstatus konnte derzeit nicht abgerufen werden. Bitte aktualisieren Sie die Seite, um den Status erneut zu prüfen."
-        : "Не удалось проверить статус оплаты. Нажмите «Обновить», чтобы проверить статус повторно.",
+      text: selectPortalCopy(resolved, {
+        de: "Der Zahlungsstatus konnte derzeit nicht abgerufen werden. Bitte aktualisieren Sie die Seite, um den Status erneut zu prüfen.",
+        ru: "Не удалось проверить статус оплаты. Нажмите «Обновить», чтобы проверить статус повторно.",
+        en: "The payment status could not be checked right now. Please refresh the page to check again.",
+        es: "No se pudo comprobar el estado del pago en este momento. Actualice la página para comprobarlo de nuevo.",
+      }),
     };
   }
   if (status === "canceled" || status === "expired" || status === "failed") {
     return {
       tone: "error",
-      text: de ? "Die Zahlung wurde nicht abgeschlossen." : "Оплата не завершена.",
+      text: selectPortalCopy(resolved, {
+        de: "Die Zahlung wurde nicht abgeschlossen.",
+        ru: "Оплата не завершена.",
+        en: "The payment was not completed.",
+        es: "El pago no se completó.",
+      }),
     };
   }
   return {
     tone: "info",
-    text: de
-      ? "Die Zahlung wird noch bearbeitet. Der Status wird automatisch aktualisiert."
-      : "Оплата ещё обрабатывается. Статус обновится автоматически.",
+    text: selectPortalCopy(resolved, {
+      de: "Die Zahlung wird noch bearbeitet. Der Status wird automatisch aktualisiert.",
+      ru: "Оплата ещё обрабатывается. Статус обновится автоматически.",
+      en: "The payment is still being processed. The status will update automatically.",
+      es: "El pago aún se está procesando. El estado se actualizará automáticamente.",
+    }),
   };
 }

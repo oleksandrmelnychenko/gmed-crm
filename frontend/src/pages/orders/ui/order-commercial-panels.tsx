@@ -23,6 +23,7 @@ import { StaffLink } from "@/components/staff-link";
 import { Banner, StatusBadge, type StatusTone } from "@/components/ui-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { FieldAudienceBadge, fieldAudienceInputClass } from "@/components/ui/field-audience-badge";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { StatusChip } from "@/components/ui/status-chip";
 import { toast } from "@/components/ui/toast";
@@ -733,10 +734,25 @@ export function OrderQuotesEmbeddedPanel({
                       ) : null}
 
                       {fullQuote.notes?.trim() ? (
-                        <p className="whitespace-pre-wrap break-words text-muted-foreground">
-                          <span className="font-medium text-foreground/80">{tx("Примечание", "Notiz")}: </span>
-                          {fullQuote.notes.trim()}
-                        </p>
+                        <div className={cn("space-y-1 rounded-lg border px-2.5 py-2 text-muted-foreground", fieldAudienceInputClass("patient"))}>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-foreground/80">{tx("Примечание", "Notiz")}</span>
+                            <FieldAudienceBadge audience="patient" lang={lang} />
+                          </div>
+                          <p className="whitespace-pre-wrap break-words">{fullQuote.notes.trim()}</p>
+                        </div>
+                      ) : null}
+
+                      {fullQuote.internal_note?.trim() ? (
+                        <div className={cn("space-y-1 rounded-lg border px-2.5 py-2 text-muted-foreground", fieldAudienceInputClass("internal"))}>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-foreground/80">
+                              {tx("Внутренняя заметка", "Interne Notiz")}
+                            </span>
+                            <FieldAudienceBadge audience="internal" lang={lang} />
+                          </div>
+                          <p className="whitespace-pre-wrap break-words">{fullQuote.internal_note.trim()}</p>
+                        </div>
                       ) : null}
                     </div>
                   </div>
@@ -1516,12 +1532,27 @@ export function OrderPatientInvoicesPanel({
                       ) : null}
 
                       {fullInvoice.notes?.trim() ? (
-                        <p className="whitespace-pre-wrap break-words text-muted-foreground">
-                          <span className="font-medium text-foreground/80">
-                            {tx("Примечание", "Notiz")}:{" "}
-                          </span>
-                          {fullInvoice.notes.trim()}
-                        </p>
+                        <div className={cn("space-y-1 rounded-lg border px-2.5 py-2 text-muted-foreground", fieldAudienceInputClass("patient"))}>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-foreground/80">
+                              {tx("Примечание", "Notiz")}
+                            </span>
+                            <FieldAudienceBadge audience="patient" lang={lang} />
+                          </div>
+                          <p className="whitespace-pre-wrap break-words">{fullInvoice.notes.trim()}</p>
+                        </div>
+                      ) : null}
+
+                      {fullInvoice.internal_note?.trim() ? (
+                        <div className={cn("space-y-1 rounded-lg border px-2.5 py-2 text-muted-foreground", fieldAudienceInputClass("internal"))}>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-foreground/80">
+                              {tx("Внутренняя заметка", "Interne Notiz")}
+                            </span>
+                            <FieldAudienceBadge audience="internal" lang={lang} />
+                          </div>
+                          <p className="whitespace-pre-wrap break-words">{fullInvoice.internal_note.trim()}</p>
+                        </div>
                       ) : null}
 
                       <div className="flex justify-end border-t border-border/50 pt-2">

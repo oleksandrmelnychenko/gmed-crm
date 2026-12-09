@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { loginRedirectState } from "@/lib/login-redirect";
 import { useLang } from "@/lib/i18n";
 import { NavStateProvider } from "@/lib/nav-state";
+import { usePortalLang } from "@/lib/portal-i18n";
 import {
   canAccessLeadPortalRoute,
   canAccessPatientPortalRoute,
@@ -85,7 +86,8 @@ export function AuthenticatedAppShell() {
 
 function AuthenticatedAppShellContent() {
   const { user, refreshUser } = useAuth();
-  const { lang, t } = useLang();
+  const { t } = useLang();
+  const { portalLang, ptx } = usePortalLang();
   const location = useLocation();
   const { staffGo } = useStaffNavigate();
   const patientId = usePortalPatientId(user?.id);
@@ -153,13 +155,18 @@ function AuthenticatedAppShellContent() {
         <PortalPatientSwitcherBanner
           patients={patients}
           selectedPatientId={patientId}
-          lang={lang}
+          lang={portalLang}
           onSelect={handleSelectPortalPatient}
         />
       ) : null}
       {needsPatient ? (
         <p className="p-6 text-muted-foreground">
-          {lang === "de" ? "Wählen Sie, für wen Sie das Portal öffnen möchten." : "Выберите, для кого открыть кабинет."}
+          {ptx({
+            de: "Wählen Sie, für wen Sie das Portal öffnen möchten.",
+            ru: "Выберите, для кого открыть кабинет.",
+            en: "Please choose whose portal profile you want to open.",
+            es: "Seleccione para quién desea abrir el portal.",
+          })}
         </p>
       ) : refreshingPick ? (
         <div
@@ -167,7 +174,14 @@ function AuthenticatedAppShellContent() {
           className="flex min-h-[240px] items-center justify-center gap-2 text-sm text-muted-foreground"
         >
           <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-          <span>{t.common_loading}</span>
+          <span>
+            {ptx({
+              de: t.common_loading,
+              ru: t.common_loading,
+              en: "Loading…",
+              es: "Cargando…",
+            })}
+          </span>
         </div>
       ) : subscriptionLocked ? (
         <PortalSubscriptionLock paused={subscriptionPaused} />

@@ -10,6 +10,11 @@ import {
   type Notification,
   useTopbarLabels,
 } from "@/components/topbar-data";
+import {
+  ScreenTranslateButton,
+  ScreenTranslationDisclaimer,
+  useScreenTranslation,
+} from "@/components/screen-translation";
 import { Button } from "@/components/ui/button";
 import { StatusChip } from "@/components/ui/status-chip";
 import { PortalDateChip } from "./ui/portal-page-layout";
@@ -24,7 +29,7 @@ import {
 } from "@/components/ui-shell";
 import { clearApiCache } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { useLang } from "@/lib/i18n";
+import { usePortalLang, type PortalLang } from "@/lib/portal-i18n";
 import { patientEventFamily } from "@/lib/patient-event-notifications";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
@@ -40,7 +45,27 @@ const PORTAL_NOTIFICATION_EVENTS = [
 
 type ReadFilter = "all" | "unread" | "read";
 
-const COPY = {
+const COPY: Record<
+  PortalLang,
+  {
+    title: string;
+    unread: string;
+    refresh: string;
+    markAll: string;
+    markAllShort: string;
+    all: string;
+    onlyUnread: string;
+    onlyRead: string;
+    filterLabel: string;
+    empty: string;
+    open: string;
+    markRead: string;
+    read: string;
+    new: string;
+    loadError: string;
+    actionError: string;
+  }
+> = {
   de: {
     title: "Meine Benachrichtigungen",
     unread: "Ungelesen",
@@ -77,38 +102,110 @@ const COPY = {
     loadError: "Не удалось загрузить уведомления.",
     actionError: "Не удалось обновить уведомление.",
   },
-} as const;
+  en: {
+    title: "My notifications",
+    unread: "Unread",
+    refresh: "Refresh",
+    markAll: "Mark all as read",
+    markAllShort: "Mark all read",
+    all: "All",
+    onlyUnread: "Unread",
+    onlyRead: "Read",
+    filterLabel: "Filter notifications",
+    empty: "There are no notifications for this filter.",
+    open: "Open",
+    markRead: "Mark as read",
+    read: "Read",
+    new: "New",
+    loadError: "Failed to load notifications.",
+    actionError: "Failed to update notification.",
+  },
+  es: {
+    title: "Mis notificaciones",
+    unread: "No leídas",
+    refresh: "Actualizar",
+    markAll: "Marcar todas como leídas",
+    markAllShort: "Todas leídas",
+    all: "Todas",
+    onlyUnread: "No leídas",
+    onlyRead: "Leídas",
+    filterLabel: "Filtrar notificaciones",
+    empty: "No hay notificaciones para este filtro.",
+    open: "Abrir",
+    markRead: "Marcar como leída",
+    read: "Leída",
+    new: "Nueva",
+    loadError: "No se pudieron cargar las notificaciones.",
+    actionError: "No se pudo actualizar la notificación.",
+  },
+};
 
-function notificationCategory(item: Notification, lang: "de" | "ru") {
-  const labels: Record<string, [string, string]> = {
-    appointment: ["Termin", "Визит"],
-    appointment_request: ["Terminanfrage", "Запрос визита"],
-    concierge_service: ["Concierge-Service", "Консьерж-сервис"],
-    document: ["Dokument", "Документ"],
-    translation_request: ["Übersetzung", "Перевод"],
-    invoice: ["Rechnung", "Счёт"],
-    recommendation: ["Empfehlung", "Рекомендация"],
-    service_package: ["Abonnement", "Подписка"],
-    patient_service_package: ["Abonnement", "Подписка"],
-    privacy_request: ["Datenschutz", "Конфиденциальность"],
-    feedback: ["Feedback", "Отзыв"],
-    message_peer: ["Nachricht", "Сообщение"],
+function notificationCategory(item: Notification, lang: PortalLang): string {
+  const labels: Record<string, Record<PortalLang, string>> = {
+    appointment: { de: "Termin", ru: "Визит", en: "Visit", es: "Cita" },
+    appointment_request: {
+      de: "Terminanfrage",
+      ru: "Запрос визита",
+      en: "Appointment request",
+      es: "Solicitud de cita",
+    },
+    concierge_service: {
+      de: "Concierge-Service",
+      ru: "Консьерж-сервис",
+      en: "Concierge service",
+      es: "Servicio de conserjería",
+    },
+    document: { de: "Dokument", ru: "Документ", en: "Document", es: "Documento" },
+    translation_request: {
+      de: "Übersetzung",
+      ru: "Перевод",
+      en: "Translation",
+      es: "Traducción",
+    },
+    invoice: { de: "Rechnung", ru: "Счёт", en: "Invoice", es: "Factura" },
+    recommendation: {
+      de: "Empfehlung",
+      ru: "Рекомендация",
+      en: "Recommendation",
+      es: "Recomendación",
+    },
+    service_package: {
+      de: "Abonnement",
+      ru: "Подписка",
+      en: "Subscription",
+      es: "Suscripción",
+    },
+    patient_service_package: {
+      de: "Abonnement",
+      ru: "Подписка",
+      en: "Subscription",
+      es: "Suscripción",
+    },
+    privacy_request: {
+      de: "Datenschutz",
+      ru: "Конфиденциальность",
+      en: "Privacy",
+      es: "Privacidad",
+    },
+    feedback: { de: "Feedback", ru: "Отзыв", en: "Feedback", es: "Valoración" },
+    message_peer: { de: "Nachricht", ru: "Сообщение", en: "Message", es: "Mensaje" },
   };
   // A notice of a new entity type (or none) carries the label of its
   // family: a visit, a service, an invoice.
   const family = patientEventFamily(item);
   const familyType = family === "appointment" ? "appointment" : family === "service" ? "concierge_service" : family === "money" ? "invoice" : "";
   const label = labels[item.entity_type ?? ""] ?? labels[familyType];
-  return label ? label[lang === "de" ? 0 : 1] : lang === "de" ? "Portal" : "Портал";
+  if (label) return label[lang];
+  return lang === "ru" ? "Портал" : "Portal";
 }
 
 export function PatientNotificationsPage() {
   const { localizedNotificationCopy } = useTopbarLabels();
   const { user } = useAuth();
-  const { lang } = useLang();
+  const { portalLang } = usePortalLang();
   const { staffGo } = useStaffNavigate();
-  const copy = COPY[lang === "de" ? "de" : "ru"];
-  const portalLang = lang === "de" ? "de" : "ru";
+  const copy = COPY[portalLang];
+  const notificationSourceLang: "de" | "ru" = portalLang === "ru" ? "ru" : "de";
   const isPatient = user?.role === "patient";
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [filter, setFilter] = useState<ReadFilter>("all");
@@ -208,6 +305,21 @@ export function PatientNotificationsPage() {
     }
   }
 
+  const localizedEntries = useMemo(
+    () =>
+      visibleNotifications.map((item) => ({
+        item,
+        text: localizedNotificationCopy(item, notificationSourceLang, "patient"),
+      })),
+    [localizedNotificationCopy, notificationSourceLang, visibleNotifications],
+  );
+
+  const translation = useScreenTranslation(
+    localizedEntries.flatMap(({ text }) => [text.title, text.body]),
+    portalLang,
+  );
+  const { tr } = translation;
+
   if (loading) return <TabLoader />;
 
   return (
@@ -216,6 +328,7 @@ export function PatientNotificationsPage() {
         title={copy.title}
         actions={
           <>
+            <ScreenTranslateButton translation={translation} lang={portalLang} />
             <span className="self-center max-lg:col-span-2 max-lg:justify-self-start"><CountBadge>{copy.unread}: {unreadCount}</CountBadge></span>
             <Button
               type="button"
@@ -245,6 +358,8 @@ export function PatientNotificationsPage() {
         }
       />
 
+      <ScreenTranslationDisclaimer translation={translation} lang={portalLang} />
+
       {error ? <Banner tone="error" withIcon>{error}</Banner> : null}
 
       <section className="space-y-3">
@@ -270,10 +385,8 @@ export function PatientNotificationsPage() {
           <EmptyCell>{copy.empty}</EmptyCell>
         ) : (
           <div className="grid gap-3 xl:grid-cols-2">
-            {visibleNotifications.map((item) => {
+            {localizedEntries.map(({ item, text }) => {
               const href = notificationHrefForRole(item, "patient");
-              // Server notifications are worded in the portal language.
-              const text = localizedNotificationCopy(item, portalLang, "patient");
               return (
                 <article
                   key={item.id}
@@ -289,11 +402,11 @@ export function PatientNotificationsPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                         <Bell aria-hidden="true" className="size-4 shrink-0 text-muted-foreground sm:hidden" />
-                        <p className="text-sm font-semibold text-foreground">{text.title}</p>
+                        <p className="text-sm font-semibold text-foreground">{tr(text.title)}</p>
                         <StatusChip>{notificationCategory(item, portalLang)}</StatusChip>
                         <StatusChip tone={item.is_read ? "neutral" : "warning"}>{item.is_read ? copy.read : copy.new}</StatusChip>
                       </div>
-                      {text.body ? <p className="mt-2 text-sm leading-6 text-foreground">{text.body}</p> : null}
+                      {text.body ? <p className="mt-2 text-sm leading-6 text-foreground">{tr(text.body)}</p> : null}
                       <div className="mt-2"><PortalDateChip timestamp={item.created_at} /></div>
                     </div>
                   </div>

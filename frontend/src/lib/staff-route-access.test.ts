@@ -604,3 +604,23 @@ describe("lead cabinet routes (owner decision 2026-10-03)", () => {
     expect(canAccessPatientPortalRoute("/trusted-persons")).toBe(true);
   });
 });
+
+describe("translation glossary route access", () => {
+  it("opens /admin/translation-glossary to authorized staff roles only", () => {
+    for (const role of [
+      "ceo",
+      "ceo_assistant",
+      "patient_manager",
+      "teamlead_interpreter",
+      "interpreter",
+      "it_admin",
+    ] as const) {
+      expect(canAccessStaffRoute(role, "/admin/translation-glossary"), role).toBe(true);
+      expect(nav(role), role).toContain("/admin/translation-glossary");
+    }
+
+    for (const role of ["billing", "sales", "concierge", "patient"] as const) {
+      expect(canAccessStaffRoute(role, "/admin/translation-glossary"), role).toBe(false);
+    }
+  });
+});

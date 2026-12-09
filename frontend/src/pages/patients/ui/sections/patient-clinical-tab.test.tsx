@@ -16,6 +16,10 @@ import type { ProviderSummary } from "@/pages/providers/model/types";
 
 import { DiagnosisTreeSection } from "./diagnosis-tree";
 import {
+  PatientAllergySection,
+  PatientClinicalWarningSection,
+} from "./patient-clinical-entry-sections";
+import {
   CLINICAL_PROVIDER_QUERY,
   PatientClinicalTab,
   PatientMedicationTable,
@@ -842,5 +846,132 @@ describe("profile CAVE text (QA F-2 2026-11-30)", () => {
     expect(caveTitle).toBeLessThan(html.indexOf("Antikoagulation: Marcumar"));
     // The allergy column keeps its own (empty) list.
     expect(html.indexOf("Аллергии")).toBeLessThan(caveTitle);
+  });
+});
+
+describe("PatientAllergySection medical classification", () => {
+  it("renders medically critical allergies first in a highlighted group ahead of other and legacy entries", () => {
+    const html = renderToStaticMarkup(
+      <PatientAllergySection
+        lang="ru"
+        canManage
+        onSave={async () => undefined}
+        items={[
+          {
+            id: "a-pollen",
+            kind: "allergie",
+            allergy_category: "other",
+            label: "Берёзовая пыльца",
+            reaction: "Ринит",
+            severity: "mild",
+            note: null,
+          },
+          {
+            id: "a-legacy",
+            kind: "allergie",
+            allergy_category: null,
+            label: "Арахис (архивная запись)",
+            reaction: null,
+            severity: null,
+            note: null,
+          },
+          {
+            id: "a-penicillin",
+            kind: "allergie",
+            allergy_category: "medication",
+            label: "Пенициллин",
+            reaction: "Анафилаксия",
+            severity: "life_threatening",
+            note: null,
+          },
+          {
+            id: "a-latex",
+            kind: "allergie",
+            allergy_category: "latex",
+            label: "Латекс",
+            reaction: null,
+            severity: "severe",
+            note: null,
+          },
+        ]}
+      />,
+    );
+
+    const criticalBlockIdx = html.indexOf('data-testid="allergy-group-critical"');
+    const otherBlockIdx = html.indexOf('data-testid="allergy-group-other"');
+    expect(criticalBlockIdx).toBeGreaterThan(-1);
+    expect(otherBlockIdx).toBeGreaterThan(criticalBlockIdx);
+
+    expect(html).toContain("Медицински значимые аллергии");
+    expect(html).toContain("Другие аллергии");
+    expect(html).toContain("Медикаменты");
+    expect(html).toContain("Латекс");
+    expect(html).toContain("Арахис (архивная запись)");
+
+    const penicillinIdx = html.indexOf("Пенициллин");
+    const latexIdx = html.indexOf("Латекс");
+    const pollenIdx = html.indexOf("Берёзовая пыльца");
+    const legacyIdx = html.indexOf("Арахис (архивная запись)");
+    expect(penicillinIdx).toBeLessThan(latexIdx);
+    expect(latexIdx).toBeLessThan(pollenIdx);
+    expect(pollenIdx).toBeLessThan(legacyIdx);
+  });
+
+  it("localizes critical and general allergy groups in German and preserves CAVE rendering", () => {
+    const allergyHtml = renderToStaticMarkup(
+      <PatientClinicalWarningSection
+        kind="allergie"
+        lang="de"
+        canManage={false}
+        onSave={async () => undefined}
+        items={[
+          {
+            id: "a-km",
+            kind: "allergie",
+            allergy_category: "contrast_media",
+            label: "Kontrastmittel",
+            reaction: null,
+            severity: "severe",
+            note: null,
+          },
+          {
+            id: "a-food",
+            kind: "allergie",
+            allergy_category: "other",
+            label: "Erdnüsse",
+            reaction: null,
+            severity: "mild",
+            note: null,
+          },
+        ]}
+      />,
+    );
+    expect(allergyHtml).toContain("Medizinisch relevante Allergien");
+    expect(allergyHtml).toContain("Sonstige Allergien");
+    expect(allergyHtml).toContain("Kontrastmittel");
+    expect(allergyHtml).toContain("Erdnüsse");
+    expect(allergyHtml.indexOf("Kontrastmittel")).toBeLessThan(allergyHtml.indexOf("Erdnüsse"));
+
+    const caveHtml = renderToStaticMarkup(
+      <PatientClinicalWarningSection
+        kind="cave"
+        lang="de"
+        canManage={false}
+        onSave={async () => undefined}
+        items={[
+          {
+            id: "c-1",
+            kind: "cave",
+            label: "Antikoagulation",
+            reaction: null,
+            severity: null,
+            note: "Marcumar",
+          },
+        ]}
+      />,
+    );
+    expect(caveHtml).toContain("CAVE");
+    expect(caveHtml).toContain("Antikoagulation");
+    expect(caveHtml).not.toContain("allergy-group-critical");
   });
 });

@@ -15951,11 +15951,25 @@ async fn get_patient_clinical(
         .collect::<Vec<_>>();
 
     // Allergien & CAVE: two CRUD lists backed by one table, split by `kind`.
+    // Medically critical allergy categories always sort before general (`other`)
+    // and legacy uncategorized entries.
     let warning_rows = sqlx::query(
-        r#"SELECT id, kind, label, reaction, severity, note
+        r#"SELECT id, kind, label, allergy_category, reaction, severity, note
            FROM patient_clinical_warnings
            WHERE patient_id = $1
-           ORDER BY kind, sort_order, created_at"#,
+           ORDER BY kind,
+                    CASE allergy_category
+                        WHEN 'medication' THEN 0
+                        WHEN 'plaster' THEN 1
+                        WHEN 'contrast_media' THEN 2
+                        WHEN 'iodine' THEN 3
+                        WHEN 'latex' THEN 4
+                        WHEN 'other' THEN 5
+                        ELSE 6
+                    END,
+                    sort_order,
+                    created_at,
+                    id"#,
     )
     .bind(patient_uuid)
     .fetch_all(&mut *snapshot)
@@ -15970,6 +15984,7 @@ async fn get_patient_clinical(
             "id": row.get::<Uuid, _>("id"),
             "kind": row.get::<String, _>("kind"),
             "label": row.get::<String, _>("label"),
+            "allergy_category": row.get::<Option<String>, _>("allergy_category"),
             "reaction": row.get::<Option<String>, _>("reaction"),
             "severity": row.get::<Option<String>, _>("severity"),
             "note": row.get::<Option<String>, _>("note"),
@@ -18290,15 +18305,67 @@ struct PatientProcedureInput {
     note: Option<String>,
 }
 
+pub(crate) const CRITICAL_ALLERGY_CATEGORIES: &[&str] =
+    &["medication", "plaster", "contrast_media", "iodine", "latex"];
+
+pub(crate) const ALLERGY_CATEGORIES: &[&str] = &[
+    "medication",
+    "plaster",
+    "contrast_media",
+    "iodine",
+    "latex",
+    "other",
+];
+
+pub(crate) fn is_critical_allergy_category(category: Option<&str>) -> bool {
+    category.is_some_and(|value| CRITICAL_ALLERGY_CATEGORIES.contains(&value))
+}
+
+pub(crate) fn allergy_category_sort_rank(category: Option<&str>) -> u8 {
+    match category {
+        Some("medication") => 0,
+        Some("plaster") => 1,
+        Some("contrast_media") => 2,
+        Some("iodine") => 3,
+        Some("latex") => 4,
+        Some("other") => 5,
+        _ => 6,
+    }
+}
+
+/// Validates an optional `allergy_category` input for a clinical warning.
+/// For `cave` rows this always clears to `None`; for `allergie` rows empty/missing
+/// input is allowed (`None`) while any unknown category is rejected with HTTP 422.
+pub(crate) fn parse_allergy_category_input(
+    is_allergie: bool,
+    raw: Option<&str>,
+) -> Result<Option<&'static str>, &'static str> {
+    if !is_allergie {
+        return Ok(None);
+    }
+    let Some(trimmed) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let lower = trimmed.to_ascii_lowercase();
+    ALLERGY_CATEGORIES
+        .iter()
+        .copied()
+        .find(|candidate| *candidate == lower)
+        .map(Some)
+        .ok_or("Invalid allergy_category")
+}
+
 /// One Allergie/CAVE entry from the replace-all clinical-warnings save. `kind`
-/// is taken from the request body (not per item); `reaction`/`severity` are
-/// allergy-only and ignored for CAVE rows.
+/// is taken from the request body (not per item); `allergy_category`/`reaction`/`severity`
+/// are allergy-only and ignored for CAVE rows.
 #[derive(Deserialize, serde::Serialize)]
 struct PatientClinicalWarningInput {
     #[serde(default)]
     id: Option<String>,
     #[serde(default)]
     label: Option<String>,
+    #[serde(default)]
+    allergy_category: Option<String>,
     #[serde(default)]
     reaction: Option<String>,
     #[serde(default)]
@@ -18477,6 +18544,13 @@ async fn save_patient_clinical_warnings(
         return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid kind");
     };
     let is_allergie = kind == "allergie";
+    let mut parsed_categories = Vec::with_capacity(body.items.len());
+    for item in &body.items {
+        match parse_allergy_category_input(is_allergie, item.allergy_category.as_deref()) {
+            Ok(category) => parsed_categories.push(category),
+            Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
+        }
+    }
 
     let retention_years = load_patient_clinical_retention_years(&state, 30).await;
     let mut tx = match state.db.begin().await {
@@ -18546,7 +18620,7 @@ async fn save_patient_clinical_warnings(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
     let mut saved = 0i32;
-    for item in body.items {
+    for (item, allergy_category) in body.items.into_iter().zip(parsed_categories) {
         let row_id = item
             .id
             .as_deref()
@@ -18555,7 +18629,7 @@ async fn save_patient_clinical_warnings(
         let Some(label) = clinical_opt_text(item.label) else {
             continue;
         };
-        // reaction/severity are allergy-only; never persist them for CAVE rows.
+        // allergy_category/reaction/severity are allergy-only; never persist them for CAVE rows.
         let reaction = if is_allergie {
             clinical_opt_text(item.reaction)
         } else {
@@ -18569,10 +18643,11 @@ async fn save_patient_clinical_warnings(
         let new_id = row_id.unwrap_or_else(Uuid::new_v4);
         if let Err(e) = sqlx::query(
             "INSERT INTO patient_clinical_warnings AS warning
-                 (id, patient_id, kind, label, reaction, severity, note, sort_order)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                 (id, patient_id, kind, label, allergy_category, reaction, severity, note, sort_order)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (id) DO UPDATE SET
                  label = EXCLUDED.label,
+                 allergy_category = EXCLUDED.allergy_category,
                  reaction = EXCLUDED.reaction,
                  severity = EXCLUDED.severity,
                  note = EXCLUDED.note,
@@ -18584,6 +18659,7 @@ async fn save_patient_clinical_warnings(
         .bind(patient_uuid)
         .bind(&kind)
         .bind(&label)
+        .bind(allergy_category)
         .bind(reaction)
         .bind(severity)
         .bind(clinical_opt_text(item.note))
@@ -18871,7 +18947,7 @@ pub(crate) async fn load_clinical_report_data(
         data.insert(key.into(), json!(query.fetch_all(&mut *transaction).await?));
     }
     for (key, query) in [
-        ("warnings", "SELECT to_jsonb(w) FROM patient_clinical_warnings w WHERE patient_id = $1 ORDER BY kind, sort_order, created_at, id"),
+        ("warnings", "SELECT to_jsonb(w) FROM patient_clinical_warnings w WHERE patient_id = $1 ORDER BY kind, CASE allergy_category WHEN 'medication' THEN 0 WHEN 'plaster' THEN 1 WHEN 'contrast_media' THEN 2 WHEN 'iodine' THEN 3 WHEN 'latex' THEN 4 WHEN 'other' THEN 5 ELSE 6 END, sort_order, created_at, id"),
         ("recommendations", "SELECT to_jsonb(r) || jsonb_build_object(
                 'doctor_name', dr.name, 'doctor_title', dr.title, 'doctor_fachbereich', dr.fachbereich,
                 'provider_name', p.name, 'source_document_name', COALESCE(d.original_filename, d.auto_name))
@@ -20104,5 +20180,46 @@ mod required_document_rule_tests {
         );
         assert_eq!(masked_map.get("notes"), Some(&json!("S***")));
         assert!(!patient_detail_hidden_fields(&pm, &masked_policies).contains(&"notes"));
+    }
+
+    #[test]
+    fn allergy_category_validation_and_sorting_prioritizes_critical_categories() {
+        use super::{
+            allergy_category_sort_rank, is_critical_allergy_category, parse_allergy_category_input,
+        };
+
+        assert_eq!(
+            parse_allergy_category_input(true, Some("  MEDICATION ")),
+            Ok(Some("medication"))
+        );
+        assert_eq!(
+            parse_allergy_category_input(true, Some("contrast_media")),
+            Ok(Some("contrast_media"))
+        );
+        assert_eq!(parse_allergy_category_input(true, Some("   ")), Ok(None));
+        assert_eq!(parse_allergy_category_input(true, None), Ok(None));
+        assert!(parse_allergy_category_input(true, Some("pollen")).is_err());
+
+        // CAVE warnings always clear allergy_category to None.
+        assert_eq!(
+            parse_allergy_category_input(false, Some("medication")),
+            Ok(None)
+        );
+        assert_eq!(
+            parse_allergy_category_input(false, Some("anything")),
+            Ok(None)
+        );
+
+        for critical in ["medication", "plaster", "contrast_media", "iodine", "latex"] {
+            assert!(is_critical_allergy_category(Some(critical)), "{critical}");
+            assert!(
+                allergy_category_sort_rank(Some(critical))
+                    < allergy_category_sort_rank(Some("other"))
+            );
+            assert!(allergy_category_sort_rank(Some(critical)) < allergy_category_sort_rank(None));
+        }
+        assert!(!is_critical_allergy_category(Some("other")));
+        assert!(!is_critical_allergy_category(None));
+        assert!(allergy_category_sort_rank(Some("other")) < allergy_category_sort_rank(None));
     }
 }

@@ -13,9 +13,11 @@ import {
   selectClass,
   textareaClass,
 } from "@/components/ui-shell";
-import { clearApiCache } from "@/lib/api";
+import { apiFetch, clearApiCache } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { formatDocumentSourceLabel } from "@/lib/document-source-labels";
 import { uiText, useLang } from "@/lib/i18n";
+import { hasCapability } from "@/lib/permissions";
 import {
   localizeDocumentCategory,
   localizeDocumentCode,
@@ -29,6 +31,7 @@ import {
   updateDocument,
 } from "@/pages/documents/data/document-api";
 import { documentTypeOptions } from "@/pages/documents/model/document-type-options";
+import { DocumentSourceInstitutionField } from "@/pages/documents/ui/document-source-institution-field";
 import { useCanRenewOutdatedDocuments } from "@/pages/documents/ui/outdated-document-renewal";
 import type {
   CategoryOption,
@@ -40,6 +43,7 @@ import type {
   DocumentStatus,
   DocumentVariant,
   DocumentVisibility,
+  ProviderOption,
 } from "@/pages/documents/model/types";
 
 import { orderCategoryTree } from "../../model/document-category-tree";
@@ -397,6 +401,7 @@ type EditForm = {
   documentDate: string;
   sourcePerson: string;
   sourceInstitution: string;
+  sourceProviderId: string;
   addresseePerson: string;
   addresseeInstitution: string;
   financialStatus: DocumentFinancialStatus | "";
@@ -424,7 +429,9 @@ function formFromDocument(document: DocumentItem): EditForm {
     accessCategory: document.access_category ?? "",
     documentDate: document.document_date ?? "",
     sourcePerson: document.source_person ?? "",
-    sourceInstitution: document.source_institution ?? "",
+    sourceInstitution:
+      document.source_institution ?? document.source_provider_name ?? "",
+    sourceProviderId: document.source_provider_id ?? "",
     addresseePerson: document.addressee_person ?? "",
     addresseeInstitution: document.addressee_institution ?? "",
     financialStatus: document.financial_status ?? "",
@@ -448,6 +455,8 @@ export function PatientDocumentEditSheet({
   onOpenChange,
   onSaved,
 }: PatientDocumentEditSheetProps) {
+  const { user } = useAuth();
+  const canViewProviders = hasCapability(user, "providers.view");
   const { lang, t } = useLang();
   const copy = COPY[lang];
   // After a signature the open sheet follows the document's new current
@@ -478,6 +487,7 @@ export function PatientDocumentEditSheet({
   const canSave = dirty || (releaseToPortalNow && canImmediateRelease);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [arts, setArts] = useState<string[]>([]);
+  const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -489,6 +499,7 @@ export function PatientDocumentEditSheet({
       setReleaseToPortalNow(false);
       setCategories([]);
       setArts([]);
+      setProviders([]);
       setError("");
       return;
     }
@@ -496,8 +507,16 @@ export function PatientDocumentEditSheet({
     setLoading(true);
     setError("");
     setReleaseToPortalNow(false);
-    void Promise.all([fetchDocument(activeDocumentId), fetchDocumentCategories()])
-      .then(([document, lookups]) => {
+    void Promise.all([
+      fetchDocument(activeDocumentId),
+      fetchDocumentCategories(),
+      canViewProviders
+        ? apiFetch<ProviderOption[]>("/providers?active_only=true", {
+            cacheTtlMs: 60_000,
+          }).catch(() => [])
+        : Promise.resolve<ProviderOption[]>([]),
+    ])
+      .then(([document, lookups, nextProviders]) => {
         if (cancelled) return;
         const loadedForm = formFromDocument(document);
         setForm(loadedForm);
@@ -509,6 +528,7 @@ export function PatientDocumentEditSheet({
         });
         setCategories(lookups.categories);
         setArts(lookups.arts);
+        setProviders(nextProviders);
       })
       .catch((nextError) => {
         if (cancelled) return;
@@ -522,7 +542,7 @@ export function PatientDocumentEditSheet({
     return () => {
       cancelled = true;
     };
-  }, [copy.loadFailed, activeDocumentId, open]);
+  }, [canViewProviders, copy.loadFailed, activeDocumentId, open]);
 
   const categoryOptions = useMemo(
     () => mergeCategories(categories, form?.category ?? "", lang),
@@ -581,6 +601,7 @@ export function PatientDocumentEditSheet({
           access_category: form.accessCategory || null,
           document_date: form.documentDate || null,
           source_person: form.sourcePerson.trim() || null,
+          source_provider_id: form.sourceProviderId.trim() || null,
           source_institution: form.sourceInstitution.trim() || null,
           addressee_person: form.addresseePerson.trim() || null,
           addressee_institution: form.addresseeInstitution.trim() || null,
@@ -893,11 +914,22 @@ export function PatientDocumentEditSheet({
                 displayValue={sourceLabel}
                 onChange={(value) => update("sourcePerson", value)}
               />
-              <TextField
+              <DocumentSourceInstitutionField
                 id="patient-document-source-institution"
                 label={copy.sourceInstitution}
-                value={form.sourceInstitution}
-                onChange={(value) => update("sourceInstitution", value)}
+                lang={lang}
+                providers={providers}
+                loadingProviders={loading}
+                sourceProviderId={form.sourceProviderId}
+                sourceInstitution={form.sourceInstitution}
+                resetKey={activeDocumentId ?? "none"}
+                onChange={({ sourceProviderId, sourceInstitution }) =>
+                  setForm((current) =>
+                    current
+                      ? { ...current, sourceProviderId, sourceInstitution }
+                      : current,
+                  )
+                }
               />
               <TextField
                 id="patient-document-addressee-person"

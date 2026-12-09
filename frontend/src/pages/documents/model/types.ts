@@ -74,6 +74,8 @@ export type DocumentItem = {
   document_date: string | null;
   source_person: string | null;
   source_institution: string | null;
+  source_provider_id?: string | null;
+  source_provider_name?: string | null;
   addressee_person: string | null;
   addressee_institution: string | null;
   financial_status: DocumentFinancialStatus | null;
@@ -345,6 +347,7 @@ export type UploadFormState = {
   documentDate: string;
   sourcePerson: string;
   sourceInstitution: string;
+  sourceProviderId: string;
   addresseePerson: string;
   addresseeInstitution: string;
   financialStatus: DocumentFinancialStatus | "";
@@ -382,6 +385,7 @@ export type EditFormState = {
   documentDate: string;
   sourcePerson: string;
   sourceInstitution: string;
+  sourceProviderId: string;
   addresseePerson: string;
   addresseeInstitution: string;
   financialStatus: DocumentFinancialStatus | "";

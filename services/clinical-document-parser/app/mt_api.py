@@ -40,6 +40,7 @@ logger = logging.getLogger("gmed.mt")
 
 MAX_PROTECTED_ITEMS = 200
 MAX_PROTECTED_ITEM_CHARS = 256
+MAX_GLOSSARY_ENTRIES = 500
 MAX_BATCH_TEXTS = 60
 MAX_BATCH_ITEM_CHARS = 2000
 MAX_BATCH_TOTAL_CHARS = 30_000
@@ -203,6 +204,15 @@ def require_service_auth(
         raise HTTPException(status_code=401, detail={"code": "unauthorized"})
 
 
+class GlossaryEntryInput(BaseModel):
+    entry_kind: str = Field(max_length=32)
+    source_language: str = Field(default="de", max_length=16)
+    target_language: str | None = Field(default=None, max_length=16)
+    source_text: str = Field(min_length=1, max_length=256)
+    target_text: str = Field(min_length=1, max_length=512)
+    case_sensitive: bool = False
+
+
 class TranslateRequest(BaseModel):
     text: str = Field(max_length=MAX_SOURCE_CHARS + 10_000)
     source_language: str | None = Field(default=None, max_length=16)
@@ -210,6 +220,10 @@ class TranslateRequest(BaseModel):
     protected: list[Annotated[str, Field(max_length=MAX_PROTECTED_ITEM_CHARS)]] = Field(
         default_factory=list,
         max_length=MAX_PROTECTED_ITEMS,
+    )
+    glossary_entries: list[GlossaryEntryInput] = Field(
+        default_factory=list,
+        max_length=MAX_GLOSSARY_ENTRIES,
     )
 
 
@@ -222,6 +236,10 @@ class TranslateBatchRequest(BaseModel):
     protected: list[Annotated[str, Field(max_length=MAX_PROTECTED_ITEM_CHARS)]] = Field(
         default_factory=list,
         max_length=MAX_PROTECTED_ITEMS,
+    )
+    glossary_entries: list[GlossaryEntryInput] = Field(
+        default_factory=list,
+        max_length=MAX_GLOSSARY_ENTRIES,
     )
 
 
@@ -287,6 +305,9 @@ async def translate(request: TranslateRequest, engine: MTEngine = Depends(get_en
     started = time.monotonic()
     deadline = started + REQUEST_TIMEOUT_SECONDS
     try:
+        translate_kwargs: dict[str, object] = {"deadline": deadline}
+        if request.glossary_entries:
+            translate_kwargs["glossary_entries"] = request.glossary_entries
         async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS + 2.0):
             result = await run_in_threadpool(
                 engine.translate,
@@ -294,7 +315,7 @@ async def translate(request: TranslateRequest, engine: MTEngine = Depends(get_en
                 request.source_language,
                 request.target_language,
                 request.protected,
-                deadline=deadline,
+                **translate_kwargs,
             )
     except (TranslationTimeout, TimeoutError):
         logger.warning(
@@ -359,12 +380,15 @@ def _translate_batch_sync(
         if time.monotonic() >= deadline:
             return {"source": source_text, "text": None, "detected_source_language": None}, 1
         try:
+            translate_kwargs: dict[str, object] = {"deadline": deadline}
+            if request.glossary_entries:
+                translate_kwargs["glossary_entries"] = request.glossary_entries
             result = engine.translate(
                 trimmed,
                 request.source_language,
                 request.target_language,
                 request.protected,
-                deadline=deadline,
+                **translate_kwargs,
             )
         except (SameLanguage, UnsupportedLanguage):
             return {"source": source_text, "text": None, "detected_source_language": None}, 0

@@ -9,30 +9,43 @@
 export const ALLERGY_SEVERITIES = ["mild", "moderate", "severe", "life_threatening"] as const;
 export type AllergySeverity = (typeof ALLERGY_SEVERITIES)[number];
 
-const SEVERITY_LABELS: Record<AllergySeverity, { ru: string; de: string }> = {
-  mild: { ru: "Лёгкая", de: "Leicht" },
-  moderate: { ru: "Средняя", de: "Mittel" },
-  severe: { ru: "Тяжёлая", de: "Schwer" },
-  life_threatening: { ru: "Жизнеугрожающая", de: "Lebensbedrohlich" },
+export type AllergySeverityLang = "ru" | "de" | "en" | "es";
+
+const SEVERITY_LABELS: Record<AllergySeverity, Record<AllergySeverityLang, string>> = {
+  mild: { ru: "Лёгкая", de: "Leicht", en: "Mild", es: "Leve" },
+  moderate: { ru: "Средняя", de: "Mittel", en: "Moderate", es: "Moderada" },
+  severe: { ru: "Тяжёлая", de: "Schwer", en: "Severe", es: "Grave" },
+  life_threatening: {
+    ru: "Жизнеугрожающая",
+    de: "Lebensbedrohlich",
+    en: "Life-threatening",
+    es: "Potencialmente mortal",
+  },
 };
 
 const SEVERITY_WORDS: Record<string, AllergySeverity> = {
   mild: "mild",
   leicht: "mild",
+  leve: "mild",
   "лёгкая": "mild",
   "легкая": "mild",
   "слабая": "mild",
   moderate: "moderate",
   mittel: "moderate",
   mittelschwer: "moderate",
+  moderada: "moderate",
+  moderado: "moderate",
   "средняя": "moderate",
   "умеренная": "moderate",
   severe: "severe",
   schwer: "severe",
+  grave: "severe",
   "тяжёлая": "severe",
   "тяжелая": "severe",
   life_threatening: "life_threatening",
+  "life-threatening": "life_threatening",
   lebensbedrohlich: "life_threatening",
+  "potencialmente mortal": "life_threatening",
   "жизнеугрожающая": "life_threatening",
   "угрожающая жизни": "life_threatening",
 };
@@ -44,7 +57,10 @@ export function allergySeverityCode(raw: string | null | undefined): AllergySeve
 }
 
 /** The severity in the UI language; an unknown free text as entered. */
-export function allergySeverityLabel(raw: string | null | undefined, lang: "ru" | "de"): string {
+export function allergySeverityLabel(
+  raw: string | null | undefined,
+  lang: AllergySeverityLang,
+): string {
   const code = allergySeverityCode(raw);
   return code ? SEVERITY_LABELS[code][lang] : (raw?.trim() ?? "");
 }

@@ -3,9 +3,17 @@ import { describe, expect, it } from "vitest";
 import { t } from "@/lib/i18n";
 
 import {
+  formatPortalDate,
+  invoiceTypeLabel,
   portalInvoiceHasStornoDocument,
   portalInvoiceLineFigures,
   portalInvoiceNeedsNoPaymentProof,
+  portalMollieReturnNotice,
+  portalStatusLabel,
+  portalThirdPartyPayerLabel,
+  portalTranslationDefaultLanguage,
+  recommendationDecisionLabel,
+  recommendationTypeLabel,
   feedbackStatusLabel,
   formatPortalAverage,
   isOpenOwnServiceRequest,
@@ -19,6 +27,17 @@ import {
   portalRequestNeedsDateOrReason,
   portalServiceStatus,
 } from "./portal-shared";
+import {
+  portalAccountStateLabel,
+  portalInvoiceCreditLine,
+  portalInvoicesText,
+  portalPaymentMethodLabel,
+} from "../portal-invoices-page";
+import {
+  formatPortalAgeYears,
+  portalMedicalRecordText,
+} from "../portal-medical-record-page";
+import { portalRecommendationsText } from "../portal-recommendations-page";
 
 describe("appointment request dates (global QA 2026-11-10)", () => {
   const today = "2026-11-10";
@@ -212,5 +231,64 @@ describe("portal invoice line figures (QA E-2 2026-11-30)", () => {
     expect(
       portalInvoiceLineFigures({ quantity: "1", unit_price: "100", vat_rate: "0", discount_percent: 12.5 }, labels, euro),
     ).toEqual(["Кол-во 1", "Цена за единицу 100,00 €", "Скидка 12,5 %", "НДС 0 %"]);
+  });
+});
+
+describe("portal EN and ES localization", () => {
+  it("translates portal statuses, types, payer notices, dates, and Mollie return banners in EN and ES", () => {
+    expect(portalStatusLabel("overdue", "en")).toBe("Overdue");
+    expect(portalStatusLabel("overdue", "es")).toBe("Vencido");
+    expect(portalStatusLabel("paid", "en")).toBe("Paid");
+    expect(portalStatusLabel("paid", "es")).toBe("Pagado");
+    expect(invoiceTypeLabel("interim", "en")).toBe("Interim");
+    expect(invoiceTypeLabel("interim", "es")).toBe("Intermedia");
+    expect(recommendationTypeLabel("lab_test", "en")).toBe("Lab test");
+    expect(recommendationTypeLabel("lab_test", "es")).toBe("Análisis de laboratorio");
+    expect(recommendationDecisionLabel("schedule", "en")).toBe("Appointment requested");
+    expect(recommendationDecisionLabel("schedule", "es")).toBe("Cita solicitada");
+    expect(portalDocumentValueLabel("medical_report", "en")).toBe("Medical report");
+    expect(portalDocumentValueLabel("medical_report", "es")).toBe("Informe médico");
+    expect(formatPortalDate(null, "en")).toBe("Not set");
+    expect(formatPortalDate(null, "es")).toBe("Sin especificar");
+
+    expect(portalThirdPartyPayerLabel("Allianz", false, "en")).toBe("Payable by Allianz");
+    expect(portalThirdPartyPayerLabel("Allianz", true, "es")).toBe("Pagado por Allianz");
+
+    expect(portalMollieReturnNotice("paid", "en").text).toBe("Payment received. Thank you!");
+    expect(portalMollieReturnNotice("paid", "es").text).toBe("Pago recibido. ¡Muchas gracias!");
+    expect(portalMollieReturnNotice("failed", "es").tone).toBe("error");
+
+    expect(portalTranslationDefaultLanguage("es-ES", "de")).toBe("es");
+    expect(portalTranslationDefaultLanguage(null, "en")).toBe("en");
+  });
+
+  it("provides complete EN and ES copy for medical record, recommendations, and invoices", () => {
+    expect(portalMedicalRecordText("en").title).toBe("Medical record");
+    expect(portalMedicalRecordText("es").title).toBe("Historia clínica");
+    expect(portalMedicalRecordText("en").criticalAllergies).toBe("Medically relevant");
+    expect(portalMedicalRecordText("es").criticalAllergies).toBe("Médicamente relevantes");
+    expect(formatPortalAgeYears("en", 1)).toBe("1 year");
+    expect(formatPortalAgeYears("en", 42)).toBe("42 years");
+    expect(formatPortalAgeYears("es", 1)).toBe("1 año");
+    expect(formatPortalAgeYears("es", 42)).toBe("42 años");
+
+    expect(portalRecommendationsText("en").title).toBe("Medical recommendations");
+    expect(portalRecommendationsText("es").title).toBe("Recomendaciones médicas");
+    expect(portalRecommendationsText("en").schedule).toBe("Request appointment");
+    expect(portalRecommendationsText("es").schedule).toBe("Solicitar cita");
+
+    expect(portalInvoicesText("en").myInvoices).toBe("My invoices");
+    expect(portalInvoicesText("es").myInvoices).toBe("Mis facturas");
+    expect(portalPaymentMethodLabel("bank_transfer", "en")).toBe("Bank transfer");
+    expect(portalPaymentMethodLabel("bank_transfer", "es")).toBe("Transferencia bancaria");
+    expect(portalAccountStateLabel("partially_paid", "en")).toBe("Partially paid");
+    expect(portalAccountStateLabel("partially_paid", "es")).toBe("Pagado parcialmente");
+    expect(
+      portalInvoiceCreditLine(
+        { total_gross: 500, credited_amount: 50, currency: "EUR" },
+        "es",
+        (value) => `${value} €`,
+      ),
+    ).toBe("500 € menos nota de abono 50 €");
   });
 });

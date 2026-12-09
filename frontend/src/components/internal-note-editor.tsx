@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { LoaderCircle, Lock } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { FieldAudienceBadge, fieldAudienceInputClass } from "@/components/ui/field-audience-badge";
 import { Banner, textareaClass } from "@/components/ui-shell";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useLang } from "@/lib/i18n";
 import { INTERNAL_NOTE_MAX_LENGTH } from "@/lib/internal-note";
+import { cn } from "@/lib/utils";
 
 /**
  * The staff-only internal note of a quote or an invoice (owner 2026-10-12).
@@ -28,7 +30,7 @@ export function InternalNoteEditor({
   onDirtyChange?: (dirty: boolean) => void;
   testId?: string;
 }) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const stored = value ?? "";
   const [draft, setDraft] = useState(stored);
   const [busy, setBusy] = useState(false);
@@ -67,11 +69,14 @@ export function InternalNoteEditor({
 
   return (
     <div className="space-y-2.5" data-testid={testId}>
-      <h2><SectionHeading icon={Lock}>{t.finance_internal_note}</SectionHeading></h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2><SectionHeading icon={Lock}>{t.finance_internal_note}</SectionHeading></h2>
+        <FieldAudienceBadge audience="internal" lang={lang} />
+      </div>
       {canEdit ? (
         <>
           <textarea
-            className={textareaClass}
+            className={cn(textareaClass, fieldAudienceInputClass("internal"))}
             value={draft}
             maxLength={INTERNAL_NOTE_MAX_LENGTH}
             aria-label={t.finance_internal_note}
@@ -104,7 +109,7 @@ export function InternalNoteEditor({
           </div>
         </>
       ) : (
-        <div className="whitespace-pre-line rounded-xl border border-dashed border-border bg-background/60 p-3.5 text-sm leading-snug text-muted-foreground">
+        <div className={cn("whitespace-pre-line rounded-xl border border-dashed p-3.5 text-sm leading-snug text-muted-foreground", fieldAudienceInputClass("internal"))}>
           {stored || t.finance_internal_note_empty}
         </div>
       )}

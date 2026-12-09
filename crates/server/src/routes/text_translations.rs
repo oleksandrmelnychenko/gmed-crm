@@ -45,7 +45,7 @@ const RATE_LIMIT_STAFF_IP_PER_MIN: usize = 60;
 const RATE_LIMIT_PORTAL_USER_PER_MIN: usize = 12;
 const RATE_LIMIT_PORTAL_IP_PER_MIN: usize = 20;
 const RATE_LIMIT_MAX_BUCKETS: usize = 4096;
-const TARGET_LANGUAGES: &[&str] = &["de", "en", "ru", "uk"];
+const TARGET_LANGUAGES: &[&str] = &["de", "en", "es", "ru", "uk"];
 /// Short-lived, byte-bounded in-memory cache so repeated screen renders answer
 /// promptly without letting clinical strings linger indefinitely in RAM.
 const CACHE_LIMIT: usize = 4000;
@@ -215,6 +215,15 @@ fn remember(key: (String, String), value: Option<String>) {
     }
 }
 
+/// Drops cached screen translations after staff modifies the dynamic glossary
+/// so updated rules take effect immediately on the next request.
+pub(crate) fn invalidate_translation_cache() {
+    if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() {
+        cache.entries.clear();
+        cache.total_bytes = 0;
+    }
+}
+
 /// One short staff-written text in the target language, for a document the
 /// server writes itself (the patient's programme of examinations). `None`
 /// when the service is off, the text already is in that language, is no
@@ -247,9 +256,10 @@ pub(crate) async fn translate_short_text(
     .await
     .ok()?
     .ok()?;
+    let glossary = super::translation_glossary::load_active_glossary_entries(&state.db).await;
     match state
         .machine_translation
-        .translate(text, None, &target)
+        .translate_protected_with_glossary(text, None, &target, &[], &glossary)
         .await
     {
         Ok(result) => {
@@ -379,6 +389,7 @@ async fn translate_texts(
 
     let mut failed = 0_usize;
     if !uncached.is_empty() {
+        let glossary = super::translation_glossary::load_active_glossary_entries(&state.db).await;
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         let batch_outcome = if remaining.is_zero() {
             Err(MachineTranslationError::Timeout)
@@ -387,7 +398,7 @@ async fn translate_texts(
                 remaining,
                 state
                     .machine_translation
-                    .translate_batch(&uncached, None, &target),
+                    .translate_batch_with_glossary(&uncached, None, &target, &glossary),
             )
             .await
             {
@@ -421,7 +432,13 @@ async fn translate_texts(
                     } else {
                         match tokio::time::timeout(
                             remaining,
-                            state.machine_translation.translate(&text, None, &target),
+                            state.machine_translation.translate_protected_with_glossary(
+                                &text,
+                                None,
+                                &target,
+                                &[],
+                                &glossary,
+                            ),
                         )
                         .await
                         {
@@ -514,5 +531,15 @@ mod tests {
         let same_key = ("ru".to_string(), "cache-test-same".to_string());
         local.insert(same_key.clone(), None, now);
         assert_eq!(local.get(&same_key, now), Some(None));
+    }
+
+    #[test]
+    fn spanish_is_supported_and_cache_invalidation_clears_entries() {
+        assert!(TARGET_LANGUAGES.contains(&"es"));
+        let key = ("es".to_string(), "invalidate-cache-probe".to_string());
+        remember(key.clone(), Some("hallazgo".to_string()));
+        assert_eq!(cached(&key), Some(Some("hallazgo".to_string())));
+        invalidate_translation_cache();
+        assert_eq!(cached(&key), None);
     }
 }

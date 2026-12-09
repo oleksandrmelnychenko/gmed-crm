@@ -34,7 +34,6 @@ import {
   ClipboardCheck,
   FileHeart,
   FlaskConical,
-  Flower2,
   Gauge,
   LoaderCircle,
   PauseCircle,
@@ -65,8 +64,7 @@ import {
   darreichungsformLabel,
   einnahmeformLabel,
 } from "../../data/medication-options";
-import { allergySeverityLabel } from "../../model/allergy-severity";
-import { AllergySeveritySelect } from "./allergy-severity-select";
+import { PatientAllergySection } from "./patient-clinical-entry-sections";
 
 import {
   createPatientRecommendation,
@@ -2496,11 +2494,6 @@ function uiLang(tx: Bilingual): "ru" | "de" {
   return tx("ru", "de") === "de" ? "de" : "ru";
 }
 
-/** The allergy severity in the UI language; an old free text as entered (QA B3-03). */
-function localizedClinicalSeverity(severity: string | null | undefined, tx: Bilingual) {
-  return allergySeverityLabel(severity, uiLang(tx));
-}
-
 /** "0 записей", "1 запись", "3 записи" / "1 Eintrag" (QA 2026-10-12 B3-03). */
 const VITALS_ENTRY_WORDS: PluralWords = {
   ru: ["запись", "записи", "записей"],
@@ -3419,73 +3412,15 @@ export function PatientClinicalTab({
       </section>
 
       {/* ---- Allergien ---- */}
-      <ClinicalSection<ClinicalWarning>
-        icon={Flower2}
-        title={tx("Аллергии", "Allergien")}
+      <PatientAllergySection
         items={allergien}
-        blank={() => blankWarning("allergie")}
-        isValid={(w) => w.label.trim() !== ""}
         canManage={canManage}
-        tone="warning"
-        tx={tx}
+        lang={lang}
+        variant="card"
         onSave={async (next) => {
           await savePatientClinicalWarnings(patientId, "allergie", next);
           setAllergien(next);
         }}
-        rowView={(w) => (
-          <div className="min-w-0 space-y-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <span className="min-w-0 max-w-full break-words text-sm font-medium text-orange-950">{w.label}</span>
-              {w.severity ? (
-                <span className="min-w-0 max-w-full break-words text-[11px] text-orange-800">
-                  {localizedClinicalSeverity(w.severity, tx)}
-                </span>
-              ) : null}
-            </div>
-            {w.reaction ? (
-              <p className="min-w-0 max-w-full break-words text-[11px] text-orange-800">{w.reaction}</p>
-            ) : null}
-            {w.note ? (
-              <p className="min-w-0 max-w-full break-words text-[11px] text-orange-800">{w.note}</p>
-            ) : null}
-          </div>
-        )}
-        form={(draft, set) => (
-          <div className="space-y-2">
-            <Field label={tx("Аллерген", "Allergen")}>
-              <Input
-                value={draft.label}
-                onChange={(e) => set({ label: e.target.value })}
-                className={inputClass}
-                placeholder={tx("Пенициллин", "Penicillin")}
-              />
-            </Field>
-            <Field label={tx("Реакция", "Reaktion")}>
-              <Input
-                value={draft.reaction ?? ""}
-                onChange={(e) => set({ reaction: blankToNull(e.target.value) })}
-                className={inputClass}
-                placeholder={tx("Сыпь, отёк", "Hautausschlag, Schwellung")}
-              />
-            </Field>
-            <Field label={tx("Тяжесть", "Schweregrad")}>
-              {/* A fixed choice, printed in each document's language (QA B3-03). */}
-              <AllergySeveritySelect
-                value={draft.severity}
-                lang={lang === "de" ? "de" : "ru"}
-                className={inputClass}
-                onChange={(severity) => set({ severity })}
-              />
-            </Field>
-            <Field label={tx("Примечание", "Notiz")}>
-              <Input
-                value={draft.note ?? ""}
-                onChange={(e) => set({ note: blankToNull(e.target.value) })}
-                className={inputClass}
-              />
-            </Field>
-          </div>
-        )}
       />
 
       {/* ---- CAVE ---- */}

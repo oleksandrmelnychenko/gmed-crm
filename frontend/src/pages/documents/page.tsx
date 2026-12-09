@@ -33,6 +33,7 @@ import {
   FileSearch,
   ArrowUpRight,
   Blocks,
+  BookPlus,
   CalendarClock,
   ChevronDown,
   CircleAlert,
@@ -307,6 +308,12 @@ import {
 } from "./ui/document-translation-dialog";
 import { DocumentTemplateBindingFields } from "./ui/document-template-binding-fields";
 import { DocumentWorkspaceNav } from "./ui/document-workspace-nav";
+import {
+  DocumentPortalVisibilityBadge,
+  DocumentSourceInstitutionField,
+} from "./ui/document-source-institution-field";
+import { canManageTranslationGlossary } from "./data/translation-glossary-api";
+import { QuickGlossaryEntryDialog } from "./ui/quick-glossary-entry-dialog";
 import { TemplateImportDialog } from "./ui/template-import-dialog";
 import {
   ScanBridgeError,
@@ -1187,8 +1194,14 @@ function StaffDocumentsPage({
   const canViewProviders = hasCapability(user, "providers.view");
   const canRequestTranslation = canRequestTranslations(user);
   const canUpdateTranslation = canUpdateTranslations(user);
+  const canManageGlossary = canManageTranslationGlossary(user?.role);
   const canViewQueue = canViewTranslationQueue(user);
   const canViewShares = canViewDocumentShares(user);
+
+  const [quickGlossaryContext, setQuickGlossaryContext] = useState<{
+    sourceLanguage: string | null;
+    targetLanguage: string | null;
+  } | null>(null);
 
   const [filters, setFilters] = useState<FiltersState>(() => ({
     search: searchParams.get("search") ?? "",
@@ -2627,6 +2640,8 @@ function StaffDocumentsPage({
         formData.append("document_date", uploadForm.documentDate);
       if (uploadForm.sourcePerson.trim())
         formData.append("source_person", uploadForm.sourcePerson.trim());
+      if (uploadForm.sourceProviderId.trim())
+        formData.append("source_provider_id", uploadForm.sourceProviderId.trim());
       if (uploadForm.sourceInstitution.trim())
         formData.append("source_institution", uploadForm.sourceInstitution.trim());
       if (uploadForm.addresseePerson.trim())
@@ -3388,6 +3403,7 @@ function StaffDocumentsPage({
             access_category: editForm.accessCategory,
             document_date: editForm.documentDate || null,
             source_person: editForm.sourcePerson.trim() || null,
+            source_provider_id: editForm.sourceProviderId.trim() || null,
             source_institution: editForm.sourceInstitution.trim() || null,
             addressee_person: editForm.addresseePerson.trim() || null,
             addressee_institution: editForm.addresseeInstitution.trim() || null,
@@ -4229,18 +4245,24 @@ function StaffDocumentsPage({
           <EmptyCell>{t.documents_no_documents_match}</EmptyCell>
         ) : (
           <DocumentsGrid
-            rowActions={
-              canChangePatientConsents(user?.role)
-                ? (item) =>
-                    isPatientConsentFormRow(item, item.patient_id) && item.patient_id ? (
-                      <PatientConsentChangeRowButton
-                        title={localizeDocumentCode(item.auto_name, l)}
-                        onOpen={() => setConsentChangePatientId(item.patient_id ?? null)}
-                      />
-                    ) : null
-                : undefined
-            }
-            rowActionsWidth={canChangePatientConsents(user?.role) ? 40 : undefined}
+            rowActions={(item) => (
+              <div className="flex items-center justify-end gap-1">
+                <DocumentPortalVisibilityBadge
+                  document={item}
+                  lang={lang}
+                  compact
+                />
+                {canChangePatientConsents(user?.role) &&
+                isPatientConsentFormRow(item, item.patient_id) &&
+                item.patient_id ? (
+                  <PatientConsentChangeRowButton
+                    title={localizeDocumentCode(item.auto_name, l)}
+                    onOpen={() => setConsentChangePatientId(item.patient_id ?? null)}
+                  />
+                ) : null}
+              </div>
+            )}
+            rowActionsWidth={canChangePatientConsents(user?.role) ? 76 : 40}
             onSigned={refresh}
             onTranslateDocument={
               canUpdateTranslation
@@ -5633,18 +5655,24 @@ function StaffDocumentsPage({
                         className={shellInputClassName}
                       />
                     </Field>
-                    <Field label={metaText.sourceInstitution}>
-                      <Input
-                        value={uploadForm.sourceInstitution}
-                        onChange={(event) =>
-                          setUploadForm((current) => ({
-                            ...current,
-                            sourceInstitution: event.target.value,
-                          }))
-                        }
-                        className={shellInputClassName}
-                      />
-                    </Field>
+                    <DocumentSourceInstitutionField
+                      id="documents-upload-source-institution"
+                      label={metaText.sourceInstitution}
+                      lang={lang}
+                      providers={providers}
+                      sourceProviderId={uploadForm.sourceProviderId}
+                      sourceInstitution={uploadForm.sourceInstitution}
+                      resetKey={uploadOpen ? uploadForm.replacesDocumentId || "new" : "closed"}
+                      inputClassName={shellInputClassName}
+                      selectClassName={shellSelectClassName}
+                      onChange={({ sourceProviderId, sourceInstitution }) =>
+                        setUploadForm((current) => ({
+                          ...current,
+                          sourceProviderId,
+                          sourceInstitution,
+                        }))
+                      }
+                    />
                     <Field label={metaText.addresseePerson}>
                       <Input
                         value={uploadForm.addresseePerson}
@@ -6523,19 +6551,24 @@ function StaffDocumentsPage({
                       className={shellInputClassName}
                     />
                   </Field>
-                  <Field label={metaText.sourceInstitution}>
-                    <Input
-                      value={editForm.sourceInstitution}
-                      onChange={(event) =>
-                        setEditForm((current) =>
-                          current
-                            ? { ...current, sourceInstitution: event.target.value }
-                            : current,
-                        )
-                      }
-                      className={shellInputClassName}
-                    />
-                  </Field>
+                  <DocumentSourceInstitutionField
+                    id="documents-edit-source-institution"
+                    label={metaText.sourceInstitution}
+                    lang={lang}
+                    providers={providers}
+                    sourceProviderId={editForm.sourceProviderId}
+                    sourceInstitution={editForm.sourceInstitution}
+                    resetKey={detail?.id ?? "none"}
+                    inputClassName={shellInputClassName}
+                    selectClassName={shellSelectClassName}
+                    onChange={({ sourceProviderId, sourceInstitution }) =>
+                      setEditForm((current) =>
+                        current
+                          ? { ...current, sourceProviderId, sourceInstitution }
+                          : current,
+                      )
+                    }
+                  />
                   <Field label={metaText.addresseePerson}>
                     <Input
                       value={editForm.addresseePerson}
@@ -6960,6 +6993,16 @@ function StaffDocumentsPage({
         onSaved={() => refresh()}
       />
 
+      <QuickGlossaryEntryDialog
+        open={Boolean(quickGlossaryContext)}
+        onOpenChange={(open) => {
+          if (!open) setQuickGlossaryContext(null);
+        }}
+        lang={lang}
+        defaultSourceLanguage={quickGlossaryContext?.sourceLanguage}
+        defaultTargetLanguage={quickGlossaryContext?.targetLanguage}
+      />
+
       {(() => {
         const documentTitle = detail ? localizeDocumentCode(detail.auto_name, l) : "";
         const detailContent = (
@@ -7012,6 +7055,10 @@ function StaffDocumentsPage({
                             detail.status,
                           )}
                         </StatusBadge>
+                        <DocumentPortalVisibilityBadge
+                          document={detail}
+                          lang={lang}
+                        />
                         <StatusBadge tone={documentSensitivityTone(detail.data_sensitivity)}>
                           {formatSensitivityLabel(detail.data_sensitivity, lang)}
                         </StatusBadge>
@@ -7097,6 +7144,9 @@ function StaffDocumentsPage({
                               category: detail.category ?? "",
                               isMedical: Boolean(detail.is_medical),
                               visibility: (detail.visibility as UploadFormState["visibility"]) ?? "internal",
+                              sourceProviderId: detail.source_provider_id ?? "",
+                              sourceInstitution:
+                                detail.source_institution ?? detail.source_provider_name ?? "",
                               replacesDocumentId: detail.id,
                               replacesDocumentName: detail.original_filename || detail.auto_name,
                             });
@@ -7321,7 +7371,11 @@ function StaffDocumentsPage({
                           />
                           <DocumentMetaFact
                             label={metaText.sourceInstitution}
-                            value={detail.source_institution || t.common_not_set}
+                            value={
+                              detail.source_provider_name ||
+                              detail.source_institution ||
+                              t.common_not_set
+                            }
                           />
                           <DocumentMetaFact
                             label={metaText.addresseePerson}
@@ -8052,6 +8106,33 @@ function StaffDocumentsPage({
                                             }
                                           >
                                             {t.documents_machine_translation_draft}
+                                          </Button>
+                                        ) : null}
+                                        {canManageGlossary ? (
+                                          <Button
+                                            type="button"
+                                            variant="outline"
+                                            className="h-8 gap-1.5 rounded-lg bg-card"
+                                            disabled={translationBusy}
+                                            data-testid="translation-save-to-glossary"
+                                            onClick={() =>
+                                              setQuickGlossaryContext({
+                                                sourceLanguage:
+                                                  draft.sourceLanguage ||
+                                                  request.source_language ||
+                                                  "de",
+                                                targetLanguage:
+                                                  request.requested_language || "ru",
+                                              })
+                                            }
+                                          >
+                                            <BookPlus
+                                              aria-hidden="true"
+                                              className="size-3.5"
+                                            />
+                                            {lang === "de"
+                                              ? "Korrektur ins Glossar"
+                                              : "Сохранить правку в глоссарий"}
                                           </Button>
                                         ) : null}
                                         <Button

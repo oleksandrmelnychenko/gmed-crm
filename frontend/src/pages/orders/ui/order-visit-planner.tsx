@@ -3,6 +3,7 @@ import { Check, ChevronLeft, ChevronRight, ClipboardList, ConciergeBell, EyeOff,
 
 import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
+import { FieldAudienceBadge, fieldAudienceInputClass } from "@/components/ui/field-audience-badge";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
 import { Banner } from "@/components/ui-shell";
@@ -1261,14 +1262,24 @@ export function OrderVisitPlanner({
             </div>
           );
         })()}
-        <Input
-          value={activeDraft.title}
-          aria-label={tx("Название приёма", "Bezeichnung des Termins")}
-          placeholder={tx("Название приёма", "Bezeichnung des Termins")}
-          aria-invalid={!activeDraft.title.trim() ? true : undefined}
-          onChange={(event) => updateDraft(activeDraft.key, { title: event.target.value })}
-          className="h-9 text-base pointer-coarse:text-base lg:h-8 lg:text-[13px]"
-        />
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
+            <span>{tx("Название приёма", "Bezeichnung des Termins")}</span>
+            <FieldAudienceBadge audience="patient" lang={lang} />
+          </div>
+          <Input
+            value={activeDraft.title}
+            aria-label={tx("Название приёма", "Bezeichnung des Termins")}
+            placeholder={tx("Название приёма", "Bezeichnung des Termins")}
+            aria-invalid={!activeDraft.title.trim() ? true : undefined}
+            onChange={(event) => updateDraft(activeDraft.key, { title: event.target.value })}
+            className={cn(
+              "h-9 text-base pointer-coarse:text-base lg:h-8 lg:text-[13px]",
+              fieldAudienceInputClass("patient"),
+              !activeDraft.title.trim() && "border-destructive",
+            )}
+          />
+        </div>
         {estimateItems.length > 0 ? (
           <NativeComboboxSelect
             aria-label={tx("Из сметы", "Aus dem Kostenvoranschlag")}
@@ -1434,22 +1445,42 @@ export function OrderVisitPlanner({
           </NativeComboboxSelect>
         ) : null}
         {/* Two lines each: the whole text stays readable while typing (owner 2026-11-28). */}
-        <textarea
-          rows={2}
-          value={activeDraft.patientPlanText}
-          aria-label={tx("Текст для пациента", "Text für den Patienten")}
-          placeholder={tx("Текст для пациента (строка в плане)", "Text für den Patienten (Zeile im Plan)")}
-          onChange={(event) => updateDraft(activeDraft.key, { patientPlanText: event.target.value.replace(/[\r\n]+/g, " ") })}
-          className={cn(appointmentTextareaControlClassName, "min-h-[3.25rem] resize-y text-base pointer-coarse:text-base lg:text-[13px]")}
-        />
-        <textarea
-          rows={2}
-          value={activeDraft.patientPreparationNote}
-          aria-label={tx("Примечание", "Hinweis")}
-          placeholder={tx("Примечание, напр. «Пожалуйста, не завтракайте!»", "Hinweis, z. B. «Bitte nicht frühstücken!»")}
-          onChange={(event) => updateDraft(activeDraft.key, { patientPreparationNote: event.target.value.replace(/[\r\n]+/g, " ") })}
-          className={cn(appointmentTextareaControlClassName, "min-h-[3.25rem] resize-y text-base pointer-coarse:text-base lg:text-[13px]")}
-        />
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
+            <span>{tx("Текст для пациента", "Text für den Patienten")}</span>
+            <FieldAudienceBadge audience="patient" lang={lang} />
+          </div>
+          <textarea
+            rows={2}
+            value={activeDraft.patientPlanText}
+            aria-label={tx("Текст для пациента", "Text für den Patienten")}
+            placeholder={tx("Текст для пациента (строка в плане)", "Text für den Patienten (Zeile im Plan)")}
+            onChange={(event) => updateDraft(activeDraft.key, { patientPlanText: event.target.value.replace(/[\r\n]+/g, " ") })}
+            className={cn(
+              appointmentTextareaControlClassName,
+              "min-h-[3.25rem] resize-y text-base pointer-coarse:text-base lg:text-[13px]",
+              fieldAudienceInputClass("patient"),
+            )}
+          />
+        </div>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
+            <span>{tx("Примечание", "Hinweis")}</span>
+            <FieldAudienceBadge audience="patient" lang={lang} />
+          </div>
+          <textarea
+            rows={2}
+            value={activeDraft.patientPreparationNote}
+            aria-label={tx("Примечание", "Hinweis")}
+            placeholder={tx("Примечание, напр. «Пожалуйста, не завтракайте!»", "Hinweis, z. B. «Bitte nicht frühstücken!»")}
+            onChange={(event) => updateDraft(activeDraft.key, { patientPreparationNote: event.target.value.replace(/[\r\n]+/g, " ") })}
+            className={cn(
+              appointmentTextareaControlClassName,
+              "min-h-[3.25rem] resize-y text-base pointer-coarse:text-base lg:text-[13px]",
+              fieldAudienceInputClass("patient"),
+            )}
+          />
+        </div>
         {popover.kind === "visit" ? (
           <>
             {visitError ? (

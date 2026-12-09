@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 
 import { interpreterReportsTile } from "../model/order-after-visits";
 import type { OrderDetail, OrderExecutionFormState } from "../model/types";
-import { OrderAfterVisits } from "./order-after-visits";
+import { OrderAfterVisits, type VisitClinicInvoiceTarget } from "./order-after-visits";
 import { OrderConciergeServicesList } from "./order-concierge-services";
 
 export type OrderExecutionWorkspaceProps = {
@@ -60,6 +60,7 @@ export type OrderExecutionWorkspaceProps = {
   onOpenPlanning?: () => void;
   onOpenOverview?: () => void;
   onOpenExecutionChecklist?: () => void;
+  onUploadClinicInvoice?: (visit: VisitClinicInvoiceTarget) => void;
   onReload: () => void;
 };
 
@@ -93,6 +94,7 @@ export function OrderExecutionWorkspace({
   onOpenPlanning,
   onOpenOverview,
   onOpenExecutionChecklist,
+  onUploadClinicInvoice,
   onReload,
 }: OrderExecutionWorkspaceProps) {
   const [deviationOpen, setDeviationOpen] = useState(false);
@@ -547,6 +549,7 @@ export function OrderExecutionWorkspace({
             orderDetail.planning_preparation?.interpreter_required ??
             flow.interpreter_required
           }
+          onUploadClinicInvoice={onUploadClinicInvoice}
           onChanged={onReload}
         />
       ) : (

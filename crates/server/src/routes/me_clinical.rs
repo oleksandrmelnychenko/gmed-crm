@@ -269,7 +269,7 @@ const DIAGNOSIS_FIELDS: &[&str] = &[
     "doctor_name",
     "doctor_title",
 ];
-const ALLERGY_FIELDS: &[&str] = &["id", "label", "reaction", "severity"];
+const ALLERGY_FIELDS: &[&str] = &["id", "label", "allergy_category", "reaction", "severity"];
 const MEDICATION_FIELDS: &[&str] = &[
     "id",
     "handelsname",
@@ -362,7 +362,7 @@ fn dated_list(data: &Value, key: &str, fields: &[&str], today: &str) -> Vec<Valu
 }
 
 fn patient_clinical_view(data: &Value, today: &str) -> Value {
-    let allergies = data
+    let mut allergies = data
         .get("warnings")
         .and_then(Value::as_array)
         .map(|rows| {
@@ -372,6 +372,11 @@ fn patient_clinical_view(data: &Value, today: &str) -> Value {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    allergies.sort_by_key(|row| {
+        super::patients::allergy_category_sort_rank(
+            row.get("allergy_category").and_then(Value::as_str),
+        )
+    });
     let vaccination = data
         .get("impfstatus")
         .and_then(|value| value.get("status_text"))
@@ -520,6 +525,30 @@ mod tests {
         assert_eq!(view["examinations"][3]["doctor_name"], Value::Null);
         assert_eq!(view["procedures"][0]["doctor_name"], Value::Null);
         assert_eq!(view["procedures"][0]["doctor_title"], Value::Null);
+    }
+
+    #[test]
+    fn allergies_include_category_and_sort_critical_before_other() {
+        let data = json!({
+            "warnings": [
+                {"id": "a1", "kind": "allergie", "label": "Birkenpollen", "allergy_category": "other", "reaction": "Rhinitis", "severity": "mild"},
+                {"id": "a2", "kind": "allergie", "label": "Altbestand", "allergy_category": null, "reaction": null, "severity": null},
+                {"id": "a3", "kind": "allergie", "label": "Latex", "allergy_category": "latex", "reaction": "Urtikaria", "severity": "severe"},
+                {"id": "a4", "kind": "allergie", "label": "Penicillin", "allergy_category": "medication", "reaction": "Anaphylaxie", "severity": "life_threatening"},
+                {"id": "c1", "kind": "cave", "label": "Sturzgefahr", "allergy_category": null}
+            ]
+        });
+        let view = patient_clinical_view(&data, "2026-12-09");
+        let allergies = view["allergies"].as_array().unwrap();
+        let ids: Vec<_> = allergies
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["a4", "a3", "a1", "a2"]);
+        assert_eq!(allergies[0]["allergy_category"], "medication");
+        assert_eq!(allergies[1]["allergy_category"], "latex");
+        assert_eq!(allergies[2]["allergy_category"], "other");
+        assert_eq!(allergies[3]["allergy_category"], Value::Null);
     }
 
     #[test]

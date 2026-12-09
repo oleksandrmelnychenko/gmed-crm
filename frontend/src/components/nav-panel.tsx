@@ -79,8 +79,19 @@ const SECTION_LABEL_KEYS: Record<StaffNavSection, string> = {
   admin: "nav_admin",
 };
 
-function toNavItem(item: StaffNavItem): NavItem {
-  return { id: item.id, to: item.to, labelKey: item.labelKey };
+function toNavItem(item: StaffNavItem, lang: string): NavItem {
+  const fallbackLabel =
+    item.id === "admin/translation-glossary"
+      ? lang === "de"
+        ? "Übersetzungsglossar"
+        : "Глоссарий переводов"
+      : undefined;
+  return {
+    id: item.id,
+    to: item.to,
+    labelKey: item.labelKey,
+    ...(fallbackLabel ? { label: fallbackLabel } : {}),
+  };
 }
 
 function toPatientNavItem(item: PatientPortalNavItem): NavItem {
@@ -155,6 +166,7 @@ export function NavPanel() {
           listStaffNavItems(user.role, user.capabilities, {
             hasPersonnelFile: user.has_personnel_file,
           }),
+          lang,
         )
       : new Map<StaffNavSection, NavItem[]>();
   const closeOnCompactViewport = () => {
@@ -454,11 +466,11 @@ function PatientNavGroups({ items, collapsed, tr, translations, ...rest }: Param
   );
 }
 
-function groupStaffNavItems(items: StaffNavItem[]): Map<StaffNavSection, NavItem[]> {
+function groupStaffNavItems(items: StaffNavItem[], lang: string): Map<StaffNavSection, NavItem[]> {
   const grouped = new Map<StaffNavSection, NavItem[]>();
   for (const item of items) {
     const bucket = grouped.get(item.section) ?? [];
-    bucket.push(toNavItem(item));
+    bucket.push(toNavItem(item, lang));
     grouped.set(item.section, bucket);
   }
   return grouped;

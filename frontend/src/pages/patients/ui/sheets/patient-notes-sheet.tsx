@@ -2,6 +2,7 @@ import { useReducer, useState, type FormEvent } from "react";
 import { LoaderCircle, NotebookPen } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { fieldAudienceInputClass, FieldLabelWithAudience } from "@/components/ui/field-audience-badge";
 import { toast } from "@/components/ui/toast";
 import {
   Field as FormField,
@@ -53,7 +54,7 @@ function PatientNotesSheetContent({
   onOpenChange: (v: boolean) => void;
   onSaved: () => void;
 }) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const l = (key: string) => t.uiText[key] ?? key;
   const [value, setValue] = useReducer((_current: string, next: string) => next, initial);
   const [busy, setBusy] = useState(false);
@@ -106,10 +107,17 @@ function PatientNotesSheetContent({
       }
     >
       <FormSection icon={NotebookPen} title={l("patients_additional")}>
-        <FormField label={l("appointments_notes")} htmlFor="patient-notes">
+        <FormField
+          label={
+            <FieldLabelWithAudience audience="internal" lang={lang}>
+              {l("appointments_notes")}
+            </FieldLabelWithAudience>
+          }
+          htmlFor="patient-notes"
+        >
         <textarea
           id="patient-notes"
-          className={notesTextareaClassName}
+          className={cn(notesTextareaClassName, fieldAudienceInputClass("internal"))}
           value={value}
           onChange={(event) => setValue(event.target.value)}
           placeholder={l("patients_general_notes_context_preferences")}

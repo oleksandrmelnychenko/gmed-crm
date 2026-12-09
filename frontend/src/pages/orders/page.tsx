@@ -108,7 +108,18 @@ import {
   textareaClass as shellTextareaClass,
   tokens,
 } from "@/components/ui-shell";
-import { apiFetch, clearApiCache, type ApiRequestError } from "@/lib/api";
+import { ApiRequestError, apiFetch, clearApiCache } from "@/lib/api";
+import { toast } from "@/components/ui/toast";
+import {
+  discardInvoiceImportSource,
+  parseInvoiceFile,
+  uploadInvoiceSource,
+} from "@/pages/invoices/data/invoice-import-api";
+import {
+  invoiceSourceCanSave,
+  isInvoiceXml,
+  type InvoiceImportPreview,
+} from "@/pages/invoices/model/import-model";
 import { localizeTaskTitle } from "@/lib/task-labels";
 import { appDateKey, berlinLocalInputToIso, formatAppDate } from "@/lib/app-time-zone";
 import { hasFormChanges } from "@/lib/form-changes";
@@ -240,7 +251,6 @@ import {
   completeWorkflowChecklistItem,
   markWorkflowChecklistItemNotRequired,
   reopenWorkflowChecklistItem,
-  createExternalInvoice,
   createOrder,
   createOrderLeistung,
   updateOrderLeistungTerms,
@@ -367,6 +377,15 @@ import { OrderSubscriptionCard } from "./ui/order-subscription-card";
 import { ScopedOrderDetail } from "./ui/scoped-order-detail";
 import { OrderPlanningWorkspace } from "./ui/order-planning-workspace";
 import { OrderExecutionWorkspace } from "./ui/order-execution-workspace";
+import type { VisitClinicInvoiceTarget } from "./ui/order-after-visits";
+import {
+  OrderExternalInvoiceUpload,
+  applyRecognizedInvoiceToOrderForm,
+  buildOrderExternalInvoiceUploadFields,
+  matchProviderBySupplierName,
+  resolveExternalInvoiceSupplierName,
+  validateOrderInvoiceFile,
+} from "./ui/order-external-invoice-upload";
 import { OrderWorkCenterTasks } from "./ui/order-work-center-tasks";
 import { ExternalInvoiceAllocationSheet } from "./ui/external-invoice-allocation-sheet";
 import { OrderSupplierInvoicesPanel } from "./ui/order-supplier-invoices-panel";
@@ -1248,6 +1267,62 @@ function useOrdersPageContent() {
   const plannedCostSaveInFlightRef = useRef(false);
   const createExternalInvoiceInFlightRef = useRef(false);
   const externalInvoiceStatusInFlightRef = useRef(false);
+  const externalInvoiceMountedRef = useRef(true);
+  const externalInvoiceParseAbortRef = useRef<AbortController | null>(null);
+  const externalInvoiceParseGenRef = useRef(0);
+  const externalInvoiceSourceDocIdRef = useRef<string | null>(null);
+  const externalInvoiceSourceDocOrderIdRef = useRef<string | null>(null);
+  const [externalInvoiceFile, setExternalInvoiceFile] = useState<File | null>(null);
+  const [externalInvoicePreview, setExternalInvoicePreview] =
+    useState<InvoiceImportPreview | null>(null);
+  const [externalInvoiceParsing, setExternalInvoiceParsing] = useState(false);
+  const [externalInvoiceParseError, setExternalInvoiceParseError] = useState<string | null>(null);
+  const [externalInvoiceFileError, setExternalInvoiceFileError] = useState<string | null>(null);
+  const [externalInvoiceRecognizedCount, setExternalInvoiceRecognizedCount] = useState(0);
+  const [externalInvoiceSupplierName, setExternalInvoiceSupplierName] = useState("");
+  const [externalInvoiceMatchedProviderName, setExternalInvoiceMatchedProviderName] =
+    useState<string | null>(null);
+  const [pendingInvoiceAppointmentId, setPendingInvoiceAppointmentId] = useState<string | null>(
+    null,
+  );
+  const [pendingInvoiceVisitSummary, setPendingInvoiceVisitSummary] = useState<string | null>(
+    null,
+  );
+
+  const discardUncommittedExternalInvoiceDoc = useCallback(() => {
+    const docId = externalInvoiceSourceDocIdRef.current;
+    externalInvoiceSourceDocIdRef.current = null;
+    externalInvoiceSourceDocOrderIdRef.current = null;
+    if (docId) {
+      void discardInvoiceImportSource(docId).catch(() => {});
+    }
+  }, []);
+
+  const clearExternalInvoiceUploadState = useCallback(() => {
+    externalInvoiceParseGenRef.current += 1;
+    externalInvoiceParseAbortRef.current?.abort();
+    externalInvoiceParseAbortRef.current = null;
+    discardUncommittedExternalInvoiceDoc();
+    setExternalInvoiceFile(null);
+    setExternalInvoicePreview(null);
+    setExternalInvoiceParsing(false);
+    setExternalInvoiceParseError(null);
+    setExternalInvoiceFileError(null);
+    setExternalInvoiceRecognizedCount(0);
+    setExternalInvoiceSupplierName("");
+    setExternalInvoiceMatchedProviderName(null);
+  }, [discardUncommittedExternalInvoiceDoc]);
+
+  useEffect(() => {
+    externalInvoiceMountedRef.current = true;
+    return () => {
+      externalInvoiceMountedRef.current = false;
+      externalInvoiceParseGenRef.current += 1;
+      externalInvoiceParseAbortRef.current?.abort();
+      externalInvoiceParseAbortRef.current = null;
+      discardUncommittedExternalInvoiceDoc();
+    };
+  }, [discardUncommittedExternalInvoiceDoc]);
   // When the workspace last loaded (mount, a reload): a passive realtime
   // frame shortly after it does not load everything again (QA C-33).
   const workspaceLoadedAtRef = useRef(0);
@@ -2030,10 +2105,13 @@ function useOrdersPageContent() {
     setLeistungError(null);
     setExternalInvoiceOpen(false);
     setExternalInvoiceError(null);
+    clearExternalInvoiceUploadState();
+    setPendingInvoiceAppointmentId(null);
+    setPendingInvoiceVisitSummary(null);
     setDetailError(null);
     setProcessGateError(null);
     setProcessGateForm(blankOrderProcessGateForm());
-  }, []);
+  }, [clearExternalInvoiceUploadState]);
 
   function buildOrderWorkspaceHref(
     orderId: string,
@@ -2296,8 +2374,13 @@ function useOrdersPageContent() {
   }
 
   function resetExternalInvoiceDialog(open: boolean) {
+    if (!open && createExternalInvoiceInFlightRef.current) return;
+    clearExternalInvoiceUploadState();
+    setPendingInvoiceAppointmentId(null);
+    setPendingInvoiceVisitSummary(null);
     setExternalInvoiceOpen(open);
     if (open) {
+      setExternalInvoiceError(null);
       setExternalInvoiceForm({
         ...blankExternalInvoiceForm(),
         currency: orderDetail?.currency || "EUR",
@@ -2307,6 +2390,131 @@ function useOrdersPageContent() {
       setExternalInvoiceForm(blankExternalInvoiceForm());
       setExternalInvoiceSaving(false);
     }
+  }
+
+  async function parseExternalInvoiceUpload(file: File) {
+    externalInvoiceParseAbortRef.current?.abort();
+    const controller = new AbortController();
+    externalInvoiceParseAbortRef.current = controller;
+    const version = ++externalInvoiceParseGenRef.current;
+    setExternalInvoiceParsing(true);
+    setExternalInvoiceParseError(null);
+    setExternalInvoicePreview(null);
+    setExternalInvoiceRecognizedCount(0);
+    setExternalInvoiceMatchedProviderName(null);
+    try {
+      const result = await parseInvoiceFile(file, controller.signal);
+      if (
+        !externalInvoiceMountedRef.current ||
+        version !== externalInvoiceParseGenRef.current
+      ) {
+        return;
+      }
+      const previewMapping = applyRecognizedInvoiceToOrderForm(
+        blankExternalInvoiceForm(),
+        result,
+        providers,
+      );
+      setExternalInvoicePreview(result);
+      setExternalInvoiceRecognizedCount(previewMapping.recognizedCount);
+      setExternalInvoiceSupplierName(previewMapping.supplierName);
+      setExternalInvoiceMatchedProviderName(previewMapping.matchedProvider?.name ?? null);
+      setExternalInvoiceForm(
+        (current) => applyRecognizedInvoiceToOrderForm(current, result, providers).form,
+      );
+    } catch (error) {
+      if (
+        !externalInvoiceMountedRef.current ||
+        version !== externalInvoiceParseGenRef.current ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      const status = error instanceof ApiRequestError ? error.status : undefined;
+      setExternalInvoiceParseError(
+        isInvoiceXml(file)
+          ? lang === "de"
+            ? "Rechnungs-XML konnte nicht geprüft werden. Eine lesbare UBL- oder CII-Datei ist erforderlich; Prüfung wiederholen oder andere Datei wählen."
+            : "Не удалось проверить XML счёта. Нужен читаемый XML UBL или CII; повторите проверку или выберите другой файл."
+          : status === 429
+            ? lang === "de"
+              ? "Die Erkennung ist ausgelastet. Datei bleibt angehängt — erneut versuchen oder Angaben manuell eintragen."
+              : "Сервис распознавания занят. Файл останется прикреплённым — повторите попытку или заполните поля вручную."
+            : status === 503 || status === 404
+              ? lang === "de"
+                ? "Erkennungsdienst vorübergehend nicht verfügbar. Datei bleibt angehängt — Angaben bitte manuell eintragen."
+                : "Сервис распознавания временно недоступен. Файл останется прикреплённым — заполните поля вручную."
+              : lang === "de"
+                ? "Rechnung konnte nicht automatisch erkannt werden. Datei bleibt angehängt — Angaben bitte manuell eintragen."
+                : "Не удалось автоматически распознать счёт. Файл останется прикреплённым — заполните поля вручную.",
+      );
+    } finally {
+      if (
+        externalInvoiceMountedRef.current &&
+        version === externalInvoiceParseGenRef.current
+      ) {
+        setExternalInvoiceParsing(false);
+      }
+    }
+  }
+
+  function handleSelectExternalInvoiceFile(rawFile: File) {
+    if (externalInvoiceSaving) return;
+    const validation = validateOrderInvoiceFile(rawFile);
+    if (!validation.ok) {
+      setExternalInvoiceFileError(
+        lang === "de"
+          ? "Bitte PDF, PNG oder JPG bis 25 MB oder UBL/CII-XML bis 5 MB auswählen."
+          : "Выберите PDF, PNG или JPG до 25 МБ либо XML UBL/CII до 5 МБ.",
+      );
+      return;
+    }
+    discardUncommittedExternalInvoiceDoc();
+    setExternalInvoiceFileError(null);
+    setExternalInvoiceError(null);
+    setExternalInvoiceFile(validation.file);
+    setExternalInvoicePreview(null);
+    setExternalInvoiceParseError(null);
+    setExternalInvoiceRecognizedCount(0);
+    setExternalInvoiceMatchedProviderName(null);
+    setExternalInvoiceForm((current) =>
+      current.status === "expected" ? { ...current, status: "received" } : current,
+    );
+    void parseExternalInvoiceUpload(validation.file);
+  }
+
+  function handleClearExternalInvoiceFile() {
+    if (externalInvoiceSaving) return;
+    clearExternalInvoiceUploadState();
+  }
+
+  function openExternalInvoiceForVisit(visit: VisitClinicInvoiceTarget) {
+    clearExternalInvoiceUploadState();
+    const matchedProviderId =
+      visit.providerId && providers.some((provider) => provider.id === visit.providerId)
+        ? visit.providerId
+        : (matchProviderBySupplierName(providers, visit.providerName)?.id ?? "");
+    setExternalInvoiceError(null);
+    setExternalInvoiceSaving(false);
+    setExternalInvoiceForm({
+      ...blankExternalInvoiceForm(),
+      currency: orderDetail?.currency || "EUR",
+      providerId: matchedProviderId,
+      status: "received",
+      serviceDelivered: visit.completed,
+    });
+    if (!matchedProviderId && visit.providerName?.trim()) {
+      setExternalInvoiceSupplierName(visit.providerName.trim());
+    }
+    setPendingInvoiceAppointmentId(visit.id);
+    const visitSummary = [
+      visit.date ? formatAppDate(visit.date) || visit.date : "",
+      visit.providerName?.trim() || "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    setPendingInvoiceVisitSummary(visitSummary || null);
+    setExternalInvoiceOpen(true);
   }
 
   const hydrateFiltersFromRoute = useCallback(
@@ -2354,12 +2562,15 @@ function useOrdersPageContent() {
     setLeistungOpen(false);
     setExternalInvoiceError(null);
     setExternalInvoiceOpen(false);
+    clearExternalInvoiceUploadState();
+    setPendingInvoiceAppointmentId(null);
+    setPendingInvoiceVisitSummary(null);
     setWorkflowCreateOpen(false);
     setOrderServiceGroups([]);
     setServiceGroupPreviews({});
     setServiceGroupsError(null);
     setServiceGroupWizardOpen(false);
-  }, []);
+  }, [clearExternalInvoiceUploadState]);
 
   const openCreateDialogFromRoute = useCallback(
     (patientParam: string, currentSearchParams: URLSearchParams) => {
@@ -3285,8 +3496,10 @@ function useOrdersPageContent() {
   // which files the supplier invoice itself and puts the amount 1:1 on the patient invoice.
   function moveExternalInvoiceToBasket() {
     const provider = providers.find((candidate) => candidate.id === externalInvoiceForm.providerId);
+    const recognizedSupplier = externalInvoiceSupplierName.trim();
     const number = externalInvoiceForm.externalInvoiceNumber.trim();
-    const description = [provider?.name, number ? `Nr. ${number}` : ""].filter(Boolean).join(", ");
+    const supplierLabel = provider?.name?.trim() || recognizedSupplier;
+    const description = [supplierLabel, number ? `Nr. ${number}` : ""].filter(Boolean).join(", ");
     resetExternalInvoiceDialog(false);
     setBasketOutlayDraft({
       key: Date.now(),
@@ -3294,7 +3507,7 @@ function useOrdersPageContent() {
       amount: externalInvoiceForm.amountGross.trim(),
       providerId: provider?.id || undefined,
       providerName: provider?.name?.trim() || undefined,
-      supplierName: provider?.name?.trim() || undefined,
+      supplierName: supplierLabel || undefined,
       invoiceNumber: number || undefined,
       invoiceDate: externalInvoiceForm.invoiceDate || undefined,
     });
@@ -3632,9 +3845,27 @@ function useOrdersPageContent() {
     event: FormEvent<HTMLFormElement>,
   ) {
     event.preventDefault();
-    if (createExternalInvoiceInFlightRef.current || externalInvoiceSaving) return;
+    if (createExternalInvoiceInFlightRef.current || externalInvoiceSaving || externalInvoiceParsing) {
+      return;
+    }
     if (!selectedOrderId) {
       setExternalInvoiceError(l("orders_error_select_order_first"));
+      return;
+    }
+    if (externalInvoiceFile && !invoiceSourceCanSave(externalInvoiceFile, externalInvoicePreview)) {
+      setExternalInvoiceError(
+        lang === "de"
+          ? "Die ausgewählte XML-Datei konnte nicht erfolgreich geprüft werden. Bitte Prüfung wiederholen oder eine andere Datei wählen."
+          : "Выбранный XML-файл не прошёл проверку. Повторите проверку или выберите другой файл.",
+      );
+      return;
+    }
+    if (externalInvoiceFile && !detailPatientId) {
+      setExternalInvoiceError(
+        lang === "de"
+          ? "Zum Anhängen einer Rechnungsdatei muss der Auftrag zuerst einem Patienten zugeordnet sein."
+          : "Чтобы прикрепить файл счёта, заказ должен быть привязан к пациенту.",
+      );
       return;
     }
     if (!externalInvoiceForm.externalInvoiceNumber.trim()) {
@@ -3700,22 +3931,82 @@ function useOrdersPageContent() {
     setExternalInvoiceSaving(true);
     setExternalInvoiceError(null);
     try {
-      await createExternalInvoice(selectedOrderId, {
-        provider_id: optString(externalInvoiceForm.providerId),
-        order_leistung_id: optString(externalInvoiceForm.orderLeistungId),
-        external_invoice_number:
-          externalInvoiceForm.externalInvoiceNumber.trim(),
-        invoice_date: optString(externalInvoiceForm.invoiceDate),
-        due_date: optString(externalInvoiceForm.dueDate),
-        amount_net: normalizedNet,
-        amount_vat: normalizedVat,
-        amount_gross: amountGross,
-        currency: optString(externalInvoiceForm.currency) ?? "EUR",
-        status: externalInvoiceForm.status,
-        paid_by: externalInvoiceForm.paidBy,
-        service_delivered: externalInvoiceForm.serviceDelivered,
-        notes: optString(externalInvoiceForm.notes),
-      });
+      let sourceDocumentId =
+        externalInvoiceFile && externalInvoiceSourceDocOrderIdRef.current === selectedOrderId
+          ? externalInvoiceSourceDocIdRef.current
+          : null;
+      if (externalInvoiceFile && !sourceDocumentId && detailPatientId) {
+        const uploadFields = buildOrderExternalInvoiceUploadFields(
+          externalInvoiceForm,
+          providers,
+          externalInvoiceSupplierName,
+        );
+        const uploaded = await uploadInvoiceSource(
+          externalInvoiceFile,
+          "patient_order",
+          detailPatientId,
+          selectedOrderId,
+          uploadFields,
+        );
+        if (!externalInvoiceMountedRef.current) {
+          void discardInvoiceImportSource(uploaded.id).catch(() => {});
+          return;
+        }
+        sourceDocumentId = uploaded.id;
+        externalInvoiceSourceDocIdRef.current = uploaded.id;
+        externalInvoiceSourceDocOrderIdRef.current = selectedOrderId;
+      }
+
+      const supplierName = resolveExternalInvoiceSupplierName(
+        externalInvoiceForm,
+        externalInvoiceSupplierName,
+      );
+      const created = await apiFetch<{ id?: string }>(
+        `/orders/${selectedOrderId}/external-invoices`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            provider_id: optString(externalInvoiceForm.providerId),
+            supplier_name: supplierName,
+            source_document_id: sourceDocumentId,
+            order_leistung_id: optString(externalInvoiceForm.orderLeistungId),
+            external_invoice_number:
+              externalInvoiceForm.externalInvoiceNumber.trim(),
+            invoice_date: optString(externalInvoiceForm.invoiceDate),
+            due_date: optString(externalInvoiceForm.dueDate),
+            amount_net: normalizedNet,
+            amount_vat: normalizedVat,
+            amount_gross: amountGross,
+            currency: optString(externalInvoiceForm.currency) ?? "EUR",
+            status: externalInvoiceForm.status,
+            paid_by: externalInvoiceForm.paidBy,
+            service_delivered: externalInvoiceForm.serviceDelivered,
+            notes: optString(externalInvoiceForm.notes),
+          }),
+        },
+      );
+      // Mark uploaded source document committed before resetting the dialog so cleanup won't delete it.
+      externalInvoiceSourceDocIdRef.current = null;
+      externalInvoiceSourceDocOrderIdRef.current = null;
+      const appointmentIdToLink = pendingInvoiceAppointmentId;
+      if (appointmentIdToLink && created?.id) {
+        try {
+          await apiFetch(
+            `/orders/${selectedOrderId}/external-invoices/${created.id}/appointments`,
+            {
+              method: "POST",
+              body: JSON.stringify({ appointment_ids: [appointmentIdToLink] }),
+            },
+          );
+        } catch {
+          toast.warning(
+            lang === "de"
+              ? "Rechnung wurde erfasst, konnte dem Termin aber nicht automatisch zugeordnet werden. Bitte im Bereich „Termine & Durchführung“ manuell zuordnen."
+              : "Счёт сохранён, но не удалось автоматически привязать его к визиту. Привяжите его вручную в блоке «Визиты и исполнение».",
+          );
+        }
+      }
+      createExternalInvoiceInFlightRef.current = false;
       resetExternalInvoiceDialog(false);
       triggerReload();
     } catch (error) {
@@ -5018,6 +5309,11 @@ function useOrdersPageContent() {
                     onOpenPlanning={() => syncQuery({ section: "planning", step: null })}
                     onOpenOverview={() => syncQuery({ section: null })}
                     onOpenExecutionChecklist={() => syncQuery({ section: "followup", sub: "tasks" })}
+                    onUploadClinicInvoice={
+                      permissions.canManageExternalInvoices
+                        ? openExternalInvoiceForVisit
+                        : undefined
+                    }
                     onReload={triggerReload}
                   />
                 ) : null}
@@ -7070,7 +7366,7 @@ function useOrdersPageContent() {
                   submitLabel={t.orders_external_invoice_add}
                   submittingLabel={t.orders_external_invoice_add}
                   submitting={externalInvoiceSaving}
-                  submitDisabled={externalInvoiceSaving}
+                  submitDisabled={externalInvoiceSaving || externalInvoiceParsing}
                   onCancel={() => resetExternalInvoiceDialog(false)}
                 />
               }
@@ -7082,6 +7378,45 @@ function useOrdersPageContent() {
                   {externalInvoiceError}
                 </Banner>
               ) : null}
+
+              {pendingInvoiceAppointmentId ? (
+                <div
+                  role="status"
+                  data-testid="order-external-invoice-visit-banner"
+                  className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-200"
+                >
+                  <CalendarClock aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                  <span>
+                    {pendingInvoiceVisitSummary
+                      ? lang === "de"
+                        ? `Die Rechnung wird nach dem Speichern automatisch dem Termin zugeordnet: ${pendingInvoiceVisitSummary}.`
+                        : `После сохранения счёт будет автоматически привязан к визиту: ${pendingInvoiceVisitSummary}.`
+                      : lang === "de"
+                        ? "Die Rechnung wird nach dem Speichern automatisch dem ausgewählten Termin zugeordnet."
+                        : "После сохранения счёт будет автоматически привязан к выбранному визиту."}
+                  </span>
+                </div>
+              ) : null}
+
+              <OrderExternalInvoiceUpload
+                lang={lang}
+                file={externalInvoiceFile}
+                parsing={externalInvoiceParsing}
+                preview={externalInvoicePreview}
+                parseError={externalInvoiceParseError}
+                fileError={externalInvoiceFileError}
+                recognizedCount={externalInvoiceRecognizedCount}
+                recognizedSupplierName={externalInvoiceSupplierName}
+                matchedProviderName={externalInvoiceMatchedProviderName}
+                disabled={externalInvoiceSaving}
+                onSelectFile={handleSelectExternalInvoiceFile}
+                onRetryParse={() => {
+                  if (externalInvoiceFile) {
+                    void parseExternalInvoiceUpload(externalInvoiceFile);
+                  }
+                }}
+                onClearFile={handleClearExternalInvoiceFile}
+              />
 
               <OrderSheetSection icon={ClipboardList} title={l("orders_grunddaten")}>
                 <div className="grid gap-3 md:grid-cols-4">
