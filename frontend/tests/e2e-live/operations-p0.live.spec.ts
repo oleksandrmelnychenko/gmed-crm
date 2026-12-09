@@ -177,8 +177,10 @@ test.describe("P0 operations modules", () => {
     expect(uploadResponse.ok()).toBe(true);
 
     await page.goto(`/providers/${SEEDED_MEDICAL_PROVIDER_ID}`);
-    await expect(page.getByText(documentTitle).first()).toBeVisible();
+    // The section renders the documents twice: phone cards (hidden on a
+    // desktop) and the table rows; the first text match is the hidden card.
     const documentRow = page.getByRole("row").filter({ hasText: documentTitle }).first();
+    await expect(documentRow).toBeVisible();
     await expect(documentRow.getByText(scenario.patient.name)).toBeVisible();
     await expect(documentRow.getByText(/^(Medizinisch|Medical)$/i)).toBeVisible();
 
