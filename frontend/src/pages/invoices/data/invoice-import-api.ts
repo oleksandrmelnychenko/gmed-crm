@@ -81,7 +81,9 @@ export function confirmInvoiceImport(
       amount_gross: importMoneyCents(fields.amount_gross)! / 100,
       currency: fields.currency.trim().toUpperCase(), status: "received", paid_by: "unpaid",
       service_delivered: false,
-      notes: [fields.supplier_name.trim(), notes.trim()].filter(Boolean).join("\n") || null,
+      // The supplier travels in supplier_name; the note holds only what staff
+      // typed (QA 2026-12-08 T5-34: the supplier name was repeated in it).
+      notes: notes.trim() || null,
     }),
   });
 }

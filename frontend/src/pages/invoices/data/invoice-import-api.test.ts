@@ -84,6 +84,15 @@ describe("patient invoice context", () => {
     expect(JSON.parse(request.mock.calls[0][1]?.body as string)).toMatchObject({ patient_id: "patient-1", source_document_id: "document-1", amount_gross: 779.45, status: "received", paid_by: "unpaid" });
   });
 
+  it("keeps the supplier out of the note (QA T5-34)", async () => {
+    await confirmInvoiceImport("document-1", "patient-1", "order-1", fields, " Reviewed ");
+    expect(JSON.parse(request.mock.calls[0][1]?.body as string)).toMatchObject({ supplier_name: "K.B.M. GmbH", notes: "Reviewed" });
+
+    request.mockClear();
+    await confirmInvoiceImport("document-1", "patient-1", "order-1", fields, "");
+    expect(JSON.parse(request.mock.calls[0][1]?.body as string)).toMatchObject({ supplier_name: "K.B.M. GmbH", notes: null });
+  });
+
   it("links the supplier cost to the chosen order service (QA E-3 2026-11-30)", async () => {
     await confirmInvoiceImport("document-1", "patient-1", "order-1", fields, "", undefined, "service-1");
     expect(JSON.parse(request.mock.calls[0][1]?.body as string)).toMatchObject({ order_leistung_id: "service-1" });
