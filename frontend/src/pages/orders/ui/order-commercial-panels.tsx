@@ -400,10 +400,16 @@ export function OrderQuotesEmbeddedPanel({
     setError(null);
     try {
       const created = await createQuote(orderId, {});
+      // Unchanged services return the current estimate (200), nothing new
+      // was made (QA 2026-12-08, T1-20).
+      const kept = quotes?.some((quote) => quote.id === created.id) ?? false;
       toast.success(
-        de
-          ? `Kostenvoranschlag ${created.quote_number} erstellt.`
-          : `Смета ${created.quote_number} создана.`,
+        kept
+          ? tx(
+              `Услуги не изменились — смета ${created.quote_number} остаётся актуальной.`,
+              `Leistungen unverändert — KV ${created.quote_number} bleibt aktuell.`,
+            )
+          : tx(`Смета ${created.quote_number} создана.`, `Kostenvoranschlag ${created.quote_number} erstellt.`),
         5000,
       );
       notifyChanged();
