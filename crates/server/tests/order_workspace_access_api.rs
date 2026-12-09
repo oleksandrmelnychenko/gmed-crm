@@ -567,6 +567,22 @@ fn sorted_ids(ids: &[Uuid]) -> Vec<String> {
     ids
 }
 
+/// The listed orders among those a test seeded: other tests of the suite add
+/// unclaimed lead orders every manager reaches.
+async fn listed_among(
+    app: &axum::Router,
+    path: &str,
+    bearer: &str,
+    seeded: &[Uuid],
+) -> Vec<String> {
+    let seeded = sorted_ids(seeded);
+    listed_ids(app, path, bearer)
+        .await
+        .into_iter()
+        .filter(|id| seeded.contains(id))
+        .collect()
+}
+
 /// A patient manager sees and opens only its own orders, also at the lead
 /// stage (owner decision 2026-12-09, QA T2-39): the lead-stage order it
 /// created, the one of a lead whose case it manages and the one of a lead
@@ -619,14 +635,33 @@ async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
         .unwrap();
     assign(&ctx.pool, prospect, manager_a, ceo_id).await;
     let prospect_order = seed_lead_order(&ctx.pool, prospect_lead, ceo_id).await;
+    // Started by the CEO, who only opened the lead: no manager claims it yet,
+    // so every manager may prepare it (my default of 2026-12-10).
+    let unclaimed_lead = seed_lead(&ctx.pool, ceo_id).await;
+    let unclaimed_order = seed_lead_order(&ctx.pool, unclaimed_lead, ceo_id).await;
+    let seeded = [
+        active_a,
+        active_b,
+        lead_order_a,
+        lead_order_b,
+        case_order,
+        prospect_order,
+        unclaimed_order,
+    ];
 
     assert_eq!(
-        listed_ids(&ctx.app, "/api/v1/orders", &pm_a).await,
-        sorted_ids(&[active_a, lead_order_a, case_order, prospect_order])
+        listed_among(&ctx.app, "/api/v1/orders", &pm_a, &seeded).await,
+        sorted_ids(&[
+            active_a,
+            lead_order_a,
+            case_order,
+            prospect_order,
+            unclaimed_order
+        ])
     );
     assert_eq!(
-        listed_ids(&ctx.app, "/api/v1/orders", &pm_b).await,
-        sorted_ids(&[active_b, lead_order_b])
+        listed_among(&ctx.app, "/api/v1/orders", &pm_b, &seeded).await,
+        sorted_ids(&[active_b, lead_order_b, unclaimed_order])
     );
     let ceo_listed = listed_ids(&ctx.app, "/api/v1/orders", &ceo).await;
     for order_id in sorted_ids(&[
@@ -679,6 +714,7 @@ async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "lead_order_of_another_manager", "{body}");
     let lead_b_order_count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM orders WHERE source_lead_id = $1")
             .bind(lead_b)
@@ -697,6 +733,48 @@ async fn a_patient_manager_reaches_only_its_own_lead_stage_and_active_orders() {
             assert_eq!(status, StatusCode::OK, "{path}: {body}");
         }
     }
+    // The unclaimed order opens for both managers until one manages the
+    // lead's case; then it is that manager's alone.
+    let unclaimed_orders = format!("/api/v1/orders?lead_id={unclaimed_lead}");
+    for reader in [&pm_a, &pm_b] {
+        assert_eq!(
+            listed_ids(&ctx.app, &unclaimed_orders, reader).await,
+            sorted_ids(&[unclaimed_order])
+        );
+        let path = format!("/api/v1/orders/{unclaimed_order}/leistungen");
+        let (status, body) = json_request(&ctx.app, "GET", &path, reader, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    sqlx::query(
+        r#"INSERT INTO cases (case_id, lead_id, source_lead_id, manager_id)
+           VALUES ($1, $2, $2, $3)"#,
+    )
+    .bind(format!("C-ACCESS-{}", Uuid::new_v4().simple()))
+    .bind(unclaimed_lead)
+    .bind(manager_b)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    assert!(
+        listed_ids(&ctx.app, &unclaimed_orders, &pm_a)
+            .await
+            .is_empty()
+    );
+    let (status, body) = json_request(
+        &ctx.app,
+        "POST",
+        "/api/v1/orders",
+        &pm_a,
+        Some(json!({ "source_lead_id": unclaimed_lead })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], "lead_order_of_another_manager", "{body}");
+    assert_eq!(
+        listed_ids(&ctx.app, &unclaimed_orders, &pm_b).await,
+        sorted_ids(&[unclaimed_order])
+    );
+
     let path = format!("/api/v1/orders/{lead_order_b}");
     let billing = bearer(seed_user(&ctx.pool, "billing").await, "billing");
     for reader in [&pm_b, &ceo, &billing] {

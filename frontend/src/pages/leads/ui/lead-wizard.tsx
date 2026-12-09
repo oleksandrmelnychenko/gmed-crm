@@ -4753,14 +4753,15 @@ export function LeadWizard({
       }
       if (nextOrderState.bootstrapError) {
         // A patient manager sees only its own orders (owner 2026-12-09, QA
-        // T2-39): the order of a lead someone else started is refused.
+        // T2-39): the order another manager prepares is refused.
         const foreignOrder =
-          nextOrderState.bootstrapError instanceof ApiRequestError && nextOrderState.bootstrapError.status === 403;
+          nextOrderState.bootstrapError instanceof ApiRequestError
+          && nextOrderState.bootstrapError.code === "lead_order_of_another_manager";
         setError(
           foreignOrder
             ? tx(
-                "Заказ этого обращения ведёт другой сотрудник: услуги и смета вам недоступны.",
-                "Den Auftrag dieser Anfrage führt eine andere Person: Leistungen und KV sind für Sie nicht zugänglich.",
+                "Заказ этого обращения ведёт другой менеджер: услуги и смета вам недоступны.",
+                "Den Auftrag dieser Anfrage führt ein anderer Patientenmanager: Leistungen und KV sind für Sie nicht zugänglich.",
               )
             : `${tx("Не удалось создать заказ для лида", "Auftrag für den Lead konnte nicht erstellt werden")}: ${errorText(nextOrderState.bootstrapError, tx)}`,
         );

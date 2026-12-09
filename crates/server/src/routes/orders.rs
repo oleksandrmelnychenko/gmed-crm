@@ -4177,7 +4177,15 @@ async fn create_order(
             let order_id = row.try_get::<Uuid, _>("id").unwrap_or_default();
             match can_access_order_preparation(&state, &auth, order_id, None).await {
                 Ok(true) => {}
-                Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+                // The lead's order is another manager's (QA T2-39): the
+                // wizard names that instead of a failed order creation.
+                Ok(false) => {
+                    return coded_err(
+                        StatusCode::FORBIDDEN,
+                        "lead_order_of_another_manager",
+                        "Another manager prepares the order of this lead",
+                    );
+                }
                 Err(resp) => return resp,
             }
             if let Err(resp) = ensure_created_order_state(&state, order_id, auth.user_id).await {
@@ -17504,6 +17512,12 @@ fn reads_only_own_lead_orders(role: Role) -> bool {
 ///   (`leads.prospect_patient_id`), the `patient_assignments` rule of own
 ///   patients. The prospect step assigns the prospect case's manager there,
 ///   so a revoked assignment takes that case's order away too.
+/// - an unclaimed order: started by someone who is no patient manager (the
+///   lead wizard creates the order for whoever opens the lead first, also the
+///   CEO), while the lead has no case manager and no assigned prospect record.
+///   It belongs to no manager yet, so every patient manager may prepare it
+///   (my default of 2026-12-10, QA T2-39: otherwise a lead the CEO only looked
+///   at was closed to every manager, with no way to hand it over).
 ///
 /// Once the lead is converted the order has a patient, and the patient
 /// assignment alone decides.
@@ -17525,6 +17539,27 @@ fn own_lead_order_sql(user_param: &str) -> String {
         WHERE own_lead.id = o.source_lead_id
           AND own_assignment.user_id = {user_param}
           AND own_assignment.revoked_at IS NULL
+    )
+    OR (
+        NOT EXISTS (
+            SELECT 1 FROM users starter
+            WHERE starter.id = o.created_by
+              AND starter.role = 'patient_manager'
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM cases claimed_case
+            WHERE claimed_case.lead_id = o.source_lead_id
+              AND claimed_case.patient_id IS NULL
+              AND claimed_case.manager_id IS NOT NULL
+        )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM leads claimed_lead
+            JOIN patient_assignments claimed_assignment
+              ON claimed_assignment.patient_id = claimed_lead.prospect_patient_id
+            WHERE claimed_lead.id = o.source_lead_id
+              AND claimed_assignment.revoked_at IS NULL
+        )
     )
 )"#
     )
