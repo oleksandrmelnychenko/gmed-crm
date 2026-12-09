@@ -1332,8 +1332,10 @@ function useSopsPageContent() {
                     </Badge>
                   }
                 >
-                  <div className="grid gap-5 lg:grid-cols-2">
-                    <Field label={text.formTargetRoles} groupId="sop-form-target-roles">
+                  {/* Columns that shrink with the dialog: a 40-character name without spaces widened
+                      both lists past a phone screen (QA 2026-12-08, T8-25). */}
+                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                    <Field label={text.formTargetRoles} groupId="sop-form-target-roles" className="min-w-0">
                       <div
                         className={cn(
                           "max-h-72 space-y-2 overflow-y-auto rounded-xl p-3",
@@ -1369,7 +1371,7 @@ function useSopsPageContent() {
                       </div>
                     </Field>
 
-                    <Field label={text.formDirectUsers} groupId="sop-form-direct-users">
+                    <Field label={text.formDirectUsers} groupId="sop-form-direct-users" className="min-w-0">
                       {eligibleUsers.length > 8 ? (
                         <Input
                           type="search"
@@ -1405,7 +1407,7 @@ function useSopsPageContent() {
                                 }))
                               }
                             />
-                            <div>
+                            <div className="min-w-0 [overflow-wrap:anywhere]">
                               <p className="font-medium text-foreground">{item.name}</p>
                               <p className="text-xs text-muted-foreground">{roleLabel(item.role)}</p>
                             </div>
