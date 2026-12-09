@@ -100,6 +100,18 @@ describe("credit transfers in the statement", () => {
         "ru",
       ),
     ).toBe("Остаток авансового счёта INV-3 — закрыт финальным счётом INV-4");
+    expect(
+      localizeFinancialDescription(
+        "Restbetrag der Anzahlungsrechnung INV-3 – freigegeben durch die Gutschrift CN-7 zur Rechnung INV-4",
+        "ru",
+      ),
+    ).toBe("Остаток авансового счёта INV-3 — освобождён кредит-нотой CN-7 к счёту INV-4");
+    expect(
+      localizeFinancialDescription(
+        "Restbetrag der Anzahlungsrechnung INV-3 – verrechnet mit der Schlussrechnung INV-4",
+        "ru",
+      ),
+    ).toBe("Остаток авансового счёта INV-3 — зачтён в финальный счёт INV-4");
     expect(localizeFinancialDescription("External receivable allocation reversed", "ru")).toBe(
       "Распределение внешнего долга сторнировано",
     );

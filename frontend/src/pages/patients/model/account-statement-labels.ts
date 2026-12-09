@@ -163,6 +163,15 @@ const GERMAN_DESCRIPTION_PATTERNS: Array<[RegExp, (match: RegExpExecArray) => Pa
     (match) => [match[0], `Остаток авансового счёта ${match[1]} — закрыт финальным счётом ${match[2]}`],
   ],
   [
+    /^Restbetrag der Anzahlungsrechnung (.+?) – verrechnet mit der Schlussrechnung (.+)$/,
+    (match) => [match[0], `Остаток авансового счёта ${match[1]} — зачтён в финальный счёт ${match[2]}`],
+  ],
+  [
+    // An advance rest freed by a credit note on the final (QA 2026-12-08 T4-11).
+    /^Restbetrag der Anzahlungsrechnung (.+?) – freigegeben durch die Gutschrift (.+?) zur Rechnung (.+)$/,
+    (match) => [match[0], `Остаток авансового счёта ${match[1]} — освобождён кредит-нотой ${match[2]} к счёту ${match[3]}`],
+  ],
+  [
     /^Rechnungskorrektur \(Gutschrift\) zu (.+)$/,
     (match) => [match[0], `Кредит-нота к счёту ${match[1]}`],
   ],
