@@ -187,18 +187,39 @@ describe("AppointmentInterpreterSection response controls", () => {
     ).not.toContain('data-testid="interpreter-response-state"');
   });
 
-  it("disables on-behalf response controls on a completed appointment", () => {
+  it("shows only the last answer on a completed appointment, without controls (QA T2-29)", () => {
     const html = renderSection({
       interpreter_id: "interpreter-2",
       status: "completed",
       interpreter_response: "accepted",
     });
 
-    expect(html).toContain('data-testid="interpreter-response-on-behalf"');
-    expect(isDisabled(buttonTag(html, "interpreter-response-accepted"))).toBe(true);
-    expect(isDisabled(buttonTag(html, "interpreter-response-declined"))).toBe(true);
-    expect(isDisabled(textareaTag(html))).toBe(true);
+    expect(html).toContain('data-testid="interpreter-response-state"');
+    expect(html).not.toContain("Без ответа");
+    expect(html).not.toContain("Ждёт ответа");
+    expect(html).not.toContain('data-testid="interpreter-response-on-behalf"');
+    expect(html).not.toContain('data-testid="interpreter-response-accepted"');
+    expect(html).not.toContain('data-testid="interpreter-response-declined"');
     expect(html).not.toContain('data-testid="interpreter-response-discussion_requested"');
+    expect(html).not.toContain("<textarea");
+  });
+
+  it("does not ask the interpreter for an answer on a completed visit (QA T2-29)", () => {
+    state.user = { id: "interpreter-1", role: "interpreter" };
+    const html = renderSection(
+      {
+        interpreter_id: "interpreter-1",
+        status: "completed",
+        interpreter_response: "pending",
+        interpreter_response_comment: null,
+      },
+      { currentUserId: "interpreter-1", canRespond: true, readOnly: true },
+    );
+
+    expect(html).toContain("Без ответа");
+    expect(html).not.toContain("Ждёт вашего ответа");
+    expect(html).not.toContain('data-testid="interpreter-response-accepted"');
+    expect(html).not.toContain("<textarea");
   });
 
   it("blocks non-CEO roles from answering on behalf of another assigned interpreter", () => {

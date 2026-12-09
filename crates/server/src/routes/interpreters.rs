@@ -1333,8 +1333,10 @@ async fn load_interpreter_operations_payload(
                   p.first_name, p.last_name,
                   COUNT(a.id) AS appointment_count,
                   MAX(a.date) FILTER (WHERE a.date <= CURRENT_DATE) AS last_appointment_date,
+                  -- A visit already completed today is not the next one (QA T2-29).
                   MIN(a.date) FILTER (
-                    WHERE a.date >= CURRENT_DATE AND a.status <> 'cancelled'
+                    WHERE a.date >= CURRENT_DATE
+                      AND a.status IN ('planned', 'confirmed', 'in_progress')
                   ) AS next_appointment_date,
                   COALESCE(BOOL_OR(
                     a.date >= CURRENT_DATE AND a.status IN ('planned', 'confirmed', 'in_progress')
@@ -1377,9 +1379,10 @@ async fn load_interpreter_operations_payload(
            JOIN patients p ON p.id = a.patient_id
            LEFT JOIN orders o ON o.id = a.order_id
            WHERE a.interpreter_id = $1
-             -- A visit over several days is ahead until its last day.
+             -- A visit over several days is ahead until its last day; a
+             -- completed one is not ahead any more (QA T2-29).
              AND COALESCE(a.end_date, a.date) >= CURRENT_DATE
-             AND a.status <> 'cancelled'
+             AND a.status IN ('planned', 'confirmed', 'in_progress')
              AND a.interpreter_response IS DISTINCT FROM 'declined'
              AND ($2::uuid IS NULL OR EXISTS (
                  SELECT 1 FROM patient_assignments scoped_assignment

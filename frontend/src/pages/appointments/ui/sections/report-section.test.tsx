@@ -176,11 +176,11 @@ describe("AppointmentReportSection review decision", () => {
     expect(html).toContain("Accompanied the consultation.");
   });
 
-  it("uses half-hour arrow steps while leaving validation to the form handler (W2 N4)", () => {
+  it("uses quarter-hour arrow steps while leaving validation to the form handler (W2 N4, QA T2-29)", () => {
     const html = renderReadOnly(null, { ...noActions, canSubmitInterpreterReport: true });
     expect(html).toContain('noValidate=""');
     expect(hoursInput(html)).not.toMatch(/\b(max|min|required)=/);
-    expect(hoursInput(html)).toContain('step="0.5"');
+    expect(hoursInput(html)).toContain('step="0.25"');
     // An empty field keeps the button live, so the submit handler can say why (U-1).
     expect(tagDisabled(submitButton(html))).toBe(false);
   });

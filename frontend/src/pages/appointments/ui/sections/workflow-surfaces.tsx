@@ -1154,13 +1154,19 @@ function InterpreterResponseControls({
       value !== "pending" && (!onBehalf || value !== "discussion_requested"),
   );
   const answered = interpreterResponse && interpreterResponse !== "pending" ? interpreterResponse : null;
-  const pendingStateLabel = onBehalf
+  // A completed visit waits for no answer any more (QA T2-29): it keeps the
+  // last answer, or none, and offers no controls that can never work.
+  const pendingStateLabel = closed
     ? de
-      ? "Antwort steht aus"
-      : "Ждёт ответа"
-    : de
-      ? "Antwort steht aus"
-      : "Ждёт вашего ответа";
+      ? "Keine Antwort"
+      : "Без ответа"
+    : onBehalf
+      ? de
+        ? "Antwort steht aus"
+        : "Ждёт ответа"
+      : de
+        ? "Antwort steht aus"
+        : "Ждёт вашего ответа";
   const onBehalfLabel = interpreterName
     ? de
       ? `Im Namen von ${interpreterName} antworten`
@@ -1173,11 +1179,19 @@ function InterpreterResponseControls({
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <StatusChip
           data-testid="interpreter-response-state"
-          tone={answered === "accepted" ? "success" : answered === "declined" ? "error" : "warning"}
+          tone={
+            answered === "accepted"
+              ? "success"
+              : answered === "declined"
+                ? "error"
+                : closed && !answered
+                  ? "neutral"
+                  : "warning"
+          }
         >
           {answered ? responseLabel(answered) : pendingStateLabel}
         </StatusChip>
-        {onBehalf ? (
+        {onBehalf && !closed ? (
           <span
             data-testid="interpreter-response-on-behalf"
             className="text-xs text-muted-foreground"
@@ -1186,65 +1200,77 @@ function InterpreterResponseControls({
           </span>
         ) : null}
       </div>
-      <div className="flex flex-wrap gap-2">
-        {/* "pending" is the state before an answer, not an answer; on-behalf
-            CEO answers only accept or decline (server rejects discussion_requested). */}
-        {responseOptions.map((value) => {
-          const Icon = actions[value].icon;
-          const sameStateWithoutCommentChange =
-            interpreterResponse === value && (value === "accepted" || !commentChanged);
-          return (
-            <Button
-              key={value}
-              type="button"
-              // The staff theme paints "default" and "outline" itself: the green
-              // button rides on "secondary".
-              variant={value === "accepted" ? "secondary" : value === "declined" ? "destructive" : "outline"}
-              className={value === "accepted" ? "bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-600/30" : undefined}
-              data-testid={`interpreter-response-${value}`}
-              aria-pressed={interpreterResponse === value}
-              disabled={
-                closed
-                || Boolean(busyAction)
-                || sameStateWithoutCommentChange
-                || (value === "discussion_requested" && commentMissing)
+      {closed ? (
+        savedComment?.trim() ? (
+          <p
+            data-testid="interpreter-response-saved-comment"
+            className="whitespace-pre-wrap break-words text-sm text-muted-foreground"
+          >
+            {savedComment}
+          </p>
+        ) : null
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2">
+            {/* "pending" is the state before an answer, not an answer; on-behalf
+                CEO answers only accept or decline (server rejects discussion_requested). */}
+            {responseOptions.map((value) => {
+              const Icon = actions[value].icon;
+              const sameStateWithoutCommentChange =
+                interpreterResponse === value && (value === "accepted" || !commentChanged);
+              return (
+                <Button
+                  key={value}
+                  type="button"
+                  // The staff theme paints "default" and "outline" itself: the green
+                  // button rides on "secondary".
+                  variant={value === "accepted" ? "secondary" : value === "declined" ? "destructive" : "outline"}
+                  className={value === "accepted" ? "bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-600/30" : undefined}
+                  data-testid={`interpreter-response-${value}`}
+                  aria-pressed={interpreterResponse === value}
+                  disabled={
+                    Boolean(busyAction)
+                    || sameStateWithoutCommentChange
+                    || (value === "discussion_requested" && commentMissing)
+                  }
+                  onClick={() => void onResponse(value, comment.trim())}
+                >
+                  {busyAction === `response:${value}` ? (
+                    <LoaderCircle className="size-4 animate-spin" />
+                  ) : (
+                    <Icon aria-hidden="true" className="size-4" />
+                  )}
+                  {actions[value].label}
+                </Button>
+              );
+            })}
+          </div>
+          <label className="mt-3 block space-y-1.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              {onBehalf
+                ? de
+                  ? "Kommentar (bei Ablehnung)"
+                  : "Комментарий (при отказе)"
+                : appointmentText("appointments_interpreter_response_comment")}
+            </span>
+            <textarea
+              value={comment}
+              maxLength={1000}
+              rows={3}
+              className={textareaClassName}
+              disabled={Boolean(busyAction)}
+              onChange={(event) => setComment(event.target.value)}
+              placeholder={
+                onBehalf
+                  ? de
+                    ? "Grund für die Ablehnung (optional)"
+                    : "Причина отказа (необязательно)"
+                  : appointmentText("appointments_interpreter_response_comment_placeholder")
               }
-              onClick={() => void onResponse(value, comment.trim())}
-            >
-              {busyAction === `response:${value}` ? (
-                <LoaderCircle className="size-4 animate-spin" />
-              ) : (
-                <Icon aria-hidden="true" className="size-4" />
-              )}
-              {actions[value].label}
-            </Button>
-          );
-        })}
-      </div>
-      <label className="mt-3 block space-y-1.5">
-        <span className="text-xs font-medium text-muted-foreground">
-          {onBehalf
-            ? de
-              ? "Kommentar (bei Ablehnung)"
-              : "Комментарий (при отказе)"
-            : appointmentText("appointments_interpreter_response_comment")}
-        </span>
-        <textarea
-          value={comment}
-          maxLength={1000}
-          rows={3}
-          className={textareaClassName}
-          disabled={closed || Boolean(busyAction)}
-          onChange={(event) => setComment(event.target.value)}
-          placeholder={
-            onBehalf
-              ? de
-                ? "Grund für die Ablehnung (optional)"
-                : "Причина отказа (необязательно)"
-              : appointmentText("appointments_interpreter_response_comment_placeholder")
-          }
-        />
-      </label>
+            />
+          </label>
+        </>
+      )}
     </Section>
   );
 }

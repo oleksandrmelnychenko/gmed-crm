@@ -653,12 +653,13 @@ function useAppointmentReportSectionContent({
             {canSubmitInterpreterReport ? (
               <div className="grid gap-4 md:grid-cols-[180px_minmax(0,1fr)]">
                 <Field label={appointmentText("appointments_report_hours")}>
-                  {/* Half-hour arrow step with form noValidate: the browser never
-                      silently blocks 0.25 or 120 (QA 2026-11-01, W2 N4); the
+                  {/* Quarter-hour arrow step, the rule of the report (QA
+                      T2-29), with form noValidate: the browser never silently
+                      blocks a value such as 120 (QA 2026-11-01, W2 N4); the
                       submit handler validates and explains any error. */}
                   <Input
                     type="number"
-                    step="0.5"
+                    step="0.25"
                     value={form.hours}
                     onChange={(event) =>
                       dispatchReportState((current) => ({
