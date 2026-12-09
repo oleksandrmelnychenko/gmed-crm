@@ -171,7 +171,7 @@ export function InvoiceLineRow({ testId, leading, name, serviceDate, pills, deta
     <div data-testid={testId} className={cn(
       "grid gap-x-3 gap-y-1.5 px-3 py-2.5",
       leading ? "grid-cols-[1.25rem_minmax(0,1fr)] sm:grid-cols-[1.25rem_minmax(0,1fr)_6rem_8.5rem]" : "grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_6rem_8.5rem]",
-      nested && "border-l-2 border-amber-300 pl-5 dark:border-amber-700",
+      nested && "bg-muted/30 pl-8",
     )}>
       {leading}
       <div className={cn("min-w-0", muted && "opacity-60")}>
