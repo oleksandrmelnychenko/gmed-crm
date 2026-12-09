@@ -72,6 +72,14 @@ describe("readableServiceLineNotes", () => {
     expect(readableServiceLineNotes("Patient wünscht Einzelzimmer", "ru")).toBe("Patient wünscht Einzelzimmer");
   });
 
+  it("reads the top-up of a planned remainder in Russian (QA T2-07)", () => {
+    const line = "Menge auf 1 ergänzt (geplant waren 0,75): ein Termin ist eine Einheit";
+    expect(readableServiceLineNotes(line, "ru")).toBe(
+      "Количество дополнено до 1 (в плане было 0,75): один приём — одна единица",
+    );
+    expect(readableServiceLineNotes(line, "de")).toBe(line);
+  });
+
   it("keeps staff notes and treats empty notes as none", () => {
     expect(readableServiceLineNotes("Patient wünscht Einzelzimmer")).toBe("Patient wünscht Einzelzimmer");
     expect(readableServiceLineNotes("")).toBeNull();

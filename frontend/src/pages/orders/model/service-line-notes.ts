@@ -62,6 +62,11 @@ const HEADLINE_RULES: NoteRule[] = [
     ru: () => "Запланированная услуга оказана на завершённом медицинском приёме",
   },
   {
+    // A planned remainder below one unit topped up by the visit (QA T2-07).
+    pattern: /^Menge auf 1 ergänzt \(geplant waren ([\d.,]+)\): ein Termin ist eine Einheit$/,
+    ru: (match) => `Количество дополнено до 1 (в плане было ${decimalComma(match[1])}): один приём — одна единица`,
+  },
+  {
     pattern: /^Automatisch aus (dem )?freigegebene[mn] Dolmetscherbericht erstellt$/,
     ru: () => "Автоматически начислено по утверждённому отчёту переводчика",
   },

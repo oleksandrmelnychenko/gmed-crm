@@ -11991,7 +11991,9 @@ fn order_line_is_catalog_service_sql(key: &str, name: &str, price: &str, vat: &s
 
 /// Whether the order's delivered, approved or invoiced treatment-organisation
 /// units already cover this completed appointment. Doctor service groups and
-/// lines of another provider or doctor bill their own work.
+/// lines of another provider or doctor bill their own work. Each completed
+/// visit needs one full unit (owner 2026-12-09, QA T2-07): 0,25 delivered by
+/// hand does not cover a visit.
 async fn treatment_organization_already_covered(
     state: &AppState,
     order_id: Uuid,
@@ -12019,14 +12021,14 @@ async fn treatment_organization_already_covered(
                      AND (ol.provider_id IS NULL OR ol.provider_id = $3)
                      AND (ol.doctor_id IS NULL OR ol.doctor_id = $4)
                      AND COALESCE(ol.agency_service_key_snapshot, catalog.service_key) = $5
-               ), 0) > (
+               ), 0) >= (
                    SELECT COUNT(*)
                    FROM appointments other
                    WHERE other.order_id = $1
                      AND other.id <> $2
                      AND other.appointment_type = 'medical'
                      AND other.status = 'completed'
-               )"#,
+               ) + 1"#,
     )
     .bind(order_id)
     .bind(appointment_id)
@@ -12185,10 +12187,21 @@ async fn consume_planned_treatment_organization_line(
     notes.extend(context_notes.iter().cloned());
 
     if planned_quantity <= rust_decimal::Decimal::ONE {
+        // One visit is one full unit (owner 2026-12-09, QA T2-07): a planned
+        // remainder below one unit (e.g. 0,75 after 0,25 delivered by hand)
+        // is topped up to one, so the visit bills the full fee.
+        let topped_up = planned_quantity < rust_decimal::Decimal::ONE;
+        if topped_up {
+            notes.push(format!(
+                "Menge auf 1 ergänzt (geplant waren {}): ein Termin ist eine Einheit",
+                crate::order_document_texts::format_quantity_de(planned_quantity)
+            ));
+        }
         sqlx::query(
             r#"UPDATE order_leistungen
                SET status = 'delivered',
                    delivered_at = COALESCE(delivered_at, now()),
+                   quantity = GREATEST(quantity, 1),
                    source_medical_appointment_id = $2,
                    provider_id = COALESCE(provider_id, $3),
                    doctor_id = CASE WHEN provider_id IS NULL THEN $4 ELSE doctor_id END,
@@ -12202,6 +12215,9 @@ async fn consume_planned_treatment_organization_line(
         .bind(notes.join("\n"))
         .execute(&mut *tx)
         .await?;
+        if topped_up {
+            crate::routes::orders::sync_order_total_estimated(&mut tx, order_id).await?;
+        }
         tx.commit().await?;
         return Ok(Some(ConsumedPlannedLine {
             leistung_id: planned_id,

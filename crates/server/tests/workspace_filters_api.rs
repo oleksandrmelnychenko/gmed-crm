@@ -4673,6 +4673,158 @@ async fn completed_medical_appointment_consumes_the_planned_treatment_organizati
     assert_eq!(line_count, 5);
 }
 
+/// QA T2-07 (owner 2026-12-09): one completed visit is one full unit of the
+/// treatment organisation. A planned remainder of 0,75 (after 0,25 delivered
+/// by hand) is topped up to one unit, and 0,25 delivered by hand never covers
+/// a later visit.
+#[tokio::test]
+async fn a_visit_bills_one_full_treatment_organization_unit() {
+    let Some((app, pool, admin_id, _bearer)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("medical-billing-full-unit");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let provider_id = seed_provider(&pool, &tag).await;
+    let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    let order_id = seed_order(
+        &pool,
+        patient_id,
+        pm_id,
+        &format!("ORD-MEDF-{tag}"),
+        "execution",
+        "active",
+        "Treatment coordination",
+    )
+    .await;
+    seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
+    let agency_service_id = seed_agency_service_catalog_item(
+        &pool,
+        admin_id,
+        "treatment_organization",
+        "Organisation der Behandlung",
+        "2026-01-01",
+    )
+    .await;
+    // 0,25 of the planned unit was delivered by hand; 0,75 stays planned.
+    let manual = seed_planned_order_service(
+        &pool,
+        order_id,
+        patient_id,
+        Some(agency_service_id),
+        "Organisation der Behandlung",
+        "0.25",
+        3,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE order_leistungen SET status = 'delivered', delivered_at = now() WHERE id = $1",
+    )
+    .bind(manual)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let remainder = seed_planned_order_service(
+        &pool,
+        order_id,
+        patient_id,
+        Some(agency_service_id),
+        "Organisation der Behandlung",
+        "0.75",
+        2,
+    )
+    .await;
+
+    let mut appointment_ids = Vec::new();
+    for (suffix, date) in [("first", "2026-04-23"), ("second", "2026-04-24")] {
+        let appointment_id = seed_appointment(
+            &pool,
+            patient_id,
+            provider_id,
+            doctor_id,
+            pm_id,
+            &format!("Medical full unit {suffix} {tag}"),
+            "confirmed",
+            date,
+        )
+        .await;
+        sqlx::query("UPDATE appointments SET order_id = $2 WHERE id = $1")
+            .bind(appointment_id)
+            .bind(order_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        appointment_ids.push(appointment_id);
+    }
+    let pm_bearer = auth_header_for(pm_id, "patient_manager");
+    for appointment_id in &appointment_ids {
+        let (status, _) = json_request(
+            &app,
+            "POST",
+            &format!("/api/v1/appointments/{appointment_id}/status"),
+            &pm_bearer,
+            Some(json!({ "status": "completed" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    // The first visit takes the 0,75 remainder, topped up to one unit.
+    let first = sqlx::query(
+        r#"SELECT status, quantity::text AS quantity, source_medical_appointment_id, notes
+           FROM order_leistungen WHERE id = $1"#,
+    )
+    .bind(remainder)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(first.get::<String, _>("status"), "delivered");
+    assert_eq!(
+        first
+            .get::<String, _>("quantity")
+            .parse::<rust_decimal::Decimal>()
+            .unwrap(),
+        rust_decimal::Decimal::ONE
+    );
+    assert_eq!(
+        first.get::<Option<Uuid>, _>("source_medical_appointment_id"),
+        Some(appointment_ids[0])
+    );
+    let notes = first.get::<Option<String>, _>("notes").unwrap_or_default();
+    assert!(
+        notes.contains("Menge auf 1 ergänzt (geplant waren 0,75)"),
+        "{notes}"
+    );
+
+    // The second visit is not covered by the 0,25 delivered by hand: it gets a
+    // line of one unit of its own.
+    let second: Vec<String> = sqlx::query_scalar(
+        r#"SELECT quantity::text FROM order_leistungen
+           WHERE order_id = $1 AND source_medical_appointment_id = $2"#,
+    )
+    .bind(order_id)
+    .bind(appointment_ids[1])
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert_eq!(
+        second[0].parse::<rust_decimal::Decimal>().unwrap(),
+        rust_decimal::Decimal::ONE
+    );
+    let delivered_units: rust_decimal::Decimal = sqlx::query_scalar(
+        r#"SELECT COALESCE(SUM(quantity), 0) FROM order_leistungen
+           WHERE order_id = $1 AND agency_service_id = $2 AND status = 'delivered'"#,
+    )
+    .bind(order_id)
+    .bind(agency_service_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(delivered_units, rust_decimal::Decimal::new(225, 2));
+}
+
 #[tokio::test]
 async fn interpreter_report_billing_scheduler_backfills_after_catalog_setup_without_duplicates() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
