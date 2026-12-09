@@ -12583,6 +12583,33 @@ async fn add_leistung(
             "Service quantity is below the supported precision",
         );
     }
+    // A catalogue service counted in rides, pieces or appointments takes a
+    // whole number (QA T2-36: 0,5 «поездка»). Only new lines are checked:
+    // stored lines, partial deliveries and the visit top-up keep theirs.
+    if !qty.fract().is_zero()
+        && let Some(agency_service_id) = body.agency_service_id
+    {
+        match sqlx::query_scalar::<_, String>(
+            "SELECT unit_label FROM agency_service_catalog WHERE id = $1",
+        )
+        .bind(agency_service_id)
+        .fetch_optional(&state.db)
+        .await
+        {
+            Ok(Some(unit)) if crate::order_document_texts::is_whole_piece_unit(&unit) => {
+                return coded_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "order_service_whole_quantity",
+                    "This service is counted in whole units: enter a whole quantity",
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::error!(%error, %agency_service_id, "load agency service unit");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        }
+    }
     let mut price = match rust_decimal::Decimal::try_from(body.unit_price) {
         Ok(value) => value,
         Err(_) => {

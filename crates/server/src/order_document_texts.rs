@@ -65,6 +65,16 @@ pub(crate) fn german_unit_label(unit: &str) -> String {
     german.to_string()
 }
 
+/// Whether a catalogue unit counts whole pieces only: a ride, a piece or an
+/// appointment cannot be sold by halves (QA T2-36: 0,5 «поездка»). Hours,
+/// days, packages and the generic unit stay divisible.
+pub(crate) fn is_whole_piece_unit(unit: &str) -> bool {
+    matches!(
+        german_unit_label(unit).as_str(),
+        "Stück" | "Fahrt" | "Termin"
+    )
+}
+
 /// The price column of a German document line: `"550,00 € / Stück"`, or the
 /// amount alone when the catalogue has no unit.
 pub(crate) fn unit_price_label_de(price: Decimal, currency: &str, unit: &str) -> String {
@@ -345,6 +355,24 @@ mod tests {
         assert_eq!(format_quantity_de(dec("1.5")), "1,5");
         assert_eq!(format_quantity_de(dec("3.0000")), "3");
         assert_eq!(format_quantity_de(dec("2.25")), "2,25");
+    }
+
+    #[test]
+    fn only_piece_units_refuse_fractions() {
+        for unit in [
+            "ride",
+            "Поездка",
+            "item",
+            "шт.",
+            "Stück",
+            "appointment",
+            "приём",
+        ] {
+            assert!(is_whole_piece_unit(unit), "{unit}");
+        }
+        for unit in ["unit", "hour", "day", "package", "Paket", "Sitzung", ""] {
+            assert!(!is_whole_piece_unit(unit), "{unit}");
+        }
     }
 
     #[test]

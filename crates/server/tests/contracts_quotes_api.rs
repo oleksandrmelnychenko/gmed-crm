@@ -5188,3 +5188,128 @@ async fn a_signature_dated_in_the_future_is_refused() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "signed", "{body}");
 }
+
+/// QA T2-36: a catalogue service counted in rides, pieces or appointments
+/// takes a whole quantity; hours, free-text lines and stored lines keep
+/// their fractions.
+#[tokio::test]
+async fn per_piece_catalog_service_refuses_a_fractional_quantity() {
+    let Some((app, pool, admin_id, _)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("whole-quantity");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let pm_id = seed_user(&pool, &tag, "patient_manager").await;
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    seed_patient_assignment(&pool, patient_id, pm_id, admin_id).await;
+    let pm_bearer = auth_header_for(pm_id, "patient_manager");
+    let billing_bearer = auth_header_for(billing_id, "billing");
+
+    let mut service_ids = Vec::new();
+    for (key, unit) in [("ride", "поездка"), ("hour", "hour")] {
+        let (status, service) = json_request(
+            &app,
+            "POST",
+            "/api/v1/agency-services",
+            &billing_bearer,
+            Some(json!({
+                "service_key": format!("whole_quantity_{key}_{tag}"),
+                "service_name": format!("Whole quantity {key} {tag}"),
+                "unit_label": unit,
+                "unit_price": 180.0,
+                "currency": "EUR",
+                "vat_rate": 19.0,
+                "is_active": true,
+                "valid_from": "2026-08-01"
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "response: {service}");
+        service_ids.push(service["id"].as_str().expect("service id").to_string());
+    }
+    let (ride_id, hour_id) = (service_ids[0].clone(), service_ids[1].clone());
+
+    let (status, order) = json_request(
+        &app,
+        "POST",
+        "/api/v1/orders",
+        &pm_bearer,
+        Some(json!({
+            "patient_id": patient_id,
+            "needs_description": "Transfers"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "response: {order}");
+    let order_id = order["id"].as_str().expect("order id").to_string();
+    let lines_path = format!("/api/v1/orders/{order_id}/leistungen");
+    let add = |service_id: Option<&str>, quantity: f64| {
+        json!({
+            "agency_service_id": service_id,
+            "description": "Airport transfer",
+            "quantity": quantity,
+            "unit_price": 180.0,
+            "vat_rate": 19.0
+        })
+    };
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &lines_path,
+        &pm_bearer,
+        Some(add(Some(&ride_id), 0.5)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "order_service_whole_quantity", "{body}");
+
+    for (service_id, quantity) in [
+        (Some(ride_id.as_str()), 2.0),
+        (Some(hour_id.as_str()), 1.5),
+        (None, 0.5),
+    ] {
+        let (status, body) = json_request(
+            &app,
+            "POST",
+            &lines_path,
+            &pm_bearer,
+            Some(add(service_id, quantity)),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::CREATED,
+            "{service_id:?} {quantity}: {body}"
+        );
+    }
+
+    // A fractional ride stored before the rule still loads with the order.
+    let stored_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO order_leistungen (
+                order_id, patient_id, agency_service_id, description, quantity, unit_price, status
+           ) VALUES ($1, $2, $3, 'Stored half ride', 0.5, 180.00, 'planned')
+           RETURNING id"#,
+    )
+    .bind(Uuid::parse_str(&order_id).unwrap())
+    .bind(patient_id)
+    .bind(Uuid::parse_str(&ride_id).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (status, order) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/orders/{order_id}"),
+        &pm_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{order}");
+    let lines = order["leistungen"].as_array().expect("order services");
+    assert!(
+        lines.iter().any(|line| line["id"] == stored_id.to_string()),
+        "{order}"
+    );
+}

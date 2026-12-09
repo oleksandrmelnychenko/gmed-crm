@@ -33,6 +33,8 @@ export const ORDER_API_ERROR_KEYS: Record<string, string> = {
   agency_service_currency_mismatch: "api_orders_agency_service_currency_mismatch",
   agency_service_price_version_mismatch: "api_orders_agency_service_price_version_mismatch",
   agency_service_no_active_price: "api_orders_agency_service_no_active_price",
+  // A service counted in rides, pieces or appointments takes a whole quantity (QA T2-36).
+  order_service_whole_quantity: "api_orders_service_whole_quantity",
   // The client signed other terms: confirm the reset (QA C3-01, catalogs/orders-round3-ui.ts).
   order_signed_terms_change: "api_orders_signed_terms_change",
   // Keeping the signature for an added service before execution (QA 2026-12-08, T1-06).
