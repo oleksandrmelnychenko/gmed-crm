@@ -12,7 +12,8 @@ import { useOverlayDirtyReset } from "@/components/ui/dismissal-guard";
 export function OverlayDirtyBaseline({ version }: { version: unknown }) {
   const reset = useOverlayDirtyReset();
   const resetRef = useRef(reset);
-  const versionRef = useRef(version);
+  // A save counter above 0 already resets on mount, as before; another value only on a change.
+  const versionRef = useRef(typeof version === "number" ? 0 : version);
   useEffect(() => {
     resetRef.current = reset;
   }, [reset]);
