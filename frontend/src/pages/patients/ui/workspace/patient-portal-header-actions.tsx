@@ -287,7 +287,7 @@ export function PatientPortalHeaderActions({
           ) : (
             <CheckCircle2 className="size-3.5 shrink-0" />
           )}
-          <span className="truncate">
+          <span className="min-w-0 truncate">
             {portalClosed
               ? tx("Портал закрыт", "Portal geschlossen")
               : tx("Портал активен", "Portal aktiv")}

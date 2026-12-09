@@ -182,11 +182,11 @@ export function PatientOperationalSpotlight({
         ) : null}
       </div>
 
-      <div className={cn("grid gap-3", canViewOrders && canViewAppointments && "lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]")}>
+      <div className={cn("grid grid-cols-1 gap-3", canViewOrders && canViewAppointments && "lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]")}>
         {/* Active order card */}
         {canViewOrders ? (
           primaryOrder ? (
-            <div className="flex flex-col justify-between gap-3 rounded-xl border border-border/70 bg-card p-3.5">
+            <div className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-border/70 bg-card p-3.5">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -275,7 +275,7 @@ export function PatientOperationalSpotlight({
               </div>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-muted/15 p-3.5">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-muted/15 p-3.5">
               <div className="space-y-0.5">
                 <div className="text-xs font-semibold text-foreground">
                   {tx("Нет активного заказа", "Kein aktiver Auftrag")}
@@ -304,7 +304,7 @@ export function PatientOperationalSpotlight({
 
         {/* Next 2-3 upcoming visits */}
         {canViewAppointments ? (
-          <div className="flex flex-col justify-between gap-2 rounded-xl border border-border/70 bg-card p-3.5">
+          <div className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border/70 bg-card p-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                 <CalendarClock className="size-3.5 text-muted-foreground" />
