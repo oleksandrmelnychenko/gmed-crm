@@ -355,6 +355,7 @@ function PatientServicesRequestSection({
         <Field label={t.services_form_notes} htmlFor="portal-service-notes">
           <textarea
             id="portal-service-notes"
+            maxLength={4000}
             value={form.serviceNotes}
             onChange={(event) => onFormChange((current) => ({ ...current, serviceNotes: event.target.value }))}
             placeholder={placeholders.notes}
