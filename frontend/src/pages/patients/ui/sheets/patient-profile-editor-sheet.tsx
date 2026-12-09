@@ -1363,16 +1363,33 @@ function PatientProfileEditorSheetContent({
   // A pencil of the profile card opens the dialog at its field, not at the top (QA T6-12).
   useEffect(() => {
     if (!open || !initialFocus) return;
-    let attempts = 0;
+    // The dialog moves focus to its own first field when it opens, at a moment
+    // of its own: for a short while the named field takes the focus back,
+    // until the user clicks, types or scrolls.
+    let frames = 0;
     let frame = 0;
+    let userActed = false;
+    const stop = () => {
+      userActed = true;
+    };
+    document.addEventListener("pointerdown", stop, true);
+    document.addEventListener("keydown", stop, true);
+    document.addEventListener("wheel", stop, { capture: true, passive: true });
+    document.addEventListener("touchstart", stop, { capture: true, passive: true });
     const reveal = () => {
-      // The dialog first focuses its own first field; the named one follows.
-      if (!revealProfileEditorFocus(initialFocus) && ++attempts < 30) {
-        frame = window.requestAnimationFrame(reveal);
-      }
+      if (userActed) return;
+      const target = document.querySelector<HTMLElement>(`[data-profile-focus="${initialFocus}"]`);
+      if (!target?.contains(document.activeElement)) revealProfileEditorFocus(initialFocus);
+      if (++frames < 45) frame = window.requestAnimationFrame(reveal);
     };
     frame = window.requestAnimationFrame(reveal);
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener("pointerdown", stop, true);
+      document.removeEventListener("keydown", stop, true);
+      document.removeEventListener("wheel", stop, true);
+      document.removeEventListener("touchstart", stop, true);
+    };
   }, [initialFocus, open]);
   const [form, setForm] = useState<PatientEditFormState | null>(() =>
     open && detail
