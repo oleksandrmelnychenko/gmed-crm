@@ -1538,3 +1538,67 @@ async fn an_empty_body_keeps_the_order_link_and_the_internal_note() {
     assert_eq!(stored().await, (None, None));
     assert_eq!(audits().await, 2);
 }
+
+/// QA 2026-12-08 T5-17: «Dr» did not find a doctor or a patient by the
+/// title; the search reads the title as well, with or without its dots.
+#[tokio::test]
+async fn recipient_search_finds_doctors_and_patients_by_title() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("cp-title");
+    let billing_auth = bearer(seed_user(&pool, &tag, "billing").await, "billing");
+    let provider_id = seed_provider(&pool, &tag).await;
+    let doctor_id = seed_provider_doctor(&pool, provider_id, &tag).await;
+    let (patient_id, _patient_user_id) = seed_patient_with_portal_user(&pool, admin_id, &tag).await;
+    sqlx::query("UPDATE patients SET title = 'Dr.' WHERE id = $1")
+        .bind(patient_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let search = |query: String| {
+        let app = app.clone();
+        let auth = billing_auth.clone();
+        async move {
+            let (status, body) = json_request(
+                &app,
+                "GET",
+                &format!(
+                    "/api/v1/invoices/recipients/directory?search={}",
+                    query.replace(' ', "%20")
+                ),
+                &auth,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["items"].as_array().unwrap().clone()
+        }
+    };
+    for query in [
+        format!("Dr Hans Arzt {tag}"),
+        format!("Dr. Hans Arzt {tag}"),
+        format!("Prof. Dr. Hans Arzt {tag}"),
+    ] {
+        let items = search(query.clone()).await;
+        assert!(
+            items
+                .iter()
+                .any(|item| item["provider_doctor_id"] == json!(doctor_id)),
+            "{query}: {items:?}"
+        );
+    }
+    for query in [
+        format!("Dr Max Patient {tag}"),
+        format!("Dr. Max Patient {tag}"),
+    ] {
+        let items = search(query.clone()).await;
+        assert!(
+            items
+                .iter()
+                .any(|item| item["payer_patient_id"] == json!(patient_id)),
+            "{query}: {items:?}"
+        );
+    }
+}

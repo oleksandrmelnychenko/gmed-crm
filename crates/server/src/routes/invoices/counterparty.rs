@@ -1240,7 +1240,11 @@ pub(super) async fn search_recipient_directory(
                       OR pd.name ILIKE $1
                       OR COALESCE(pd.display_name, '') ILIKE $1
                       OR COALESCE(pd.email, '') ILIKE $1
-                      OR pr.name ILIKE $1)
+                      OR pr.name ILIKE $1
+                      -- With the title, dots left out: "Dr Hans" finds
+                      -- "Prof. Dr." Hans (QA 2026-12-08 T5-17).
+                      OR replace(concat_ws(' ', pd.title, pd.name, pd.display_name), '.', '')
+                         ILIKE replace($1, '.', ''))
                ORDER BY COALESCE(pd.display_name, pd.name)
                LIMIT $2"#,
         )
@@ -1305,7 +1309,9 @@ pub(super) async fn search_recipient_directory(
                WHERE ($1::text IS NULL
                       OR patient_id ILIKE $1
                       OR concat_ws(' ', first_name, last_name) ILIKE $1
-                      OR COALESCE(email, '') ILIKE $1)
+                      OR COALESCE(email, '') ILIKE $1
+                      OR replace(concat_ws(' ', title, first_name, last_name), '.', '')
+                         ILIKE replace($1, '.', ''))
                ORDER BY last_name, first_name
                LIMIT $2"#,
         )
