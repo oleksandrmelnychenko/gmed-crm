@@ -536,6 +536,23 @@ export function draftFreeFormTotals(lines: DraftFreeFormLineForm[]): SplitRow | 
   return total;
 }
 
+/**
+ * The totals shown while typing: a position that cannot be read yet (a new
+ * empty one) is left out instead of turning every total into 0,00 (QA
+ * 2026-12-08 T5-16). Saving still needs every position readable.
+ */
+export function draftFreeFormRunningTotals(lines: DraftFreeFormLineForm[]): SplitRow {
+  return lines.reduce<SplitRow>((total, line) => {
+    const amounts = draftFreeFormTotals([line]);
+    if (!amounts) return total;
+    return {
+      net: roundCents(total.net + amounts.net),
+      vat: roundCents(total.vat + amounts.vat),
+      gross: roundCents(total.gross + amounts.gross),
+    };
+  }, { net: 0, vat: 0, gross: 0 });
+}
+
 export function draftFreeFormChanged(
   payload: DraftEditorPayload,
   lines: DraftFreeFormLineForm[],

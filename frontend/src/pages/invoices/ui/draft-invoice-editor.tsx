@@ -25,7 +25,7 @@ import {
   draftFormDirty,
   draftFormFrom,
   draftFreeFormProblem,
-  draftFreeFormTotals,
+  draftFreeFormRunningTotals,
   draftLinesProblem,
   draftKeptServices,
   draftLinesTotal,
@@ -284,7 +284,7 @@ export function DraftInvoiceEditorDialog({
     (receivedDateRefused ? receivedPaymentProblemText("future_date", lang === "de") : null);
   const preview = payload && form && payload.advance ? advanceSplitPreview(payload, form.split) : null;
   const linesTotal = payload && form ? draftLinesTotal(payload, form) : null;
-  const freeFormTotal = payload?.lines_mode === "free_form" && form ? draftFreeFormTotals(form.freeFormLines) : null;
+  const freeFormTotal = payload?.lines_mode === "free_form" && form ? draftFreeFormRunningTotals(form.freeFormLines) : null;
   // A final draft bills the delivered quantities: estimate against actual (owner 2026-11-17).
   const finalDraft = Boolean(payload && isFinalDraft(payload));
   const finalSummary = payload && form && finalDraft ? draftFinalSummary(payload, form) : null;

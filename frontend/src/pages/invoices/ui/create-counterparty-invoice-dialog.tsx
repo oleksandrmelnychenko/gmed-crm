@@ -19,6 +19,7 @@ import {
 } from "../data/invoice-api";
 import {
   blankFreeFormLine,
+  draftFreeFormRunningTotals,
   draftFreeFormTotals,
   freeFormVatChoices,
   freeFormVatValue,
@@ -428,7 +429,7 @@ export function CreateCounterpartyInvoiceDialog({
     };
   }, [open, searching, directoryQuery]);
 
-  const totals = useMemo(() => draftFreeFormTotals(form.lines), [form.lines]);
+  const totals = useMemo(() => draftFreeFormRunningTotals(form.lines), [form.lines]);
   const problem = useMemo(() => counterpartyInvoiceFormProblem(form, uiLang), [form, uiLang]);
   const money = (value: unknown) => formatMoneyAmount(value, form.currency || "EUR");
 
@@ -904,19 +905,17 @@ export function CreateCounterpartyInvoiceDialog({
                 <Plus aria-hidden="true" />
                 {de ? "Position hinzufügen" : "Добавить позицию"}
               </Button>
-              {totals ? (
-                <div className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs tabular-nums lg:hidden">
-                  <span className="text-muted-foreground">
-                    {de ? "Netto" : "Нетто"}: {money(totals.net)}
-                  </span>
-                  <span className="text-muted-foreground">
-                    {de ? "USt." : "НДС"}: {money(totals.vat)}
-                  </span>
-                  <span className="font-semibold text-foreground">
-                    {de ? "Brutto" : "Итого"}: {money(totals.gross)}
-                  </span>
-                </div>
-              ) : null}
+              <div className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs tabular-nums lg:hidden">
+                <span className="text-muted-foreground">
+                  {de ? "Netto" : "Нетто"}: {money(totals.net)}
+                </span>
+                <span className="text-muted-foreground">
+                  {de ? "USt." : "НДС"}: {money(totals.vat)}
+                </span>
+                <span className="font-semibold text-foreground">
+                  {de ? "Brutto" : "Итого"}: {money(totals.gross)}
+                </span>
+              </div>
             </div>
           </section>
 
@@ -1049,15 +1048,15 @@ export function CreateCounterpartyInvoiceDialog({
                 >
                   <div className="flex justify-between gap-3">
                     <dt className="text-muted-foreground">{de ? "Netto" : "Без НДС"}</dt>
-                    <dd>{totals ? money(totals.net) : money(0)}</dd>
+                    <dd>{money(totals.net)}</dd>
                   </div>
                   <div className="flex justify-between gap-3">
                     <dt className="text-muted-foreground">{de ? "USt." : "НДС"}</dt>
-                    <dd>{totals ? money(totals.vat) : money(0)}</dd>
+                    <dd>{money(totals.vat)}</dd>
                   </div>
                   <div className="flex justify-between gap-3 border-t border-border pt-3 font-semibold">
                     <dt>{de ? "Gesamt" : "Итого"}</dt>
-                    <dd className="text-lg">{totals ? money(totals.gross) : money(0)}</dd>
+                    <dd className="text-lg">{money(totals.gross)}</dd>
                   </div>
                 </dl>
                 {problem ? (
@@ -1074,7 +1073,7 @@ export function CreateCounterpartyInvoiceDialog({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm tabular-nums">
               <span className="text-muted-foreground">{de ? "Gesamt" : "Итого"}: </span>
-              <strong>{totals ? money(totals.gross) : money(0)}</strong>
+              <strong>{money(totals.gross)}</strong>
             </p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>

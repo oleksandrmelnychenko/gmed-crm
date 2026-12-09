@@ -15,7 +15,10 @@ import {
   draftFinalLineComparison,
   draftFinalSummary,
   isFinalDraft,
+  blankFreeFormLine,
   blankFreeFormLineFor,
+  draftFreeFormRunningTotals,
+  draftFreeFormTotals,
   freeFormVatChoices,
   freeFormVatValue,
   linePartAmounts,
@@ -313,5 +316,18 @@ describe("VAT choices of a counterparty line (QA 2026-12-08, T5-06)", () => {
       "Durchlaufender Posten 0 %",
     ]);
     expect(freeFormVatValue({ taxProfileId: "", vatRate: "16" })).toBe("rate:16");
+  });
+});
+
+// QA 2026-12-08 T5-16: adding an empty position turned the totals into 0,00.
+describe("draftFreeFormRunningTotals", () => {
+  it("leaves a position that cannot be read yet out of the running totals", () => {
+    const priced = { ...blankFreeFormLine("l0"), description: "Beratung", quantity: "1", unitPriceNet: "10,00", vatRate: "19", vatCategory: "standard" };
+    const empty = { ...blankFreeFormLine("l1"), quantity: "", unitPriceNet: "" };
+    expect(draftFreeFormRunningTotals([priced, empty])).toEqual({ net: 10, vat: 1.9, gross: 11.9 });
+    expect(draftFreeFormRunningTotals([priced, { ...priced, key: "l2", unitPriceNet: "5" }])).toEqual({ net: 15, vat: 2.85, gross: 17.85 });
+    expect(draftFreeFormRunningTotals([empty])).toEqual({ net: 0, vat: 0, gross: 0 });
+    // Saving still needs every position readable.
+    expect(draftFreeFormTotals([priced, empty])).toBeNull();
   });
 });
