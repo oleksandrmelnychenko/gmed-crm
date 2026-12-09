@@ -9,6 +9,7 @@ import { PortalDateChip } from "@/components/ui/portal-date-chip";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { apiFetch, clearApiCache } from "@/lib/api";
 import type { Lang } from "@/lib/i18n";
+import { localizeTaskTitle } from "@/lib/task-labels";
 import { cn } from "@/lib/utils";
 
 type OrderWorkCenterTask = {
@@ -243,7 +244,7 @@ export function OrderWorkCenterTasks({
                     to={`/task-manager?task=${encodeURIComponent(item.id)}`}
                     className="block truncate text-sm font-medium text-foreground hover:text-primary hover:underline"
                   >
-                    {item.title}
+                    {localizeTaskTitle(item.title, lang)}
                   </StaffLink>
                   {item.assigned_to_name ? (
                     <span className="text-xs text-muted-foreground">
