@@ -1309,9 +1309,14 @@ function StaffDocumentsPage({
   const [templateTextBlocks, setTemplateTextBlocks] = useState<
     TemplateTextBlock[]
   >([]);
-  const [generateForm, setGenerateForm] = useState<GenerateFormState>(() =>
-    emptyGenerateForm(searchParams.get("patient") ?? ""),
-  );
+  // Opened from an order (`?order=…&patient=…`): the template dialog starts
+  // with that order too, not only its patient (QA 2026-12-08 T1-14).
+  const [generateForm, setGenerateForm] = useState<GenerateFormState>(() => ({
+    ...emptyGenerateForm(searchParams.get("patient") ?? ""),
+    orderId: searchParams.get("patient")
+      ? (searchParams.get("order") ?? searchParams.get("order_id") ?? "")
+      : "",
+  }));
   const [generateOrders, setGenerateOrders] = useState<OrderOption[]>([]);
   const [generateAppointments, setGenerateAppointments] = useState<
     AppointmentOption[]
