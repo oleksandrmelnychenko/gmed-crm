@@ -47,7 +47,7 @@ describe("inquiry privacy notice", () => {
       .find((block) => block.kind === "list")?.items).toHaveLength(5);
   });
 
-  it.each(["de", "en", "uk", "ru"] as const)("opens the complete notice from a %s cabinet link in that language", (lang) => {
+  it.each(["de", "en", "ru"] as const)("opens the complete notice from a %s cabinet link in that language", (lang) => {
     auth.user = { role: "patient", portal_mode: "lead" };
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`/legal?lang=${lang}#privacy`]}><LegalNoticePage /></MemoryRouter>);
     expect(html).toContain(`lang="${lang}"`);
@@ -55,7 +55,15 @@ describe("inquiry privacy notice", () => {
     expect(html).toContain(FORM_PRIVACY_SECTIONS[lang][13].title);
     // The body is the reader's language too, not German below translated headings (QA 2026-11-10, finding 21).
     if (lang !== "de") expect(html).not.toContain(FORM_PRIVACY_SECTIONS.de[4].title);
-    expect(html).toContain({ de: "Impressum", en: "Legal notice", uk: "Правова інформація", ru: "Правовая информация" }[lang]);
+    expect(html).toContain({ de: "Impressum", en: "Legal notice", ru: "Правовая информация" }[lang]);
+  });
+
+  it("opens a Ukrainian link of before in the cabinet language, never in Ukrainian (owner 2026-12-09, QA T9-15)", () => {
+    auth.user = { role: "patient", portal_mode: "lead" };
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={["/legal?lang=uk#privacy"]}><LegalNoticePage /></MemoryRouter>);
+    expect(html).not.toContain('lang="uk"');
+    expect(html).not.toContain(FORM_PRIVACY_SECTIONS.uk[0].title);
+    expect(html).not.toContain("Правова інформація");
   });
 
   it.each(["en", "uk"] as const)("the %s translation follows the German text block by block and says that the German version counts", (lang) => {
