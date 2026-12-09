@@ -26,6 +26,14 @@ export function OrderCounterpartyIncome({ economics, lang, formatMoney }: {
           {view.total}
         </span>
       </div>
+      {view.passthrough ? (
+        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-muted-foreground">
+          <span>{de ? "Davon Durchlaufposten (ohne Marge)" : "В т. ч. транзитные позиции (вне маржи)"}</span>
+          <span className="money" data-testid="order-counterparty-income-passthrough">
+            {view.passthrough}
+          </span>
+        </div>
+      ) : null}
       <ul className="mt-2 divide-y divide-border/60 rounded-lg border border-border/70">
         {view.rows.map((row) => (
           <li key={row.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">

@@ -6571,7 +6571,25 @@ async fn get_order_economics(
                   GREATEST(invoice.total_net - credit.amount_net, 0) AS revenue_net,
                   GREATEST(invoice.total_vat - credit.amount_vat, 0) AS revenue_vat,
                   GREATEST(invoice.total_gross - credit.amount_gross, 0) AS revenue_gross,
-                  GREATEST(invoice.total_gross - invoice.credited_amount - invoice.paid_amount, 0) AS outstanding_gross
+                  GREATEST(invoice.total_gross - invoice.credited_amount - invoice.paid_amount, 0) AS outstanding_gross,
+                  -- Lines and active credit notes: the pass-through part
+                  -- stays out of the margin (owner 2026-12-09, QA T5-41).
+                  invoice.line_items,
+                  invoice.total_net,
+                  COALESCE((
+                      SELECT jsonb_agg(jsonb_build_object(
+                                 'amount_net', credit_note.amount_net,
+                                 'line_items', credit_note.line_items
+                             ) ORDER BY credit_note.created_at, credit_note.id)
+                      FROM invoice_credit_note_transactions credit_note
+                      WHERE credit_note.invoice_id = invoice.id
+                        AND credit_note.transaction_type = 'credit_note'
+                        AND NOT EXISTS (
+                            SELECT 1 FROM invoice_credit_note_transactions reversal
+                            WHERE reversal.reverses_transaction_id = credit_note.id
+                              AND reversal.transaction_type = 'reversal'
+                        )
+                  ), '[]'::jsonb) AS active_credits
            FROM invoices invoice
            CROSS JOIN LATERAL (
                SELECT COALESCE(SUM(CASE WHEN transaction.transaction_type = 'credit_note'
@@ -6796,11 +6814,13 @@ async fn get_order_economics(
     let agency_revenue_net = revenue_net - actual_passthrough.revenue_net;
     // Income from counterparties is not the patient's revenue (it stays out
     // of `revenue_net` and the patient figures) but it is earned on the
-    // order, so the margin counts it.
+    // order, so the margin counts it, without its pass-through lines
+    // (Durchlaufende Posten, owner 2026-12-09, QA T5-41).
     let counterparty_income = order_counterparty_income(&counterparty_rows, &currency);
+    let counterparty_agency_net = counterparty_income.agency_revenue_net();
     let margin_net =
-        actual_passthrough.margin_of(revenue_net, incurred_net) + counterparty_income.revenue_net;
-    let margin_base_net = agency_revenue_net + counterparty_income.revenue_net;
+        actual_passthrough.margin_of(revenue_net, incurred_net) + counterparty_agency_net;
+    let margin_base_net = agency_revenue_net + counterparty_agency_net;
     let margin_percent = if margin_base_net > rust_decimal::Decimal::ZERO {
         (margin_net / margin_base_net * rust_decimal::Decimal::new(100, 0)).round_commercial(2)
     } else {
@@ -6952,21 +6972,89 @@ struct CounterpartyIncome {
     revenue_net: rust_decimal::Decimal,
     revenue_vat: rust_decimal::Decimal,
     revenue_gross: rust_decimal::Decimal,
+    /// Net of the pass-through lines (Durchlaufende Posten) in
+    /// `revenue_net`: billed on at cost, outside the margin (QA T5-41).
+    passthrough_revenue_net: rust_decimal::Decimal,
     outstanding_gross: rust_decimal::Decimal,
     currency_mismatch_count: usize,
     invoices: Vec<serde_json::Value>,
 }
 
 impl CounterpartyIncome {
+    /// The income the margin counts: without the pass-through lines.
+    fn agency_revenue_net(&self) -> rust_decimal::Decimal {
+        self.revenue_net - self.passthrough_revenue_net
+    }
+
     fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "revenue_net": economics_money(self.revenue_net),
             "revenue_vat": economics_money(self.revenue_vat),
             "revenue_gross": economics_money(self.revenue_gross),
+            "agency_revenue_net": economics_money(self.agency_revenue_net()),
+            "passthrough_revenue_net": economics_money(self.passthrough_revenue_net),
             "outstanding_gross": economics_money(self.outstanding_gross),
             "invoices": self.invoices,
         })
     }
+}
+
+/// Net of the pass-through lines of a counterparty invoice, less what its
+/// active credit notes took from them: a credit note with lines by its
+/// pass-through lines, a legacy one without lines pro rata to the invoice's
+/// pass-through share. Never above the invoice's remaining net.
+fn counterparty_passthrough_net(
+    line_items: &serde_json::Value,
+    total_net: rust_decimal::Decimal,
+    active_credits: &serde_json::Value,
+    revenue_net: rust_decimal::Decimal,
+) -> rust_decimal::Decimal {
+    let zero = rust_decimal::Decimal::ZERO;
+    let json_amount = |item: &serde_json::Value, key: &str| {
+        match item.get(key) {
+            Some(serde_json::Value::String(text)) => {
+                rust_decimal::Decimal::from_str(text.trim()).ok()
+            }
+            Some(serde_json::Value::Number(number)) => {
+                rust_decimal::Decimal::from_str(&number.to_string()).ok()
+            }
+            _ => None,
+        }
+        .unwrap_or(zero)
+    };
+    let invoice_passthrough: rust_decimal::Decimal = line_items
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| money::json_line_pass_through(*item))
+        .map(|item| json_amount(item, "line_net"))
+        .sum();
+    if invoice_passthrough <= zero {
+        return zero;
+    }
+    let credited: rust_decimal::Decimal = active_credits
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|credit| {
+            match crate::routes::invoices::credit_notes::parse_credit_note_lines(
+                credit.get("line_items"),
+            ) {
+                Some(lines) => lines
+                    .iter()
+                    .filter(|line| line.is_cost_passthrough)
+                    .map(|line| line.net)
+                    .sum::<rust_decimal::Decimal>(),
+                None if total_net > zero => money::round_cents(
+                    json_amount(credit, "amount_net") * invoice_passthrough / total_net,
+                ),
+                None => zero,
+            }
+        })
+        .sum();
+    (invoice_passthrough - credited)
+        .max(zero)
+        .min(revenue_net.max(zero))
 }
 
 fn order_counterparty_income(
@@ -6979,12 +7067,21 @@ fn order_counterparty_income(
             row.try_get::<rust_decimal::Decimal, _>(column)
                 .unwrap_or(rust_decimal::Decimal::ZERO)
         };
+        let passthrough_net = counterparty_passthrough_net(
+            &row.try_get::<serde_json::Value, _>("line_items")
+                .unwrap_or(serde_json::Value::Null),
+            amount("total_net"),
+            &row.try_get::<serde_json::Value, _>("active_credits")
+                .unwrap_or(serde_json::Value::Null),
+            amount("revenue_net"),
+        );
         let currency = row.try_get::<String, _>("currency").unwrap_or_default();
         let counted = currency == order_currency;
         if counted {
             income.revenue_net += amount("revenue_net");
             income.revenue_vat += amount("revenue_vat");
             income.revenue_gross += amount("revenue_gross");
+            income.passthrough_revenue_net += passthrough_net;
             income.outstanding_gross += amount("outstanding_gross");
         } else {
             income.currency_mismatch_count += 1;
@@ -6997,6 +7094,7 @@ fn order_counterparty_income(
             "currency": currency,
             "counted": counted,
             "revenue_net": economics_money(amount("revenue_net")),
+            "passthrough_revenue_net": economics_money(passthrough_net),
             "revenue_gross": economics_money(amount("revenue_gross")),
             "outstanding_gross": economics_money(amount("outstanding_gross")),
         }));
@@ -18423,5 +18521,53 @@ mod tests {
         assert!(estimate_outdated_includes_order_line(
             false, false, false, true, true
         ));
+    }
+
+    /// Owner 2026-12-09 (QA T5-41): the pass-through lines of a counterparty
+    /// invoice stay out of the order margin, less what credit notes took.
+    #[test]
+    fn counterparty_passthrough_net_follows_lines_and_credits() {
+        let dec = |value: &str| value.parse::<rust_decimal::Decimal>().unwrap();
+        let lines = serde_json::json!([
+            { "line_net": "190.00", "vat_category": "standard", "is_cost_passthrough": false },
+            { "line_net": "200.00", "vat_category": "pass_through", "is_cost_passthrough": true },
+            // A line issued before tax profiles keeps its stored flag.
+            { "line_net": "10.00", "is_cost_passthrough": true },
+        ]);
+        let none = serde_json::json!([]);
+        assert_eq!(
+            counterparty_passthrough_net(&lines, dec("400"), &none, dec("400")),
+            dec("210")
+        );
+        // A credit note on the pass-through line lowers it; one on the own
+        // service does not.
+        let line_credits = serde_json::json!([
+            { "amount_net": "50.00", "line_items": [
+                { "invoice_line_index": 1, "line_net": "50.00", "is_cost_passthrough": true }
+            ] },
+            { "amount_net": "40.00", "line_items": [
+                { "invoice_line_index": 0, "line_net": "40.00", "is_cost_passthrough": false }
+            ] },
+        ]);
+        assert_eq!(
+            counterparty_passthrough_net(&lines, dec("400"), &line_credits, dec("310")),
+            dec("160")
+        );
+        // A legacy credit note without lines counts pro rata: 100 × 210 / 400.
+        let legacy = serde_json::json!([{ "amount_net": "100.00", "line_items": null }]);
+        assert_eq!(
+            counterparty_passthrough_net(&lines, dec("400"), &legacy, dec("300")),
+            dec("157.5")
+        );
+        // Never above what is left of the invoice.
+        assert_eq!(
+            counterparty_passthrough_net(&lines, dec("400"), &none, dec("120")),
+            dec("120")
+        );
+        let own_only = serde_json::json!([{ "line_net": "190.00", "vat_category": "standard" }]);
+        assert_eq!(
+            counterparty_passthrough_net(&own_only, dec("190"), &none, dec("190")),
+            dec("0")
+        );
     }
 }

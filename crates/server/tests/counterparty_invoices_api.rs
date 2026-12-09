@@ -1161,6 +1161,131 @@ async fn counterparty_invoice_names_an_order_and_counts_in_its_margin() {
     );
 }
 
+/// Owner 2026-12-09 (QA T5-41): the pass-through lines (Durchlaufende
+/// Posten) of a counterparty invoice are billed on at cost; they are listed
+/// with the income but stay out of the order margin, like the patient's
+/// pass-through services.
+#[tokio::test]
+async fn counterparty_invoice_passthrough_lines_stay_out_of_the_order_margin() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    ensure_issuer_tax_registration(&pool).await;
+
+    let tag = unique_tag("cp-passthrough");
+    let billing_id = seed_user(&pool, &tag, "billing").await;
+    let billing_auth = bearer(billing_id, "billing");
+    let provider_id = seed_provider(&pool, &tag).await;
+    let (patient_id, _patient_user_id) = seed_patient_with_portal_user(&pool, admin_id, &tag).await;
+    let order_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
+           VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("ORD-CPT-{tag}"))
+    .bind(patient_id)
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // The patient's own released invoice of the order: 100 net.
+    sqlx::query(
+        r#"INSERT INTO invoices (
+               order_id, patient_id, invoice_number, invoice_type, status,
+               total_net, total_vat, total_gross, line_items, created_by
+           ) VALUES ($1, $2, $3, 'final', 'sent', 100, 19, 119, '[]', $4)"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(format!("INV-CPT-{tag}"))
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 190 own service and 200 hotel costs billed on at cost: 390 net.
+    let (create_status, created) = json_request(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        &billing_auth,
+        Some(json!({
+            "provider_id": provider_id,
+            "currency": "EUR",
+            "related_order_id": order_id,
+            "line_items": [
+                {
+                    "description": "Fallkoordination",
+                    "service_date": "2026-12-01",
+                    "quantity": "1",
+                    "unit": "Pauschale",
+                    "unit_price_net": "190.00",
+                    "vat_rate": "19",
+                    "vat_category": "standard"
+                },
+                {
+                    "description": "Hotelkosten",
+                    "service_date": "2026-12-01",
+                    "quantity": "1",
+                    "unit": "Pauschale",
+                    "unit_price_net": "200.00",
+                    "vat_rate": "0",
+                    "vat_category": "pass_through"
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::CREATED, "{created}");
+    let invoice_id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let (release_status, released) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/status"),
+        &billing_auth,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(release_status, StatusCode::OK, "{released}");
+
+    let economics_path = format!("/api/v1/orders/{order_id}/economics");
+    let (status, issued) = json_request(&app, "GET", &economics_path, &billing_auth, None).await;
+    assert_eq!(status, StatusCode::OK, "{issued}");
+    let income = &issued["counterparty_income"];
+    assert_eq!(income["revenue_net"], "390", "{issued}");
+    assert_eq!(income["passthrough_revenue_net"], "200");
+    assert_eq!(income["agency_revenue_net"], "190");
+    assert_eq!(income["invoices"][0]["passthrough_revenue_net"], "200");
+    // Margin 100 of the patient + 190 of the clinic, not 490.
+    assert_eq!(issued["actual"]["margin_net"], "290", "{issued}");
+    assert_eq!(issued["actual"]["margin_percent"], "100");
+
+    // A credit note on the hotel line lowers the pass-through part only.
+    let (credit_status, credit_body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{invoice_id}/credit-notes"),
+        &billing_auth,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "issued_on": gmed_server::app_time::today().to_string(),
+            "reason": "Hotel günstiger als geplant",
+            "lines": [{ "line_index": 1, "amount_gross": "50.00" }]
+        })),
+    )
+    .await;
+    assert_eq!(credit_status, StatusCode::CREATED, "{credit_body}");
+    let (status, credited) = json_request(&app, "GET", &economics_path, &billing_auth, None).await;
+    assert_eq!(status, StatusCode::OK, "{credited}");
+    assert_eq!(credited["counterparty_income"]["revenue_net"], "340");
+    assert_eq!(
+        credited["counterparty_income"]["passthrough_revenue_net"],
+        "150"
+    );
+    assert_eq!(credited["counterparty_income"]["agency_revenue_net"], "190");
+    assert_eq!(credited["actual"]["margin_net"], "290", "{credited}");
+}
+
 /// QA 2026-12-08 T5-11: the cash of a counterparty invoice that names an
 /// order is booked on that order, so the accounting register shows it; a
 /// reversal keeps the order of the entries it reverses.

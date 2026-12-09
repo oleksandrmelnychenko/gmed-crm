@@ -50,6 +50,7 @@ describe("counterpartyIncomeView", () => {
     const view = counterpartyIncomeView(income, formatMoney, "EUR");
     expect(view?.revenueNet).toBe(800);
     expect(view?.total).toBe("800.00 EUR");
+    expect(view?.passthrough).toBeNull();
     expect(view?.rows).toEqual([
       {
         id: "inv-1",
@@ -74,5 +75,13 @@ describe("counterpartyIncomeNet", () => {
     expect(counterpartyIncomeNet(null)).toBe(0);
     expect(counterpartyIncomeNet({ ...income, revenue_net: "n/a" })).toBe(0);
     expect(counterpartyIncomeNet(income)).toBe(800);
+  });
+
+  it("leaves the pass-through lines out of the margin (QA T5-41)", () => {
+    const withHotel = { ...income, revenue_net: "390", passthrough_revenue_net: "200", agency_revenue_net: "190" };
+    expect(counterpartyIncomeNet(withHotel)).toBe(190);
+    const view = counterpartyIncomeView(withHotel, formatMoney, "EUR");
+    expect(view?.total).toBe("390.00 EUR");
+    expect(view?.passthrough).toBe("200.00 EUR");
   });
 });

@@ -13,6 +13,8 @@ export type OrderCounterpartyIncomeInvoice = {
   /** Same currency as the order: counted in the margin. */
   counted: boolean;
   revenue_net: string;
+  /** Pass-through lines in `revenue_net` (QA T5-41). */
+  passthrough_revenue_net?: string;
   revenue_gross: string;
   outstanding_gross: string;
 };
@@ -21,6 +23,13 @@ export type OrderCounterpartyIncome = {
   revenue_net: string;
   revenue_vat: string;
   revenue_gross: string;
+  /**
+   * Pass-through lines (Durchlaufende Posten) in `revenue_net`: billed on at
+   * cost, outside the margin (owner 2026-12-09, QA T5-41).
+   */
+  passthrough_revenue_net?: string;
+  /** `revenue_net` without the pass-through lines: what the margin counts. */
+  agency_revenue_net?: string;
   outstanding_gross: string;
   invoices: OrderCounterpartyIncomeInvoice[];
 };
@@ -38,6 +47,8 @@ export type CounterpartyIncomeView = {
   /** Net income counted in the margin. */
   revenueNet: number;
   total: string;
+  /** The pass-through part of `total`, outside the margin; `null` when none. */
+  passthrough: string | null;
   rows: CounterpartyIncomeRow[];
 };
 
@@ -48,7 +59,7 @@ function amount(value: unknown): number {
 
 /** Net income from counterparties counted in the order's margin. */
 export function counterpartyIncomeNet(income: OrderCounterpartyIncome | null | undefined): number {
-  return amount(income?.revenue_net);
+  return amount(income?.agency_revenue_net ?? income?.revenue_net);
 }
 
 /**
@@ -64,6 +75,9 @@ export function counterpartyIncomeView(
   return {
     revenueNet: counterpartyIncomeNet(income),
     total: formatMoney(income.revenue_net, orderCurrency),
+    passthrough: amount(income.passthrough_revenue_net) > 0
+      ? formatMoney(income.passthrough_revenue_net, orderCurrency)
+      : null,
     rows: income.invoices.map((invoice) => ({
       id: invoice.id,
       title: [invoice.invoice_number, invoice.recipient_name].filter(Boolean).join(" · ") || "—",
