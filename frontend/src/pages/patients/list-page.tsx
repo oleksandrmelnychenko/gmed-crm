@@ -33,7 +33,7 @@ import { useDebouncedRealtimeSubscription } from "@/lib/realtime";
 
 import {
   canAssignTarget,
-  collectPatientInsuranceTypeOptions,
+  PATIENT_INSURANCE_TYPE_OPTIONS,
   filterPatientsByInsuranceType,
   patientPermissions,
   type PatientSummary,
@@ -336,10 +336,7 @@ function PatientsPageContent() {
     sortStack,
     tr,
   });
-  const insuranceOptions = useMemo(
-    () => collectPatientInsuranceTypeOptions(patients),
-    [patients],
-  );
+  const insuranceOptions = PATIENT_INSURANCE_TYPE_OPTIONS;
   const displayedPatients = useMemo(
     () => filterPatientsByInsuranceType(sortedAndFilteredPatients, filters.insuranceProvider),
     [sortedAndFilteredPatients, filters.insuranceProvider],
@@ -470,7 +467,7 @@ function PatientsPageContent() {
           maxFrozenColumns={MAX_PATIENT_FROZEN_COLUMNS}
           onActiveFilterChange={(value) => {
             setFilters((current) => ({ ...current, activeOnly: value }));
-            syncQuery({ active: value === "true" ? null : value || null });
+            syncQuery({ active: value === "true" ? null : value });
           }}
           onClearAll={clearAllFilters}
           onDoctorFilterChange={(value) => {

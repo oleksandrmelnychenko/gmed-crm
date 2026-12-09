@@ -257,22 +257,12 @@ export const DEFAULT_PATIENT_FILTERS: PatientFilters = {
   insuranceProvider: "",
 };
 
-const PATIENT_INSURANCE_TYPE_ORDER = ["private", "public", "self_pay", "foreign"] as const;
-const PATIENT_INSURANCE_TYPE_ORDER_SET: ReadonlySet<string> = new Set(PATIENT_INSURANCE_TYPE_ORDER);
-
-/** Distinct, ordered insurance types present on the given patients. */
-export function collectPatientInsuranceTypeOptions(
-  patients: readonly Pick<PatientSummary, "insurance_type">[],
-): string[] {
-  const present = new Set<string>();
-  for (const patient of patients) {
-    const value = (patient.insurance_type ?? "").trim();
-    if (PATIENT_INSURANCE_TYPE_ORDER_SET.has(value)) {
-      present.add(value);
-    }
-  }
-  return PATIENT_INSURANCE_TYPE_ORDER.filter((value) => present.has(value));
-}
+/**
+ * The list's insurance type filter: always all types, in this order. Taken from
+ * the shown rows it vanished, and the toolbar jumped, whenever none of them had
+ * a type (QA T6-15).
+ */
+export const PATIENT_INSURANCE_TYPE_OPTIONS: readonly string[] = ["private", "public", "self_pay", "foreign"];
 
 /** Keep only patients whose insurance type matches the selection. */
 export function filterPatientsByInsuranceType<

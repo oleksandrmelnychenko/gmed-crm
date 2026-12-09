@@ -119,11 +119,12 @@ export function usePatientsListViewState() {
   const detailOpen = Boolean(patientParam);
   const selectedId = patientParam;
 
+  // null removes a parameter; "" keeps it empty («?active=» is the status «Все»).
   const syncQuery = useCallback(
     (next: QueryPatch, options: QuerySyncOptions = {}) => {
       const params = new URLSearchParams(searchParams);
       Object.entries(next).forEach(([key, value]) => {
-        if (value) {
+        if (value !== null) {
           params.set(key, value);
         } else {
           params.delete(key);
@@ -133,6 +134,26 @@ export function usePatientsListViewState() {
     },
     [searchParams, setSearchParams],
   );
+
+  // A filter remembered from the last visit shows in the address as well, so
+  // the list never filters by something the URL does not say (QA T6-15:
+  // «/patients» opened with «Заявители» and «Пациенты не найдены»).
+  const restoredFiltersSynced = useRef(false);
+  useEffect(() => {
+    if (restoredFiltersSynced.current) return;
+    restoredFiltersSynced.current = true;
+    const params = new URLSearchParams(searchParams);
+    let changed = false;
+    const restore = (key: string, value: string, isDefault: boolean) => {
+      if (params.has(key) || isDefault) return;
+      params.set(key, value);
+      changed = true;
+    };
+    restore("active", filters.activeOnly, filters.activeOnly === DEFAULT_FILTERS.activeOnly);
+    restore("provider", filters.providerId, filters.providerId === "");
+    restore("doctor", filters.doctorId, filters.doctorId === "");
+    if (changed) setSearchParams(params, { replace: true });
+  }, [filters.activeOnly, filters.doctorId, filters.providerId, searchParams, setSearchParams]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {

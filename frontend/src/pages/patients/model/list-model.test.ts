@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  collectPatientInsuranceTypeOptions,
+  PATIENT_INSURANCE_TYPE_OPTIONS,
   filterPatientsByInsuranceType,
   makePatientTrustedContactForm,
   patientTrustedContactIdentityPayload,
@@ -19,15 +19,9 @@ const patients = [
   { insurance_type: "AOK" }, // non-type legacy value -> ignored
 ];
 
-describe("collectPatientInsuranceTypeOptions", () => {
-  it("returns distinct insurance types in canonical order and ignores blanks/legacy provider names", () => {
-    expect(collectPatientInsuranceTypeOptions(patients)).toEqual(["private", "self_pay", "foreign"]);
-  });
-
-  it("returns an empty list when nobody has an insurance type", () => {
-    expect(
-      collectPatientInsuranceTypeOptions([{ insurance_type: null }, { insurance_type: "" }]),
-    ).toEqual([]);
+describe("PATIENT_INSURANCE_TYPE_OPTIONS (QA T6-15)", () => {
+  it("offers every insurance type, whatever the shown rows hold", () => {
+    expect(PATIENT_INSURANCE_TYPE_OPTIONS).toEqual(["private", "public", "self_pay", "foreign"]);
   });
 });
 

@@ -54,7 +54,7 @@ type PatientsListToolbarProps = {
   frozenColumns: string[];
   groupLabels: Record<string, string>;
   hiddenColumns: string[];
-  insuranceOptions: string[];
+  insuranceOptions: readonly string[];
   maxFrozenColumns: number;
   onActiveFilterChange: (value: string) => void;
   onClearAll: () => void;
@@ -196,22 +196,20 @@ export function PatientsListToolbar({
           </NativeComboboxSelect>
         </ToolbarField>
 
-        {insuranceOptions.length > 0 ? (
-          <ToolbarField label={t.patients_insurance_type} className="col-span-2 w-full sm:col-auto sm:w-auto">
-          <NativeComboboxSelect
-            value={filters.insuranceProvider}
-            onChange={(event) => onInsuranceFilterChange(event.target.value ?? "")}
-            className="h-10 w-full rounded-md bg-field text-xs sm:h-8 sm:w-[170px] sm:shrink-0"
-          >
-            <option value="">{t.patients_insurance_type}</option>
-            {insuranceOptions.map((type) => (
-              <option key={type} value={type}>
-                {getPatientInsuranceLabel(type, t)}
-              </option>
-            ))}
-          </NativeComboboxSelect>
-          </ToolbarField>
-        ) : null}
+        <ToolbarField label={t.patients_insurance_type} className="col-span-2 w-full sm:col-auto sm:w-auto">
+        <NativeComboboxSelect
+          value={filters.insuranceProvider}
+          onChange={(event) => onInsuranceFilterChange(event.target.value ?? "")}
+          className="h-10 w-full rounded-md bg-field text-xs sm:h-8 sm:w-[170px] sm:shrink-0"
+        >
+          <option value="">{t.patients_insurance_type}</option>
+          {insuranceOptions.map((type) => (
+            <option key={type} value={type}>
+              {getPatientInsuranceLabel(type, t)}
+            </option>
+          ))}
+        </NativeComboboxSelect>
+        </ToolbarField>
 
         <div className="col-span-2 ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 sm:col-auto sm:shrink-0 sm:flex-nowrap">
           <Button

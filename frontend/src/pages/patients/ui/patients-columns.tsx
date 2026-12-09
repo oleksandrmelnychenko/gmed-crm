@@ -9,6 +9,7 @@ import {
 import type { ColumnDef, FilterOption } from "@/components/data-table/types";
 import { RowExpandButton } from "@/components/data-table/row-expand-button";
 import { countryNameForDisplay } from "@/components/ui/country-select";
+import { languageName } from "@/components/ui/language-multi-select";
 import {
   appDateKey,
   appDateKeyOf,
@@ -120,7 +121,9 @@ function deriveDynamicOptions(rows: readonly PatientSummary[]): DynamicOptions {
   return {
     insuranceProviders: toOpts(providers),
     nationalities: toOpts(nationalities),
-    languages: toOpts(languages),
+    languages: Array.from(languages)
+      .map((value) => ({ value, label: languageName(value, getLang()) }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
     labels: Array.from(labels)
       .sort((a, b) => a.localeCompare(b))
       .map((value) => ({ value, label: humanizeFunctionalLabel(value) })),
@@ -388,7 +391,7 @@ export function buildPatientColumns(
       filterType: "date",
       sortable: true,
       width: 128,
-      group: "audit",
+      group: "identity",
       render: (p: PatientSummary) => (
         <span className="tabular-nums text-xs text-muted-foreground">
           {formatShortDate(p.birth_date)}
@@ -465,6 +468,8 @@ export function buildPatientColumns(
         <TagListCell
           renderId="languages"
           values={p.languages ?? []}
+          // Named as on the card («Немецкий»), not as codes «de / en» (QA T6-15).
+          format={(code) => languageName(code, getLang())}
           emptyLabel={tr.common_not_set}
         />
       ),
