@@ -201,7 +201,7 @@ export function ProviderStatementDialog({
                     </div>
                     <p className="mt-2 flex flex-wrap items-baseline justify-between gap-2 text-sm font-semibold tabular-nums">
                       <span className="text-[10px] font-normal text-muted-foreground">{text.balance}</span>
-                      {formatMoney(movement.running_balance, currency, locale)}
+                      <span className="money">{formatMoney(movement.running_balance, currency, locale)}</span>
                     </p>
                   </div>
                   <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
@@ -221,13 +221,13 @@ export function ProviderStatementDialog({
                   <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
                     <div>
                       <p className="text-[10px] text-muted-foreground">{text.chargedColumn}</p>
-                      <p className="mt-0.5 font-semibold tabular-nums text-rose-700 dark:text-rose-400">
+                      <p className="mt-0.5 money font-semibold text-rose-700 dark:text-rose-400">
                         {Number(movement.amount_charged) > 0 ? formatMoney(movement.amount_charged, currency, locale) : "—"}
                       </p>
                     </div>
                     <div className="text-right">
                       <p className="text-[10px] text-muted-foreground">{text.paidColumn}</p>
-                      <p className="mt-0.5 font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                      <p className="mt-0.5 money font-semibold text-emerald-700 dark:text-emerald-400">
                         {Number(movement.amount_paid) > 0 ? formatMoney(movement.amount_paid, currency, locale) : "—"}
                       </p>
                     </div>
@@ -273,13 +273,13 @@ export function ProviderStatementDialog({
                         <div>{movement.patient_name || movement.patient_pid}</div>
                         <div className="text-[11px] text-muted-foreground">{movement.patient_pid}</div>
                       </td>
-                      <td className="px-3 py-2.5 text-right font-medium tabular-nums text-rose-700 dark:text-rose-400">
+                      <td className="px-3 py-2.5 text-right money font-medium text-rose-700 dark:text-rose-400">
                         {Number(movement.amount_charged) > 0 ? formatMoney(movement.amount_charged, currency, locale) : "—"}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-medium tabular-nums text-emerald-700 dark:text-emerald-400">
+                      <td className="px-3 py-2.5 text-right money font-medium text-emerald-700 dark:text-emerald-400">
                         {Number(movement.amount_paid) > 0 ? formatMoney(movement.amount_paid, currency, locale) : "—"}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{formatMoney(movement.running_balance, currency, locale)}</td>
+                      <td className="px-3 py-2.5 money text-right font-semibold">{formatMoney(movement.running_balance, currency, locale)}</td>
                     </tr>
                   ))}
                   {statement.movements.length === 0 ? (

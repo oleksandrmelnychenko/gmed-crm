@@ -595,7 +595,7 @@ export function ProviderSettlementDialog({
             </SettlementSection>
 
             {reversal ? (
-              <SettlementSection icon={Undo2} title={text.reverse} action={<Badge variant="outline" className="text-rose-700 dark:text-rose-400">{formatMoney(reversal.amount_gross, reversal.currency, locale)}</Badge>}>
+              <SettlementSection icon={Undo2} title={text.reverse} action={<Badge variant="outline" className="money text-rose-700 dark:text-rose-400">{formatMoney(reversal.amount_gross, reversal.currency, locale)}</Badge>}>
               <form onSubmit={handleReversal} onChangeCapture={() => { setReversalDirty(true); setReversalError(null); }}>
                 <div className="space-y-2.5 p-3">
                 {reversalError ? <ShellBanner tone="error">{reversalError}</ShellBanner> : null}

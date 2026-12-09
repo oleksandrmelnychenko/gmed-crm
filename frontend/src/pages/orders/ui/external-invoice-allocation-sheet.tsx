@@ -315,17 +315,17 @@ export function ExternalInvoiceAllocationSheet({
                     <InfoRow
                       className={cn("rounded-xl px-3 py-3", tokens.surface.mutedCard)}
                       label={lang === "de" ? "Patientenforderung" : "Требование к пациенту"}
-                      value={formatMoneyAmount(workspace.patient_receivable_gross, currency)}
+                      value={<span className="money">{formatMoneyAmount(workspace.patient_receivable_gross, currency)}</span>}
                     />
                     <InfoRow
                       className={cn("rounded-xl px-3 py-3", tokens.surface.mutedCard)}
                       label={lang === "de" ? "Bereits zugeordnet" : "Уже распределено"}
-                      value={formatMoneyAmount(workspace.allocated_receivable_gross, currency)}
+                      value={<span className="money">{formatMoneyAmount(workspace.allocated_receivable_gross, currency)}</span>}
                     />
                     <InfoRow
                       className={cn("rounded-xl px-3 py-3", tokens.surface.mutedCard)}
                       label={lang === "de" ? "Noch zuzuordnen" : "Осталось распределить"}
-                      value={formatMoneyAmount(workspace.remaining_receivable_gross, currency)}
+                      value={<span className="money">{formatMoneyAmount(workspace.remaining_receivable_gross, currency)}</span>}
                     />
                   </div>
 
@@ -363,7 +363,7 @@ export function ExternalInvoiceAllocationSheet({
                     </Field>
                     {selectedCandidate ? (
                       <p className="text-xs text-muted-foreground">
-                        {lang === "de" ? "Offener Rechnungsbetrag" : "Остаток по счёту"}: {formatMoneyAmount(selectedCandidate.balance_due, currency)} · {lang === "de" ? "bereits aus Quellen zugeordnet" : "уже распределено из источников"}: {formatMoneyAmount(selectedCandidate.allocated_source_receivable, currency)}
+                        {lang === "de" ? "Offener Rechnungsbetrag" : "Остаток по счёту"}: <span className="money">{formatMoneyAmount(selectedCandidate.balance_due, currency)}</span> · {lang === "de" ? "bereits aus Quellen zugeordnet" : "уже распределено из источников"}: <span className="money">{formatMoneyAmount(selectedCandidate.allocated_source_receivable, currency)}</span>
                       </p>
                     ) : null}
                     <Field htmlFor="allocation-amount" label={lang === "de" ? "Quellforderung zuordnen" : "Сумма требования к распределению"}>
@@ -439,7 +439,7 @@ export function ExternalInvoiceAllocationSheet({
                                         ? lang === "de" ? "Entwurf" : "Черновик"
                                         : lang === "de" ? "Inaktiv" : "Неактивно"}
                                 </StatusBadge>
-                                <span className="text-sm font-semibold">
+                                <span className="money text-sm font-semibold">
                                   {formatMoneyAmount(allocation.amount_gross, currency)}
                                 </span>
                               </div>

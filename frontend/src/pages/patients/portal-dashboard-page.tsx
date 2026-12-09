@@ -657,10 +657,10 @@ function usePatientDashboardPageContent() {
                     </StatusChip>
                   ) : (
                     <StatusChip tone={isOpenInvoice(item) ? "warning" : "success"}>
-                      {t.portal_dashboard_open}:{" "}
+                      <span>{t.portal_dashboard_open}:</span>
                       {invoiceAmountsVisible(item)
-                        ? formatPortalCurrency(item.amount_to_pay ?? item.balance_due, item.currency)
-                        : t.portal_invoices_hidden}
+                        ? <span className="money">{formatPortalCurrency(item.amount_to_pay ?? item.balance_due, item.currency)}</span>
+                        : <span>{t.portal_invoices_hidden}</span>}
                     </StatusChip>
                   )}
                   <PortalPayOnlineButton invoice={item} className="rounded-lg sm:h-8" />
@@ -728,7 +728,7 @@ function usePatientDashboardPageContent() {
                           item.kind === "recommendation" ? <PortalDateChip>{formatPortalDate(item.due_at)}</PortalDateChip> : <PortalDateChip timestamp={item.due_at} />
                         ) : null}
                         {item.amount ? (
-                          <StatusChip tone="warning">{t.portal_dashboard_amount}: {formatPortalCurrency(item.amount, item.currency)}</StatusChip>
+                          <StatusChip tone="warning"><span>{t.portal_dashboard_amount}:</span> <span className="money">{formatPortalCurrency(item.amount, item.currency)}</span></StatusChip>
                         ) : null}
                       </div>
                     ) : null}

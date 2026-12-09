@@ -748,7 +748,7 @@ function usePatientInvoicesPageContent() {
         <StatCard
           className="order-first col-span-2 md:order-none md:col-span-1"
           label={t.portal_invoices_outstanding_balance}
-          value={hiddenAmountCount > 0 ? t.portal_invoices_partly_hidden : totalBalance}
+          value={hiddenAmountCount > 0 ? t.portal_invoices_partly_hidden : <span className="money">{totalBalance}</span>}
           description={hiddenAmountCount > 0 ? undefined : outstandingCreditNote}
         />
         <StatCard label={t.portal_invoices_missing_payment_proof} value={String(proofPendingCount)} description={overdueCount > 0 ? formatPortalCountLabel(t.portal_invoices_overdue_count, overdueCount) : undefined} />
@@ -795,7 +795,7 @@ function usePatientInvoicesPageContent() {
             const formatEntry = (value: string | number | null | undefined) =>
               value == null || accountStatement.redaction.hidden_invoice_amount_count > 0
                 ? partlyHiddenLabel
-                : formatPortalCurrency(value, accountStatement.currency);
+                : <span className="money">{formatPortalCurrency(value, accountStatement.currency)}</span>;
             return (
               <>
                 <dl className="divide-y divide-border/50 rounded-xl border border-border/60 bg-muted/20 px-3 sm:hidden">
@@ -1336,15 +1336,15 @@ function usePatientInvoicesPageContent() {
                             line_items: (detail.line_items ?? []) as unknown as InvoiceItem["line_items"],
                           }) || t.portal_invoices_not_set,
                       },
-                      { label: t.portal_invoices_total_gross, value: invoiceAmountsVisible(detail) ? formatPortalCurrency(detail.total_gross, detail.currency) : t.portal_invoices_hidden },
+                      { label: t.portal_invoices_total_gross, value: invoiceAmountsVisible(detail) ? <span className="money">{formatPortalCurrency(detail.total_gross, detail.currency)}</span> : t.portal_invoices_hidden },
                     ];
                     if (invoiceAmountsVisible(detail) && Number(detail.credited_amount ?? 0) > 0) {
-                      overviewRows.push({ label: lang === "de" ? "Gutschriften" : "Кредит-ноты", value: `−${formatPortalCurrency(detail.credited_amount, detail.currency)}` });
+                      overviewRows.push({ label: lang === "de" ? "Gutschriften" : "Кредит-ноты", value: <span className="money">{`−${formatPortalCurrency(detail.credited_amount, detail.currency)}`}</span> });
                     }
                     // The open balance nets out credited advances; without this row the
                     // patient cannot tell why it is lower than the total.
                     if (invoiceAmountsVisible(detail) && Number(detail.prepayment_applied_amount ?? 0) > 0) {
-                      overviewRows.push({ label: lang === "de" ? "Angerechnete Vorauszahlung" : "Зачтённая предоплата", value: `−${formatPortalCurrency(detail.prepayment_applied_amount, detail.currency)}` });
+                      overviewRows.push({ label: lang === "de" ? "Angerechnete Vorauszahlung" : "Зачтённая предоплата", value: <span className="money">{`−${formatPortalCurrency(detail.prepayment_applied_amount, detail.currency)}`}</span> });
                     }
                     // Payments, including credit moved here from another invoice: without
                     // this row the lines above do not add up to the open balance (QA D-10).
@@ -1352,19 +1352,19 @@ function usePatientInvoicesPageContent() {
                     // what it asks for is the credit row below, not "paid"
                     // on the invoice (QA 2026-11-11 L4).
                     if (invoiceAmountsVisible(detail) && Number(detail.paid_amount ?? 0) > 0) {
-                      overviewRows.push({ label: lang === "de" ? "Bezahlt" : "Оплачено", value: `−${formatPortalCurrency(Math.max(0, Number(detail.paid_amount ?? 0) - Math.max(0, Number(detail.credit_balance ?? 0))), detail.currency)}` });
+                      overviewRows.push({ label: lang === "de" ? "Bezahlt" : "Оплачено", value: <span className="money">{`−${formatPortalCurrency(Math.max(0, Number(detail.paid_amount ?? 0) - Math.max(0, Number(detail.credit_balance ?? 0))), detail.currency)}`}</span> });
                     }
                     // The other parent's invoice: who pays it, no amount due (owner decision 2026-11-13).
                     if (detailPaidByRepresentative) {
                       overviewRows.push({ label: lang === "de" ? "Zahler" : "Плательщик", value: portalThirdPartyPayerLabel(detailListItem?.third_party_payer_name, detail.status === "paid", lang) });
                     } else {
-                      overviewRows.push({ label: t.portal_invoices_open_balance, value: invoiceAmountsVisible(detail) ? formatPortalCurrency(detail.balance_due, detail.currency) : t.portal_invoices_hidden });
+                      overviewRows.push({ label: t.portal_invoices_open_balance, value: invoiceAmountsVisible(detail) ? <span className="money">{formatPortalCurrency(detail.balance_due, detail.currency)}</span> : t.portal_invoices_hidden });
                     }
                     if (invoiceAmountsVisible(detail) && Number(detail.credit_balance ?? 0) > 0) {
-                      overviewRows.push({ label: lang === "de" ? "Überzahlung als Guthaben (noch nicht verrechnet)" : "Переплата на балансе (ещё не зачтена)", value: formatPortalCurrency(detail.credit_balance, detail.currency) });
+                      overviewRows.push({ label: lang === "de" ? "Überzahlung als Guthaben (noch nicht verrechnet)" : "Переплата на балансе (ещё не зачтена)", value: <span className="money">{formatPortalCurrency(detail.credit_balance, detail.currency)}</span> });
                     }
                     if (invoiceAmountsVisible(detail) && !detailPaidByRepresentative && Number(detail.advance_credit_available ?? 0) > 0) {
-                      overviewRows.push({ label: t.finance_invoice_amount_to_pay, value: formatPortalCurrency(detail.amount_to_pay, detail.currency) });
+                      overviewRows.push({ label: t.finance_invoice_amount_to_pay, value: <span className="money">{formatPortalCurrency(detail.amount_to_pay, detail.currency)}</span> });
                     }
                     return (
                       <>
@@ -1409,7 +1409,7 @@ function usePatientInvoicesPageContent() {
                               <div className="mt-1 text-xs text-muted-foreground"><PortalDateChip timestamp={credit.issued_on} /> · {credit.reason}</div>
                               {(credit.line_items ?? []).map((line, index) => (
                                 <div key={`${index}-${line.description}`} className="mt-1 text-xs text-muted-foreground">
-                                  {line.description} · {line.vat_rate} % · {formatPortalCurrency(line.line_gross, detail.currency)}
+                                  {line.description} · {line.vat_rate} % · <span className="money">{formatPortalCurrency(line.line_gross, detail.currency)}</span>
                                 </div>
                               ))}
                             </div>
@@ -1586,7 +1586,7 @@ function usePatientInvoicesPageContent() {
                               {letter.payment_due_date
                                 ? <> · {lang === "de" ? "zahlbar bis" : "оплатить до"} <PortalDateChip timestamp={letter.payment_due_date} /></>
                                 : ""}
-                              {` · ${formatPortalCurrency(letter.balance_due, detail.currency)}`}
+                              {" · "}<span className="money">{formatPortalCurrency(letter.balance_due, detail.currency)}</span>
                             </div>
                           </div>
                           <Button

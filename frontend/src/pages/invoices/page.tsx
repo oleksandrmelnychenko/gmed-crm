@@ -329,23 +329,31 @@ const INVOICE_AMOUNT_CELL_CLASS = "min-w-0";
  */
 function InvoiceSubAmount({
   label,
+  leadingAmount,
   amount,
   title,
   className,
 }: {
   label: string;
+  /** An amount shown before the label, e.g. «1.182,55 € − кредит-ноты». */
+  leadingAmount?: string;
   amount: string;
   title?: string;
   className?: string;
 }) {
   return (
     <span
-      className={cn("block whitespace-normal break-words text-xs text-muted-foreground", className)}
-      title={title ?? `${label} ${amount}`}
+      className={cn("block whitespace-normal font-sans break-words text-xs text-muted-foreground", className)}
+      title={title ?? (leadingAmount ? `${leadingAmount} ${label} ${amount}` : `${label} ${amount}`)}
       data-testid="invoice-sub-amount"
     >
+      {leadingAmount ? (
+        <>
+          <span className="money whitespace-nowrap">{leadingAmount}</span>{" "}
+        </>
+      ) : null}
       {label}{" "}
-      <span className="whitespace-nowrap">{amount}</span>
+      <span className="money whitespace-nowrap">{amount}</span>
     </span>
   );
 }
@@ -1740,7 +1748,7 @@ function useStaffInvoicesPageContent() {
         render: (row) => {
           const amounts = invoiceListAmounts(row);
           return (
-            <span className="block text-right tabular-nums text-foreground">
+            <span className="block text-right money text-foreground">
               {formatMoney(amounts.settled, row.currency)}
               {amounts.prepayment > 0 ? (
                 <InvoiceSubAmount
@@ -1762,7 +1770,7 @@ function useStaffInvoicesPageContent() {
         width: 140,
         cellClassName: INVOICE_AMOUNT_CELL_CLASS,
         render: (row) => (
-          <span className="block text-right tabular-nums text-foreground">
+          <span className="block text-right money text-foreground">
             {formatMoney(row.balance_due, row.currency)}
             {Number(row.advance_credit_available ?? 0) > 0 && row.invoice_type !== "final" ? (
               <InvoiceSubAmount
@@ -1793,11 +1801,12 @@ function useStaffInvoicesPageContent() {
         render: (row) => {
           const amounts = invoiceListAmounts(row);
           return (
-            <span className="block text-right tabular-nums text-foreground">
+            <span className="block text-right money text-foreground">
               {formatMoney(amounts.total, row.currency)}
               {amounts.credited > 0 ? (
                 <InvoiceSubAmount
-                  label={`${formatMoney(amounts.issuedTotal, row.currency)} − ${lang === "de" ? "Gutschriften" : "кредит-ноты"}`}
+                  leadingAmount={formatMoney(amounts.issuedTotal, row.currency)}
+                  label={`− ${lang === "de" ? "Gutschriften" : "кредит-ноты"}`}
                   amount={formatMoney(amounts.credited, row.currency)}
                 />
               ) : null}
@@ -1975,7 +1984,7 @@ function useStaffInvoicesPageContent() {
       sortable: true,
       width: 130,
       render: (row) => (
-        <span className="block text-right tabular-nums text-foreground">
+        <span className="block text-right money text-foreground">
           {formatMoney(row.amount_net, row.currency)}
         </span>
       ),
@@ -1989,7 +1998,7 @@ function useStaffInvoicesPageContent() {
       sortable: true,
       width: 130,
       render: (row) => (
-        <span className="block text-right tabular-nums text-foreground">
+        <span className="block text-right money text-foreground">
           {formatMoney(row.amount_vat, row.currency)}
         </span>
       ),
@@ -2003,7 +2012,7 @@ function useStaffInvoicesPageContent() {
       sortable: true,
       width: 140,
       render: (row) => (
-        <span className="block text-right tabular-nums text-foreground">
+        <span className="block text-right money text-foreground">
           {formatMoney(row.amount_gross, row.currency)}
         </span>
       ),
@@ -2032,7 +2041,7 @@ function useStaffInvoicesPageContent() {
       sortable: true,
       width: 170,
       render: (row) => (
-        <span className="block text-right tabular-nums text-foreground">
+        <span className="block text-right money text-foreground">
           {formatMoney(row.income_gross, accountingLedger?.currency ?? accountingCurrency)}
         </span>
       ),
@@ -2046,7 +2055,7 @@ function useStaffInvoicesPageContent() {
       sortable: true,
       width: 170,
       render: (row) => (
-        <span className="block text-right tabular-nums text-foreground">
+        <span className="block text-right money text-foreground">
           {formatMoney(row.expense_gross, accountingLedger?.currency ?? accountingCurrency)}
         </span>
       ),
@@ -2064,7 +2073,7 @@ function useStaffInvoicesPageContent() {
         return (
           <span
             className={cn(
-              "block text-right tabular-nums",
+              "block text-right money",
               value > 0 ? "text-emerald-700" : value < 0 ? "text-rose-700" : "text-foreground",
             )}
           >
@@ -5940,7 +5949,7 @@ function useStaffInvoicesPageContent() {
                 <div className="rounded-lg border border-border/70 bg-card px-4 py-3">
                   <div className="text-xs text-muted-foreground">{t.invoices_workspace_balance_due}</div>
                   <div className="mt-1 text-lg font-semibold leading-none text-foreground">
-                    {detail ? formatMoney(detail.reminder_amount ?? detail.balance_due, detail?.currency) : t.common_not_set}
+                    {detail ? <span className="money">{formatMoney(detail.reminder_amount ?? detail.balance_due, detail?.currency)}</span> : t.common_not_set}
                   </div>
                 </div>
               </div>

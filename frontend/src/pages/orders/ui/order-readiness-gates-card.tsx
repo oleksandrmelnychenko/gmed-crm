@@ -248,11 +248,16 @@ export function OrderReadinessGatesCard({
               {gates.debt_management?.attention_reason
                 ? localizedBlockingReason(gates.debt_management.attention_reason)
                 : gates.overdue_invoice_count > 0
-                  ? `${l("orders_uberfallige_rechnung_en")}: ${gates.overdue_invoice_count} · ${formatMoney(
-                      gates.debt_management?.outstanding_balance ??
-                        gates.outstanding_balance ??
-                        0,
-                    )}`
+                  ? <>
+                      {l("orders_uberfallige_rechnung_en")}: {gates.overdue_invoice_count} ·{" "}
+                      <span className="money">
+                        {formatMoney(
+                          gates.debt_management?.outstanding_balance ??
+                            gates.outstanding_balance ??
+                            0,
+                        )}
+                      </span>
+                    </>
                   : l("orders_keine_uberfalligen_forderungen")}
             </p>
           </div>

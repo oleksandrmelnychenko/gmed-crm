@@ -106,7 +106,7 @@ function orderBudgetFigures(
   lang: Lang,
 ): {
   state: string;
-  items: Array<{ key: string; label: string; value: string; tone: FigureTone }>;
+  items: Array<{ key: string; label: string; value: string; tone: FigureTone; money?: boolean }>;
 } | null {
   if (!budget) return null;
   const de = lang === "de";
@@ -123,21 +123,22 @@ function orderBudgetFigures(
     };
   }
   const money = (value: number) => formatMoneyLabel(value, state.currency);
-  const items: Array<{ key: string; label: string; value: string; tone: FigureTone }> = [];
+  const items: Array<{ key: string; label: string; value: string; tone: FigureTone; money?: boolean }> = [];
   // Each amount once: a contract or plan equal to the order sum beside it is not repeated.
   if (!sameAmount(orderTotal, state.contract)) {
-    items.push({ key: "contract", label: de ? "Laut Vertrag" : "По договору", value: money(state.contract), tone: "default" });
+    items.push({ key: "contract", label: de ? "Laut Vertrag" : "По договору", value: money(state.contract), tone: "default", money: true });
   }
   if (!sameAmount(orderTotal, state.current)) {
-    items.push({ key: "planned", label: de ? "Geplant" : "Запланировано", value: money(state.current), tone: "default" });
+    items.push({ key: "planned", label: de ? "Geplant" : "Запланировано", value: money(state.current), tone: "default", money: true });
   }
   items.push(
     state.kind === "over"
-      ? { key: "rest", label: de ? "Überschreitung" : "Превышение", value: money(state.overBy), tone: "error" }
+      ? { key: "rest", label: de ? "Überschreitung" : "Превышение", value: money(state.overBy), tone: "error", money: true }
       : {
           key: "rest",
           label: de ? "Rest" : "Остаток",
           value: money(state.remaining),
+          money: true,
           tone: state.kind === "near" && state.remaining > 0 ? "warning" : "default",
         },
   );
@@ -361,7 +362,7 @@ export function OrderCommandHeader({
 
           <div className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2">
             <HeaderFigure label={tx("Сумма заказа", "Auftragssumme")}>
-              {formatMoney(orderDetail.total_estimated)}
+              <span className="money">{formatMoney(orderDetail.total_estimated)}</span>
             </HeaderFigure>
             <HeaderFigure label={tx("Услуги", "Leistungen")}>{totalServicesCount}</HeaderFigure>
             {budgetFigures ? (
@@ -374,7 +375,7 @@ export function OrderCommandHeader({
               >
                 {budgetFigures.items.map((item) => (
                   <HeaderFigure key={item.key} label={item.label} tone={item.tone}>
-                    {item.value}
+                    {item.money ? <span className="money">{item.value}</span> : item.value}
                   </HeaderFigure>
                 ))}
               </div>

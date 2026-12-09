@@ -746,7 +746,7 @@ export function PatientServicesPage() {
                         <InfoRow key={row.key} label={row.label} value={row.value} />
                       ))}
                       {item.patient_budget != null && item.patient_budget !== "" ? (
-                        <InfoRow label={t.services_your_budget} value={formatMoneyLabel(item.patient_budget, item.currency)} />
+                        <InfoRow label={t.services_your_budget} value={<span className="money">{formatMoneyLabel(item.patient_budget, item.currency)}</span>} />
                       ) : null}
                       <InfoRow label={t.services_created_at} value={<PortalDateChip timestamp={item.created_at} />} />
                     </div>

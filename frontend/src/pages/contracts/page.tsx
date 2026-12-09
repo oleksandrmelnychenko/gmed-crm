@@ -1113,7 +1113,7 @@ function useContractsPageContent() {
         sortable: true,
         width: 140,
         render: (row) => (
-          <span className="text-foreground">{formatCurrency(row.unit_price, row.currency)}</span>
+          <span className="money text-foreground">{formatCurrency(row.unit_price, row.currency)}</span>
         ),
       },
       {
@@ -1294,7 +1294,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 150,
-        render: (row) => formatCurrency(row.total_gross, row.currency),
+        render: (row) => <span className="money">{formatCurrency(row.total_gross, row.currency)}</span>,
       },
       {
         id: "valid_until",
@@ -1311,7 +1311,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 150,
-        render: (row) => formatCurrency(row.paid_amount, row.currency),
+        render: (row) => <span className="money">{formatCurrency(row.paid_amount, row.currency)}</span>,
       },
       {
         id: "updated_at",
@@ -1378,7 +1378,7 @@ function useContractsPageContent() {
         sortable: true,
         width: 140,
         render: (row) => (
-          <span className="text-foreground">{formatCurrency(row.unit_price, quoteDetail?.currency)}</span>
+          <span className="money text-foreground">{formatCurrency(row.unit_price, quoteDetail?.currency)}</span>
         ),
       },
       {
@@ -1408,7 +1408,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 140,
-        render: (row) => formatCurrency(row.line_net, quoteDetail?.currency),
+        render: (row) => <span className="money">{formatCurrency(row.line_net, quoteDetail?.currency)}</span>,
       },
       {
         id: "line_vat",
@@ -1417,7 +1417,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 140,
-        render: (row) => formatCurrency(row.line_vat, quoteDetail?.currency),
+        render: (row) => <span className="money">{formatCurrency(row.line_vat, quoteDetail?.currency)}</span>,
       },
       {
         id: "line_gross",
@@ -1426,7 +1426,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 140,
-        render: (row) => formatCurrency(row.line_gross, quoteDetail?.currency),
+        render: (row) => <span className="money">{formatCurrency(row.line_gross, quoteDetail?.currency)}</span>,
       },
       {
         id: "passthrough",
@@ -1511,7 +1511,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 140,
-        render: (row) => formatCurrency(row.total_gross, row.currency ?? quoteDetail?.currency),
+        render: (row) => <span className="money">{formatCurrency(row.total_gross, row.currency ?? quoteDetail?.currency)}</span>,
       },
       {
         id: "paid_amount",
@@ -1520,7 +1520,7 @@ function useContractsPageContent() {
         filterType: "number",
         sortable: true,
         width: 140,
-        render: (row) => formatCurrency(row.paid_amount, row.currency ?? quoteDetail?.currency),
+        render: (row) => <span className="money">{formatCurrency(row.paid_amount, row.currency ?? quoteDetail?.currency)}</span>,
       },
       {
         id: "valid_until",
@@ -3299,10 +3299,10 @@ function useContractsPageContent() {
                           label={t.invoices_paid_at}
                           value={formatDate(quoteDetail.paid_at, locale, t.common_not_set)}
                         />
-                        <ContractSummaryLine label={t.invoices_subtotal} value={formatCurrency(quoteDetail.total_net, quoteDetail.currency)} />
-                        <ContractSummaryLine label={text.vatTotal} value={formatCurrency(quoteDetail.total_vat, quoteDetail.currency)} />
-                        <ContractSummaryLine label={text.grossTotal} value={formatCurrency(quoteDetail.total_gross, quoteDetail.currency)} />
-                        <ContractSummaryLine label={t.invoices_paid} value={formatCurrency(quoteDetail.paid_amount, quoteDetail.currency)} />
+                        <ContractSummaryLine label={t.invoices_subtotal} value={<span className="money">{formatCurrency(quoteDetail.total_net, quoteDetail.currency)}</span>} />
+                        <ContractSummaryLine label={text.vatTotal} value={<span className="money">{formatCurrency(quoteDetail.total_vat, quoteDetail.currency)}</span>} />
+                        <ContractSummaryLine label={text.grossTotal} value={<span className="money">{formatCurrency(quoteDetail.total_gross, quoteDetail.currency)}</span>} />
+                        <ContractSummaryLine label={t.invoices_paid} value={<span className="money">{formatCurrency(quoteDetail.paid_amount, quoteDetail.currency)}</span>} />
                         <ContractSummaryLine
                           label={text.snapshotVersion}
                           value={

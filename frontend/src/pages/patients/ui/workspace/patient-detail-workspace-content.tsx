@@ -680,6 +680,16 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
           .filter(Boolean)
           .join(" ")
       : accountStatementLoading ? "…" : "—";
+  const balanceDisplay = balance?.needsReconciliation
+    ? <>
+      {balance.signedAmount != null
+        ? <><span className="money">{formatMoney(String(balance.signedAmount), accountStatement?.currency)}</span> · </>
+        : null}
+      {lang === "de" ? "Abstimmung erforderlich" : "Требуется сверка"}
+    </>
+    : balance?.amount != null
+      ? <><span className="money">{formatMoney(String(balance.amount), accountStatement?.currency)}</span>{balanceSideLabel ? ` ${balanceSideLabel}` : ""}</>
+      : balanceValue;
   const balanceThirdPartyNote = balance?.thirdPartyDue
     ? lang === "de"
       ? `Nicht enthalten: ${formatMoney(String(balance.thirdPartyDue), accountStatement?.currency)} offen auf Rechnungen, die ein Dritter zahlt. `
@@ -806,7 +816,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
                       : "text-foreground group-hover:text-primary",
               )}
             >
-              {balanceValue}
+              <span>{balanceDisplay}</span>
               {balance?.needsReconciliation ? (
                 <AlertTriangle className="size-3.5 text-amber-600" aria-hidden="true" />
               ) : null}
@@ -819,7 +829,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
               {lang === "de" ? "Vorauszahlung (nicht verrechnet)" : "Предоплата (не зачтена)"}
             </span>
             <span className="flex flex-wrap items-center gap-2 text-sm font-semibold tabular-nums text-emerald-700">
-              {formatMoney(String(availablePrepayment), accountStatement?.currency)}
+              <span className="money">{formatMoney(String(availablePrepayment), accountStatement?.currency)}</span>
               {hasCapability(currentUser, "invoices.create") ? (
                 <>
                   <StaffLink

@@ -256,6 +256,7 @@ export function OrderGroupPanel({
         <SummaryTile
           label={tx("Итог по группе", "Gruppensumme")}
           value={money(group.rollup_total_estimated, group.head.currency)}
+          mono
         />
         <SummaryTile
           label={tx("Пациентов покрыто", "Abgedeckte Patienten")}
@@ -300,8 +301,8 @@ export function OrderGroupPanel({
               <span
                 className={
                   sub.status === "cancelled"
-                    ? "font-semibold text-muted-foreground line-through"
-                    : "font-semibold text-foreground"
+                    ? "money font-semibold text-muted-foreground line-through"
+                    : "money font-semibold text-foreground"
                 }
                 title={
                   sub.status === "cancelled"
@@ -601,11 +602,11 @@ export function OrderGroupPanel({
   );
 }
 
-function SummaryTile({ label, value }: { label: string; value: string }) {
+function SummaryTile({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
     <div className="rounded-lg border border-border/60 bg-background px-3 py-2">
       <p className="text-[11px] text-muted-foreground">{label}</p>
-      <p className="mt-0.5 text-sm font-semibold text-foreground">{value}</p>
+      <p className={mono ? "money mt-0.5 text-sm font-semibold text-foreground" : "mt-0.5 text-sm font-semibold text-foreground"}>{value}</p>
     </div>
   );
 }

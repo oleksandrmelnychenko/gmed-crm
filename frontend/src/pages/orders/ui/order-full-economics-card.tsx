@@ -138,9 +138,10 @@ export function OrderFullEconomicsCard({
               return notYetBilled > 0 ? (
                 <StatusChip tone="warning" className="w-fit whitespace-normal" data-testid="order-not-yet-billed">
                   <Info aria-hidden="true" className="size-3.5 shrink-0" />
-                  {de
-                    ? `Noch nicht in Rechnung gestellt: ${formatMoney(notYetBilled, orderEconomics.currency)}`
-                    : `Ещё не выставлено счётом: ${formatMoney(notYetBilled, orderEconomics.currency)}`}
+                  <span>
+                    {de ? "Noch nicht in Rechnung gestellt:" : "Ещё не выставлено счётом:"}{" "}
+                    <span className="money">{formatMoney(notYetBilled, orderEconomics.currency)}</span>
+                  </span>
                 </StatusChip>
               ) : null;
             })()}
@@ -177,7 +178,7 @@ export function OrderFullEconomicsCard({
                                   "Bei mindestens einer Partnerrechnung stimmen Nettobetrag, Mehrwertsteuer und Bruttobetrag nicht überein.",
                                 )
                               : warning === "unassigned_external_costs"
-                                ? `${tx("Затраты на партнёров без привязки к услуге: ", "Partnerkosten ohne Leistungszuordnung: ")}${formatOptionalMoney(orderEconomics.unassigned_external_cost_gross, orderEconomics.currency)}. ${tx("Привяжите счёт партнёра к позиции заказа во вкладке «Счета клиник и партнёров».", "Ordnen Sie die Partnerrechnung unter «Klinik- & Partnerrechnungen» einer Auftragsleistung zu.")}`
+                                ? <>{tx("Затраты на партнёров без привязки к услуге: ", "Partnerkosten ohne Leistungszuordnung: ")}<span className="money">{formatOptionalMoney(orderEconomics.unassigned_external_cost_gross, orderEconomics.currency)}</span>. {tx("Привяжите счёт партнёра к позиции заказа во вкладке «Счета клиник и партнёров».", "Ordnen Sie die Partnerrechnung unter «Klinik- & Partnerrechnungen» einer Auftragsleistung zu.")}</>
                                 : warning === "unbilled_patient_receivable"
                                   ? tx(
                                       "Часть затрат, подлежащих возмещению пациентом, ещё не связана со счётом пациента.",

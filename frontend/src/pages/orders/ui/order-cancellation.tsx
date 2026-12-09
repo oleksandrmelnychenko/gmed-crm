@@ -73,15 +73,23 @@ export function OrderCancellationBasis({
       </dl>
       <p className="font-medium text-foreground" data-testid="order-cancellation-balance">
         {balance.kind === "to_bill"
-          ? tx(
-              `К итоговому расчёту: пациент должен ещё ${money(balance.amount)}${settlement.uninvoiced_gross > 0 ? ` (не выставлено счётом: ${money(settlement.uninvoiced_gross)})` : ""}.`,
-              `Für die Schlussabrechnung: Der Patient schuldet noch ${money(balance.amount)}${settlement.uninvoiced_gross > 0 ? ` (noch nicht berechnet: ${money(settlement.uninvoiced_gross)})` : ""}.`,
-            )
+          ? <>
+              {tx("К итоговому расчёту: пациент должен ещё ", "Für die Schlussabrechnung: Der Patient schuldet noch ")}
+              <span className="money">{money(balance.amount)}</span>
+              {settlement.uninvoiced_gross > 0 ? (
+                <>
+                  {tx(" (не выставлено счётом: ", " (noch nicht berechnet: ")}
+                  <span className="money">{money(settlement.uninvoiced_gross)}</span>
+                  )
+                </>
+              ) : null}
+              .
+            </>
           : balance.kind === "to_refund"
-            ? tx(
-                `Пациенту к возврату: ${money(balance.amount)}.`,
-                `Rückerstattung an den Patienten: ${money(balance.amount)}.`,
-              )
+            ? <>
+                {tx("Пациенту к возврату: ", "Rückerstattung an den Patienten: ")}
+                <span className="money">{money(balance.amount)}</span>.
+              </>
             : overInvoiced > 0
               ? tx(
                   "Оказанное оплачено, но расчёт не закрыт: есть счета за неоказанные услуги.",
@@ -94,17 +102,21 @@ export function OrderCancellationBasis({
       </p>
       {overInvoiced > 0 ? (
         <p className="font-medium text-amber-800 dark:text-amber-300" data-testid="order-cancellation-to-credit">
+          {tx("Бухгалтерии: счета заказа на ", "Für die Buchhaltung: Rechnungen des Auftrags über ")}
+          <span className="money">{money(overInvoiced)}</span>
           {tx(
-            `Бухгалтерии: счета заказа на ${money(overInvoiced)} выставлены за неоказанные услуги — нужен сторно-счёт или кредит-нота. Счета не отменяются автоматически.`,
-            `Für die Buchhaltung: Rechnungen des Auftrags über ${money(overInvoiced)} betreffen nicht erbrachte Leistungen – Storno oder Gutschrift erforderlich. Rechnungen werden nicht automatisch storniert.`,
+            " выставлены за неоказанные услуги — нужен сторно-счёт или кредит-нота. Счета не отменяются автоматически.",
+            " betreffen nicht erbrachte Leistungen – Storno oder Gutschrift erforderlich. Rechnungen werden nicht automatisch storniert.",
           )}
         </p>
       ) : null}
       {settlement.pending_overage_gross > 0 ? (
         <p className="text-muted-foreground" data-testid="order-cancellation-pending-overage">
+          {tx("Превышение по тарифу ", "Mehrverbrauch aus dem Tarif von ")}
+          <span className="money">{money(settlement.pending_overage_gross)}</span>
           {tx(
-            `Превышение по тарифу ${money(settlement.pending_overage_gross)} ждёт решения и не входит в суммы выше. Если его подтвердят, оно войдёт в расчёт.`,
-            `Mehrverbrauch aus dem Tarif von ${money(settlement.pending_overage_gross)} wartet auf eine Entscheidung und ist in den Beträgen oben nicht enthalten. Wird er bestätigt, kommt er zur Abrechnung hinzu.`,
+            " ждёт решения и не входит в суммы выше. Если его подтвердят, оно войдёт в расчёт.",
+            " wartet auf eine Entscheidung und ist in den Beträgen oben nicht enthalten. Wird er bestätigt, kommt er zur Abrechnung hinzu.",
           )}
         </p>
       ) : null}
@@ -274,13 +286,16 @@ export function OrderCancellationDialog({
                     <li>
                       {tx("Запланированные услуги", "Geplante Leistungen")}:{" "}
                       {preview.cancelled_services.length}
-                      {preview.cancelled_services.length > 0
-                        ? ` · ${money(preview.cancelled_services.reduce((sum, item) => sum + item.gross, 0))}`
-                        : ""}
+                      {preview.cancelled_services.length > 0 ? (
+                        <>
+                          {" · "}
+                          <span className="money">{money(preview.cancelled_services.reduce((sum, item) => sum + item.gross, 0))}</span>
+                        </>
+                      ) : null}
                     </li>
                     {preview.cancelled_services.map((service) => (
                       <li key={service.id} className="pl-3">
-                        {service.description} · {money(service.gross)}
+                        {service.description} · <span className="money">{money(service.gross)}</span>
                       </li>
                     ))}
                     <li>
@@ -350,9 +365,11 @@ export function OrderCancellationDialog({
                     "Запланированные услуги есть в черновиках счетов. Сначала отмените черновики, затем заказ:",
                     "Geplante Leistungen stehen in Rechnungsentwürfen. Bitte zuerst die Entwürfe stornieren, dann den Auftrag:",
                   )}{" "}
-                  {draftInvoices
-                    .map((invoice) => formatMoneyAmount(invoice.total_gross, invoice.currency))
-                    .join(", ")}
+                  <span className="money">
+                    {draftInvoices
+                      .map((invoice) => formatMoneyAmount(invoice.total_gross, invoice.currency))
+                      .join(", ")}
+                  </span>
                 </span>
               </Banner>
             ) : null}

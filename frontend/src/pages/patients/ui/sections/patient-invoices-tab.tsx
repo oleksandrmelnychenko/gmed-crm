@@ -2232,7 +2232,7 @@ function usePatientInvoicesTabContent({
               <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-medium text-orange-700">
                 {t.patient_invoices_pending}: {item.pending_overage_quantity}
                 {moneyNumeric(item.pending_overage_gross) > 0
-                  ? ` · ${formatMoney(item.pending_overage_gross, item.currency_snapshot)}`
+                  ? <> · <span className="money">{formatMoney(item.pending_overage_gross, item.currency_snapshot)}</span></>
                   : ""}
               </span>
             ) : null}

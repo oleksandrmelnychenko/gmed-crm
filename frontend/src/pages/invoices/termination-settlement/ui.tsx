@@ -168,7 +168,7 @@ export function SettlementLines({
                 </StatusBadge>
                 {line.source === "third_party_cost"
                   ? tx("Внешний расход", "Fremdkosten")
-                  : `${line.quantity} × ${formatMoneyAmount(line.unit_price, currency)}`}
+                  : <span className="money">{`${line.quantity} × ${formatMoneyAmount(line.unit_price, currency)}`}</span>}
               </span>
             </span>
             <span className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums">
@@ -349,7 +349,7 @@ export function SettlementActions({
             {busy === "invoice" ? <LoaderCircle className="size-3.5 animate-spin" /> : <FilePlus2 className="size-3.5" />}
             {tx("Создать финальный счёт", "Schlussrechnung erstellen")}
             {invoiceAllowed && invoiceAmount > 0 && settlement.final_invoice?.status !== "draft"
-              ? ` · ${formatMoneyAmount(invoiceAmount, settlement.currency || "EUR")}`
+              ? <> · <span className="money">{formatMoneyAmount(invoiceAmount, settlement.currency || "EUR")}</span></>
               : null}
           </Button>
         ) : null}
@@ -497,7 +497,7 @@ export function TerminationSettlementCard({
           {settlement.settled_by_name ? ` · ${settlement.settled_by_name}` : ""}
           {settlement.settlement_forced && settlement.settled_balance_gross
             && settlementBalanceTone(settlement.settled_balance_gross) !== "even"
-            ?` · ${tx("списано", "ausgebucht")} ${formatMoneyAmount(settlement.settled_balance_gross, settlement.currency)}`
+            ?<> · {tx("списано", "ausgebucht")} <span className="money">{formatMoneyAmount(settlement.settled_balance_gross, settlement.currency)}</span></>
             : ""}
           {settlement.settlement_note ? ` · ${settlement.settlement_note}` : ""}
         </p>

@@ -257,7 +257,7 @@ function DunningEventsList({
               <span className="text-xs text-muted-foreground">{formatDateTime(event.sent_at)}</span>
             </div>
             <div className="mt-2 space-y-1 text-sm text-muted-foreground">
-              <p>{l("patients_balance_due")}: {formatMoney(event.balance_due, currency ?? undefined)}</p>
+              <p>{l("patients_balance_due")}: <span className="money">{formatMoney(event.balance_due, currency ?? undefined)}</span></p>
               {/* The automatic run is the system, not a person (QA D2-12). */}
               <p>
                 {l("patients_created_by")}:{" "}

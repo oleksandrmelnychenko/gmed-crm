@@ -4850,9 +4850,10 @@ function useOrdersPageContent() {
                           ) > 0 ? (
                             <StatusChip tone="warning" className="w-fit whitespace-normal" data-testid="order-not-yet-billed">
                               <Info aria-hidden="true" className="size-3.5 shrink-0" />
-                              {lang === "de"
-                                ? `Noch nicht in Rechnung gestellt: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued, billedOutsideOrderTotalGross(orderEconomics.services)), orderEconomics.currency)}`
-                                : `Ещё не выставлено счётом: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued, billedOutsideOrderTotalGross(orderEconomics.services)), orderEconomics.currency)}`}
+                              <span>
+                                {lang === "de" ? "Noch nicht in Rechnung gestellt:" : "Ещё не выставлено счётом:"}{" "}
+                                <span className="money">{formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued, billedOutsideOrderTotalGross(orderEconomics.services)), orderEconomics.currency)}</span>
+                              </span>
                             </StatusChip>
                           ) : null}
                           <OrderConciergeSales economics={orderEconomics} lang={lang} formatMoney={formatOptionalMoney} />
@@ -5870,8 +5871,8 @@ function useOrdersPageContent() {
                                     : leistungMetrics.gross,
                                 )}
                               </span>
-                              <span className="font-sans text-[11px] font-normal text-muted-foreground">
-                                {lang === "de" ? "netto " : "нетто "}
+                              <span className="text-[11px] font-normal text-muted-foreground">
+                                <span className="font-sans">{lang === "de" ? "netto " : "нетто "}</span>
                                 {formatMoney(leistungMetrics.net)}
                               </span>
                             </dd>
@@ -6161,7 +6162,7 @@ function useOrdersPageContent() {
                                           : "Отменена — не входит в сумму заказа."}
                                       </div>
                                     ) : (
-                                      <div className="tabular-nums">
+                                      <div className="money">
                                         <div className="text-base font-semibold leading-tight text-foreground">
                                           {formatMoney(lineAmounts.gross, leistung.currency)}
                                         </div>
@@ -6257,7 +6258,7 @@ function useOrdersPageContent() {
                                   {permissions.canManagePartnerCosts && plannedPartnerCostGross > 0 ? (
                                     <span className="inline-flex items-center gap-1 tabular-nums text-muted-foreground">
                                       <span>{lang === "de" ? "Partnerkosten" : "Затраты на партнёра"}:</span>
-                                      <span className="font-medium text-foreground">
+                                      <span className="money font-medium text-foreground">
                                         {formatMoney(leistung.planned_partner_cost_gross, leistung.currency)}
                                       </span>
                                     </span>
@@ -6411,20 +6412,31 @@ function useOrdersPageContent() {
                                       {permissions.canManagePartnerCosts ? (
                                         <LineFact
                                           label={lang === "de" ? "Geplante Partnerkosten (brutto)" : "Плановые затраты на партнёра"}
-                                          value={formatMoney(leistung.planned_partner_cost_gross, leistung.currency)}
+                                          value={
+                                            <span className="money">
+                                              {formatMoney(leistung.planned_partner_cost_gross, leistung.currency)}
+                                            </span>
+                                          }
                                         />
                                       ) : null}
                                       {discountPercent > 0 ? (
                                         <LineFact
                                           label={lang === "de" ? "Rabatt" : "Скидка"}
-                                          value={`${formatNumber(leistung.discount_percent, locale)} % · −${formatMoney(
-                                            moneyLineDiscount(
-                                              Number(leistung.quantity ?? 0),
-                                              Number(leistung.unit_price_snapshot ?? leistung.unit_price ?? 0),
-                                              discountPercent,
-                                            ),
-                                            leistung.currency,
-                                          )}`}
+                                          value={
+                                            <>
+                                              {formatNumber(leistung.discount_percent, locale)} % · −
+                                              <span className="money">
+                                                {formatMoney(
+                                                  moneyLineDiscount(
+                                                    Number(leistung.quantity ?? 0),
+                                                    Number(leistung.unit_price_snapshot ?? leistung.unit_price ?? 0),
+                                                    discountPercent,
+                                                  ),
+                                                  leistung.currency,
+                                                )}
+                                              </span>
+                                            </>
+                                          }
                                         />
                                       ) : null}
                                       <LineFact label={l("orders_erbracht")} value={deliveredDisplay} />
@@ -7518,10 +7530,12 @@ function useOrdersPageContent() {
                             : t.common_not_set}
                         </div>
                         <div className="mt-2 text-xs font-medium text-foreground">
-                          {formatMoney(
-                            pendingCreateAgencyService.unit_price,
-                            pendingCreateAgencyService.currency,
-                          )}
+                          <span className="money">
+                            {formatMoney(
+                              pendingCreateAgencyService.unit_price,
+                              pendingCreateAgencyService.currency,
+                            )}
+                          </span>
                           {` · ${pendingCreateAgencyService.vat_rate}% ${t.finance_catalog_vat_label}`}
                         </div>
                       </div>
@@ -7779,7 +7793,7 @@ function useOrdersPageContent() {
                         createRecheck.outstanding_balance ? (
                           <div>
                             {l("orders_offener_saldo")}:{" "}
-                            {formatMoney(createRecheck.outstanding_balance)}
+                            <span className="money">{formatMoney(createRecheck.outstanding_balance)}</span>
                           </div>
                         ) : null}
                         {createRecheck.requires_recheck &&

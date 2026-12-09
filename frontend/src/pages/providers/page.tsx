@@ -6574,10 +6574,12 @@ function ProviderOverviewSection({
                       className="mt-2 block text-left text-2xl font-semibold tracking-tight tabular-nums text-foreground hover:text-orange-700"
                       onClick={onOpenFinancialStatement}
                     >
-                      {formatMoneyAmount(
-                        financialSummary.payable_remaining_gross,
-                        financialSummary.currency,
-                      )}
+                      <span className="money">
+                        {formatMoneyAmount(
+                          financialSummary.payable_remaining_gross,
+                          financialSummary.currency,
+                        )}
+                      </span>
                       <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
                         {financialText.payable}
                       </span>
@@ -6592,7 +6594,7 @@ function ProviderOverviewSection({
                   <div className="grid min-w-0 flex-1 gap-3 text-xs sm:max-w-xl sm:grid-cols-3">
                     <div>
                       <p className="text-muted-foreground">{financialText.paid}</p>
-                      <p className="mt-1 font-semibold tabular-nums text-foreground">
+                      <p className="money mt-1 font-semibold text-foreground">
                         {formatMoneyAmount(
                           financialSummary.company_paid_gross,
                           financialSummary.currency,
@@ -6601,7 +6603,7 @@ function ProviderOverviewSection({
                     </div>
                     <div>
                       <p className="text-muted-foreground">{financialText.expected}</p>
-                      <p className="mt-1 font-semibold tabular-nums text-foreground">
+                      <p className="money mt-1 font-semibold text-foreground">
                         {formatMoneyAmount(
                           financialSummary.expected_remaining_gross,
                           financialSummary.currency,

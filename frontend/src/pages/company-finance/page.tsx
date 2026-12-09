@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   ArrowLeftRight,
@@ -106,8 +106,12 @@ const textByLanguage = {
     netCashFlow: "Денежный поток",
     actualCashBalance: "Фактический остаток",
     reconciliationRequired: "Требуется сверка",
-    reconciliationMessage: (count: number, amount: string) =>
-      `Нужно сверить ${count} ${pluralWord("ru", count, RECONCILIATION_BALANCE_WORDS)}. Нераспределенные расходы: ${amount}.`,
+    reconciliationMessage: (count: number, amount: ReactNode) => (
+      <>
+        {`Нужно сверить ${count} ${pluralWord("ru", count, RECONCILIATION_BALANCE_WORDS)}. Нераспределенные расходы: `}
+        {amount}.
+      </>
+    ),
     patients: "Пациенты",
     counterparties: "Контрагенты",
     counterparty: "Контрагент",
@@ -178,10 +182,10 @@ const textByLanguage = {
     calculated: "Расчетное",
     confirmed: "Подтверждено",
     shown: (shown: number, total: number) => `Показано ${shown} из ${total}`,
-    openAdvanceRequests: (amount: string) =>
-      `Запрошенные авансы (не оплачены, в долг не входят): ${amount}.`,
-    nonCashOffsets: (amount: string) =>
-      `Зачёты переплат между счетами за период: ${amount} — без движения денег, в поступления и выплаты не входят.`,
+    openAdvanceRequests: (amount: ReactNode) => <>Запрошенные авансы (не оплачены, в долг не входят): {amount}.</>,
+    nonCashOffsets: (amount: ReactNode) => (
+      <>Зачёты переплат между счетами за период: {amount} — без движения денег, в поступления и выплаты не входят.</>
+    ),
     loadFailed: "Не удалось загрузить финансовую позицию. Обновите страницу.",
   },
   de: {
@@ -211,8 +215,12 @@ const textByLanguage = {
     netCashFlow: "Cashflow",
     actualCashBalance: "Tatsächlicher Kontostand",
     reconciliationRequired: "Abstimmung erforderlich",
-    reconciliationMessage: (count: number, amount: string) =>
-      `${count} ${pluralWord("de", count, RECONCILIATION_BALANCE_WORDS)}. Nicht zugeordnete Kosten: ${amount}.`,
+    reconciliationMessage: (count: number, amount: ReactNode) => (
+      <>
+        {`${count} ${pluralWord("de", count, RECONCILIATION_BALANCE_WORDS)}. Nicht zugeordnete Kosten: `}
+        {amount}.
+      </>
+    ),
     patients: "Patienten",
     counterparties: "Geschäftspartner",
     counterparty: "Geschäftspartner",
@@ -283,10 +291,10 @@ const textByLanguage = {
     calculated: "Berechnet",
     confirmed: "Bestätigt",
     shown: (shown: number, total: number) => `${shown} von ${total} angezeigt`,
-    openAdvanceRequests: (amount: string) =>
-      `Angeforderte Anzahlungen (unbezahlt, nicht in den Forderungen): ${amount}.`,
-    nonCashOffsets: (amount: string) =>
-      `Umbuchungen von Überzahlungen zwischen Rechnungen im Zeitraum: ${amount} – ohne Geldbewegung, nicht in Ein- und Auszahlungen.`,
+    openAdvanceRequests: (amount: ReactNode) => <>Angeforderte Anzahlungen (unbezahlt, nicht in den Forderungen): {amount}.</>,
+    nonCashOffsets: (amount: ReactNode) => (
+      <>Umbuchungen von Überzahlungen zwischen Rechnungen im Zeitraum: {amount} – ohne Geldbewegung, nicht in Ein- und Auszahlungen.</>
+    ),
     loadFailed: "Die Finanzposition konnte nicht geladen werden. Bitte Seite neu laden.",
   },
 } as const;
@@ -557,13 +565,13 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
         </div>
       ),
     },
-    { id: "invoice_due", label: text.invoicesDue, accessor: (row) => parseAmount(row.invoice_due), filterType: "number", sortable: true, width: 145, render: (row) => money(row.invoice_due) },
-    { id: "payer_due", label: text.payerDue, accessor: (row) => parseAmount(row.payer_due ?? "0"), filterType: "number", sortable: true, width: 170, render: (row) => parseAmount(row.payer_due ?? "0") > 0 ? <span title={row.payer_names ?? undefined}>{money(row.payer_due ?? "0")}{row.payer_names ? <span className="block truncate text-[10px] text-muted-foreground">{row.payer_names}</span> : null}</span> : money("0") },
-    { id: "external_receivable", label: text.externalReceivable, accessor: (row) => parseAmount(row.external_receivable), filterType: "number", sortable: true, width: 150, render: (row) => money(row.external_receivable) },
-    { id: "manual_balance", label: text.adjustments, accessor: (row) => parseAmount(row.manual_balance), filterType: "number", sortable: true, width: 140, render: (row) => signedMoney(row.manual_balance) },
-    { id: "prepayment", label: text.advances, accessor: (row) => parseAmount(row.available_prepayment), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.available_prepayment) > 0 ? <span className="text-sky-700 dark:text-sky-400">− {money(row.available_prepayment)}</span> : money("0") },
+    { id: "invoice_due", label: text.invoicesDue, accessor: (row) => parseAmount(row.invoice_due), filterType: "number", sortable: true, width: 145, render: (row) => <span className="money">{money(row.invoice_due)}</span> },
+    { id: "payer_due", label: text.payerDue, accessor: (row) => parseAmount(row.payer_due ?? "0"), filterType: "number", sortable: true, width: 170, render: (row) => parseAmount(row.payer_due ?? "0") > 0 ? <span title={row.payer_names ?? undefined}><span className="money">{money(row.payer_due ?? "0")}</span>{row.payer_names ? <span className="block truncate text-[10px] text-muted-foreground">{row.payer_names}</span> : null}</span> : <span className="money">{money("0")}</span> },
+    { id: "external_receivable", label: text.externalReceivable, accessor: (row) => parseAmount(row.external_receivable), filterType: "number", sortable: true, width: 150, render: (row) => <span className="money">{money(row.external_receivable)}</span> },
+    { id: "manual_balance", label: text.adjustments, accessor: (row) => parseAmount(row.manual_balance), filterType: "number", sortable: true, width: 140, render: (row) => <span className="money">{signedMoney(row.manual_balance)}</span> },
+    { id: "prepayment", label: text.advances, accessor: (row) => parseAmount(row.available_prepayment), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.available_prepayment) > 0 ? <span className="money text-sky-700 dark:text-sky-400">− {money(row.available_prepayment)}</span> : <span className="money">{money("0")}</span> },
     // A balance of overpayments only showed as zero in every column (QA 2026-11-01, R4-7).
-    { id: "overpayment", label: text.overpayments, accessor: (row) => parseAmount(row.invoice_cash_credit), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.invoice_cash_credit) > 0 ? <span className="text-sky-700 dark:text-sky-400">− {money(row.invoice_cash_credit)}</span> : money("0") },
+    { id: "overpayment", label: text.overpayments, accessor: (row) => parseAmount(row.invoice_cash_credit), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.invoice_cash_credit) > 0 ? <span className="money text-sky-700 dark:text-sky-400">− {money(row.invoice_cash_credit)}</span> : <span className="money">{money("0")}</span> },
     {
       id: "balance",
       label: text.balance,
@@ -572,7 +580,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       sortable: true,
       width: 150,
       render: (row) => (
-        <span className={cn("font-semibold", row.balance_side === "debit" && "text-rose-700 dark:text-rose-400", row.balance_side === "credit" && "text-sky-700 dark:text-sky-400")}>
+        <span className={cn("money font-semibold", row.balance_side === "debit" && "text-rose-700 dark:text-rose-400", row.balance_side === "credit" && "text-sky-700 dark:text-sky-400")}>
           {signedMoney(row.calculated_balance)}
         </span>
       ),
@@ -629,9 +637,9 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
         </div>
       ),
     },
-    { id: "invoice_due", label: text.invoicesDue, accessor: (row) => parseAmount(row.invoice_due), filterType: "number", sortable: true, width: 145, render: (row) => money(row.invoice_due) },
-    { id: "overdue_due", label: text.overdueDue, accessor: (row) => parseAmount(row.overdue_due), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.overdue_due) > 0 ? <span className="text-rose-700 dark:text-rose-400">{money(row.overdue_due)}</span> : money("0") },
-    { id: "overpayment", label: text.overpayments, accessor: (row) => parseAmount(row.invoice_cash_credit), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.invoice_cash_credit) > 0 ? <span className="text-sky-700 dark:text-sky-400">− {money(row.invoice_cash_credit)}</span> : money("0") },
+    { id: "invoice_due", label: text.invoicesDue, accessor: (row) => parseAmount(row.invoice_due), filterType: "number", sortable: true, width: 145, render: (row) => <span className="money">{money(row.invoice_due)}</span> },
+    { id: "overdue_due", label: text.overdueDue, accessor: (row) => parseAmount(row.overdue_due), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.overdue_due) > 0 ? <span className="money text-rose-700 dark:text-rose-400">{money(row.overdue_due)}</span> : <span className="money">{money("0")}</span> },
+    { id: "overpayment", label: text.overpayments, accessor: (row) => parseAmount(row.invoice_cash_credit), filterType: "number", sortable: true, width: 140, render: (row) => parseAmount(row.invoice_cash_credit) > 0 ? <span className="money text-sky-700 dark:text-sky-400">− {money(row.invoice_cash_credit)}</span> : <span className="money">{money("0")}</span> },
     {
       id: "balance",
       label: text.balance,
@@ -640,7 +648,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       sortable: true,
       width: 150,
       render: (row) => (
-        <span className={cn("font-semibold", row.balance_side === "debit" && "text-rose-700 dark:text-rose-400", row.balance_side === "credit" && "text-sky-700 dark:text-sky-400")}>
+        <span className={cn("money font-semibold", row.balance_side === "debit" && "text-rose-700 dark:text-rose-400", row.balance_side === "credit" && "text-sky-700 dark:text-sky-400")}>
           {signedMoney(row.calculated_balance)}
         </span>
       ),
@@ -666,10 +674,10 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       ) : <span className="font-medium">{providerDisplayName(row, text.providerNotAssigned)}</span>,
     },
     { id: "invoice_count", label: text.invoiceCount, accessor: (row) => row.invoice_count, filterType: "number", sortable: true, width: 110 },
-    { id: "invoice_total", label: text.originalAmount, accessor: (row) => parseAmount(row.invoice_total_gross), filterType: "number", sortable: true, width: 160, render: (row) => money(row.invoice_total_gross) },
-    { id: "company_paid", label: text.companyPaid, accessor: (row) => parseAmount(row.company_paid_gross), filterType: "number", sortable: true, width: 180, render: (row) => <span className="text-emerald-700 dark:text-emerald-400">{money(row.company_paid_gross)}</span> },
-    { id: "remaining", label: text.remainingAmount, accessor: (row) => parseAmount(row.payable_remaining_gross), filterType: "number", sortable: true, width: 170, render: (row) => <span className={cn("font-semibold", parseAmount(row.payable_remaining_gross) > 0 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400")}>{money(row.payable_remaining_gross)}</span> },
-    { id: "expected", label: text.expectedCosts, accessor: (row) => parseAmount(row.expected_remaining_gross), filterType: "number", sortable: true, width: 160, render: (row) => money(row.expected_remaining_gross) },
+    { id: "invoice_total", label: text.originalAmount, accessor: (row) => parseAmount(row.invoice_total_gross), filterType: "number", sortable: true, width: 160, render: (row) => <span className="money">{money(row.invoice_total_gross)}</span> },
+    { id: "company_paid", label: text.companyPaid, accessor: (row) => parseAmount(row.company_paid_gross), filterType: "number", sortable: true, width: 180, render: (row) => <span className="money text-emerald-700 dark:text-emerald-400">{money(row.company_paid_gross)}</span> },
+    { id: "remaining", label: text.remainingAmount, accessor: (row) => parseAmount(row.payable_remaining_gross), filterType: "number", sortable: true, width: 170, render: (row) => <span className={cn("money font-semibold", parseAmount(row.payable_remaining_gross) > 0 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400")}>{money(row.payable_remaining_gross)}</span> },
+    { id: "expected", label: text.expectedCosts, accessor: (row) => parseAmount(row.expected_remaining_gross), filterType: "number", sortable: true, width: 160, render: (row) => <span className="money">{money(row.expected_remaining_gross)}</span> },
     { id: "open_count", label: text.openDocuments, accessor: (row) => row.open_invoice_count, filterType: "number", sortable: true, width: 150 },
     { id: "partial_count", label: text.partialDocuments, accessor: (row) => row.partial_invoice_count, filterType: "number", sortable: true, width: 190 },
     { id: "settled_count", label: text.settledDocuments, accessor: (row) => row.settled_invoice_count, filterType: "number", sortable: true, width: 170 },
@@ -789,9 +797,9 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       ),
     },
     { id: "provider", label: text.provider, accessor: (row) => row.provider_name ?? "", filterType: "text", searchable: true, sortable: true, width: 210, render: (row) => row.provider_id ? <StaffLink className="hover:text-primary hover:underline" to={`/providers/${row.provider_id}`}>{row.provider_name || "—"}</StaffLink> : row.provider_name || "—" },
-    { id: "amount", label: text.originalAmount, accessor: (row) => parseAmount(row.amount_gross), filterType: "number", sortable: true, width: 140, render: (row) => money(row.amount_gross) },
-    { id: "company_paid", label: text.companyPaid, accessor: (row) => parseAmount(row.company_paid_gross), filterType: "number", sortable: true, width: 180, render: (row) => <span className="text-emerald-700 dark:text-emerald-400">{money(row.company_paid_gross)}</span> },
-    { id: "remaining", label: text.remainingAmount, accessor: (row) => parseAmount(row.remaining_gross), filterType: "number", sortable: true, width: 170, render: (row) => <span className={cn("font-semibold", parseAmount(row.remaining_gross) > 0 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400")}>{money(row.remaining_gross)}</span> },
+    { id: "amount", label: text.originalAmount, accessor: (row) => parseAmount(row.amount_gross), filterType: "number", sortable: true, width: 140, render: (row) => <span className="money">{money(row.amount_gross)}</span> },
+    { id: "company_paid", label: text.companyPaid, accessor: (row) => parseAmount(row.company_paid_gross), filterType: "number", sortable: true, width: 180, render: (row) => <span className="money text-emerald-700 dark:text-emerald-400">{money(row.company_paid_gross)}</span> },
+    { id: "remaining", label: text.remainingAmount, accessor: (row) => parseAmount(row.remaining_gross), filterType: "number", sortable: true, width: 170, render: (row) => <span className={cn("money font-semibold", parseAmount(row.remaining_gross) > 0 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400")}>{money(row.remaining_gross)}</span> },
     { id: "due_date", label: text.dueDate, accessor: (row) => row.due_date, filterType: "date", sortable: true, width: 140, render: (row) => formatDate(row.due_date) },
     { id: "patient", label: text.patient, accessor: (row) => `${row.patient_name} ${row.patient_pid ?? ""}`, filterType: "text", searchable: true, sortable: true, width: 210, render: (row) => row.patient_id ? <StaffLink className="hover:text-primary hover:underline" to={`/patients/${row.patient_id}?tab=invoices`}>{row.patient_name || row.patient_pid || "—"}</StaffLink> : "—" },
     { id: "order", label: text.order, accessor: (row) => row.order_number ?? (row.patient_id ? text.noOrder : ""), filterType: "text", searchable: true, sortable: true, width: 150, render: (row) => row.order_id ? <StaffLink className="hover:text-primary hover:underline" to={`/orders/${row.order_id}`}>{row.order_number || "—"}</StaffLink> : row.patient_id ? <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400">{text.noOrder}</Badge> : "—" },
@@ -892,9 +900,9 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     // a reversal read "84,03 € / 15,97 €" next to "− 100,00 €"); the sign is
     // the money's direction, so a reversal reads opposite to what it cancels
     // (QA 2026-12-08 T5-01).
-    { id: "net", label: text.net, accessor: (row) => parseAmount(row.amount_net), filterType: "number", sortable: true, width: 130, render: (row) => `${cashMovementIsInflow(row) ? "+" : "−"} ${money(row.amount_net)}` },
-    { id: "vat", label: text.vat, accessor: (row) => parseAmount(row.amount_vat), filterType: "number", sortable: true, width: 120, render: (row) => `${cashMovementIsInflow(row) ? "+" : "−"} ${money(row.amount_vat)}` },
-    { id: "gross", label: text.gross, accessor: (row) => parseAmount(row.amount_gross), filterType: "number", sortable: true, width: 150, render: (row) => <span className={cn("font-semibold", cashMovementIsInflow(row) ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>{cashMovementIsInflow(row) ? "+" : "−"} {money(row.amount_gross)}</span> },
+    { id: "net", label: text.net, accessor: (row) => parseAmount(row.amount_net), filterType: "number", sortable: true, width: 130, render: (row) => <span className="money">{cashMovementIsInflow(row) ? "+" : "−"} {money(row.amount_net)}</span> },
+    { id: "vat", label: text.vat, accessor: (row) => parseAmount(row.amount_vat), filterType: "number", sortable: true, width: 120, render: (row) => <span className="money">{cashMovementIsInflow(row) ? "+" : "−"} {money(row.amount_vat)}</span> },
+    { id: "gross", label: text.gross, accessor: (row) => parseAmount(row.amount_gross), filterType: "number", sortable: true, width: 150, render: (row) => <span className={cn("money font-semibold", cashMovementIsInflow(row) ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>{cashMovementIsInflow(row) ? "+" : "−"} {money(row.amount_gross)}</span> },
   ], [accounts?.items, assignmentBusyId, lang, locale, money, openExternalInvoice, readOnly, text]);
 
   async function handleAssignMovement(entryId: string, financialAccountId: string) {
@@ -1007,7 +1015,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
             <ShellBanner tone="warning" withIcon>
               {text.reconciliationMessage(
                 summary.reconciliation_patient_count,
-                money(summary.unreconciled_external_receivables),
+                <span className="money">{money(summary.unreconciled_external_receivables)}</span>,
               )}
             </ShellBanner>
           ) : null}
@@ -1015,10 +1023,10 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
           {parseAmount(summary.open_advance_requests) > 0 || parseAmount(summary.non_cash_offsets) !== 0 ? (
             <div className="space-y-0.5 text-[11px] leading-4 text-muted-foreground" data-testid="company-finance-definitions">
               {parseAmount(summary.open_advance_requests) > 0 ? (
-                <p>{text.openAdvanceRequests(money(summary.open_advance_requests))}</p>
+                <p>{text.openAdvanceRequests(<span className="money">{money(summary.open_advance_requests)}</span>)}</p>
               ) : null}
               {parseAmount(summary.non_cash_offsets) !== 0 ? (
-                <p>{text.nonCashOffsets(money(summary.non_cash_offsets))}</p>
+                <p>{text.nonCashOffsets(<span className="money">{money(summary.non_cash_offsets)}</span>)}</p>
               ) : null}
             </div>
           ) : null}

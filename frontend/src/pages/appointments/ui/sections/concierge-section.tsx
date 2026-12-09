@@ -418,17 +418,21 @@ function useAppointmentConciergeSectionContent({
                     <div className="text-xs text-muted-foreground xl:text-right">
                       <div>
                         {t.appointments_concierge_estimate}{" "}
-                        {formatMoneyLabel(
-                          service.cost_estimate,
-                          draft.currency || service.currency,
-                        )}
+                        <span className="money">
+                          {formatMoneyLabel(
+                            service.cost_estimate,
+                            draft.currency || service.currency,
+                          )}
+                        </span>
                       </div>
                       <div>
                         {t.appointments_concierge_actual}{" "}
-                        {formatMoneyLabel(
-                          draft.actualCost || service.actual_cost,
-                          draft.currency || service.currency,
-                        )}
+                        <span className="money">
+                          {formatMoneyLabel(
+                            draft.actualCost || service.actual_cost,
+                            draft.currency || service.currency,
+                          )}
+                        </span>
                       </div>
                     </div>
                   </div>

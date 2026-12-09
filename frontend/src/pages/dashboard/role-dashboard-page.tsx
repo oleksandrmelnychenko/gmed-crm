@@ -228,7 +228,7 @@ function MetricCard({
           {loading ? (
             <div className="mt-3 h-7 w-24 animate-pulse rounded bg-muted" />
           ) : (
-            <p className="mt-2 break-words text-[20px] font-semibold leading-tight tracking-tight tabular-nums text-foreground sm:truncate sm:text-[24px] sm:leading-none">
+            <p className={cn("mt-2 break-words text-[20px] font-semibold leading-tight tracking-tight text-foreground sm:truncate sm:text-[24px] sm:leading-none", metric.format === "currency" ? "money" : "tabular-nums")}>
               {formatMetric(metric, value, lang)}
             </p>
           )}
@@ -590,7 +590,7 @@ export function RoleDashboardPage({ role, preview = false }: { role: string; pre
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-[11.5px] text-muted-foreground">{metricItem.label}</p>
-                    <p className="mt-0.5 truncate text-[17px] font-semibold text-foreground">
+                    <p className={cn("mt-0.5 truncate text-[17px] font-semibold text-foreground", metricItem.format === "currency" && "money")}>
                       {loading ? "—" : formatMetric(metricItem, kpi?.[metricItem.key], lang)}
                     </p>
                   </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useReducer, type ReactNode, type SetStateAction } from "react";
 import {
   Activity,
   BarChart3,
@@ -521,7 +521,7 @@ function reportTaxonomyLoadError(lang: "de" | "ru") {
 
 function metricCard(
   label: string,
-  value: string | number,
+  value: ReactNode,
   icon: LucideIcon,
   options?: {
     borderless?: boolean;
@@ -591,7 +591,7 @@ function metricCard(
   );
 }
 
-function lineMetric(label: string, value: string | number) {
+function lineMetric(label: string, value: ReactNode) {
   return metricCard(label, value, Activity, {
     borderless: true,
     connector: true,
@@ -600,7 +600,7 @@ function lineMetric(label: string, value: string | number) {
 }
 
 /** Label and value side by side; on a phone a long value takes its own line (QA E3-05). */
-function capsuleMetric(label: string, value: string | number) {
+function capsuleMetric(label: string, value: ReactNode) {
   return (
     <div
       className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 py-1.5 sm:min-w-[210px]"
@@ -987,7 +987,7 @@ function useReportsPageContent() {
         accessor: (row) => row.gross_service_volume ?? "",
         width: 180,
         render: (row) => (
-          <span className="text-xs text-foreground">
+          <span className="money text-xs text-foreground">
             {row.gross_service_volume ? formatMoney(row.gross_service_volume, locale) : text.countsOnly}
           </span>
         ),
@@ -1036,7 +1036,7 @@ function useReportsPageContent() {
         accessor: (row) => row.gross_total ?? "",
         width: 180,
         render: (row) => (
-          <span className="text-xs text-foreground">
+          <span className="money text-xs text-foreground">
             {row.gross_total ? formatMoney(row.gross_total, locale) : text.countsOnly}
           </span>
         ),
@@ -1126,7 +1126,7 @@ function useReportsPageContent() {
         accessor: (row) => row.gross_service_volume ?? "",
         width: 180,
         render: (row) => (
-          <span className="text-xs text-foreground">
+          <span className="money text-xs text-foreground">
             {row.gross_service_volume ? formatMoney(row.gross_service_volume, locale) : text.countsOnly}
           </span>
         ),
@@ -1219,7 +1219,7 @@ function useReportsPageContent() {
         accessor: (row) => row.avg_unit_gross ?? "",
         width: 170,
         render: (row) => (
-          <span className="text-xs text-foreground">{formatMoneyMetric(row.avg_unit_gross, locale)}</span>
+          <span className="money text-xs text-foreground">{formatMoneyMetric(row.avg_unit_gross, locale)}</span>
         ),
       },
       {
@@ -1228,7 +1228,7 @@ function useReportsPageContent() {
         accessor: (row) => row.latest_unit_gross ?? "",
         width: 170,
         render: (row) => (
-          <span className="text-xs text-foreground">{formatMoneyMetric(row.latest_unit_gross, locale)}</span>
+          <span className="money text-xs text-foreground">{formatMoneyMetric(row.latest_unit_gross, locale)}</span>
         ),
       },
     ],
@@ -1328,7 +1328,7 @@ function useReportsPageContent() {
         accessor: (row) => row.gross_service_volume ?? "",
         width: 180,
         render: (row) => (
-          <span className="text-xs text-foreground">
+          <span className="money text-xs text-foreground">
             {row.gross_service_volume ? formatMoney(row.gross_service_volume, locale) : text.countsOnly}
           </span>
         ),
@@ -1366,7 +1366,7 @@ function useReportsPageContent() {
         accessor: (row) => row.gross_invoiced ?? "",
         width: 180,
         render: (row) => (
-          <span className="text-xs text-foreground">
+          <span className="money text-xs text-foreground">
             {row.gross_invoiced ? formatMoney(row.gross_invoiced, locale) : text.countsOnly}
           </span>
         ),
@@ -1503,7 +1503,7 @@ function useReportsPageContent() {
         accessor: (row) => row.gross_service_volume ?? "",
         width: 180,
         render: (row) => (
-          <span className="text-xs text-foreground">
+          <span className="money text-xs text-foreground">
             {row.gross_service_volume ? formatMoney(row.gross_service_volume, locale) : text.countsOnly}
           </span>
         ),
@@ -1546,7 +1546,7 @@ function useReportsPageContent() {
         accessor: (row) => row.gross_total ?? "",
         width: 180,
         render: (row) => (
-          <span className="text-xs text-foreground">
+          <span className="money text-xs text-foreground">
             {row.gross_total ? formatMoney(row.gross_total, locale) : text.countsOnly}
           </span>
         ),
@@ -1557,7 +1557,7 @@ function useReportsPageContent() {
         accessor: (row) => row.weighted_gross ?? "",
         width: 180,
         render: (row) => (
-          <span className="text-xs text-foreground">
+          <span className="money text-xs text-foreground">
             {row.weighted_gross ? formatMoney(row.weighted_gross, locale) : text.weightedHidden}
           </span>
         ),
@@ -1737,7 +1737,7 @@ function useReportsPageContent() {
                   })}
                   {metricCard(
                     text.billing.openReceivables,
-                    formatMoneyMetric(data.billing_kpis.outstanding_receivables_total, locale),
+                    <span className="money">{formatMoneyMetric(data.billing_kpis.outstanding_receivables_total, locale)}</span>,
                     Wallet,
                     { borderless: true, connector: true, hideIcon: true },
                   )}
@@ -1771,7 +1771,7 @@ function useReportsPageContent() {
                 <div className="grid min-w-0 gap-1.5 rounded-xl bg-card p-3">
                   {metricCard(
                     text.billing.averageInvoiceGross,
-                    formatMoneyMetric(data.billing_kpis.avg_invoice_gross, locale),
+                    <span className="money">{formatMoneyMetric(data.billing_kpis.avg_invoice_gross, locale)}</span>,
                     Wallet,
                     { borderless: true, connector: true, hideIcon: true },
                   )}
@@ -1908,11 +1908,11 @@ function useReportsPageContent() {
                     {capsuleMetric(text.forecast.expiring14d, forecasting.quote_pipeline.expiring_next_14d)}
                     {capsuleMetric(
                       text.forecast.grossPipeline,
-                      forecasting.quote_pipeline.gross_total ? formatMoney(forecasting.quote_pipeline.gross_total, locale) : text.countsOnly,
+                      forecasting.quote_pipeline.gross_total ? <span className="money">{formatMoney(forecasting.quote_pipeline.gross_total, locale)}</span> : text.countsOnly,
                     )}
                     {capsuleMetric(
                       text.forecast.weighted,
-                      forecasting.quote_pipeline.weighted_gross ? formatMoney(forecasting.quote_pipeline.weighted_gross, locale) : text.countsOnly,
+                      forecasting.quote_pipeline.weighted_gross ? <span className="money">{formatMoney(forecasting.quote_pipeline.weighted_gross, locale)}</span> : text.countsOnly,
                     )}
                     <div className="md:col-span-3">
                       {capsuleMetric(text.forecast.readModel, text.forecast.readModelLegend)}
@@ -1941,11 +1941,11 @@ function useReportsPageContent() {
                     <div className="mt-3 grid gap-1.5 rounded-xl bg-card p-3">
                       {lineMetric(
                         text.forecast.due14d,
-                        `${forecasting.collections.due_next_14d_count} / ${forecasting.collections.due_next_14d_total ? formatMoney(forecasting.collections.due_next_14d_total, locale) : text.countsOnly}`,
+                        <>{forecasting.collections.due_next_14d_count} / {forecasting.collections.due_next_14d_total ? <span className="money">{formatMoney(forecasting.collections.due_next_14d_total, locale)}</span> : text.countsOnly}</>,
                       )}
                       {lineMetric(
                         text.forecast.overdue,
-                        `${forecasting.collections.overdue_invoice_count} / ${forecasting.collections.overdue_open_total ? formatMoney(forecasting.collections.overdue_open_total, locale) : text.countsOnly}`,
+                        <>{forecasting.collections.overdue_invoice_count} / {forecasting.collections.overdue_open_total ? <span className="money">{formatMoney(forecasting.collections.overdue_open_total, locale)}</span> : text.countsOnly}</>,
                       )}
                       {lineMetric(
                         text.forecast.debtWorkflows,
@@ -2376,7 +2376,7 @@ function useReportsPageContent() {
                           </div>
                           <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.summary.deliveredServiceVolume}</p>
-                            <p className="mt-1 break-words text-sm font-medium text-foreground">
+                            <p className="money mt-1 break-words text-sm font-medium text-foreground">
                               {detail.row.gross_service_volume ? formatMoney(detail.row.gross_service_volume, locale) : text.countsOnly}
                             </p>
                           </div>
@@ -2461,7 +2461,7 @@ function useReportsPageContent() {
                           </div>
                           <div className="min-w-0 p-3">
                             <p className="text-xs text-muted-foreground">{text.common.average}</p>
-                            <p className="mt-1 break-words text-sm font-medium text-foreground">
+                            <p className="money mt-1 break-words text-sm font-medium text-foreground">
                               {formatMoneyMetric(detail.row.avg_unit_gross, locale)}
                             </p>
                           </div>
@@ -2484,7 +2484,7 @@ function useReportsPageContent() {
                           <div className="flex flex-wrap gap-2 p-3">
                             {detail.row.trend_points.map((point) => (
                               <Badge key={`${detail.row.provider_id}-${detail.row.service_label}-${point.month}`} variant="secondary" className="h-auto max-w-full whitespace-normal text-left">
-                                {point.month}: {formatMoneyMetric(point.avg_unit_gross, locale)}
+                                {point.month}: <span className="money">{formatMoneyMetric(point.avg_unit_gross, locale)}</span>
                               </Badge>
                             ))}
                           </div>

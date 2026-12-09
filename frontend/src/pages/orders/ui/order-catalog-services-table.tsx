@@ -208,7 +208,7 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
               value={selectedPriceId}
               selectedLabel={selectedPrice ? (
                 <span className="inline-flex max-w-full items-baseline gap-1.5">
-                  <span className="font-medium">{formatMoneyLabel(money(line.price), line.currency)}</span>
+                  <span className="money font-medium">{formatMoneyLabel(money(line.price), line.currency)}</span>
                   <span className="text-muted-foreground">/ {unit}</span>
                 </span>
               ) : undefined}
@@ -256,7 +256,7 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
         }
         return (
           <span className="whitespace-nowrap">
-            {formatMoneyLabel(money(line.price), line.currency)} / {unit}
+            <span className="money">{formatMoneyLabel(money(line.price), line.currency)}</span> / {unit}
           </span>
         );
       },

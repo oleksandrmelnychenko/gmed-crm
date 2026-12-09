@@ -117,7 +117,7 @@ export function OrderPrepaymentCard({
         <p data-testid="order-prepayment-current">
           {stored.prepayment_required ? (
             <>
-              <span className="font-medium text-foreground">
+              <span className="money font-medium text-foreground">
                 {formatMoneyAmount(stored.prepayment_amount, currency)}
               </span>
               {/* After payment the line read as still owed (QA 2026-11-01, U-7). */}

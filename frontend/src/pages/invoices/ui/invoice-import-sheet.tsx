@@ -469,9 +469,9 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
               {preview?.payment && (preview.payment.terms?.length || preview.payment.method || preview.payment.amount_due != null) ? <div className="space-y-2 rounded-xl border border-border/70 bg-card p-4 text-xs shadow-sm">
                 <h3 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={CalendarClock}>{tx("Условия оплаты из документа", "Zahlungsbedingungen laut Dokument")}</SectionHeading></h3>
                 {preview.payment.terms?.map((term, index) => <p key={index}>{term}</p>)}
-                {preview.payment.amount_due != null ? <p className="font-medium">{tx("К оплате по XML", "Zahlbetrag laut XML")}: {formatRecognizedMoney(preview.payment.amount_due, preview.fields.currency)}</p> : null}
-                {preview.payment.prepaid != null ? <p>{tx("Предоплата по XML", "Vorauszahlung laut XML")}: {formatRecognizedMoney(preview.payment.prepaid, preview.fields.currency)}</p> : null}
-                {preview.payment.rounding != null ? <p>{tx("Округление", "Rundung")}: {formatRecognizedMoney(preview.payment.rounding, preview.fields.currency)}</p> : null}
+                {preview.payment.amount_due != null ? <p className="font-medium">{tx("К оплате по XML", "Zahlbetrag laut XML")}: <span className="money">{formatRecognizedMoney(preview.payment.amount_due, preview.fields.currency)}</span></p> : null}
+                {preview.payment.prepaid != null ? <p>{tx("Предоплата по XML", "Vorauszahlung laut XML")}: <span className="money">{formatRecognizedMoney(preview.payment.prepaid, preview.fields.currency)}</span></p> : null}
+                {preview.payment.rounding != null ? <p>{tx("Округление", "Rundung")}: <span className="money">{formatRecognizedMoney(preview.payment.rounding, preview.fields.currency)}</span></p> : null}
                 {preview.warnings.includes("payable_differs_from_total") ? <p>{tx("К оплате и итог инвойса различаются. В инвойс переносится полная сумма; передоплата из XML не создаёт платёж автоматически.", "Zahlbetrag und Rechnungsbrutto unterscheiden sich. Übernommen wird der volle Rechnungsbetrag; eine XML-Vorauszahlung erzeugt nicht automatisch eine Zahlung.")}</p> : null}
                 {preview.payment.method === "direct_debit" ? <p>{tx("Автоматическое списание", "Lastschrift")}{preview.payment.collection_date ? ` · ${preview.payment.collection_date.split("-").reverse().join(".")}` : ""}</p> : null}
               </div> : null}

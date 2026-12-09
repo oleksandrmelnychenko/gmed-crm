@@ -443,7 +443,7 @@ export function OrderAfterVisits({
                         <li key={invoice.id} className="space-y-0.5">
                           <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
                             <span className="min-w-0 break-words font-medium">{invoice.external_invoice_number}</span>
-                            <span className="whitespace-nowrap font-medium tabular-nums">{formatMoneyAmount(invoice.amount_gross, invoice.currency)}</span>
+                            <span className="money whitespace-nowrap font-medium">{formatMoneyAmount(invoice.amount_gross, invoice.currency)}</span>
                           </div>
                           {invoice.provider_name && <p className="break-words text-xs leading-5 text-muted-foreground">{invoice.provider_name}</p>}
                           {invoice.appointment_ids.length > 1 && (

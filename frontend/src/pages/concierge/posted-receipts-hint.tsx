@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { formatMoneyAmount, parseMoneyInput } from "@/lib/money";
 import type { Lang } from "@/lib/i18n";
@@ -8,13 +8,13 @@ import { actualCostMismatch, postedReceiptTotals } from "./expense-receipt-model
 
 const copy = {
   de: {
-    posted: (count: number, net: string, gross: string) =>
-      `Verbuchte Belege (${count}): ${net} netto · ${gross} brutto`,
+    posted: (count: number, net: ReactNode, gross: ReactNode) =>
+      <>Verbuchte Belege ({count}): {net} netto · {gross} brutto</>,
     mismatch: "Die tatsächlichen Kosten weichen von den verbuchten Belegen ab. Bitte prüfen.",
   },
   ru: {
-    posted: (count: number, net: string, gross: string) =>
-      `Проведённые чеки (${count}): ${net} нетто · ${gross} брутто`,
+    posted: (count: number, net: ReactNode, gross: ReactNode) =>
+      <>Проведённые чеки ({count}): {net} нетто · {gross} брутто</>,
     mismatch: "Фактическая стоимость не совпадает с проведёнными чеками. Проверьте сумму.",
   },
 } as const;
@@ -65,8 +65,8 @@ export function PostedReceiptsHint({
       <span className="block text-muted-foreground">
         {labels.posted(
           totals.count,
-          formatMoneyAmount(totals.netCents / 100, currency),
-          formatMoneyAmount(totals.grossCents / 100, currency),
+          <span className="money">{formatMoneyAmount(totals.netCents / 100, currency)}</span>,
+          <span className="money">{formatMoneyAmount(totals.grossCents / 100, currency)}</span>,
         )}
       </span>
       {mismatch ? <span className="block text-amber-700 dark:text-amber-300">{labels.mismatch}</span> : null}

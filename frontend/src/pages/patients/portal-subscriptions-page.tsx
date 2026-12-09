@@ -269,7 +269,7 @@ function SubscriptionCard({ subscription }: { subscription: PortalSubscriptionIt
   const lifecycleLabel = (paused ? PAUSED_BADGE : LIFECYCLE_BADGE[subscription.lifecycle])[lang === "de" ? "de" : "ru"];
   const balanceValue =
     subscription.financial.balance_disclosure === "visible"
-      ? formatPortalCurrency(subscription.financial.balance_due, subscription.currency)
+      ? <span className="money">{formatPortalCurrency(subscription.financial.balance_due, subscription.currency)}</span>
       : subscription.financial.balance_disclosure === "shared_order"
         ? t.portal_subscriptions_balance_shared_order
         : amountHiddenLabel;

@@ -201,7 +201,7 @@ export function PayLinkPage() {
               </div>
               <div className="min-w-0 space-y-1">
                 <dt className="text-xs text-muted-foreground">{text.amount}</dt>
-                <dd className="text-lg font-semibold tabular-nums" data-testid="pay-link-amount">
+                <dd className="money text-lg font-semibold" data-testid="pay-link-amount">
                   {formatPayAmount(info.amount_to_pay, info.currency, lang)}
                 </dd>
               </div>

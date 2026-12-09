@@ -277,7 +277,7 @@ export function ServiceMixTable({
             <div className="w-[80px] shrink-0 text-right text-[12px] tabular-nums text-muted-foreground">
               {row.item_count}
             </div>
-            <div className="w-[120px] shrink-0 text-right text-[12px] font-medium tabular-nums text-foreground">
+            <div className="w-[120px] shrink-0 text-right text-[12px] font-medium money text-foreground">
               {row.gross_total == null ? "—" : formatMoneyAmount(row.gross_total, "EUR")}
             </div>
           </div>
@@ -328,7 +328,7 @@ export function OrdersValuedBars({
             <div className="w-[60px] shrink-0 text-right text-[11.5px] tabular-nums text-muted-foreground">
               {item.count} {translateCatalog(lang).dash_order_count_suffix}
             </div>
-            <div className="w-[110px] shrink-0 text-right text-[12.5px] font-medium tabular-nums text-foreground">
+            <div className="w-[110px] shrink-0 text-right text-[12.5px] font-medium money text-foreground">
               {item.value_eur == null ? "—" : formatMoneyAmount(value, "EUR")}
             </div>
           </div>

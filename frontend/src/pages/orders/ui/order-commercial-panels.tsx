@@ -639,7 +639,7 @@ export function OrderQuotesEmbeddedPanel({
                     </div>
                     {Number(quote.total_vat ?? 0) > 0 ? (
                       <div className="mt-0.5 text-[11px] text-muted-foreground">
-                        {tx("нетто", "netto")} {formatMoneyAmount(quote.total_net, quoteCurrency)}
+                        {tx("нетто", "netto")} <span className="money">{formatMoneyAmount(quote.total_net, quoteCurrency)}</span>
                       </div>
                     ) : null}
                   </div>
@@ -1379,8 +1379,8 @@ export function OrderPatientInvoicesPanel({
                         )}
                       >
                         {balanceDue > 0
-                          ? `${tx("К оплате", "Offen")}: ${formatMoneyAmount(balanceDue, invCurrency)}`
-                          : `${tx("Оплачено", "Bezahlt")}: ${formatMoneyAmount(invoice.paid_amount, invCurrency)}`}
+                          ? <>{tx("К оплате", "Offen")}: <span className="money">{formatMoneyAmount(balanceDue, invCurrency)}</span></>
+                          : <>{tx("Оплачено", "Bezahlt")}: <span className="money">{formatMoneyAmount(invoice.paid_amount, invCurrency)}</span></>}
                       </div>
                     </div>
                   </div>

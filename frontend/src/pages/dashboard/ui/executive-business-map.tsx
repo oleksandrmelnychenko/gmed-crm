@@ -353,7 +353,7 @@ function ToneDot({ tone }: { tone: "good" | "warning" | "danger" }) {
   );
 }
 
-function MetricSignal({ label, value, note, tone }: { label: string; value: string; note: string; tone: "neutral" | "good" | "danger" }) {
+function MetricSignal({ label, value, note, tone }: { label: string; value: ReactNode; note: ReactNode; tone: "neutral" | "good" | "danger" }) {
   return (
     <div className="min-w-0 py-1 pr-2 sm:border-l sm:border-border sm:px-3 sm:first:border-l-0 sm:first:pl-0">
       <p className="text-[10px] font-medium text-muted-foreground">{label}</p>
@@ -384,7 +384,7 @@ function BusinessDomain({
   status: "good" | "warning" | "danger";
   statusLabel: string;
   title: string;
-  value: string;
+  value: ReactNode;
 }) {
   return (
     <section className="staff-overview-card flex min-w-0 flex-col p-4">
@@ -513,8 +513,8 @@ export function ExecutiveBusinessMap({
           </button>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-y-2 border-t border-border pt-3 sm:grid-cols-4">
-          <MetricSignal label={copy.cash} value={loading ? "—" : money.format(safeNumber(finance?.actual_cash_balance))} note={finance?.reconciliation_required ? copy.reconciliation : copy.upToDate} tone={finance?.reconciliation_required ? "danger" : "neutral"} />
-          <MetricSignal label={copy.receivables} value={loading ? "—" : money.format(receivables)} note={`${money.format(safeNumber(finance?.cash_inflow))} ${lang === "de" ? copy.inflow : copy.inflow.toLowerCase()}`} tone={receivables > 0 ? "good" : "neutral"} />
+          <MetricSignal label={copy.cash} value={loading ? "—" : <span className="money">{money.format(safeNumber(finance?.actual_cash_balance))}</span>} note={finance?.reconciliation_required ? copy.reconciliation : copy.upToDate} tone={finance?.reconciliation_required ? "danger" : "neutral"} />
+          <MetricSignal label={copy.receivables} value={loading ? "—" : <span className="money">{money.format(receivables)}</span>} note={<><span className="money">{money.format(safeNumber(finance?.cash_inflow))}</span> {lang === "de" ? copy.inflow : copy.inflow.toLowerCase()}</>} tone={receivables > 0 ? "good" : "neutral"} />
           <MetricSignal label={copy.activePatients} value={loading ? "—" : String(activePatientCount)} note={`+${newPatientsThisMonth} ${copy.newThisMonth(newPatientsThisMonth)}`} tone={newPatientsThisMonth > 0 ? "good" : "neutral"} />
           <MetricSignal label={copy.openActions} value={loading ? "—" : String(openTasksCount)} note={openTasksCount > 0 ? copy.attention(openTasksCount) : copy.stable} tone={openTasksCount > 0 ? "danger" : "good"} />
         </div>
@@ -528,9 +528,9 @@ export function ExecutiveBusinessMap({
             status={moneyTone}
             statusLabel={statusLabel(moneyTone)}
             label={copy.netFlow}
-            value={loading ? "—" : money.format(netCashFlow)}
+            value={loading ? "—" : <span className="money">{money.format(netCashFlow)}</span>}
             chart={<Suspense fallback={null}><ExecutiveSparkline data={cashTrend} tone={moneyTone} /></Suspense>}
-            detail={<><span className="font-medium text-foreground">{copy.follow}:</span> {money.format(receivables)} {copy.patientFinanceHint}. {finance?.unassigned_movement_count ? `${copy.unassigned(finance.unassigned_movement_count)}.` : ""}</>}
+            detail={<><span className="font-medium text-foreground">{copy.follow}:</span> <span className="money">{money.format(receivables)}</span> {copy.patientFinanceHint}. {finance?.unassigned_movement_count ? `${copy.unassigned(finance.unassigned_movement_count)}.` : ""}</>}
             action={copy.moneyAction}
             onClick={() => go("/company-finance")}
           />
@@ -542,7 +542,7 @@ export function ExecutiveBusinessMap({
             label={copy.patientCount}
             value={loading ? "—" : String(activePatientCount)}
             chart={<Suspense fallback={null}><ExecutiveSparkline data={patientTrend} tone={patientTone} /></Suspense>}
-            detail={<><span className="font-medium text-foreground">{newPatientsThisMonth}</span> {copy.newThisMonth(newPatientsThisMonth)}; {money.format(receivables)} {copy.patientFinanceHint}.</>}
+            detail={<><span className="font-medium text-foreground">{newPatientsThisMonth}</span> {copy.newThisMonth(newPatientsThisMonth)}; <span className="money">{money.format(receivables)}</span> {copy.patientFinanceHint}.</>}
             action={copy.patientAction}
             onClick={() => go("/patients")}
           />
@@ -564,7 +564,7 @@ export function ExecutiveBusinessMap({
             status={providerTone}
             statusLabel={statusLabel(providerTone)}
             label={copy.providerPayables}
-            value={loading ? "—" : money.format(payables)}
+            value={loading ? "—" : <span className="money">{money.format(payables)}</span>}
             chart={<Suspense fallback={null}><ExecutiveSparkline data={providerTrend} tone={providerTone} /></Suspense>}
             detail={<><span className="font-medium text-foreground">{copy.network}:</span> {copy.providersInSelection(providerCount)}.</>}
             action={copy.providerAction}
@@ -619,9 +619,9 @@ export function ExecutiveBusinessMap({
             <Suspense fallback={null}><ExecutiveCashChart data={cashData} locale={locale} labels={{ inflow: copy.inflow, outflow: copy.outflow, net: copy.net }} /></Suspense>
           </div>
           <div className="grid grid-cols-1 divide-y divide-border border-t border-border pt-3 text-center min-[420px]:grid-cols-3 min-[420px]:divide-x min-[420px]:divide-y-0">
-            <div className="min-w-0 py-2 first:pt-0 last:pb-0 min-[420px]:px-2 min-[420px]:py-0"><p className="text-[10px] text-muted-foreground">{copy.inflow}</p><p className="mt-1 break-words text-[12px] font-semibold tabular-nums text-emerald-700">{money.format(safeNumber(finance?.cash_inflow))}</p></div>
-            <div className="min-w-0 py-2 first:pt-0 last:pb-0 min-[420px]:px-2 min-[420px]:py-0"><p className="text-[10px] text-muted-foreground">{copy.outflow}</p><p className="mt-1 break-words text-[12px] font-semibold tabular-nums text-rose-700">{money.format(safeNumber(finance?.cash_outflow))}</p></div>
-            <div className="min-w-0 py-2 first:pt-0 last:pb-0 min-[420px]:px-2 min-[420px]:py-0"><p className="text-[10px] text-muted-foreground">{copy.net}</p><p className="mt-1 break-words text-[12px] font-semibold tabular-nums text-foreground">{money.format(netCashFlow)}</p></div>
+            <div className="min-w-0 py-2 first:pt-0 last:pb-0 min-[420px]:px-2 min-[420px]:py-0"><p className="text-[10px] text-muted-foreground">{copy.inflow}</p><p className="mt-1 break-words text-[12px] font-semibold money text-emerald-700">{money.format(safeNumber(finance?.cash_inflow))}</p></div>
+            <div className="min-w-0 py-2 first:pt-0 last:pb-0 min-[420px]:px-2 min-[420px]:py-0"><p className="text-[10px] text-muted-foreground">{copy.outflow}</p><p className="mt-1 break-words text-[12px] font-semibold money text-rose-700">{money.format(safeNumber(finance?.cash_outflow))}</p></div>
+            <div className="min-w-0 py-2 first:pt-0 last:pb-0 min-[420px]:px-2 min-[420px]:py-0"><p className="text-[10px] text-muted-foreground">{copy.net}</p><p className="mt-1 break-words text-[12px] font-semibold money text-foreground">{money.format(netCashFlow)}</p></div>
           </div>
         </div>
         <div className="staff-overview-card min-w-0 p-4">

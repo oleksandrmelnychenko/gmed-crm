@@ -47,7 +47,7 @@ export function BillingReversalNotice({
           {preview.credit_notes.map((credit) => (
             <li key={credit.invoice_id}>
               {tx("Счёт", "Rechnung")} {credit.invoice_number ?? "—"}:{" "}
-              {formatMoneyAmount(credit.amount_gross, credit.currency)}
+              <span className="money">{formatMoneyAmount(credit.amount_gross, credit.currency)}</span>
             </li>
           ))}
         </ul>

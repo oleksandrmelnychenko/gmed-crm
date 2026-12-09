@@ -680,7 +680,7 @@ function buildServiceColumns(t: Translations, lang: Lang): ColumnDef<StaffConcie
         const cost = row.actual_cost ?? row.cost_estimate;
         return (
           <span className="truncate text-xs tabular-nums text-foreground">
-            {cost ? formatPortalCurrency(cost) : t.common_not_set}
+            {cost ? <span className="money">{formatPortalCurrency(cost)}</span> : t.common_not_set}
           </span>
         );
       },
@@ -2264,7 +2264,7 @@ function useStaffServicesPageContent() {
                             {t.staff_services_form_patient_budget}
                             <PatientVisibilityMark visible label={t.staff_services_visible_to_patient} />
                           </span>
-                          <p className="rounded-md border bg-muted/40 px-3 py-2 tabular-nums">
+                          <p className="money rounded-md border bg-muted/40 px-3 py-2">
                             {formatPortalCurrency(selectedService.patient_budget, selectedService.currency)}
                           </p>
                         </div>
@@ -2422,9 +2422,9 @@ function useStaffServicesPageContent() {
                     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-1.5">
                       <ServiceMiniMetric label={t.providers_services} value={selectedService.provider_service_name} />
                       <ServiceMiniMetric label={t.invoices_workspace_quantity} value={selectedService.quantity} />
-                      <ServiceMiniMetric label={t.providers_service_price} value={selectedService.unit_price ? formatPortalCurrency(selectedService.unit_price) : null} />
-                      <ServiceMiniMetric label={t.staff_services_form_cost_estimate} value={selectedService.cost_estimate ? formatPortalCurrency(selectedService.cost_estimate) : null} />
-                      <ServiceMiniMetric label={t.staff_services_form_actual_cost} value={selectedService.actual_cost ? formatPortalCurrency(selectedService.actual_cost) : null} />
+                      <ServiceMiniMetric label={t.providers_service_price} value={selectedService.unit_price ? <span className="money">{formatPortalCurrency(selectedService.unit_price)}</span> : null} />
+                      <ServiceMiniMetric label={t.staff_services_form_cost_estimate} value={selectedService.cost_estimate ? <span className="money">{formatPortalCurrency(selectedService.cost_estimate)}</span> : null} />
+                      <ServiceMiniMetric label={t.staff_services_form_actual_cost} value={selectedService.actual_cost ? <span className="money">{formatPortalCurrency(selectedService.actual_cost)}</span> : null} />
                       <ServiceMiniMetric label={t.staff_services_form_currency} value={selectedService.currency} />
                     </div>
                   </Section>
@@ -2435,9 +2435,9 @@ function useStaffServicesPageContent() {
                       <ServiceDetailField label={`${t.staff_services_form_vendor} · ${t.staff_services_visible_to_patient}`} value={selectedService.vendor_name} />
                       <ServiceDetailField label={t.staff_services_form_vendor_contact} value={selectedService.vendor_contact} />
                       <ServiceDetailField label={t.staff_services_form_patient_request_note} value={selectedService.patient_note ?? null} multiline />
-                      <ServiceDetailField
+                      <ServiceSummaryLine
                         label={`${t.staff_services_form_patient_budget} · ${t.staff_services_visible_to_patient}`}
-                        value={selectedService.patient_budget ? formatPortalCurrency(selectedService.patient_budget, selectedService.currency) : null}
+                        value={selectedService.patient_budget ? <span className="money">{formatPortalCurrency(selectedService.patient_budget, selectedService.currency)}</span> : null}
                       />
                       <ServiceDetailField label={`${t.staff_services_form_service_notes} · ${t.staff_services_hidden_from_patient}`} value={localizeTaskNote(selectedService.service_notes, lang) || null} multiline />
                       <ServiceDetailField label={`${t.staff_services_form_patient_visible_note} · ${t.staff_services_visible_to_patient}`} value={selectedService.patient_visible_note ?? null} multiline />

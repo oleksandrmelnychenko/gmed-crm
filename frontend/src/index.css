@@ -1,4 +1,10 @@
 @import "tailwindcss";
+
+/* Money amounts are set in the mono face, like the other figures (owner 2026-12-09). */
+@utility money {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/onest";

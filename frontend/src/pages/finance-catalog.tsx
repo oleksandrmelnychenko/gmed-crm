@@ -1288,7 +1288,7 @@ function useFinanceCatalogPageContent() {
         align: "right",
         width: 130,
         render: (version) => (
-          <span className="font-medium tabular-nums text-foreground">
+          <span className="font-medium money text-foreground">
             {formatMoney(version.unit_price as string | number, version.currency)}
           </span>
         ),
@@ -1390,7 +1390,7 @@ function useFinanceCatalogPageContent() {
         align: "right",
         width: 120,
         render: (version) => (
-          <span className="font-medium tabular-nums text-foreground">
+          <span className="font-medium money text-foreground">
             {formatMoney(version.base_price_net, version.currency)}
           </span>
         ),
@@ -1402,7 +1402,7 @@ function useFinanceCatalogPageContent() {
         align: "right",
         width: 110,
         render: (version) => (
-          <span className="tabular-nums text-foreground">
+          <span className="money text-foreground">
             {formatMoney(version.base_price_vat, version.currency)}
           </span>
         ),
@@ -1414,7 +1414,7 @@ function useFinanceCatalogPageContent() {
         align: "right",
         width: 120,
         render: (version) => (
-          <span className="font-medium tabular-nums text-foreground">
+          <span className="font-medium money text-foreground">
             {formatMoney(version.base_price_gross, version.currency)}
           </span>
         ),
@@ -1841,7 +1841,7 @@ function useFinanceCatalogPageContent() {
         sortable: true,
         width: 130,
         render: (row) => (
-          <span className={cn("tabular-nums", row.kind === "item" ? "text-muted-foreground" : "text-foreground")}>
+          <span className={cn("money", row.kind === "item" ? "text-muted-foreground" : "text-foreground")}>
             {row.net || row.kind === "price" ? formatMoney(String(row.net), row.currency) : "—"}
           </span>
         ),
@@ -1855,7 +1855,7 @@ function useFinanceCatalogPageContent() {
         width: 120,
         render: (row) =>
           row.kind === "item" ? null : (
-            <span className="tabular-nums text-foreground">
+            <span className="money text-foreground">
               {formatMoney(String(row.vat), row.currency)}
             </span>
           ),
@@ -1869,7 +1869,7 @@ function useFinanceCatalogPageContent() {
         width: 140,
         render: (row) =>
           row.kind === "item" ? null : (
-            <span className="tabular-nums text-foreground">
+            <span className="money text-foreground">
               {formatMoney(String(row.gross), row.currency)}
             </span>
           ),
@@ -2136,7 +2136,7 @@ function useFinanceCatalogPageContent() {
         sortable: true,
         width: 120,
         render: (row) => (
-          <span className="tabular-nums text-foreground">
+          <span className="money text-foreground">
             {formatMoney(
               (row.version?.unit_price ?? row.service.unit_price) as string | number,
               row.version?.currency ?? row.service.currency,
@@ -2161,7 +2161,7 @@ function useFinanceCatalogPageContent() {
             ? moneyLineAmounts(1, Number(row.version.unit_price) || 0, Number(row.version.vat_rate) || 0).gross
             : agencyServiceGrossAmount(row.service);
           return (
-          <span className="tabular-nums text-foreground">
+          <span className="money text-foreground">
             {formatMoney(gross, row.version?.currency ?? row.service.currency)}
           </span>
           );
