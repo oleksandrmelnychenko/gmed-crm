@@ -1273,7 +1273,7 @@ function StepNavBar({
               onClick={() => onSelect(id)}
             >
               <Icon aria-hidden="true" className="size-4 shrink-0 text-foreground" strokeWidth={1.75} />
-              <span className="min-w-0 sm:break-words">
+              <span className="request-step-label min-w-0 sm:break-words">
                 {text.steps[id]}
               </span>
               {selected && <span className="hidden self-start pt-[5px] sm:flex"><HeadingMarker /></span>}

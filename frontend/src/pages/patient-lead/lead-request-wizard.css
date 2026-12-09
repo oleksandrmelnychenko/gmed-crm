@@ -196,7 +196,9 @@
     flex: 0 0 auto;
     scroll-snap-align: center;
     min-height: 44px;
-    max-width: none;
+    /* A pill never gets wider than the strip: a long name (RU step 4, 359 px in a 338 px strip)
+       wraps to a second line instead of staying cut at the edge (QA 2026-12-08, T9-03). */
+    max-width: 100%;
     align-items: center;
     gap: 6px;
     border-radius: 9999px;
@@ -204,6 +206,11 @@
     font-size: 13px;
     line-height: 18px;
     white-space: nowrap;
+  }
+
+  .request-step-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .request-step-state {
