@@ -3979,7 +3979,8 @@ function useStaffInvoicesPageContent() {
                           ].filter(Boolean).join(" · ")}
                         />
                       ) : null}
-                      {detail.status === "draft" && detail.service_period ? (
+                      {/* The period stays after the release, as the PDF prints it (QA T5-20). */}
+                      {detail.service_period ? (
                         <SummaryLine
                           label={detail.invoice_type === "advance"
                             ? (lang === "de" ? "Voraussichtlicher Leistungszeitraum" : "Предполагаемый период оказания услуг")
