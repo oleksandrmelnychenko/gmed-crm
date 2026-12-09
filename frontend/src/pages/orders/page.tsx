@@ -205,7 +205,7 @@ import {
   type PartnerCostAmounts,
 } from "./model/partner-cost-amounts";
 import { parseOrderStatusBlocker, resolveOrderNextStep } from "./model/order-next-step";
-import { orderNotYetBilledGross } from "./model/order-prepayment";
+import { billedOutsideOrderTotalGross, orderNotYetBilledGross } from "./model/order-prepayment";
 import { orderInvoiceStripFigures } from "./model/order-invoice-strip";
 import { orderDraftTarget, orderLoadErrorKey, type OrderDraftTarget } from "./model/order-load-error";
 import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
@@ -4849,12 +4849,13 @@ function useOrdersPageContent() {
                             orderDetail.total_estimated,
                             orderEconomics.actual.billed_to_patient_gross,
                             orderEconomics.actual.final_invoice_issued,
+                            billedOutsideOrderTotalGross(orderEconomics.services),
                           ) > 0 ? (
                             <StatusChip tone="warning" className="w-fit whitespace-normal" data-testid="order-not-yet-billed">
                               <Info aria-hidden="true" className="size-3.5 shrink-0" />
                               {lang === "de"
-                                ? `Noch nicht in Rechnung gestellt: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued), orderEconomics.currency)}`
-                                : `Ещё не выставлено счётом: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued), orderEconomics.currency)}`}
+                                ? `Noch nicht in Rechnung gestellt: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued, billedOutsideOrderTotalGross(orderEconomics.services)), orderEconomics.currency)}`
+                                : `Ещё не выставлено счётом: ${formatMoney(orderNotYetBilledGross(orderDetail.total_estimated, orderEconomics.actual.billed_to_patient_gross, orderEconomics.actual.final_invoice_issued, billedOutsideOrderTotalGross(orderEconomics.services)), orderEconomics.currency)}`}
                             </StatusChip>
                           ) : null}
                           <OrderConciergeSales economics={orderEconomics} lang={lang} formatMoney={formatOptionalMoney} />
