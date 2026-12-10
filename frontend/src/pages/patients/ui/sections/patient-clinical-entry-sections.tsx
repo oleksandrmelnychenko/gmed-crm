@@ -1,3 +1,5 @@
+import { specializationLabelForValue } from "@/pages/providers/model/specialization-labels";
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { CircleSlash, ClipboardList, FileCheck, Flower2, LoaderCircle, PauseCircle, Pencil, Pill, PlayCircle, Plus, ShieldAlert, Trash2, TriangleAlert, Upload, X, type LucideIcon } from "lucide-react";
 
@@ -296,7 +298,7 @@ function ProviderDoctorFields({
           {doctors.map((doctor) => (
             <option key={doctor.id} value={doctor.id}>
               {[
-                [doctor.title, doctor.name].filter(Boolean).join(" "),
+                doctorNameWithTitle(doctor.title, doctor.name),
                 doctor.selected_provider_name,
               ].filter(Boolean).join(" · ")}
             </option>
@@ -1429,11 +1431,11 @@ export function PatientClinicalWarningSection({
   );
 }
 
-function attributionLabel(item: ClinicalAttribution): string | null {
-  const doctor = [item.doctor_title, item.doctor_name].filter(Boolean).join(" ").trim();
+function attributionLabel(item: ClinicalAttribution, lang: "de" | "ru"): string | null {
+  const doctor = doctorNameWithTitle(item.doctor_title, item.doctor_name).trim();
   const doctorWithSpecialty = [
     doctor || null,
-    item.doctor_fachbereich ? `(${item.doctor_fachbereich})` : null,
+    item.doctor_fachbereich?.trim() ? `(${specializationLabelForValue(item.doctor_fachbereich.trim(), [], lang)})` : null,
   ].filter(Boolean).join(" ");
   return [doctorWithSpecialty || null, item.provider_name].filter(Boolean).join(" · ") || null;
 }
@@ -1576,11 +1578,11 @@ export function PatientMedicationTable({
     {
       id: "instructions",
       label: tx("Указания", "Hinweise"),
-      accessor: (row) => [row.item.hold_note, row.item.hinweis, attributionLabel(row.item)].filter(Boolean).join(" "),
+      accessor: (row) => [row.item.hold_note, row.item.hinweis, attributionLabel(row.item, formLang)].filter(Boolean).join(" "),
       width: 320,
       cellClassName: "whitespace-normal",
       render: (row) => {
-        const attribution = attributionLabel(row.item);
+        const attribution = attributionLabel(row.item, formLang);
         const instructions = [row.item.hold_note, row.item.hinweis].filter(Boolean).join(" · ");
         const holdPeriod = [
           row.item.hold_from ? `${tx("с", "seit")} ${formatAppDate(row.item.hold_from) || row.item.hold_from.slice(0, 10)}` : "",

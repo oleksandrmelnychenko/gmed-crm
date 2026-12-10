@@ -268,13 +268,38 @@ fn fields(
     }
     lines
 }
+/// German order: salutation, title, name («Herr Dr. Thomas Platzer»). The
+/// salutation is usually stored at the start of the doctor's name, so a plain
+/// title + name gave «Dr. Herr Thomas Platzer» (owner 2026-12-10).
+fn doctor_name_with_title(title: &str, name: &str) -> String {
+    fn salutation(token: &str) -> Option<&'static str> {
+        ["Herr", "Frau"]
+            .into_iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(token))
+    }
+    let mut found: Option<&'static str> = None;
+    let mut parts: Vec<&str> = Vec::new();
+    for token in title.split_whitespace() {
+        match salutation(token) {
+            Some(value) => found = found.or(Some(value)),
+            None => parts.push(token),
+        }
+    }
+    let mut name_tokens = name.split_whitespace().peekable();
+    if let Some(value) = name_tokens.peek().and_then(|token| salutation(token)) {
+        found = Some(value);
+        name_tokens.next();
+    }
+    found
+        .into_iter()
+        .chain(parts)
+        .chain(name_tokens)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 fn source(context: &ClinicalReportContext, row: &Value) -> Vec<String> {
     let mut result = Vec::new();
-    let doctor = [value(row, "doctor_title"), value(row, "doctor_name")]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let doctor = doctor_name_with_title(&value(row, "doctor_title"), &value(row, "doctor_name"));
     let attribution = [
         doctor,
         value(row, "doctor_fachbereich"),
@@ -1330,6 +1355,26 @@ pub fn build_clinical_report_pdf(context: &ClinicalReportContext) -> Result<Vec<
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn doctor_salutation_comes_before_the_title() {
+        assert_eq!(
+            doctor_name_with_title("Dr.", "Herr Thomas Michael Platzer"),
+            "Herr Dr. Thomas Michael Platzer"
+        );
+        assert_eq!(
+            doctor_name_with_title("Prof. Dr. med. Frau", "Anna Weber"),
+            "Frau Prof. Dr. med. Anna Weber"
+        );
+        assert_eq!(
+            doctor_name_with_title("Dr.", "Max Muster"),
+            "Dr. Max Muster"
+        );
+        assert_eq!(
+            doctor_name_with_title("", "Herr Max Muster"),
+            "Herr Max Muster"
+        );
+    }
 
     /// QA 2026-10-12 B2-03: a heading near the page bottom moves to the next
     /// page with its first entry instead of ending the page alone while the

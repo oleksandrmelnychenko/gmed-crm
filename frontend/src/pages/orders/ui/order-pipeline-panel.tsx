@@ -1,3 +1,4 @@
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CalendarClock,
@@ -312,7 +313,7 @@ export function OrderPipelinePanel({
                   </StaffLink>
                   <div className="text-xs text-muted-foreground">
                     {member.doctor_name
-                      ? [member.doctor_title, member.doctor_name, member.doctor_specialty]
+                      ? [doctorNameWithTitle(member.doctor_title, member.doctor_name), member.doctor_specialty]
                           .filter(Boolean)
                           .join(" · ")
                       : tx("Врач не указан", "Kein Arzt angegeben")}

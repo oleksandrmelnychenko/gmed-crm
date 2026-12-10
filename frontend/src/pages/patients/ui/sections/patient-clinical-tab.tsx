@@ -1,3 +1,4 @@
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -545,7 +546,7 @@ function trimDraftStrings<T>(draft: T): T {
 }
 
 export function attributionLabel(item: ClinicalAttribution, lang?: "de" | "ru"): string | null {
-  const doctor = [item.doctor_title, item.doctor_name].filter(Boolean).join(" ").trim();
+  const doctor = doctorNameWithTitle(item.doctor_title, item.doctor_name).trim();
   const fachbereich = clinicalSpecializationLabel(item, lang);
   const doctorWithFachbereich = [
     doctor || null,
@@ -566,7 +567,7 @@ export function clinicalSpecializationLabel(
 }
 
 function allDoctorOptionLabel(doctor: AllDoctorOption): string {
-  const doctorName = [doctor.title, doctor.name].filter(Boolean).join(" ").trim();
+  const doctorName = doctorNameWithTitle(doctor.title, doctor.name).trim();
   return [doctorName || doctor.name, doctor.provider_name].filter(Boolean).join(" · ");
 }
 
@@ -576,13 +577,10 @@ function recommendationDoctorLabel(
   lang: "de" | "ru",
 ): string | null {
   const option = doctorOptions.find((doctor) => doctor.id === rec.source_doctor_id);
-  const doctor = [
+  const doctor = doctorNameWithTitle(
     rec.source_doctor_title ?? option?.title ?? null,
     rec.source_doctor_name ?? option?.name ?? null,
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .trim();
+  ).trim();
   const fachbereich = rec.source_doctor_fachbereich ?? option?.fachbereich ?? null;
   const doctorWithFachbereich = [
     doctor || null,
@@ -683,7 +681,7 @@ export function PatientMedicationTable({
               </div>
             ) : null}
             {section.rows.map(({ item, index }) => {
-              const attribution = attributionLabel(item);
+              const attribution = attributionLabel(item, uiLang(tx));
               const ended = medicationHasEnded(item);
               const formLabel = darreichungsformLabel(item.form, uiLang(tx));
               const subtitleParts = [item.staerke, formLabel].filter(Boolean);
@@ -849,7 +847,7 @@ export function PatientMedicationTable({
                   </tr>
                 ) : null}
                 {section.rows.map(({ item, index }) => {
-                  const attribution = attributionLabel(item);
+                  const attribution = attributionLabel(item, uiLang(tx));
                   const ended = medicationHasEnded(item);
                   return (
                     <tr
@@ -1002,7 +1000,7 @@ function ProviderDoctorFields({
           {doctors.map((doctor) => (
             <option key={doctor.id} value={doctor.id}>
               {[
-                [doctor.title, doctor.name].filter(Boolean).join(" "),
+                doctorNameWithTitle(doctor.title, doctor.name),
                 doctor.selected_provider_name,
               ].filter(Boolean).join(" · ")}
             </option>

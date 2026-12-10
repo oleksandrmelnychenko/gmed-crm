@@ -1,3 +1,4 @@
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -362,7 +363,7 @@ function ProviderDoctorFields({
           {doctors.map((doctor) => (
             <option key={doctor.id} value={doctor.id}>
               {[
-                [doctor.title, doctor.name].filter(Boolean).join(" "),
+                doctorNameWithTitle(doctor.title, doctor.name),
                 doctor.selected_provider_name,
               ].filter(Boolean).join(" · ")}
             </option>
@@ -380,7 +381,7 @@ function attributionLine(node: WorkingNode, lang: string): string | null {
     const parts = [node.external_doctor, node.external_clinic, country || null].filter(Boolean);
     return parts.length > 0 ? parts.join(" · ") : null;
   }
-  const doctor = [node.doctor_title, node.doctor_name].filter(Boolean).join(" ").trim();
+  const doctor = doctorNameWithTitle(node.doctor_title, node.doctor_name).trim();
   const parts = [doctor || null, node.provider_name].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : null;
 }
@@ -954,7 +955,7 @@ function DiagnosisForm({
                 {allDoctors.map((doctor) => (
                   <option key={doctor.id} value={doctor.id}>
                     {[
-                      [doctor.title, doctor.name].filter(Boolean).join(" "),
+                      doctorNameWithTitle(doctor.title, doctor.name),
                       doctor.provider_name,
                     ]
                       .filter(Boolean)

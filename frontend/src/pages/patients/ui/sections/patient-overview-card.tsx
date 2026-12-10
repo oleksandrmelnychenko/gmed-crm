@@ -1,3 +1,4 @@
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import {
   ClipboardCheck,
   Flower2,
@@ -52,7 +53,7 @@ function recommendationDoctorLabel(
   lang: "de" | "ru",
   tx: Bilingual,
 ): string | null {
-  const doctor = [rec.source_doctor_title, rec.source_doctor_name].filter(Boolean).join(" ").trim();
+  const doctor = doctorNameWithTitle(rec.source_doctor_title, rec.source_doctor_name).trim();
   if (!doctor && !rec.source_doctor_fachbereich) return null;
   const fachbereich = rec.source_doctor_fachbereich
     ? `(${specializationLabelForValue(rec.source_doctor_fachbereich, [], lang)})`
@@ -180,10 +181,7 @@ export function deriveTreatingDoctors(sources: TreatingDoctorSource[]): Overview
     const name = source.treating_doctor_name?.trim();
     if (!name) continue;
 
-    const normalizedName = [source.treating_doctor_title, name]
-      .filter(Boolean)
-      .join(" ")
-      .trim()
+    const normalizedName = doctorNameWithTitle(source.treating_doctor_title, name)
       .toLocaleLowerCase();
     const key = source.treating_doctor_id
       ? `id:${source.treating_doctor_id}`
@@ -786,7 +784,7 @@ export function PatientOverviewCard({
                     </p>
                   ) : null}
                   <p className="text-[13px] text-foreground">
-                    {[doctor.title, doctor.name].filter(Boolean).join(" ")}
+                    {doctorNameWithTitle(doctor.title, doctor.name)}
                   </p>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {doctor.isTreating ? (

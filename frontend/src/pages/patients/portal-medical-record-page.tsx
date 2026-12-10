@@ -1,3 +1,4 @@
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { Fragment, useEffect, useState } from "react";
 import { Activity, ClipboardCheck, FlaskConical, Gauge, RefreshCw, ShieldAlert, TestTubes, Flower2, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
 
@@ -220,7 +221,7 @@ function diagnosisTree(items: Diagnosis[]): Diagnosis[] {
 }
 
 function doctorLine(item: { provider_name: Text; doctor_name: Text; doctor_title: Text }): string {
-  return [[item.doctor_title, item.doctor_name].filter(Boolean).join(" "), item.provider_name].filter(Boolean).join(" · ");
+  return [doctorNameWithTitle(item.doctor_title, item.doctor_name), item.provider_name].filter(Boolean).join(" · ");
 }
 
 export function PatientMedicalRecordPage() {
@@ -778,7 +779,7 @@ export function PatientMedicalRecordPage() {
                       return (
                         <li key={doctor.id} className="leading-snug">
                           {doctor.fachbereich ? <p className="text-xs font-semibold text-sky-700 dark:text-sky-400 sm:text-[11px]">{specialty}</p> : null}
-                          <p className="text-sm text-foreground sm:text-[13px]">{[doctor.title, doctor.name].filter(Boolean).join(" ")}</p>
+                          <p className="text-sm text-foreground sm:text-[13px]">{doctorNameWithTitle(doctor.title, doctor.name)}</p>
                           {doctor.treating ? (
                             <span className="mt-1 inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-200 sm:px-1.5 sm:text-[10px]">
                               {ptx({ ru: "Лечащий", de: "Behandelnd", en: "Treating", es: "Médico tratante" })}

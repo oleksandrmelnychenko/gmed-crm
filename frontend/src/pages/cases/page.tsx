@@ -1,3 +1,4 @@
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import {
   startTransition,
   useCallback,
@@ -235,8 +236,7 @@ function patientLabel(patient: PatientOption) {
 }
 
 function doctorOptionLabel(doctor: DoctorOption, lang: SpecializationLabelLang) {
-  const titlePrefix = doctor.title?.trim() ? `${doctor.title.trim()} ` : "";
-  const doctorName = `${titlePrefix}${doctor.name}`.trim();
+  const doctorName = doctorNameWithTitle(doctor.title, doctor.name);
   const provider = doctor.provider_name.trim();
   const providerLabel = provider
     ? `${lang === "de" ? "Klinik" : "Клиника"}: ${provider}`

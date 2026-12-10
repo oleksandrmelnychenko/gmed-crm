@@ -1,3 +1,4 @@
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { useCallback, useEffect, useMemo, useReducer, type ReactNode, type SetStateAction } from "react";
 import {
   Activity,
@@ -1385,7 +1386,7 @@ function useReportsPageContent() {
         sortable: true,
         render: (row) => (
           <span className="text-xs text-foreground">
-            {[row.title, row.name].filter(Boolean).join(" ")}
+            {doctorNameWithTitle(row.title, row.name)}
           </span>
         ),
       },
@@ -2337,7 +2338,7 @@ function useReportsPageContent() {
                     detail.kind === "clinic"
                       ? detail.row.name
                       : detail.kind === "doctor"
-                        ? [detail.row.title, detail.row.name].filter(Boolean).join(" ")
+                        ? doctorNameWithTitle(detail.row.title, detail.row.name)
                         : reportBackendLabel(detail.row.service_label, text, t)
                   }
                   description={

@@ -1,3 +1,4 @@
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import type { RefObject } from "react";
 import { Info, Search, X } from "lucide-react";
 
@@ -178,7 +179,7 @@ export function PatientsListToolbar({
             <option value="">{t.providers_all}</option>
             {doctors.map((doctor) => (
               <option key={doctor.id} value={doctor.id}>
-                {doctor.title ? `${doctor.title} ` : ""}{doctor.name}
+                {doctorNameWithTitle(doctor.title, doctor.name)}
               </option>
             ))}
           </NativeComboboxSelect>

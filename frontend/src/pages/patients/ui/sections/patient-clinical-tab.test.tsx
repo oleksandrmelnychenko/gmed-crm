@@ -172,7 +172,7 @@ describe("PatientMedicationTable", () => {
     };
 
     expect(attributionLabel(attribution, "ru")).toBe(
-      "Prof. Dr. med. Herr Philipp Niemeyer (Ортопедия и травматология) · Klinik",
+      "Herr Prof. Dr. med. Philipp Niemeyer (Ортопедия и травматология) · Klinik",
     );
     expect(clinicalSpecializationLabel(attribution, "ru")).toBe("Ортопедия и травматология");
   });
@@ -668,7 +668,7 @@ describe("PatientRecommendationsSection", () => {
       />,
     );
 
-    expect(html).toContain("text-foreground\">Prof. Dr. med. Herr Philipp Niemeyer");
+    expect(html).toContain("text-foreground\">Herr Prof. Dr. med. Philipp Niemeyer");
     expect(html).toContain("(Ортопедия и травматология)");
   });
 
@@ -779,7 +779,7 @@ describe("PatientRecommendationOverviewItem", () => {
       </ul>,
     );
 
-    expect(html).toContain("Назначил: Prof. Dr. med. Herr Philipp Niemeyer");
+    expect(html).toContain("Назначил: Herr Prof. Dr. med. Philipp Niemeyer");
     expect(html).toContain("(Ортопедия и травматология)");
   });
 

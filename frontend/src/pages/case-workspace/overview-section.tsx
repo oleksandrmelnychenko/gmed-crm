@@ -1,3 +1,4 @@
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { useState, type FormEvent } from "react";
 import { ArrowUpRight, ClipboardList, Link2, LoaderCircle } from "lucide-react";
@@ -24,10 +25,9 @@ import {
 } from "./primitives";
 
 function doctorOptionLabel(doctor: CaseWorkspaceDoctor, lang: SpecializationLabelLang) {
-  const titlePrefix = doctor.title?.trim() ? `${doctor.title.trim()} ` : "";
   const specialtyLabel = doctorSpecialtyLabel(doctor, lang);
   const specialty = specialtyLabel ? ` - ${specialtyLabel}` : "";
-  return `${doctor.provider_name} | ${titlePrefix}${doctor.name}${specialty}`;
+  return `${doctor.provider_name} | ${doctorNameWithTitle(doctor.title, doctor.name)}${specialty}`;
 }
 
 function initialOverviewForm(

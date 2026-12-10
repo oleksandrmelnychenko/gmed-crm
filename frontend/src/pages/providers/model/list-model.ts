@@ -1,4 +1,5 @@
 import { isValidEmailAddress } from "@/lib/contact-validation";
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { moneyInputText, parseMoneyInput } from "@/lib/money";
 import { isKnownNoMailEmail } from "@/lib/email-domain-check";
 import type {
@@ -283,7 +284,10 @@ export function doctorListDisplayName(doctor: {
   // Prefer a salutation already baked into the name; otherwise derive it from
   // gender. Shown in every locale (incl. Russian), not only German lists.
   const salutation = baked || (doctor.gender ? germanPersonSalutation(doctor.gender) : "");
-  return [salutation, formatDoctorTitleValue(doctor.title), rest].filter(Boolean).join(" ");
+  return doctorNameWithTitle(
+    formatDoctorTitleValue(doctor.title),
+    [salutation, rest].filter(Boolean).join(" "),
+  );
 }
 
 /**

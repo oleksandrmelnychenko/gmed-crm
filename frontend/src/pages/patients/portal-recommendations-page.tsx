@@ -1,3 +1,4 @@
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import {
   ScreenTranslateButton,
   ScreenTranslationDisclaimer,
@@ -1423,7 +1424,7 @@ function formatPatientOption(patient: StaffPatientOption) {
 }
 
 function formatDoctorOption(doctor: StaffDoctorOption, lang: SpecializationLabelLang) {
-  return [doctor.title, doctor.name, doctor.provider_name, doctorSpecialtyLabel(doctor, lang)]
+  return [doctorNameWithTitle(doctor.title, doctor.name), doctor.provider_name, doctorSpecialtyLabel(doctor, lang)]
     .filter(Boolean)
     .join(" / ");
 }
