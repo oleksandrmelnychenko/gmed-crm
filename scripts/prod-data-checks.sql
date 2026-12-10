@@ -1129,6 +1129,7 @@ SELECT 'I12_catalog_interpreter_rows' AS check_id, c.id, c.service_key, c.servic
        c.unit_label, c.unit_price, c.is_active, c.created_at::date
 FROM agency_service_catalog c
 WHERE c.service_key = 'interpreter_hours' OR c.service_name ILIKE '%dolmetsch%'
+   OR c.service_name ILIKE '%beratungsleistung%'
 ORDER BY c.created_at;
 
 SELECT 'I13_report_billed_lines' AS check_id, ol.id, ol.order_id, ol.status, ol.quantity,
