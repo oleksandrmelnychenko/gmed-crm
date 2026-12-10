@@ -28,6 +28,7 @@ pub mod medication_labels;
 pub mod mrz;
 pub mod order_payment_tracking;
 pub mod order_service_groups;
+pub mod patient_birthdays;
 pub mod patient_clinical_pdf;
 pub mod patient_lab_results_pdf;
 pub mod patient_label_pdf;

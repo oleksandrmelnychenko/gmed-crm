@@ -79,6 +79,7 @@ import {
   buildReleaseDialogTitle,
 } from "@/components/build-release-widget";
 import { APPEARANCE_MENU_TEXT, AppearanceMenu } from "@/components/appearance-menu";
+import { BirthdaysHeaderPill } from "@/components/birthdays-header-pill";
 import { openCommandPalette } from "@/components/command-palette";
 import { PortalRequestsHeaderPill } from "@/components/portal-requests-header-pill";
 import { AiMark } from "@/components/ui/ai-mark";
@@ -693,6 +694,10 @@ export function Topbar() {
 
           {!isPatientPortal && user ? (
             <PortalRequestsHeaderPill role={user.role} lang={lang} />
+          ) : null}
+
+          {!isPatientPortal && user ? (
+            <BirthdaysHeaderPill user={user} lang={lang} />
           ) : null}
 
           {showLeadShortcut ? (

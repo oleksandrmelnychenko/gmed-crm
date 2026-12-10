@@ -791,4 +791,40 @@ test.describe("patients data-table", () => {
     await expect(page.getByTestId("portal-credentials-password")).toHaveText("Kq7-mP2x-Rw9t");
     expect(issued).toEqual(["POST"]);
   });
+
+  test("today's birthday shows as a chip in the row and as a count in the header", async ({ page }) => {
+    // Today in Berlin; the patient was born 40 years ago today.
+    const todayKey = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date());
+    const [year, month, day] = todayKey.split("-");
+    const birthDate = `${Number(year) - 40}-${month}-${day}`;
+    const anna = { ...patients[0], birth_date: birthDate };
+    const listCalls: string[] = [];
+    await page.route((url) => url.pathname === "/api/v1/patients", (route) => {
+      const url = new URL(route.request().url());
+      listCalls.push(url.search);
+      return json(route, url.searchParams.get("birthday") === "today" ? [anna] : [anna, patients[1]]);
+    });
+    await page.route(
+      (url) => url.pathname === "/api/v1/patients/birthdays/today",
+      (route) => json(route, { date: todayKey, count: 1 }),
+    );
+    await openPatientsAsCeo(page);
+
+    // The collapsed row: «День рождения · 40», the birth date as the tooltip.
+    const chip = patientGrid(page).getByTestId("patient-birthday-chip");
+    await expect(chip).toHaveCount(1);
+    await expect(chip).toBeInViewport();
+    await expect(chip).toContainText(/(Geburtstag|День рождения)\s*· 40/);
+    await expect(chip).toHaveAttribute("title", `${day}.${month}.${Number(year) - 40}`);
+
+    // The header count opens today's birthdays.
+    const pill = page.getByTestId("birthdays-header-pill");
+    await expect(pill).toContainText(/(Geburtstag|День рождения)\s*· 1/);
+    await page.screenshot({ path: test.info().outputPath("patients-birthdays.png") });
+    await pill.click();
+    await expect(page).toHaveURL(/\/patients\?birthday=today/);
+    await expect(page.getByTestId("patients-birthday-filter")).toBeVisible();
+    await expect.poll(() => listCalls.some((search) => search.includes("birthday=today"))).toBe(true);
+    await expect(patientGrid(page).getByText("PT-0002")).toHaveCount(0);
+  });
 });

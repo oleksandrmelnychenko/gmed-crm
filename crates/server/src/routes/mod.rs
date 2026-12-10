@@ -69,6 +69,7 @@ pub mod notifications;
 pub mod order_intakes;
 pub mod order_service_groups;
 pub mod orders;
+pub mod patient_birthdays;
 pub mod patient_consent_choices;
 pub mod patient_document_requests;
 pub mod patient_financials;
@@ -122,6 +123,7 @@ pub fn protected_router() -> Router<AppState> {
         .merge(users::router())
         .merge(access_policies::router())
         .merge(patients::router())
+        .merge(patient_birthdays::router())
         .merge(provider_people::router())
         .merge(provider_documents::router())
         .merge(providers::router())

@@ -996,6 +996,17 @@ function patientConsentChoiceChanged(item: NotificationFacts, lang: Lang): Notif
   return { title: pick(title, lang), body: pick(body, lang) };
 }
 
+// A patient's birthday today (crates/server/src/services/patient_birthdays.rs, owner 2026-12-10).
+function patientBirthday(item: NotificationFacts, lang: Lang): NotificationCopy {
+  const name = text(item, "patient_name") ?? text(item, "patient_code") ?? "";
+  const age = num(item, "age");
+  const who = age === null ? name : `${name} (${age})`;
+  return {
+    title: fill({ ru: "День рождения: {who}", de: "Geburtstag: {who}" }, lang, { who }),
+    body: null,
+  };
+}
+
 /**
  * The RU/DE wording of a notification of the kinds above, or null for a kind
  * this module does not know (the caller then shows the stored text).
@@ -1072,6 +1083,8 @@ export function notificationCopyFromFacts(
     case "sop_review_update":
     case "sop_review_request":
       return sop(item, lang);
+    case "patient_birthday":
+      return patientBirthday(item, lang);
     default:
       return null;
   }

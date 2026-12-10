@@ -44,6 +44,7 @@ import { usePatientsListData } from "./data/use-patients-list-data";
 import { usePatientDetailSheetSession } from "./ui/hooks/use-patient-detail-sheet-session";
 import { usePatientsListTableModel } from "./ui/hooks/use-patients-list-table-model";
 import { usePatientsListViewState } from "./ui/hooks/use-patients-list-view-state";
+import { PatientsBirthdayFilterBar, usePatientsBirthdayFilter } from "./ui/list/patients-birthday-filter";
 import { PatientsListToolbar } from "./ui/list/patients-list-toolbar";
 import { PatientsTableSurface } from "./ui/list/patients-table-surface";
 import { PatientPortalAccessDetail } from "./ui/list/patient-portal-access";
@@ -261,6 +262,7 @@ function PatientsPageContent() {
     next.delete("requests");
     setSearchParams(next, { replace: true });
   }, [searchParams, setSearchParams]);
+  const { birthdayToday, clearBirthdayFilter } = usePatientsBirthdayFilter(refreshList);
   const commonFailedLoad = t.common_failed_load;
   const {
     doctors,
@@ -274,6 +276,7 @@ function PatientsPageContent() {
     filters: effectiveFilters,
     listVersion,
     openRequestsOnly,
+    birthdayToday,
   });
   const {
     assignments,
@@ -533,6 +536,10 @@ function PatientsPageContent() {
               {lang === "de" ? "Alle Patienten" : "Все пациенты"}
             </Button>
           </div>
+        ) : null}
+
+        {birthdayToday ? (
+          <PatientsBirthdayFilterBar lang={lang} onClear={clearBirthdayFilter} />
         ) : null}
 
         {listError ? (

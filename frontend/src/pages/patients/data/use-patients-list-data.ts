@@ -53,6 +53,8 @@ type UsePatientsListDataArgs = {
   listVersion: number;
   /** Only patients with an open portal request (`?requests=open`). */
   openRequestsOnly?: boolean;
+  /** Only today's birthdays of active patients (`?birthday=today`), whatever the other filters. */
+  birthdayToday?: boolean;
 };
 
 export function usePatientsListData({
@@ -61,6 +63,7 @@ export function usePatientsListData({
   filters,
   listVersion,
   openRequestsOnly = false,
+  birthdayToday = false,
 }: UsePatientsListDataArgs) {
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [doctorOptions, setDoctorOptions] = useState<DoctorOption[]>([]);
@@ -70,10 +73,11 @@ export function usePatientsListData({
   );
 
   const patientsPath = useMemo(() => {
+    if (birthdayToday) return "/patients?active_only=true&birthday=today";
     const path = buildPatientsPath(filters);
     if (!openRequestsOnly) return path;
     return `${path}${path.includes("?") ? "&" : "?"}open_requests=true`;
-  }, [filters, openRequestsOnly]);
+  }, [birthdayToday, filters, openRequestsOnly]);
   const doctors = useMemo(
     () => (filters.providerId ? doctorOptions : []),
     [doctorOptions, filters.providerId]

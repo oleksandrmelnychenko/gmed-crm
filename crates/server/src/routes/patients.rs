@@ -259,6 +259,60 @@ impl PatientViewRuleScope {
     }
 }
 
+/// Whether the caller sees patients' birth dates: the birthday count and
+/// filter answer nothing otherwise (no oracle on a hidden field).
+pub(crate) async fn birth_date_visible(
+    state: &AppState,
+    auth: &AuthUser,
+) -> Result<bool, axum::response::Response> {
+    let policies = load_patient_field_policies(state, auth).await?;
+    Ok(matches!(
+        field_access(&policies, "birth_date", auth.role.has_full_access()),
+        Some(FieldAccess::Visible)
+    ))
+}
+
+/// The patients of `patient_ids` the caller's list would show: the same
+/// assignment baseline (with the concierge's task patients) and view rules
+/// as `GET /patients`.
+pub(crate) async fn filter_list_visible_patients(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_ids: Vec<Uuid>,
+) -> Result<Vec<Uuid>, axum::response::Response> {
+    let failed = |error: sqlx::Error| {
+        tracing::error!(%error, user_id = %auth.user_id, "Failed to load patient access scope");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate patient access",
+        )
+    };
+    let view_rule_scope = load_patient_view_rule_scope(state, auth).await?;
+    let requires_patient_assignment = access::requires_patient_assignment(auth.role);
+    let mut baseline = HashSet::new();
+    if requires_patient_assignment {
+        baseline = access::load_active_patient_assignment_set(&state.db, auth.user_id)
+            .await
+            .map_err(failed)?;
+        if auth.role == Role::Concierge {
+            baseline.extend(
+                access::load_active_concierge_task_patient_access_set(&state.db, auth.user_id)
+                    .await
+                    .map_err(failed)?,
+            );
+        }
+    }
+    Ok(patient_ids
+        .into_iter()
+        .filter(|patient_id| {
+            let baseline_allows = !requires_patient_assignment || baseline.contains(patient_id);
+            view_rule_scope
+                .decision(*patient_id)
+                .unwrap_or(baseline_allows)
+        })
+        .collect())
+}
+
 pub(crate) async fn load_patient_view_rule_scope(
     state: &AppState,
     auth: &AuthUser,
@@ -1326,6 +1380,8 @@ struct ListQuery {
     provider_id: Option<Uuid>,
     doctor_id: Option<Uuid>,
     lifecycle: Option<String>,
+    /// `today`: only active patients with a birthday today (the header «День рождения»).
+    birthday: Option<String>,
     /// Only patients with an open portal request (the header «Запросы пациентов»).
     open_requests: Option<bool>,
 }
@@ -2606,6 +2662,22 @@ async fn list_patients(
         auth.role,
         Role::Ceo | Role::CeoAssistant | Role::PatientManager
     );
+    // «День рождения» in the header (owner 2026-12-10): today's birthdays of
+    // active patients; nothing for a caller who does not see birth dates.
+    let birthday_sql = match query.birthday.as_deref().map(str::trim) {
+        None | Some("") => String::new(),
+        Some("today") if birth_date_visible(&state, &auth).await? => format!(
+            "AND {}",
+            crate::services::patient_birthdays::active_birthday_condition("CURRENT_DATE")
+        ),
+        Some("today") => "AND false".to_string(),
+        Some(_) => {
+            return Err(err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Invalid birthday filter",
+            ));
+        }
+    };
     let list_sql = format!(
         r#"WITH patient_currencies AS (
                SELECT invoice.patient_id, UPPER(TRIM(invoice.currency)) AS currency
@@ -2788,6 +2860,7 @@ async fn list_patients(
                     AND ($1::bool = false OR p.is_active = true)
                 )
              )
+             {birthday_sql}
              AND ($2::text = '%%'
                   -- Every word of the query, in any order ("Anna Muster",
                   -- "Muster Anna"; QA 2026-10-12, A2-05). Only columns
@@ -2888,6 +2961,7 @@ async fn list_patients(
         open_requests_sql = crate::routes::portal_requests::OPEN_PATIENT_PORTAL_REQUESTS_SQL,
         login_sql = crate::routes::patient_portal_access::PATIENT_PORTAL_LOGIN_SQL,
         search_fields_sql = search_fields_sql,
+        birthday_sql = birthday_sql,
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe::<&str>(&list_sql))
         .bind(active_only)

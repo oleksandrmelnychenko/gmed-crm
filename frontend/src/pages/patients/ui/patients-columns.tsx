@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { patientListBalance } from "../model/account-balance";
 import { computeAge, patientDisplayName, patientSortName, type PatientSummary } from "../model/list-model";
 import { nationalityNameForDisplay } from "../model/nationalities";
+import { patientBirthdayChip } from "./list/patient-birthday-chip";
 
 function formatShortDate(value?: string | null): string {
   if (!value) return "";
@@ -292,6 +293,10 @@ export function buildPatientColumns(
           dataValueAttribute={normalizeFunctionalLabel}
           emptyLabel={tr.common_not_set}
           maxVisible={4}
+          birthday={patientBirthdayChip(
+            p.birth_date,
+            (options.expansion?.lang ?? getLang()) === "de" ? "de" : "ru",
+          )}
           leading={
             p.portal_account?.access_requested_at || p.open_portal_requests?.length ? (
               <>
@@ -632,6 +637,8 @@ type TagListCellProps = {
   dataValueAttribute?: (value: string) => string;
   emptyLabel?: string;
   format?: (value: string) => string;
+  /** «День рождения» of a patient with a birthday today, first in the cell. */
+  birthday?: ReactNode;
   /** Rendered before the tags (and instead of the empty label). */
   leading?: ReactNode;
   maxVisible?: number;
@@ -640,6 +647,7 @@ type TagListCellProps = {
 };
 
 function TagListCell({
+  birthday,
   classNameForValue,
   dataValueAttribute,
   emptyLabel = "—",
@@ -650,7 +658,7 @@ function TagListCell({
   values,
 }: TagListCellProps) {
   const normalized = values.filter(Boolean);
-  if (normalized.length === 0 && !leading) {
+  if (normalized.length === 0 && !leading && !birthday) {
     return <TextCell renderId={renderId} value={null} emptyLabel={emptyLabel} />;
   }
 
@@ -659,6 +667,7 @@ function TagListCell({
 
   return (
     <div data-patient-cell-render={renderId} className="flex min-w-0 items-center gap-1 overflow-hidden">
+      {birthday}
       {leading}
       {visible.map((value) => (
         <span
