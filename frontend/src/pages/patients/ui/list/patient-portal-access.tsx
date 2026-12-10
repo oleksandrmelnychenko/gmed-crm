@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { CalendarDays, KeyRound, LoaderCircle, Mail } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -17,17 +17,10 @@ import {
 } from "@/components/ui/dialog";
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import {
-  fetchPortalLoginEmails,
-  sendPortalLoginEmail,
-  type LeadLoginEmailInfo,
-} from "@/pages/leads/data/leads-api";
-import {
   leadPortalStatus,
   leadPortalStatusLabel,
   leadPortalStatusTone,
   loginEmailErrorMessage,
-  patientMessageLanguage,
-  type PatientMessageLanguage,
 } from "@/pages/leads/model/lead-portal-access";
 import { leadErrorMessage } from "@/pages/leads/model/leads-model";
 import { isMinor } from "@/pages/leads/model/lead-wizard.model";
@@ -44,13 +37,6 @@ import {
 } from "../../model/list-model";
 
 type Lang = string;
-
-/** The languages of the sign-in message; no Ukrainian (owner 2026-12-09, QA T9-15). */
-const MESSAGE_LANGUAGES: { value: PatientMessageLanguage; label: string }[] = [
-  { value: "de", label: "DE" },
-  { value: "en", label: "EN" },
-  { value: "ru", label: "RU" },
-];
 
 function subscriptionPeriod(subscription: PatientSubscriptionSummary, de: boolean): string {
   const status =
@@ -93,9 +79,6 @@ export function PatientPortalAccessDetail({
   const [issued, setIssued] = useState<PatientPortalAccessIssued | null>(null);
   // The password answers the client's «Passwort vergessen?»: it goes out by e-mail at once.
   const [issuedOnRequest, setIssuedOnRequest] = useState(false);
-  const [emailInfo, setEmailInfo] = useState<LeadLoginEmailInfo | null | undefined>(undefined);
-  const [emailConfirmOpen, setEmailConfirmOpen] = useState(false);
-  const [emailLanguage, setEmailLanguage] = useState<PatientMessageLanguage | null>(null);
   const [emailNotice, setEmailNotice] = useState("");
   // `busy` reaches the button a render later: a double click would issue two
   // passwords, invalidating the first one before it is emailed or copied.
@@ -109,25 +92,6 @@ export function PatientPortalAccessDetail({
   const errorText = (nextError: unknown) =>
     loginEmailErrorMessage(nextError, lang)
     ?? leadErrorMessage(nextError, (ru, deText) => (de ? deText : ru));
-
-  useEffect(() => {
-    if (!canOffer) return;
-    let cancelled = false;
-    fetchPortalLoginEmails({ kind: "patient", id: patient.id })
-      .then((info) => {
-        if (!cancelled) setEmailInfo(info);
-      })
-      .catch(() => {
-        if (!cancelled) setEmailInfo(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [canOffer, patient.id]);
-
-  const mailReady = emailInfo?.available === true && emailInfo.can_send === true;
-  const language: PatientMessageLanguage =
-    emailLanguage ?? patientMessageLanguage(emailInfo?.default_language ?? emailInfo?.lead_language);
 
   async function issue() {
     if (issuingRef.current) return;
@@ -150,52 +114,6 @@ export function PatientPortalAccessDetail({
     }
   }
 
-  /** New password and e-mail in one step: the stored hash cannot be sent. */
-  async function issueAndEmail() {
-    if (issuingRef.current) return;
-    issuingRef.current = true;
-    setBusy(true);
-    setError("");
-    setEmailNotice("");
-    let result: PatientPortalAccessIssued | null = null;
-    try {
-      result = await issuePatientPortalAccess(patient.id);
-      if (result.reused) {
-        setEmailConfirmOpen(false);
-        setEmailNotice(de ? "Bestehender Elternzugang verknüpft. Das bisherige Passwort gilt weiterhin; es wurde keine E-Mail versendet." : "Подключён существующий аккаунт родителя. Прежний пароль действует; письмо с новым паролем не отправлялось.");
-        return;
-      }
-      if (!result.one_time_password) throw new Error("no password issued");
-      const sent = await sendPortalLoginEmail(
-        { kind: "patient", id: patient.id },
-        { user_id: result.user_id, password: result.one_time_password, language },
-      );
-      setEmailConfirmOpen(false);
-      setEmailNotice(
-        de
-          ? `Zugang gesendet an ${sent.sent_to} · ${formatAppDateTime(sent.sent_at)}`
-          : `Доступ отправлен на ${sent.sent_to} · ${formatAppDateTime(sent.sent_at)}`,
-      );
-    } catch (nextError) {
-      setEmailConfirmOpen(false);
-      const reason = errorText(nextError);
-      if (result?.one_time_password) {
-        setIssued(result);
-        setError(
-          de
-            ? `E-Mail nicht gesendet: ${reason}. Das neue Passwort gilt bereits – bitte aus dem Fenster weitergeben oder dort erneut senden.`
-            : `Письмо не отправлено: ${reason}. Новый пароль уже действует — передайте его из окна или отправьте оттуда ещё раз.`,
-        );
-      } else {
-        setError(reason);
-      }
-    } finally {
-      issuingRef.current = false;
-      setBusy(false);
-      if (result) onChanged?.();
-    }
-  }
-
   const subscription = patient.subscription ?? null;
 
   return (
@@ -213,30 +131,13 @@ export function PatientPortalAccessDetail({
             type="button"
             variant="default"
             size="sm"
-            className="h-auto min-h-8 max-w-full gap-1.5 whitespace-normal rounded-lg bg-[var(--brand)] px-2.5 py-1.5 text-xs text-primary-foreground hover:brightness-95"
+            className="h-auto min-h-8 max-w-full gap-1.5 whitespace-normal rounded-lg px-2.5 py-1.5 text-xs"
             disabled={busy}
             onClick={() => (canReset ? setConfirmOpen(true) : void issue())}
             data-testid="patient-portal-issue"
           >
             {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <KeyRound className="size-3.5" />}
             {canReset ? (de ? "Neues Passwort" : "Новый пароль") : de ? "Zugang anlegen" : "Создать доступ"}
-          </Button>
-        ) : null}
-        {canOffer ? (
-          <Button
-            type="button"
-            variant="default"
-            size="sm"
-            className="h-auto min-h-8 max-w-full gap-1.5 whitespace-normal rounded-lg bg-[var(--brand)] px-2.5 py-1.5 text-xs text-primary-foreground hover:brightness-95"
-            disabled={busy || emailInfo === undefined}
-            onClick={() => {
-              setEmailNotice("");
-              setEmailConfirmOpen(true);
-            }}
-            data-testid="patient-portal-send-email"
-          >
-            <Mail className="size-3.5" />
-            {de ? "Zugang per E-Mail senden" : "Отправить доступ на e-mail"}
           </Button>
         ) : null}
         </div>
@@ -315,71 +216,6 @@ export function PatientPortalAccessDetail({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={emailConfirmOpen} onOpenChange={(open) => !busy && setEmailConfirmOpen(open)}>
-        <DialogContent className="sm:max-w-md" data-testid="patient-portal-email-dialog">
-          <DialogHeader>
-            <DialogTitle><SectionHeading icon={Mail}>{de ? "Zugang per E-Mail senden?" : "Отправить доступ на e-mail?"}</SectionHeading></DialogTitle>
-            <DialogDescription>
-              {!mailReady
-                ? de
-                  ? "Der E-Mail-Versand ist nicht eingerichtet. eusend wird unter „API-Verbindungen“ → „E-Mail“ verbunden; bis dahin den Zugang per Nachricht weitergeben."
-                  : "Отправка e-mail не настроена. eusend подключается в разделе «API-подключения» → «E-Mail»; пока передайте доступ сообщением."
-                : canReset
-                  ? de
-                    ? `Das bisherige Passwort funktioniert danach nicht mehr. E-Mail an ${loginEmail}.`
-                    : `Старый пароль перестанет работать. Письмо уйдёт на ${loginEmail}.`
-                  : de
-                    ? `E-Mail an ${loginEmail}.`
-                    : `Письмо уйдёт на ${loginEmail}.`}
-            </DialogDescription>
-          </DialogHeader>
-          {mailReady ? (
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="text-muted-foreground">{de ? "Sprache der E-Mail" : "Язык письма"}</span>
-              <div className="flex gap-1" role="group" aria-label={de ? "Sprache der E-Mail" : "Язык письма"}>
-                {MESSAGE_LANGUAGES.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    data-workspace-tab
-                    aria-pressed={language === option.value}
-                    className="px-2 py-0.5 text-xs"
-                    onClick={() => setEmailLanguage(option.value)}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          <DialogFooter>
-            <DialogClose
-              render={
-                <Button type="button" variant="outline" disabled={busy}>
-                  {mailReady ? (de ? "Abbrechen" : "Отмена") : de ? "Schließen" : "Закрыть"}
-                </Button>
-              }
-            />
-            {mailReady ? (
-              <Button
-                type="button"
-                disabled={busy}
-                onClick={() => void issueAndEmail()}
-                data-testid="patient-portal-email-confirm"
-              >
-                {busy ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : <Mail className="mr-2 size-4" />}
-                {canReset
-                  ? de
-                    ? "Passwort ausgeben und senden"
-                    : "Выдать пароль и отправить"
-                  : de
-                    ? "Zugang anlegen und senden"
-                    : "Создать доступ и отправить"}
-              </Button>
-            ) : null}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <PortalCredentialsDialog
         credentials={

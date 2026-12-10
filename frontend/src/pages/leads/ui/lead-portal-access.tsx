@@ -5,7 +5,6 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { CalendarDays, Check, Copy, FileText, KeyRound, LoaderCircle, Mail, ShieldCheck, UserRound, UsersRound, MonitorSmartphone } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
 import { EmailDomainWarning } from "@/components/email-domain-warning";
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
 import { StatusChip } from "@/components/ui/status-chip";
@@ -27,10 +26,8 @@ import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { downloadDocumentFile, fetchDocuments, generateDocument } from "@/pages/documents/data/document-api";
 
 import {
-  fetchLeadLoginEmails,
   fetchPortalLoginEmails,
   issueLeadPortalAccess,
-  sendLeadLoginEmail,
   sendPortalLoginEmail,
   type LeadLoginEmailInfo,
   type LeadLoginEmailSent,
@@ -204,27 +201,7 @@ export function LeadPortalAccessDetail({
   const canReset = status !== "none" && status !== "disabled" && !ownLoginClosed;
   const canOffer = canIssue && (canCreate || canReset);
 
-  // Whether the sign-in data can go out by e-mail, and the lead's language.
-  // `undefined` while loading; `null` when the answer could not be read.
-  const [emailInfo, setEmailInfo] = useState<LeadLoginEmailInfo | null | undefined>(undefined);
-  const [emailConfirmOpen, setEmailConfirmOpen] = useState(false);
-  const [emailLanguage, setEmailLanguage] = useState<PatientMessageLanguage | null>(null);
   const [emailNotice, setEmailNotice] = useState("");
-
-  useEffect(() => {
-    if (!canOffer) return;
-    let cancelled = false;
-    fetchLeadLoginEmails(lead.id)
-      .then((info) => {
-        if (!cancelled) setEmailInfo(info);
-      })
-      .catch(() => {
-        if (!cancelled) setEmailInfo(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [canOffer, lead.id]);
 
   const [sheetBusy, setSheetBusy] = useState(false);
   // "Сформирован DD.MM.YYYY HH:mm" after the quick button made the sheet.
@@ -263,63 +240,6 @@ export function LeadPortalAccessDetail({
     }
   }
 
-  const mailReady = emailInfo?.available === true && emailInfo.can_send === true;
-  const language: PatientMessageLanguage = emailLanguage ?? patientMessageLanguage(emailInfo?.lead_language);
-
-  /**
-   * One click instead of "new password, then send": the stored hash cannot be
-   * e-mailed, so a new password is issued and goes out at once. If the e-mail
-   * fails, the password is already the new one — the usual window shows it.
-   */
-  async function issueAndEmail() {
-    if (issuingRef.current) return;
-    issuingRef.current = true;
-    setBusy(true);
-    setError("");
-    setEmailNotice("");
-    let result: LeadPortalAccountIssued | null = null;
-    try {
-      result = await issueLeadPortalAccess(lead.id);
-      if (result.reused) {
-        setEmailConfirmOpen(false);
-        setEmailNotice(de ? "Bestehender Elternzugang verknüpft. Das bisherige Passwort gilt weiterhin; es wurde keine E-Mail versendet." : "Подключён существующий аккаунт родителя. Прежний пароль действует; письмо с новым паролем не отправлялось.");
-        return;
-      }
-      if (!result.one_time_password) throw new Error("no password issued");
-      const sent = await sendLeadLoginEmail(lead.id, {
-        user_id: result.user_id,
-        password: result.one_time_password,
-        language,
-      });
-      setEmailConfirmOpen(false);
-      const sentNotice = de
-        ? `Zugang gesendet an ${sent.sent_to} · ${formatAppDateTime(sent.sent_at)}`
-        : `Доступ отправлен на ${sent.sent_to} · ${formatAppDateTime(sent.sent_at)}`;
-      setEmailNotice(sentNotice);
-      // The dialog just closed; the line in the row is easy to miss (QA 2026-11-10).
-      toast.success(sentNotice);
-    } catch (nextError) {
-      setEmailConfirmOpen(false);
-      const reason =
-        loginEmailErrorMessage(nextError, lang)
-        ?? leadErrorMessage(nextError, (ru, deText) => (de ? deText : ru));
-      if (result?.one_time_password) {
-        setIssued(result);
-        setError(
-          de
-            ? `E-Mail nicht gesendet: ${reason}. Das neue Passwort gilt bereits – bitte aus dem Fenster weitergeben oder dort erneut senden.`
-            : `Письмо не отправлено: ${reason}. Новый пароль уже действует — передайте его из окна или отправьте оттуда ещё раз.`,
-        );
-      } else {
-        setError(reason);
-      }
-    } finally {
-      issuingRef.current = false;
-      setBusy(false);
-      if (result) onChanged?.();
-    }
-  }
-
   return (
     <div className="@container space-y-3 border-y border-border/60 bg-muted/40 px-4 py-3 text-[13px] text-foreground" data-testid="lead-portal-access">
       {/* Portal state and grouped actions stay visually separate. */}
@@ -339,6 +259,7 @@ export function LeadPortalAccessDetail({
               className={cn("h-auto min-h-8 w-full gap-1.5 whitespace-normal rounded-lg px-2.5 py-1.5 text-xs shadow-xs")}
               disabled={busy}
               onClick={() => (canReset ? setConfirmOpen(true) : void issue())}
+              data-testid="lead-portal-issue"
             >
               {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <KeyRound className="size-3.5" />}
               {canReset
@@ -348,23 +269,6 @@ export function LeadPortalAccessDetail({
                 : de
                   ? "Zugang anlegen"
                   : "Создать доступ"}
-            </Button>
-          ) : null}
-          {canOffer ? (
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              className={cn("h-auto min-h-8 w-full gap-1.5 whitespace-normal rounded-lg px-2.5 py-1.5 text-xs shadow-xs")}
-              disabled={busy || emailInfo === undefined}
-              onClick={() => {
-                setEmailNotice("");
-                setEmailConfirmOpen(true);
-              }}
-              data-testid="lead-portal-send-email"
-            >
-              <Mail className="size-3.5" />
-              {de ? "Zugang per E-Mail senden" : "Отправить доступ на e-mail"}
             </Button>
           ) : null}
           {canIssue && minor !== true ? (
@@ -485,70 +389,6 @@ export function LeadPortalAccessDetail({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={emailConfirmOpen} onOpenChange={(open) => !busy && setEmailConfirmOpen(open)}>
-        <DialogContent className="sm:max-w-md" data-testid="lead-portal-email-dialog">
-          <DialogHeader>
-            <DialogTitle>{de ? "Zugang per E-Mail senden?" : "Отправить доступ на e-mail?"}</DialogTitle>
-            <DialogDescription>
-              {!mailReady
-                ? de
-                  ? "Der E-Mail-Versand ist nicht eingerichtet: Zugang bitte per Nachricht weitergeben."
-                  : "Отправка e-mail не настроена: передайте доступ сообщением."
-                : canReset
-                  ? de
-                    ? `Das bisherige Passwort funktioniert danach nicht mehr. Die E-Mail geht an ${lead.email}.`
-                    : `Старый пароль перестанет работать. Письмо уйдёт на ${lead.email}.`
-                  : de
-                    ? `Die E-Mail mit dem Zugang geht an ${lead.email}.`
-                    : `Письмо с доступом уйдёт на ${lead.email}.`}
-            </DialogDescription>
-          </DialogHeader>
-          {mailReady ? (
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="text-muted-foreground">{de ? "Sprache der E-Mail" : "Язык письма"}</span>
-              <div className="flex gap-1" role="group" aria-label={de ? "Sprache der E-Mail" : "Язык письма"}>
-                {MESSAGE_LANGUAGES.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={language === option.value}
-                    className={cn("rounded-md border px-2 py-0.5 text-xs", portalTabTone(language === option.value))}
-                    onClick={() => setEmailLanguage(option.value)}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          <DialogFooter>
-            <DialogClose
-              render={
-                <Button type="button" variant="outline" disabled={busy}>
-                  {mailReady ? (de ? "Abbrechen" : "Отмена") : de ? "Schließen" : "Закрыть"}
-                </Button>
-              }
-            />
-            {mailReady ? (
-              <Button
-                type="button"
-                disabled={busy}
-                onClick={() => void issueAndEmail()}
-                data-testid="lead-portal-email-confirm"
-              >
-                {busy ? <LoaderCircle className="mr-2 size-4 animate-spin" /> : <Mail className="mr-2 size-4" />}
-                {canReset
-                  ? de
-                    ? "Passwort ausgeben und senden"
-                    : "Выдать пароль и отправить"
-                  : de
-                    ? "Zugang anlegen und senden"
-                    : "Создать доступ и отправить"}
-              </Button>
-            ) : null}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <PortalCredentialsDialog
         credentials={
@@ -819,6 +659,7 @@ function PortalCredentialsContent({
   const parent = credentials.audience === "parent";
   const message = portalCredentialsMessage({ ...credentials, loginUrl, language });
   const canEmail = Boolean(targetId && userId && emailInfo?.can_send);
+  const mailReady = canEmail && emailInfo?.available === true;
 
   return (
     // A long login (plus addressing) wraps instead of pushing the dialog wider (DEV 2026-10-11).
@@ -864,29 +705,29 @@ function PortalCredentialsContent({
           <pre className="mt-2 select-all whitespace-pre-wrap font-sans text-xs leading-5 text-foreground [overflow-wrap:anywhere]" data-copy-source="message">{message}</pre>
         </details>
         <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            size="sm"
-            className="h-8 gap-1.5 rounded-lg text-xs"
-            onClick={(event) => void copy("message", message, event)}
-          >
-            {copied === "message" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-            {de ? "Nachricht kopieren" : "Скопировать сообщение"}
-          </Button>
-          {canEmail && emailInfo?.available ? (
+          {/* The row has one action, «Новый пароль»: this window e-mails that same password (owner 2026-12-10). */}
+          {mailReady ? (
             <Button
               type="button"
-              size="sm"
-              className="h-8 gap-1.5 rounded-lg text-xs"
+              className="h-9 gap-1.5 rounded-lg"
               disabled={emailBusy}
               onClick={() => void sendByEmail()}
               data-testid="portal-credentials-send-email"
               title={credentials.email}
             >
-              {emailBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Mail className="size-3.5" />}
-              {de ? "Per E-Mail senden" : "Отправить по e-mail"}
+              {emailBusy ? <LoaderCircle className="size-4 animate-spin" /> : <Mail className="size-4" />}
+              {de ? `Per E-Mail an ${credentials.email} senden` : `Отправить на ${credentials.email}`}
             </Button>
           ) : null}
+          <Button
+            type="button"
+            variant={mailReady ? "outline" : "default"}
+            className="h-9 gap-1.5 rounded-lg"
+            onClick={(event) => void copy("message", message, event)}
+          >
+            {copied === "message" ? <Check className="size-4" /> : <Copy className="size-4" />}
+            {de ? "Nachricht kopieren" : "Скопировать сообщение"}
+          </Button>
         </div>
         {canEmail && emailInfo && !emailInfo.available ? (
           <p className="text-xs text-muted-foreground">

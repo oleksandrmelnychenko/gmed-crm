@@ -171,11 +171,10 @@ test("reusing a parent login keeps the password and does not send empty credenti
   await page.goto("/leads");
   await page.getByTestId(`lead-expand-${leads[1].id}`).first().click();
   const row = page.getByTestId("lead-portal-access").first();
-  await row.getByTestId("lead-portal-send-email").click();
-  await page.getByTestId("lead-portal-email-confirm").click();
-  await expect(row.getByTestId("lead-portal-email-notice")).toContainText("Прежний пароль действует");
+  // This row has no login yet: «Создать доступ» issues at once, without the reset question.
+  await row.getByTestId("lead-portal-issue").click();
+  await expect(row.getByTestId("lead-portal-email-notice")).toContainText("Пароль и доступ к детям сохранены");
   await expect(page.getByTestId("portal-credentials-password")).toHaveCount(0);
-  await expect(page.getByTestId("lead-portal-email-dialog")).toBeHidden();
   expect(calls.map((call) => call.path)).toEqual(["/portal-account"]);
 });
 
@@ -218,11 +217,10 @@ test("the expanded lead row shows the patient portal at a glance", async ({ page
   await expect(fresh).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  // For an existing account, sending access is the primary action;
-  // resetting the password remains a separate secondary action.
-  await expect(fresh.getByRole("button", { name: "Новый пароль" })).toBeVisible();
-  const action = fresh.getByTestId("lead-portal-send-email");
-  await expect(action).toBeVisible();
+  // One action issues a password; its window e-mails that same password (owner 2026-12-10).
+  const action = fresh.getByTestId("lead-portal-issue");
+  await expect(action).toHaveText("Новый пароль");
+  await expect(fresh.getByTestId("lead-portal-send-email")).toHaveCount(0);
   // The appearance themes paint primary buttons with --primary and fade colours in, so wait for the final colour.
   const colours = () => action.evaluate((button) => {
     const probe = document.createElement("span");
@@ -273,7 +271,7 @@ test("expanded portal panels stay in view while the columns scroll horizontally"
         return Math.abs(bounds!.x - viewport!.x) + Math.abs(bounds!.width - viewport!.width);
       }).toBeLessThan(2);
       await expect(panel.getByRole("heading", { name: "Портал пациента" })).toBeInViewport();
-      await expect(panel.getByTestId("lead-portal-send-email")).toBeInViewport();
+      await expect(panel.getByTestId("lead-portal-issue")).toBeInViewport();
     }
     if (fraction > 0) {
       expect((await movingCell.boundingBox())!.x).toBeLessThan(originalCell!.x - 100);
@@ -298,7 +296,7 @@ test("portal actions stay in place while permissions load and every fact stays i
   for (const lead of leads) await page.getByTestId(`lead-expand-${lead.id}`).first().click();
   const panels = page.getByTestId("lead-portal-access");
   const buttons = panels.first().getByRole("group", { name: "Действия с порталом" }).getByRole("button");
-  await expect(buttons).toHaveCount(3);
+  await expect(buttons).toHaveCount(2);
   await expect(panels.first().getByTestId("lead-gwg-sheet")).toBeDisabled();
   const before = await buttons.evaluateAll((elements) => elements.map((element) => {
     const { x, y, width, height } = element.getBoundingClientRect();
@@ -333,74 +331,55 @@ test("portal actions stay in place while permissions load and every fact stays i
   }
 });
 
-test("one click issues a new password and e-mails the access to the lead", async ({ page }) => {
+test("a new password is e-mailed from its window: the same password, no second one", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const calls = await setup(page, "ru");
   await page.goto("/leads");
   await page.getByTestId(`lead-expand-${leads[1].id}`).first().click();
   const row = page.getByTestId("lead-portal-access").first();
+  await expect(row.getByRole("group", { name: "Действия с порталом" }).getByRole("button", { name: /пароль|e-mail/ })).toHaveCount(1);
 
-  // The second action of the row, right after "New password".
-  const send = row.getByTestId("lead-portal-send-email");
-  await expect(send).toHaveText("Отправить доступ на e-mail");
-  await expect(send).toBeEnabled();
-  const reset = await row.getByRole("button", { name: "Новый пароль" }).boundingBox();
-  const sendBox = await send.boundingBox();
-  expect(sendBox!.x - (reset!.x + reset!.width)).toBeLessThan(40);
-
-  await send.click();
-  const dialog = page.getByTestId("lead-portal-email-dialog");
-  // The stored hash cannot be sent: the dialog says a new password replaces the old one.
-  await expect(dialog).toContainText("Старый пароль перестанет работать.");
-  await expect(dialog).toContainText("sofia.beispiel@example.com");
-  // The lead's own language is preselected and can be changed.
+  await row.getByTestId("lead-portal-issue").click();
+  await page.getByRole("button", { name: "Выдать пароль" }).click();
+  await expect(page.getByTestId("portal-credentials-password")).toHaveText("Kq7-mP2x-Rw9t");
+  const send = page.getByTestId("portal-credentials-send-email");
+  await expect(send).toHaveText("Отправить на sofia.beispiel@example.com");
+  // The lead's own language is preselected and can be changed; no Ukrainian (QA T9-15).
+  const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("button", { name: "RU", exact: true })).toHaveAttribute("aria-pressed", "true");
-  // No Ukrainian (owner 2026-12-09, QA T9-15).
   await expect(dialog.getByRole("button", { name: "UA", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "EN", exact: true }).click();
-  expect(calls).toEqual([]);
-
-  await dialog.getByTestId("lead-portal-email-confirm").click();
-  await expect(row.getByTestId("lead-portal-email-notice")).toHaveText(
-    "Доступ отправлен на sofia.beispiel@example.com · 05.10.2026 15:42",
+  await send.click();
+  await expect(page.getByTestId("portal-credentials-email-status")).toHaveText(
+    "Отправлено на sofia.beispiel@example.com · 05.10.2026 15:42",
   );
-  await expect(dialog).toBeHidden();
-  // The password went into the e-mail, not onto the screen.
-  await expect(page.getByTestId("portal-credentials-password")).toHaveCount(0);
   expect(calls).toEqual([
     { method: "POST", path: "/portal-account", body: {} },
     { method: "POST", path: "/portal-login-email", body: { user_id: "u-sofia", password: "Kq7-mP2x-Rw9t", language: "en" } },
   ]);
 });
 
-test("without a mail connection the button explains instead of replacing the password", async ({ page }) => {
-  const calls = await setup(page, "de", { available: false });
+test("without a mail connection the password window offers no e-mail", async ({ page }) => {
+  await setup(page, "de", { available: false });
   await page.goto("/leads");
   await page.getByTestId(`lead-expand-${leads[1].id}`).first().click();
   const row = page.getByTestId("lead-portal-access").first();
-  await row.getByRole("button", { name: "Zugang per E-Mail senden" }).click();
-  const dialog = page.getByTestId("lead-portal-email-dialog");
-  await expect(dialog).toContainText("Der E-Mail-Versand ist nicht eingerichtet: Zugang bitte per Nachricht weitergeben.");
-  await expect(dialog.getByTestId("lead-portal-email-confirm")).toHaveCount(0);
-  // The window has its own corner button of the same name; this is the footer one.
-  await dialog.getByRole("button", { name: "Schließen", exact: true }).first().click();
-  await expect(dialog).toBeHidden();
-  expect(calls).toEqual([]);
+  await row.getByTestId("lead-portal-issue").click();
+  await page.getByRole("button", { name: "Passwort ausgeben" }).click();
+  await expect(page.getByTestId("portal-credentials-password")).toHaveText("Kq7-mP2x-Rw9t");
+  await expect(page.getByTestId("portal-credentials-send-email")).toHaveCount(0);
 });
 
-test("a failed e-mail hands the new password over in the usual window", async ({ page }) => {
+test("a failed e-mail keeps the same password in its window", async ({ page }) => {
   const calls = await setup(page, "ru", { failSend: true });
   await page.goto("/leads");
   await page.getByTestId(`lead-expand-${leads[1].id}`).first().click();
   const row = page.getByTestId("lead-portal-access").first();
-  await row.getByTestId("lead-portal-send-email").click();
-  await page.getByTestId("lead-portal-email-confirm").click();
-
-  // The old password is gone already, so the new one must not be lost.
+  await row.getByTestId("lead-portal-issue").click();
+  await page.getByRole("button", { name: "Выдать пароль" }).click();
+  await page.getByTestId("portal-credentials-send-email").click();
+  await expect(page.getByTestId("portal-credentials-email-status")).toContainText("Сервис e-mail временно недоступен");
   await expect(page.getByTestId("portal-credentials-password")).toHaveText("Kq7-mP2x-Rw9t");
-  await expect(row).toContainText("Письмо не отправлено: Сервис e-mail временно недоступен");
-  await expect(row).toContainText("Новый пароль уже действует");
-  await expect(row.getByTestId("lead-portal-email-notice")).toHaveCount(0);
   expect(calls.map((call) => call.path)).toEqual(["/portal-account", "/portal-login-email"]);
 });
 
@@ -444,7 +423,7 @@ test("a minor without a login is offered no access of his own: the parents get t
   await expect(minor.getByTestId("lead-guardian-access")).toContainText("Anna Muster");
   await expect(minor).not.toContainText("У ребёнка нет своего доступа: доступ получают родители (ниже).");
   await expect(minor.getByRole("button", { name: "Создать доступ" })).toHaveCount(0);
-  await expect(minor.getByTestId("lead-portal-send-email")).toHaveCount(0);
+  await expect(minor.getByTestId("lead-portal-issue")).toHaveCount(0);
 });
 
 test("a minor lead has no quick sheet button: the sheets are made per parent in the wizard", async ({ page }) => {
@@ -461,8 +440,7 @@ test("a minor lead has no quick sheet button: the sheets are made per parent in 
   await expect(minor.getByTestId("lead-guardian-access")).toContainText("Anna Muster");
   await expect(minor.getByTestId("lead-gwg-sheet")).toHaveCount(0);
   // The other actions of the row stay.
-  await expect(minor.getByRole("button", { name: "Новый пароль" })).toBeVisible();
-  await expect(minor.getByTestId("lead-portal-send-email")).toBeVisible();
+  await expect(minor.getByTestId("lead-portal-issue")).toHaveText("Новый пароль");
 
   // An adult keeps the button.
   const adult = rows.filter({ hasText: "sofia.beispiel@example.com" }).first();
@@ -523,7 +501,7 @@ test("a child's own login is closed while the parents have access; revoking asks
   // No password and no sign-in e-mail for the child's own login.
   await expect(minor.getByRole("button", { name: "Новый пароль" })).toHaveCount(1);
   await expect(minor.getByTestId("lead-guardian-access").getByRole("button", { name: "Новый пароль" })).toHaveCount(1);
-  await expect(minor.getByTestId("lead-portal-send-email")).toHaveCount(0);
+  await expect(minor.getByTestId("lead-portal-issue")).toHaveCount(0);
 
   await minor.getByTestId("lead-guardian-revoke").click();
   const question = page.getByTestId("lead-guardian-revoke-dialog");

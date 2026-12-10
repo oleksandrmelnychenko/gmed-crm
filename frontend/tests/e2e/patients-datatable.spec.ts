@@ -730,6 +730,22 @@ test.describe("patients data-table", () => {
     }).toBeLessThan(2);
     await expect(row.getByTestId("patient-portal-issue")).toBeInViewport();
 
+    // One action: «Новый пароль» opens the window that e-mails that same password (owner 2026-12-10).
+    await expect(row.getByRole("group").getByRole("button")).toHaveCount(1);
+    await expect(row.getByTestId("patient-portal-send-email")).toHaveCount(0);
+    // The action stands still (owner 2026-12-10: the buttons shook): its box is the same over 2 s.
+    const boxes = await row.getByTestId("patient-portal-issue").evaluate(async (button) => {
+      const seen = new Set<string>();
+      const start = performance.now();
+      while (performance.now() - start < 2000) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const { x, y, width, height } = button.getBoundingClientRect();
+        seen.add([x, y, width, height].join("/"));
+      }
+      return [...seen];
+    });
+    expect(boxes).toHaveLength(1);
+
     await row.getByTestId("patient-portal-issue").click();
     await page.getByRole("button", { name: /Passwort ausgeben|Выдать пароль/ }).click();
     await expect(page.getByTestId("portal-credentials-password")).toHaveText("Kq7-mP2x-Rw9t");
