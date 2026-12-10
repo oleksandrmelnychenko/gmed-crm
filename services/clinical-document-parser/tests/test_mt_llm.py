@@ -170,6 +170,33 @@ def test_translategemma_engine_keeps_source_when_protected_name_is_lost() -> Non
     assert result.warnings == 1
 
 
+def test_translategemma_engine_accepts_localized_dates_without_retry() -> None:
+    client = FakeCompletionClient(
+        responder=lambda body, _p: "Контроль у XQ1 запланирован на 18 марта 2026 года.",
+    )
+    engine = TranslateGemmaEngine(client, _glossary(), parallel=1)
+    result = engine.translate("Kontrolle am 18.03.2026 bei Anna Beispiel.", "de", "ru", ["Anna Beispiel"])
+    assert result.text == "Контроль у Anna Beispiel запланирован на 18 марта 2026 года."
+    assert result.warnings == 0
+    assert len(client.prompts) == 1
+
+
+def test_translategemma_engine_rejects_hallucinated_digits_and_dropped_dosing_scheme() -> None:
+    # Pass 1 drops "1-0-1", Pass 2 hallucinates extra digits ("1 мг (XQ1) и 2 мг (XQ2)"),
+    # so the engine falls back safely to the reviewable source text rather than emitting wrong doses.
+    def corrupt(body: str, _p: str) -> str:
+        if "XQ1" in body:
+            return "Гипертония, метформин 1 мг (XQ1) и 2 мг (XQ2)."
+        return "Гипертония, метформин 1000 мг, прием 1 раз в день."
+
+    client = FakeCompletionClient(responder=corrupt)
+    engine = TranslateGemmaEngine(client, _glossary(), parallel=1)
+    source = "Arterielle Hypertonie, Metformin 1000 mg 1-0-1."
+    result = engine.translate(source, "de", "ru")
+    assert result.text == source
+    assert result.warnings == 1
+
+
 def test_translategemma_engine_translates_ru_uk_directly_in_one_hop() -> None:
     client = FakeCompletionClient(responder=lambda _body, _p: "Контрольний огляд через 2 тижні.")
     engine = TranslateGemmaEngine(client, _glossary(), parallel=1)

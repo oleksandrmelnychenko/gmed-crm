@@ -43,6 +43,7 @@ from .mt_engine import (
     _CONTROL_CHARS,
     _LETTER,
     _LINE_SEPARATOR,
+    _NUMBER,
     _PLACEHOLDER,
     _check_deadline,
     _expand_outside_protected,
@@ -68,28 +69,29 @@ class GGUFModelSpec:
     filename: str
     sha256: str
     size_bytes: int
+    revision: str = "d37868f759d2f817a43d28dd80cf9f982ffa62fd"
     license: str = "Gemma Terms of Use"
 
     @property
     def url(self) -> str:
-        return f"https://huggingface.co/{self.repo}/resolve/main/{self.filename}"
+        return f"https://huggingface.co/{self.repo}/resolve/{self.revision}/{self.filename}"
 
 
-# Pinned TranslateGemma 4B IT GGUF artifacts (Git LFS sha256 verified).
+# Pinned TranslateGemma 4B IT GGUF artifacts (immutable revision + Git LFS sha256).
 TRANSLATEGEMMA_MODELS: dict[str, GGUFModelSpec] = {
     "Q4_K_M": GGUFModelSpec(
         quant="Q4_K_M",
         repo="mradermacher/translategemma-4b-it-GGUF",
         filename="translategemma-4b-it.Q4_K_M.gguf",
-        sha256="526747309109c016db547c6fc1c7b0c9c286b5e7a7556827b5419fd9543a09cd",
-        size_bytes=2_489_909_312,
+        sha256="81200d03e843d2ec1ece6eeafe7d13cb6e5211e1fcd336ade55790b683a08330",
+        size_bytes=2_489_909_760,
     ),
     "Q6_K": GGUFModelSpec(
         quant="Q6_K",
         repo="mradermacher/translategemma-4b-it-GGUF",
         filename="translategemma-4b-it.Q6_K.gguf",
-        sha256="5a3870618fe6e0d90232efa3b4dba3877e9be5da4ea998de52605d7f2b6b808f",
-        size_bytes=3_190_755_424,
+        sha256="9848d1c4c61020511d278e1a82d460f198d3214e19d74344ef09446cdc3cb544",
+        size_bytes=3_190_755_840,
     ),
 }
 
@@ -235,6 +237,54 @@ class CompletionClient(Protocol):
     def complete(self, prompt: str, *, max_tokens: int, deadline: float | None = None) -> str: ...
 
     def close(self) -> None: ...
+
+
+_NUMERIC_DATE = re.compile(r"\b(0?[1-9]|[12]\d|3[01])\.(0?[1-9]|1[0-2])\.((?:19|20)\d{2})\b")
+_DOSING_SCHEME = re.compile(r"\b\d+(?:[.,/]\d+)?-\d+(?:[.,/]\d+)?-\d+(?:[.,/]\d+)?(?:-\d+(?:[.,/]\d+)?)?\b")
+_MONTH_STEMS: dict[int, tuple[str, ...]] = {
+    1: ("январ", "січн", "січен", "januar", "january", "enero"),
+    2: ("феврал", "лют", "februar", "february", "febrero"),
+    3: ("март", "берез", "märz", "maerz", "march", "marzo"),
+    4: ("апрел", "квіт", "april", "abril"),
+    5: ("ма[яйюе]", "трав", "mai", "may", "mayo"),
+    6: ("июн", "черв", "juni", "june", "junio"),
+    7: ("июл", "лип", "juli", "july", "julio"),
+    8: ("август", "серп", "august", "agosto"),
+    9: ("сентябр", "верес", "september", "septiembre"),
+    10: ("октябр", "жовт", "oktober", "october", "octubre"),
+    11: ("ноябр", "листопад", "november", "noviembre"),
+    12: ("декабр", "груд", "dezember", "december", "diciembre"),
+}
+
+
+def _numbers_match_with_localized_dates(source: str, translated: str) -> tuple[str, bool]:
+    """Accept exact/repaired numbers or faithfully localized ``DD.MM.YYYY`` dates."""
+    repaired, ok = repair_numbers(source, translated)
+    if ok:
+        return repaired, True
+    dates = list(_NUMERIC_DATE.finditer(source))
+    if not dates:
+        return translated, False
+    src_remainder = source
+    tgt_remainder = translated
+    for match in dates:
+        day = str(int(match.group(1)))
+        month = int(match.group(2))
+        year = match.group(3)
+        stems = "|".join(_MONTH_STEMS[month])
+        # Match "18 марта 2026" / "18. März 2026" / "March 18, 2026" / "18 de marzo de 2026"
+        date_re = re.compile(
+            rf"(?:\b0?{day}\.?\s+(?:de\s+)?(?:{stems})\w*(?:\s+de)?\s+{year}\b"
+            rf"|\b(?:{stems})\w*\s+0?{day},?\s+{year}\b)",
+            re.IGNORECASE,
+        )
+        found = date_re.search(tgt_remainder)
+        if found is None:
+            return translated, False
+        src_remainder = src_remainder.replace(match.group(), "", 1)
+        tgt_remainder = tgt_remainder[: found.start()] + tgt_remainder[found.end() :]
+    _, rest_ok = repair_numbers(src_remainder, tgt_remainder)
+    return translated, rest_ok
 
 
 class _NoRedirectHandler(urllib_request.HTTPRedirectHandler):
@@ -659,29 +709,40 @@ class TranslateGemmaEngine:
         out = self._infer(masked, source, target, deadline=deadline)
         if out and placeholders_valid(out, len(values)):
             restored = restore(out, values)
-            repaired, nums_ok = repair_numbers(block.source, restored)
+            repaired, nums_ok = _numbers_match_with_localized_dates(block.source, restored)
             if nums_ok:
                 block.translated = self._finalize(block.source, repaired, target, glossary)
                 return
 
         # Pass 2: fallback — mask both protected names and digits if the model
-        # altered a date/dose or dropped a placeholder.
+        # altered a date/dose or dropped a placeholder. Reject outputs that
+        # hallucinate extra digits outside placeholders (e.g. "1 мг (XQ1)").
         block.warning = True
         _check_deadline(deadline)
         strict_masked, strict_values = mask(block.source, block.protected, block.title_terms, numbers=True)
         if strict_masked != masked:
             strict_out = self._infer(strict_masked, source, target, deadline=deadline)
-            if strict_out and placeholders_valid(strict_out, len(strict_values)):
+            if (
+                strict_out
+                and placeholders_valid(strict_out, len(strict_values))
+                and not _NUMBER.search(strict_out)
+            ):
                 block.translated = self._finalize(
                     block.source, restore(strict_out, strict_values), target, glossary,
                 )
                 return
 
-        # Pass 3: unmasked fallback, verifying protected names survive verbatim.
+        # Pass 3: unmasked fallback, verifying protected names and clinical
+        # dosing schemes (e.g. 1-0-1) survive verbatim.
         _check_deadline(deadline)
         unmasked_out = out if not values else self._infer(block.source, source, target, deadline=deadline)
         present_names = [name for name in block.protected if name in block.source]
-        if not unmasked_out or any(name not in unmasked_out for name in present_names):
+        dosing_schemes = [m.group() for m in _DOSING_SCHEME.finditer(block.source)]
+        if (
+            not unmasked_out
+            or any(name not in unmasked_out for name in present_names)
+            or any(scheme not in unmasked_out for scheme in dosing_schemes)
+        ):
             block.translated = block.source
             return
         repaired_unmasked, _ = repair_numbers(block.source, unmasked_out)

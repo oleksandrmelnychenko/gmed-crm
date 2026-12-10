@@ -629,9 +629,15 @@ if [[ -d /opt/gmed/mt-models-ft ]]; then
   compose_cmd+=(-f docker-compose.prod-mt-ft.yml)
   echo "Fine-tuned MT models enabled from /opt/gmed/mt-models-ft"
 fi
-# Offline TranslateGemma 4B GGUF: enabled automatically while /opt/gmed/mt-models-llm
-# contains a verified .gguf package (OPUS-MT stays baked into the image as fallback).
-if [[ -d /opt/gmed/mt-models-llm ]] && compgen -G '/opt/gmed/mt-models-llm/*.gguf' >/dev/null; then
+# Offline TranslateGemma 4B GGUF: ensure the pinned, SHA-256-verified package
+# is present on the host unless explicitly disabled (GMED_MT_LLM_ENABLED=false),
+# then enable the read-only mount (OPUS-MT stays baked into the image as fallback).
+if [[ "${GMED_MT_LLM_ENABLED:-true}" == "true" ]]; then
+  bash "$REPO_DIR/scripts/install-translategemma-model.sh" \
+    --quant "${GMED_MT_LLM_QUANT:-Q4_K_M}" \
+    --dir /opt/gmed/mt-models-llm
+fi
+if [[ "${GMED_MT_LLM_ENABLED:-true}" == "true" && -d /opt/gmed/mt-models-llm ]] && compgen -G '/opt/gmed/mt-models-llm/*.gguf' >/dev/null; then
   compose_cmd+=(-f docker-compose.prod-mt-llm.yml)
   echo "TranslateGemma 4B LLM translation enabled from /opt/gmed/mt-models-llm"
 fi

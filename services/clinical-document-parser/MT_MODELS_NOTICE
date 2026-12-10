@@ -46,8 +46,8 @@ as fallback.
 
 | Quant  | Hugging Face repository              | Filename                           | SHA-256                                                          | License            |
 |--------|--------------------------------------|------------------------------------|------------------------------------------------------------------|--------------------|
-| Q4_K_M | mradermacher/translategemma-4b-it-GGUF | translategemma-4b-it.Q4_K_M.gguf | 526747309109c016db547c6fc1c7b0c9c286b5e7a7556827b5419fd9543a09cd | Gemma Terms of Use |
-| Q6_K   | mradermacher/translategemma-4b-it-GGUF | translategemma-4b-it.Q6_K.gguf   | 5a3870618fe6e0d90232efa3b4dba3877e9be5da4ea998de52605d7f2b6b808f | Gemma Terms of Use |
+| Q4_K_M | mradermacher/translategemma-4b-it-GGUF@d37868f759d2 | translategemma-4b-it.Q4_K_M.gguf | 81200d03e843d2ec1ece6eeafe7d13cb6e5211e1fcd336ade55790b683a08330 | Gemma Terms of Use |
+| Q6_K   | mradermacher/translategemma-4b-it-GGUF@d37868f759d2 | translategemma-4b-it.Q6_K.gguf   | 9848d1c4c61020511d278e1a82d460f198d3214e19d74344ef09446cdc3cb544 | Gemma Terms of Use |
 
 Gemma is provided under and subject to the Gemma Terms of Use found at
 https://ai.google.dev/gemma/terms. Translations remain unreviewed drafts and

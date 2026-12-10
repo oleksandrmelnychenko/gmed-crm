@@ -42,16 +42,17 @@ while [[ $# -gt 0 ]]; do
 done
 
 REPO="mradermacher/translategemma-4b-it-GGUF"
+REVISION="d37868f759d2f817a43d28dd80cf9f982ffa62fd"
 case "$QUANT" in
   Q4_K_M)
     FILENAME="translategemma-4b-it.Q4_K_M.gguf"
-    EXPECTED_SHA256="526747309109c016db547c6fc1c7b0c9c286b5e7a7556827b5419fd9543a09cd"
-    EXPECTED_BYTES="2489909312"
+    EXPECTED_SHA256="81200d03e843d2ec1ece6eeafe7d13cb6e5211e1fcd336ade55790b683a08330"
+    EXPECTED_BYTES="2489909760"
     ;;
   Q6_K)
     FILENAME="translategemma-4b-it.Q6_K.gguf"
-    EXPECTED_SHA256="5a3870618fe6e0d90232efa3b4dba3877e9be5da4ea998de52605d7f2b6b808f"
-    EXPECTED_BYTES="3190755424"
+    EXPECTED_SHA256="9848d1c4c61020511d278e1a82d460f198d3214e19d74344ef09446cdc3cb544"
+    EXPECTED_BYTES="3190755840"
     ;;
   *)
     echo "ERROR: unsupported --quant '$QUANT' (expected Q4_K_M or Q6_K)." >&2
@@ -59,7 +60,7 @@ case "$QUANT" in
     ;;
 esac
 
-URL="https://huggingface.co/${REPO}/resolve/main/${FILENAME}"
+URL="https://huggingface.co/${REPO}/resolve/${REVISION}/${FILENAME}"
 TARGET="${DEST_DIR}/${FILENAME}"
 
 mkdir -p "$DEST_DIR"
