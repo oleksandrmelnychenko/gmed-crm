@@ -60,7 +60,8 @@ test("connection stays disconnected and demo never writes or contacts DATEV", as
   await expect(invoice).toHaveCount(0);
   await expect(panel.getByRole("status")).toContainText("Демо-привязка сохранена");
   await panel.getByRole("button", { name: "Обновить демо" }).click();
-  await expect(panel.getByText("Привязан в демо", { exact: true }).last()).toBeVisible();
+  // The table also keeps a hidden mobile card list (19ede1ad5): read the visible row.
+  await expect(panel.getByRole("row").filter({ hasText: "DEMO-2026-001" }).getByText("Привязан в демо", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Исходящие", exact: true }).click();
   await page.getByRole("button", { name: "Из DATEV", exact: true }).click();
   await panel.getByRole("button", { name: "Демо", exact: true }).click();

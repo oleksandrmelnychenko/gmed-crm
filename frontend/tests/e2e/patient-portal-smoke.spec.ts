@@ -669,7 +669,7 @@ test.describe("patient portal smoke flows", () => {
     await page.locator("#password").fill("patient123");
     await page.getByRole("button", { name: /Anmelden|Войти/i }).click();
     await page.waitForURL(/\/$/, { timeout: 15_000 });
-    await expect(page.getByRole("heading", { level: 1 })).toContainText(/Anna Portal|Patient/i);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Übersicht");
   });
 
   test("patient document categories and translation dialog keep the selected document in context", async ({ page }) => {
@@ -689,7 +689,7 @@ test.describe("patient portal smoke flows", () => {
   });
 
   test("patient can open dashboard, documents and invoices", async ({ page }) => {
-    await expect(page.getByText("Released discharge note")).toBeVisible();
+    // The overview lists unpaid invoices; recent documents left it (owner 2026-11-28, c252bcd9c).
     await expect(page.getByText("INV-PORTAL-1")).toBeVisible();
 
     await page.goto("/documents");
@@ -737,7 +737,13 @@ test.describe("patient portal smoke flows", () => {
         /Zahlungsnachweis wurde für das Abrechnungsteam hochgeladen|Подтверждение оплаты загружено для отдела биллинга|Payment proof uploaded for the billing team/i,
       ),
     ).toBeVisible();
-    const uploadedAt = page.locator('td time[datetime="2026-04-10T09:15:00Z"]');
+    // The invoice list (cards when its table does not fit, 9c3ceda75) shows the
+    // upload in Berlin time; the open detail sheet repeats it outside the list.
+    // CSS `main`: the modal sheet hides the page behind it from the role tree.
+    const uploadedAt = page
+      .locator("main")
+      .locator('time[datetime="2026-04-10T09:15:00Z"]')
+      .filter({ visible: true });
     await expect(uploadedAt).toBeVisible();
     await expect(uploadedAt).toHaveText("10.04.2026 · 11:15");
   });
@@ -840,30 +846,34 @@ test.describe("patient portal smoke flows", () => {
       .click();
     await releasedDownloadRequest;
     await page.getByRole("button", { name: "Dokumente hochladen", exact: true }).click();
+    // The form is a dialog; the list behind it has preview buttons named
+    // "Vorschau: Released discharge note" (60dd6151d), which /Note/i also matches.
+    const uploadDialog = page.getByRole("dialog");
+    await expect(uploadDialog).toBeVisible();
 
     await chooseComboboxOption(
       page,
-      page.getByRole("combobox", { name: /Kategorie|Category/i }),
+      uploadDialog.getByRole("combobox", { name: /Kategorie|Category/i }),
       /Versicherungsdokument|Insurance/i,
     );
-    await page.getByLabel(/Titel|Название|Title/i).fill("Insurance card April");
+    await uploadDialog.getByLabel(/Titel|Название|Title/i).fill("Insurance card April");
     // The app's own file picker: localized button, the chosen file's name.
-    await expect(page.getByText(/Datei auswählen|Выбрать файл/)).toBeVisible();
-    await page
+    await expect(uploadDialog.getByText(/Datei auswählen|Выбрать файл/)).toBeVisible();
+    await uploadDialog
       .getByLabel(/Datei|Файл|File/i)
       .setInputFiles({
         name: "insurance-card.pdf",
         mimeType: "application/pdf",
         buffer: Buffer.from("insurance-card"),
       });
-    await expect(page.locator('[data-slot="file-picker-selection"]')).toHaveText("insurance-card.pdf");
-    await page
+    await expect(uploadDialog.locator('[data-slot="file-picker-selection"]')).toHaveText("insurance-card.pdf");
+    await uploadDialog
       .getByLabel(/Notiz|Заметка|Note/i)
       .fill("Front and back scanned.");
     const uploadRequest = page.waitForRequest((request) =>
       request.method() === "POST" && new URL(request.url()).pathname.endsWith("/me/documents/upload"),
     );
-    await page
+    await uploadDialog
       .getByRole("button", {
         name: /Datei senden|Upload senden|Отправить загрузку|Send upload/i,
       })
@@ -1049,15 +1059,16 @@ test.describe("patient portal smoke flows", () => {
       await page.setViewportSize({ width, height: 900 });
       const exportButton = slot.getByRole("button", { name: "Meine Daten exportieren" });
       const refreshButton = slot.getByRole("button", { name: "Aktualisieren" });
-      const menuButton = slot.getByRole("button", { name: "Weitere Bereiche" });
       const bell = topbar.getByRole("button", { name: "Benachrichtigungen" });
-      const language = topbar.getByRole("button", { name: "Sprache wechseln" });
+      // Patients switch DE/RU/EN/ES in one group (aa9089829); the "Weitere Bereiche"
+      // menu is gone, the sections live in the side navigation (c252bcd9c).
+      const language = topbar.getByRole("group", { name: "Sprache wählen" });
       await expect(exportButton).toBeVisible();
-      const [exportBox, refreshBox, menuBox, bellBox, languageBox] = await Promise.all(
-        [exportButton, refreshButton, menuButton, bell, language].map((locator) => locator.boundingBox()),
+      const [exportBox, refreshBox, bellBox, languageBox] = await Promise.all(
+        [exportButton, refreshButton, bell, language].map((locator) => locator.boundingBox()),
       );
       expect(exportBox!.x + exportBox!.width, `${width}: export before refresh`).toBeLessThanOrEqual(refreshBox!.x);
-      expect(menuBox!.x + menuBox!.width, `${width}: page actions before the bell`).toBeLessThanOrEqual(bellBox!.x);
+      expect(refreshBox!.x + refreshBox!.width, `${width}: page actions before the bell`).toBeLessThanOrEqual(bellBox!.x);
       expect(languageBox!.x + languageBox!.width, `${width}: language switch on screen`).toBeLessThanOrEqual(width);
       const header = await topbar.evaluate((element) => ({
         scrollWidth: element.scrollWidth,
@@ -1073,8 +1084,7 @@ test.describe("patient portal smoke flows", () => {
     await expect(page.getByText("Offene Datenschutzanfragen", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/Unbekannter Wert/i)).toHaveCount(0);
 
-    await slot.getByRole("button", { name: "Weitere Bereiche" }).click();
-    await page.getByRole("menuitem", { name: "Meine Dokumente" }).click();
+    await page.getByRole("navigation", { name: "Navigation" }).getByRole("link", { name: "Meine Dokumente" }).click();
     await expect(page).toHaveURL(/\/documents$/);
 
     await expect(slot.getByRole("heading")).toHaveCount(0);
@@ -1269,9 +1279,11 @@ test.describe("patient portal smoke flows", () => {
         const geometry = await page.locator("main").evaluate((el) => ({ client: el.clientWidth, scroll: el.scrollWidth }));
         expect(geometry.scroll).toBeLessThanOrEqual(geometry.client + 1);
         if (name === "dashboard") {
-          await expect(page.locator("main nav a")).toHaveCount(4);
-          await expect(page.getByText("GMED auf dem Smartphone", { exact: true })).toBeVisible();
-          await expect(page.getByText("Im Browser-Menü „Zum Startbildschirm“ wählen.")).not.toBeVisible();
+          // The overview has no shortcut tiles and no «GMED auf dem Smartphone» block
+          // (owner 2026-11-28, c252bcd9c); the sections are in the side navigation.
+          await expect(page.locator("main nav")).toHaveCount(0);
+          await expect(page.getByText("GMED auf dem Smartphone", { exact: true })).toHaveCount(0);
+          await expect(page.getByRole("main").getByRole("heading", { name: "Nächste Schritte" })).toBeVisible();
         }
         if (name === "documents" || name === "services") await expect(page.locator("main form")).toHaveCount(0);
         await page.screenshot({ path: testInfo.outputPath(`${name}.png`), animations: "disabled" });
@@ -1360,8 +1372,9 @@ test.describe("patient portal smoke flows", () => {
       concierge_score: null,
       treatment_success: null,
     });
+    // The metric exists twice: a phone-only list and the desktop strip (98eb79a38).
     await expect(
-      page.getByText(/Abgegebene Rückmeldungen|Submitted feedback/i),
+      page.getByText(/Abgegebene Rückmeldungen|Submitted feedback/i).filter({ visible: true }),
     ).toBeVisible();
 
     const feedbackCard = page

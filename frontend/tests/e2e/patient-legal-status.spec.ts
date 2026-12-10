@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { emptyPatientConsentState } from "./helpers";
 
 // "Правовой статус" of the patient card (owner decision 2026-10-12): DSGVO
 // consent and the confidentiality release follow signed documents only. The
@@ -221,6 +222,9 @@ async function mount(page: Page, lang: Lang, width: Width, options: { dsgvoRevok
     if (path === "/document-signatures/statuses" && options.demo) {
       return route.fulfill({ json: [{ document_id: releaseId, test_mode: true,
         status: "completed", result_document_id: "synthetic-demo-bundle" }] });
+    }
+    if (path === `/patients/${patientId}/consent-choices`) {
+      return route.fulfill({ json: emptyPatientConsentState(patientId) });
     }
     if (path === `/patients/${patientId}/update` && request.method() === "POST") {
       state.updates.push(request.postDataJSON() as Record<string, unknown>);

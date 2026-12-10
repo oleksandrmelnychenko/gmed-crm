@@ -193,6 +193,15 @@ async function openPatientsAsCeo(page: Page) {
   await loginAsCeo(page).then(() => page.goto("/patients"));
 }
 
+// The colour a person sees on a cell. Pinned cells (the patient column) lay the row
+// colour as a gradient over an opaque card background since 60278971b (2026-11-17),
+// so their `background-color` is always the card; the row colour is the gradient.
+function paintedBackground(element: Element) {
+  const style = getComputedStyle(element);
+  const layer = /^linear-gradient\((.+?), \1\)$/.exec(style.backgroundImage);
+  return layer ? layer[1] : style.backgroundColor;
+}
+
 test.describe("patients data-table", () => {
   test.beforeEach(async ({ page }) => {
     await mockAuth(page);
@@ -256,9 +265,7 @@ test.describe("patients data-table", () => {
 
     const firstRow = page.locator('[role="row"][aria-rowindex="2"]');
     const patientCell = firstRow.locator('[role="cell"][data-column-id="patient"]');
-    const beforeHover = await patientCell.evaluate((element) =>
-      getComputedStyle(element).backgroundColor,
-    );
+    const beforeHover = await patientCell.evaluate(paintedBackground);
 
     await firstRow.hover();
 
@@ -266,18 +273,14 @@ test.describe("patients data-table", () => {
     // pointer arrives is still the resting one: wait until the fade has begun
     // and is over, then compare the colour the user ends up seeing.
     await expect
-      .poll(() =>
-        patientCell.evaluate((element) => getComputedStyle(element).backgroundColor),
-      )
+      .poll(() => patientCell.evaluate(paintedBackground))
       .not.toBe(beforeHover);
     await expect
       .poll(() =>
         patientCell.evaluate((element) => element.getAnimations().length),
       )
       .toBe(0);
-    const afterHover = await patientCell.evaluate((element) =>
-      getComputedStyle(element).backgroundColor,
-    );
+    const afterHover = await patientCell.evaluate(paintedBackground);
 
     expect(afterHover).not.toBe(beforeHover);
     await expect
@@ -552,11 +555,16 @@ test.describe("patients data-table", () => {
     expect(className ?? "").toContain("data-table-cell");
     await expect(emailCell.locator('[data-patient-cell-render="email"]')).toBeVisible();
 
-    const [emailBackground, patientBackground] = await Promise.all([
-      emailCell.evaluate((element) => getComputedStyle(element).backgroundColor),
-      patientCell.evaluate((element) => getComputedStyle(element).backgroundColor),
-    ]);
-    expect(emailBackground).toBe(patientBackground);
+    // Polled: if the pointer rests on the row, the unpinned cell fades its colour.
+    await expect
+      .poll(async () => {
+        const [emailBackground, patientBackground] = await Promise.all([
+          emailCell.evaluate(paintedBackground),
+          patientCell.evaluate(paintedBackground),
+        ]);
+        return emailBackground === patientBackground ? "same" : `${emailBackground} vs ${patientBackground}`;
+      })
+      .toBe("same");
 
     const topCellColumn = await emailCell.evaluate((element) => {
       const rect = element.getBoundingClientRect();

@@ -23,7 +23,9 @@ async function mount(page: Page, lang: "ru" | "de", empty = false, view = "clini
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
   });
   await page.route("**/medication-plan-harness?*", route => route.fulfill({ contentType: "text/html", body: `
-    <html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"></head><body><div id="root"></div><script type="module">
+    <html><head><meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- html/body/#root clip overflow since 98eb79a38; in the app the shell's main scrolls, here #root does. -->
+    <style>#root { overflow-y: auto; }</style></head><body><div id="root"></div><script type="module">
     import RefreshRuntime from '/@react-refresh'; RefreshRuntime.injectIntoGlobalHook(window);
     window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => (type) => type;
     window.__vite_plugin_react_preamble_installed__ = true;

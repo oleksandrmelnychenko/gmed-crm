@@ -184,15 +184,19 @@ test("the profile editor reads the patient's passport scan as a proposal", async
   const proposal = sheet.getByTestId("patient-profile-id-recognition-proposal");
   await expect(proposal).toBeVisible();
   expect(recognitions).toEqual(["scan-passport"]);
-  // Only the fields the card has: no type, no country.
   await expect(proposal).toContainText("L898902C3");
   await expect(proposal).toContainText("15.04.2031");
-  await expect(proposal).not.toContainText("Страна выдачи");
+  // The card keeps the whole document since 82426fa8a (2026-12-05): type and
+  // country of issue are offered too, ticked like any empty verified field.
+  await expect(proposal.getByTestId("patient-profile-id-recognition-document-type")).toHaveAttribute("data-state", "fill");
+  await expect(proposal.getByTestId("patient-profile-id-recognition-document-country")).toContainText("Страна выдачи");
   // Nothing is taken before the confirmation.
   await expect(sheet.locator('input[value="L898902C3"]')).toHaveCount(0);
   await sheet.getByTestId("patient-profile-id-recognition-apply").click();
   await expect(sheet.locator('input[value="L898902C3"]')).toHaveCount(1);
   await sheet.getByRole("button", { name: "Сохранить пациента", exact: true }).click();
   await expect(sheet).toBeHidden();
-  expect(savedBody).toMatchObject({ passport_number: "L898902C3", passport_expiry: "2031-04-15" });
+  expect(savedBody).toMatchObject({
+    passport_number: "L898902C3", passport_expiry: "2031-04-15", id_document_type: "passport", id_issuing_country: "UA",
+  });
 });

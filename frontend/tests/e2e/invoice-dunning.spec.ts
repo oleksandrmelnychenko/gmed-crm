@@ -11,7 +11,7 @@ async function prepare(page: Page, lang = "ru") {
     balance_due: "2963.10", paid_amount: "0", notes: null, paid_at: null,
     available_prepayments: [], prepayment_allocations: [], line_items: [],
   };
-  const state = { invoice, events: [] as Record<string, unknown>[], writes: [] as Record<string, unknown>[], error: "", errors: [] as string[] };
+  const state = { invoice, events: [] as Record<string, unknown>[], writes: [] as Record<string, unknown>[], error: "", errors: [] as string[], detailLoads: 0 };
   page.on("pageerror", error => state.errors.push(error.message));
   await page.clock.setFixedTime(new Date("2026-09-07T12:00:00Z"));
   await page.addInitScript(language => {
@@ -26,7 +26,10 @@ async function prepare(page: Page, lang = "ru") {
     if (path === "/me") body = { id: "dunning-qa", name: "Invoice QA", email: "qa@example.org", role: "billing" };
     if (path === "/auth/refresh") body = { access_token: "dunning-qa-token", refresh_token: "dunning-qa-refresh", expires_in: 900 };
     if (path === "/invoices") body = { items: [invoice], total: 1, page: 1, per_page: 50, total_pages: 1 };
-    if (path === `/invoices/${invoiceId}`) body = invoice;
+    if (path === `/invoices/${invoiceId}`) {
+      state.detailLoads += 1;
+      body = invoice;
+    }
     if (/\/invoices\/[^/]+\/(payments|credit-notes|refunds)$/.test(path)) body = { items: [] };
     if (path === "/invoices/accounting-ledger") body = { year: 2026, summary: {}, monthly: [], entries: [] };
     if (path === `/invoices/${invoiceId}/dunning`) {
@@ -49,7 +52,11 @@ test("draft reminders are blocked before opening the form, without a how-to text
   const state = await prepare(page);
   state.invoice.status = "draft";
   await page.goto(`/invoices?invoice=${invoiceId}`);
-  await expect(page.getByRole("button", { name: "Добавить напоминание", exact: true })).toBeDisabled();
+  // A draft offers no reminder action at all, not even a disabled one (a25a61816, QA 2026-11-16 B-3).
+  const detail = page.getByRole("dialog", { name: /INV-DUNNING-QA/ });
+  await expect(detail.getByText("Нет событий по просрочке", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(detail.getByRole("button", { name: "Добавить напоминание", exact: true })).toHaveCount(0);
+  await expect(detail.getByRole("button", { name: "Отправить последнее требование", exact: true })).toHaveCount(0);
   await expect(page.locator("#invoice-dunning-block-reason")).toHaveCount(0);
   expect(state.writes).toEqual([]);
   expect(state.errors).toEqual([]);
@@ -86,9 +93,19 @@ test("server rejection is translated, and refreshing rechecks the invoice", asyn
   await expect(dialog).toContainText("Senden Sie zuerst die Rechnung");
   await expect(dialog).not.toContainText(state.error);
   await dialog.screenshot({ path: testInfo.outputPath("dunning-de-mobile-error.png") });
+  const loadsBeforeRefresh = state.detailLoads;
   await dialog.getByRole("button", { name: "Aktualisieren", exact: true }).click();
+  await expect.poll(() => state.detailLoads).toBeGreaterThan(loadsBeforeRefresh);
   await expect(dialog.getByRole("button", { name: "Mahnung hinzufügen", exact: true })).toBeDisabled();
-  await expect(dialog).toContainText("Für Entwürfe sind keine Mahnungen möglich");
+  await expect(dialog).not.toContainText("Senden Sie zuerst die Rechnung");
+  // The draft reason is not spelled out as a how-to text any more (24b9f93b6, owner rule QA3).
+  await expect(dialog).not.toContainText("Für Entwürfe sind keine Mahnungen möglich");
+  await dialog.getByRole("button", { name: "Abbrechen", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  // The rechecked draft offers no reminder action at all (a25a61816).
+  const detail = page.getByRole("dialog", { name: /INV-DUNNING-QA/ });
+  await expect(detail.getByText("Keine Mahnereignisse", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(detail.getByRole("button", { name: "Mahnung hinzufügen", exact: true })).toHaveCount(0);
   expect(state.writes).toHaveLength(1);
   expect(state.errors).toEqual([]);
 });
@@ -103,8 +120,9 @@ test("the next level waits for the reminder's deadline; automatic reminders are 
   await page.goto(`/invoices?invoice=${invoiceId}`);
   await expect(page.getByRole("button", { name: "Добавить напоминание", exact: true })).toBeDisabled();
   await expect(page.locator("#invoice-dunning-deadline")).toContainText("с 22.09.2026");
-  await expect(page.getByText("Создано автоматически: срок оплаты истёк.")).toBeVisible();
-  await expect(page.getByText("Система", { exact: true }).first()).toBeVisible();
+  // The table also keeps a hidden mobile card list (19ede1ad5): read the visible row.
+  await expect(page.getByRole("cell", { name: "Создано автоматически: срок оплаты истёк.", exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Система", exact: true })).toBeVisible();
   expect(state.writes).toEqual([]);
   expect(state.errors).toEqual([]);
 });

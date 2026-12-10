@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { chooseComboboxOption, pickerSection, pickerValueInput } from "./helpers";
+import { chooseComboboxOption, pickerSection } from "./helpers";
 
 const orderId = "00000000-0000-0000-0000-000000000901";
 const patientId = "00000000-0000-0000-0000-000000000301";
@@ -115,15 +115,22 @@ async function refresh(page: Page, type = "order.process_gates_updated") {
 }
 
 // The overview shows the headline money tiles; the full calculation, including
-// the per-service table, sits in a collapsed disclosure below them.
+// the per-service table, sits on «Счета по заказу» and the overview opens it
+// (01e54c7f8, 2026-11-29).
 function orderFinance(page: Page, lang = "ru") {
   return page.locator("section").filter({has:page.getByRole("heading", {name:lang === "de" ? "Finanzen des Auftrags" : "Деньги по заказу", exact:true})});
 }
 
+function fullEconomics(page: Page) {
+  return page.getByTestId("order-full-economics");
+}
+
 async function openFullEconomics(page: Page, lang = "ru") {
-  const summary = orderFinance(page, lang).locator("summary", {hasText:lang === "de" ? "Vollständige Finanzübersicht" : "Показать полный финансовый расчёт"});
-  await summary.click();
-  await expect(summary.locator("xpath=..")).toHaveAttribute("open", "");
+  await orderFinance(page, lang).getByRole("button", {
+    name:lang === "de" ? "Vollständige Wirtschaftlichkeit & Rechnungen öffnen" : "Открыть полную экономику и счета",
+  }).click();
+  await expect(page).toHaveURL(/section=commercial.*sub=invoices/);
+  await expect(fullEconomics(page)).toBeVisible();
 }
 
 // Order total tile in the workspace header, shown on every section.
@@ -164,8 +171,9 @@ for (const lang of ["ru", "de"]) {
 
     economics.margin_visible = false;
     await page.setViewportSize({ width: 1720, height: 1120 });
+    // The reload stays on the full calculation.
     await page.reload();
-    await openFullEconomics(page, lang);
+    await expect(fullEconomics(page)).toBeVisible();
     await expect(table.getByRole("columnheader")).toHaveCount(3);
     await section.getByRole("button", { name: lang === "ru" ? /Колонки/ : /Spalten/ }).click();
     await expect(section.getByRole("menuitemcheckbox")).toHaveCount(3);
@@ -283,13 +291,15 @@ for (const lang of ["ru", "de"]) {
       await expect(heading).toBeVisible();
       expect((await page.getByTestId("order-header-name").boundingBox())!.width).toBeGreaterThan(width === 390 ? 250 : 300);
       expect(await heading.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-      const economics = orderFinance(page, lang);
-      // Four headline tiles, then plan (4) and actual state (11: billed, received, open,
-      // open invoices, advance available, patient credit, paid directly, and four margin
-      // tiles) once the full calculation is open.
-      await expect(economics.locator("dd:visible")).toHaveCount(4);
+      // Four headline tiles on the overview; the full calculation repeats them,
+      // then plan (4) and actual state (9: billed revenue, open invoices, advance
+      // available, patient credit, paid directly, and four margin tiles).
+      await expect(orderFinance(page, lang).locator("dd:visible")).toHaveCount(4);
+      const headlineOverflow = await orderFinance(page, lang).locator("dd").evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.textContent));
+      expect(headlineOverflow).toEqual([]);
       await openFullEconomics(page, lang);
-      await expect(economics.locator("dd:visible")).toHaveCount(19);
+      const economics = fullEconomics(page);
+      await expect(economics.locator("dd:visible")).toHaveCount(17);
       const overflow = await economics.locator("dd").evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.textContent));
       expect(overflow).toEqual([]);
       await page.screenshot({path:`test-results/design-qa/order-overview-${lang}-${width}.png`, fullPage:true});
@@ -311,7 +321,7 @@ test("advance phase prevents duplicate requests and shows a server error in the 
     await route.fulfill({status:409, json:{error:"Phase is blocked by a new invoice"}});
   });
   await page.goto(`/orders/${orderId}`);
-  const advance = page.getByRole("button", {name:/Перейти в Исполнение/});
+  const advance = page.getByRole("button", {name:/Перейти в «Исполнение»/});
   await advance.click();
   const disabled = await advance.isDisabled();
   finish();
@@ -321,30 +331,45 @@ test("advance phase prevents duplicate requests and shows a server error in the 
   expect(requests).toBe(1);
 });
 
+// The plan note sits in step 2 «План пациенту и портал» of planning, next to
+// the agreement status, with its own save (01e54c7f8, 26638402a).
+async function openPlanNote(page: Page) {
+  await page.goto(`/orders/${orderId}?section=planning&step=plan`);
+  const note = page.getByTestId("order-plan-agreement").getByTestId("order-plan-note");
+  await expect(note).toBeVisible();
+  return note;
+}
+
 test("background updates preserve an edited planning note and saving makes it clean", async ({page}) => {
   const {order, writes} = await prepare(page);
-  await page.goto(`/orders/${orderId}?section=planning`);
-  const note = page.locator("textarea").filter({hasText:"Saved plan"});
-  await expect(note).toBeVisible();
+  const note = await openPlanNote(page);
+  await expect(note).toHaveValue("Saved plan");
   await note.fill("Unsent planning note");
   await expect(orderTotal(page)).toHaveText(/12.500|12 500/);
   order.total_estimated = "13500";
   await refresh(page);
   await expect(orderTotal(page)).toHaveText(/13.500|13 500/);
-  await expect(page.locator("textarea").first()).toHaveValue("Unsent planning note");
-  const save = page.getByRole("button", {name:/Сохранить/}).last();
+  await expect(note).toHaveValue("Unsent planning note");
+  const save = page.getByTestId("order-plan-save-note");
   await save.click();
   await expect.poll(() => writes.filter(write => write.path.endsWith("/planning-preparation")).length).toBe(1);
-  await expect(save).toBeDisabled();
+  expect(writes.find(write => write.path.endsWith("/planning-preparation"))?.body).toEqual({treatment_plan_note:"Unsent planning note"});
+  // Clean again: the save is offered only for an unsaved note.
+  await expect(save).toHaveCount(0);
+  await expect(note).toHaveValue("Unsent planning note");
 });
 
 test("readiness exposes lifecycle history and realtime phase changes update navigation", async ({page}) => {
   const {order} = await prepare(page);
-  await page.goto(`/orders/${orderId}?section=gates&taxonomy=specialty-1`);
+  // The order history sits under «Наблюдение и задачи» → tasks (01e54c7f8).
+  await page.goto(`/orders/${orderId}?section=followup&sub=tasks&taxonomy=specialty-1`);
+  await page.locator("summary", {hasText:/^История \(1\)/}).click();
   await expect(page.getByText("Intake history marker", {exact:true})).toBeVisible();
+  await expect(page.getByTestId("order-phase-position")).toHaveText("Этап 2 из 5");
   order.phase = "execution";
   await refresh(page, "order.phase_changed");
-  const execution = page.locator('[data-workspace-rail="order"]').getByRole("link", {name:"Исполнение", exact:true});
+  await expect(page.getByTestId("order-phase-position")).toHaveText("Этап 3 из 5");
+  const execution = page.locator('[data-workspace-rail="order"]').getByRole("link", {name:"Визиты и исполнение", exact:true});
   await expect(execution).toBeVisible();
   await expect(execution).toHaveAttribute("href", /taxonomy=specialty-1/);
 });
@@ -356,8 +381,11 @@ for (const width of [1440, 390]) {
     order.phase = "closure";
     await page.goto(`/orders/${orderId}`);
     const rail = page.locator(`[data-workspace-rail="${width === 390 ? "order-mobile" : "order"}"]`);
-    for (const section of ["gates", "planning", "execution", "followup", "workflow", "services", "invoices"]) {
-      const link = rail.locator(`a[href*="section=${section}"]`);
+    // Five sections since 01e54c7f8; the overview link carries no section.
+    for (const section of ["planning", "execution", "followup", "commercial", "overview"]) {
+      const link = section === "overview"
+        ? rail.locator(`a[href="/orders/${orderId}"]`)
+        : rail.locator(`a[href*="section=${section}"]`);
       await link.click();
       await expect(link).toHaveAttribute("aria-current", "page");
       await expect(page.getByRole("heading", {name:"Toni Müller", exact:true})).toBeVisible();
@@ -377,7 +405,13 @@ for (const [section, note, endpoint] of [
   test(`${section} saves edited notes and retains edits after background updates`, async ({page}) => {
     const {order, writes} = await prepare(page);
     order.phase = "closure";
+    if (section === "execution") {
+      // Execution keeps one note: the deviation note behind its toggle; the
+      // summary field is gone (187f72227, 2026-12-01).
+      order.execution_flow.deviation_note = note;
+    }
     await page.goto(`/orders/${orderId}?section=${section}`);
+    if (section === "execution") await page.getByTestId("order-execution-deviation-toggle").click();
     const input = page.locator("textarea").filter({hasText:note});
     await input.fill("Updated note");
     const response = page.waitForResponse(res => res.url().endsWith(`/orders/${orderId}`));
@@ -394,8 +428,7 @@ for (const [section, note, endpoint] of [
 
 test("a failed background refresh leaves the form editable and its error visible", async ({page}) => {
   await prepare(page);
-  await page.goto(`/orders/${orderId}?section=planning`);
-  const note = page.locator("textarea").first();
+  const note = await openPlanNote(page);
   await note.fill("Keep this note");
   await page.route(`**/api/v1/orders/${orderId}`, route => route.fulfill({status:503, json:{error:"Temporary outage"}}));
   await refresh(page);
@@ -417,7 +450,7 @@ test("planning starts a new appointment of the order and comes back to it", asyn
   expect(href.searchParams.get("return_to")).toContain("section=planning");
 });
 
-test("planning lists the order's appointments by day and by doctor (plan stage 2)", async ({page}) => {
+test("planning lists the order's appointments by day (plan stage 2)", async ({page}) => {
   await prepare(page);
   const item = (id: string, overrides: Record<string, unknown>) => ({
     id, title: id, appointment_type: "medical", time_start: null, time_end: null, status: "planned", location: null,
@@ -433,27 +466,34 @@ test("planning lists the order's appointments by day and by doctor (plan stage 2
   }}));
   await page.goto(`/orders/${orderId}?section=planning`);
   const plan = page.getByTestId("order-planned-appointments");
-  // A planner starts with the doctors (plan stage 3).
-  await plan.getByRole("button", {name: "По дням"}).click();
+  // A planner starts on the grid; «Список» lists the visits by day. The view by
+  // doctor is gone since the grid took over planning (21d721298, 2026-12-01).
+  await plan.getByRole("button", {name: "Список"}).click();
+  await expect(plan.getByRole("button", {name: "По врачам"})).toHaveCount(0);
   await expect(plan.getByRole("heading", {level: 3})).toHaveText(["Пн, 02.11.2026", "Вт, 03.11.2026"]);
   await expect(plan).toContainText("08:30–09:30");
   await expect(plan).toContainText("Переводчик: Olga Test");
   await expect(plan).not.toContainText("Abgesagt");
-  await plan.getByRole("button", {name: "По врачам"}).click();
-  await expect(plan.getByRole("heading", {level: 3})).toHaveText([/Dr. Weber.*Klinik Nord/, /Dr. Klein.*Klinik Nord/]);
-  const followup = plan.getByRole("listitem").filter({has: page.getByRole("link", {name: "Nachbesprechung", exact: true})});
-  await expect(followup).toContainText("Вт, 03.11.2026");
+  // Each visit names its doctor and clinic under its day.
+  const tuesday = plan.getByTestId("order-planned-appointments-group").filter({has: page.getByRole("heading", {name: "Вт, 03.11.2026"})});
+  const cardiology = tuesday.getByRole("listitem").filter({has: page.getByRole("link", {name: "Kardiologie", exact: true})});
+  await expect(cardiology).toContainText("Dr. Klein");
+  await expect(cardiology).toContainText("Klinik Nord");
+  const followup = tuesday.getByRole("listitem").filter({has: page.getByRole("link", {name: "Nachbesprechung", exact: true})});
   await expect(followup).toContainText("13:00");
+  await expect(followup).toContainText("Dr. Weber");
   const href = await plan.getByRole("link", {name: "MRT Abdomen"}).getAttribute("href");
   expect(href).toContain("appointment=MRT%20Abdomen");
   expect(href).toContain("return_to=");
 });
 
-test("planning adds visits right under the doctors and a new doctor (plan stage 3)", async ({page}) => {
+test("planning adds a doctor outside the order on the grid and books the visit with him (plan stage 3)", async ({page}) => {
+  // The add rows under each doctor gave way to the grid (21d721298, 2026-12-01):
+  // a clicked time offers the order's doctors and «Добавить врача» for another one.
+  await page.clock.setFixedTime(new Date("2026-11-13T09:00:00+01:00"));
   await prepare(page);
-  const created: Array<Record<string, unknown>> = [];
-  let pipelineLoads = 0;
-  const pipeline = () => ({
+  const batches: Array<{dry_run: boolean; items: Array<Record<string, unknown>>}> = [];
+  await page.route(`**/api/v1/orders/${orderId}/pipeline`, route => route.fulfill({json: {
     order_id: orderId, phase: "intake", status: "active", stages: [], medical: {visible: false, required: false},
     care_team: [
       {provider_id: "klinik", provider_name: "Klinik Nord", provider_type: "medical", doctor_id: "weber", doctor_name: "Dr. Weber",
@@ -466,17 +506,15 @@ test("planning adds visits right under the doctors and a new doctor (plan stage 
     appointments: [
       {id: "visit-1", title: "Kardiologie", appointment_type: "medical", date: "2026-11-16", time_start: "08:30", time_end: "09:30",
        status: "planned", location: "Klinik Nord", provider_id: "klinik", provider_name: "Klinik Nord", doctor_id: "weber",
-       doctor_name: "Dr. Weber", interpreter_name: null, interpreter_response: null},
+       doctor_name: "Dr. Weber", interpreter_name: null, interpreter_response: null, portal_released_at: null},
     ],
-  });
-  await page.route(`**/api/v1/orders/${orderId}/pipeline`, route => {
-    pipelineLoads += 1;
-    return route.fulfill({json: pipeline()});
-  });
-  await page.route(/\/api\/v1\/appointments$/, route => {
-    if (route.request().method() !== "POST") return route.fallback();
-    created.push(route.request().postDataJSON());
-    return route.fulfill({json: {id: `new-${created.length}`}});
+  }}));
+  await page.route(`**/api/v1/orders/${orderId}/appointments/busy**`, route => route.fulfill({json: {items: []}}));
+  await page.route(`**/api/v1/orders/${orderId}/appointments/batch`, route => {
+    const body = route.request().postDataJSON();
+    batches.push(body);
+    if (body.dry_run) return route.fulfill({json: {ok: true, failures: []}});
+    return route.fulfill({status: 201, json: {created: body.items.map((_: unknown, index: number) => ({index, id: `new-${index}`}))}});
   });
   await page.route(/\/api\/v1\/providers(\?.*)?$/, route => route.fulfill({json: [
     {id: "labor", name: "Labor Süd", provider_type: "medical", address_city: "Berlin", fachbereich: null},
@@ -487,59 +525,42 @@ test("planning adds visits right under the doctors and a new doctor (plan stage 
   ]}));
 
   await page.goto(`/orders/${orderId}?section=planning`);
-  const plan = page.getByTestId("order-planned-appointments");
-  // A planner starts on the grid (plan stage 6); the rows stay under «По врачам».
-  await plan.getByRole("button", {name: "По врачам"}).click();
-  await expect(plan.getByRole("heading", {level: 3})).toHaveText([/Dr. Weber/, /Dr. Klein/]);
-  // The add rows stay closed until «+ Приём» of a doctor opens one.
-  await expect(plan.getByTestId("order-appointment-entry")).toHaveCount(0);
-  await plan.getByTestId("order-planned-appointments-add-visit").first().click();
-  await expect(plan.getByTestId("order-appointment-entry")).toHaveCount(1);
+  const planner = page.getByTestId("order-visit-planner");
+  await expect(planner).toContainText("Пн, 16.11.2026");
+  await planner.locator('[data-testid="order-visit-planner-day"][data-date="2026-11-17"] [data-slot-time="10:00"]').click();
+  const choose = planner.getByTestId("order-visit-planner-choose");
+  // The order's doctors; the hotel of the care team is no doctor.
+  await expect(choose.getByTestId("order-visit-planner-doctor")).toHaveText([/Dr. Weber/, /Dr. Klein/]);
 
-  // Weber's row starts on his last visit day; Klein has no visit yet.
-  const weberRow = plan.getByTestId("order-appointment-entry").first();
-  const pickerValue = (label: RegExp) =>
-    pickerValueInput(weberRow, label);
-  const typeInto = async (label: RegExp, digits: string) => {
-    await weberRow.getByRole("group", {name: label}).getByRole("spinbutton").first().click();
-    await page.keyboard.type(digits, {delay: 120});
-  };
-  await expect(pickerValue(/^Дата$/)).toHaveValue("16.11.2026");
-  await weberRow.getByRole("button", {name: "Добавить"}).click();
-  await expect(weberRow.getByRole("alert")).toContainText("Название");
-  expect(created).toHaveLength(0);
-
-  const loadsBefore = pipelineLoads;
-  await typeInto(/^Начало/, "1300");
-  await weberRow.getByRole("textbox", {name: "Название"}).click();
-  // The end follows the start by 60 minutes until it is typed by hand.
-  await expect(pickerValue(/^Конец/)).toHaveValue("14:00");
-  await typeInto(/^Конец/, "1330");
-  await weberRow.getByRole("textbox", {name: "Название"}).fill("Nachbesprechung");
-  await weberRow.getByRole("button", {name: "Добавить"}).click();
-  await expect.poll(() => created.length).toBe(1);
-  expect(created[0]).toMatchObject({
-    patient_id: patientId, order_id: orderId, provider_id: "klinik", doctor_id: "weber",
-    appointment_type: "medical", title: "Nachbesprechung", date: "2026-11-16", time_start: "13:00", time_end: "13:30",
-    location: "Klinik Nord",
-  });
-  await expect(weberRow.getByRole("textbox", {name: "Название"})).toHaveValue("");
-  await expect(pickerValue(/^Дата$/)).toHaveValue("16.11.2026");
-  await expect.poll(() => pipelineLoads).toBeGreaterThan(loadsBefore);
-
-  // A doctor outside the order joins the plan with a row of his own.
-  await plan.getByRole("button", {name: "Добавить врача"}).click();
-  const picker = plan.getByTestId("order-planning-doctor-picker");
+  // A doctor outside the order joins from «Добавить врача»; non-medical providers are not offered.
+  await choose.getByRole("button", {name: "Добавить врача"}).click();
+  const picker = planner.getByTestId("order-planning-doctor-picker");
   await picker.getByRole("combobox", {name: "Клиника / провайдер"}).click();
   await expect(page.getByRole("option", {name: /Hotel Mitte/})).toHaveCount(0);
   await page.keyboard.press("Escape");
   await chooseComboboxOption(page, picker.getByRole("combobox", {name: "Клиника / провайдер"}), /Labor Süd/);
   await chooseComboboxOption(page, picker.getByRole("combobox", {name: "Врач"}), "Dr. Roth");
   await picker.getByRole("button", {name: "Добавить"}).click();
-  await expect(plan.getByRole("heading", {level: 3})).toHaveText([/Dr. Weber/, /Dr. Klein/, /Dr. Roth.*Labor Süd/]);
-  // One add row at a time: Weber's stays open, Klein and Roth offer «+ Приём».
-  await expect(plan.getByTestId("order-appointment-entry")).toHaveCount(1);
-  await expect(plan.getByTestId("order-planned-appointments-add-visit")).toHaveCount(2);
+
+  // He takes the clicked time at once, for the default hour.
+  const editor = planner.getByTestId("order-visit-planner-editor");
+  await editor.getByRole("button", {name: "Готово"}).click();
+  const row = planner.getByTestId("order-visit-planner-plan-row");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Dr. Roth");
+  // He stays among the doctors for the next clicked time.
+  await planner.locator('[data-testid="order-visit-planner-day"][data-date="2026-11-18"] [data-slot-time="10:00"]').click();
+  await expect(choose.getByTestId("order-visit-planner-doctor")).toHaveText([/Dr. Weber/, /Dr. Klein/, /Dr. Roth/]);
+  await choose.getByRole("button", {name: "Отмена"}).click();
+
+  await planner.getByTestId("order-visit-planner-create").click();
+  await expect(planner.getByTestId("order-visit-planner-notice")).toContainText("Создано приёмов: 1");
+  const saved = batches.filter(batch => !batch.dry_run);
+  expect(saved).toHaveLength(1);
+  // A visit ahead is titled by its clinic, never its doctor (fc883d27e).
+  expect(saved[0].items).toEqual([
+    expect.objectContaining({provider_id: "labor", doctor_id: "roth", date: "2026-11-17", time_start: "10:00", time_end: "11:00", title: "Labor Süd"}),
+  ]);
 });
 
 test("planning lays doctors out on the grid and creates every visit at once (plan stage 6)", async ({page}) => {
@@ -650,18 +671,24 @@ test("planning lays doctors out on the grid and creates every visit at once (pla
 
   // Bug 77: the plan not created yet survives another view and a reload, and
   // «Показать план пациенту» waits for it instead of showing the patient less.
+  // The release sits in step 2 «План пациенту и портал» (01e54c7f8).
   const section = page.getByTestId("order-planned-appointments");
-  await expect(section.getByTestId("order-plan-release-blocker")).toHaveText("Сначала создайте приёмы (2)");
-  await expect(section.getByTestId("order-plan-release")).toBeDisabled();
-  await section.getByRole("button", {name: "По дням"}).click();
+  const portal = page.getByTestId("order-plan-portal-card");
+  await page.getByTestId("order-planning-step-tab-plan").click();
+  await expect(portal.getByTestId("order-plan-release-blocker")).toHaveText("Сначала создайте приёмы (2)");
+  await expect(portal.getByTestId("order-plan-release")).toBeDisabled();
+  await page.getByTestId("order-planning-step-tab-appointments").click();
+  await section.getByRole("button", {name: "Список"}).click();
   await expect(planner).toHaveCount(0);
   await expect(section.getByTestId("order-planned-appointments-grid-pending")).toHaveText("2");
   await page.reload();
   await expect(section.getByRole("button", {name: "Сетка"})).toBeVisible();
   await expect(planner.getByTestId("order-visit-planner-plan-row")).toHaveCount(2);
-  await expect(section.getByTestId("order-plan-release")).toBeDisabled();
-  await section.getByRole("button", {name: "По дням"}).click();
-  await section.getByTestId("order-plan-release-blocker").click();
+  await section.getByRole("button", {name: "Список"}).click();
+  await page.getByTestId("order-planning-step-tab-plan").click();
+  await expect(portal.getByTestId("order-plan-release")).toBeDisabled();
+  // The blocker leads back to the grid with the visits not created yet.
+  await portal.getByTestId("order-plan-release-blocker").click();
   await expect(planner.getByTestId("order-visit-planner-plan-row")).toHaveCount(2);
   // Step 3 in the step bar above the grid is the create action itself.
   await expect(planner.getByTestId("order-visit-planner-create-step")).toHaveText(/Создать все приёмы \(2\)/);
@@ -672,18 +699,21 @@ test("planning lays doctors out on the grid and creates every visit at once (pla
   await expect(planner.getByTestId("order-visit-planner-notice")).toContainText("Создано приёмов: 2");
   const saved = batches.filter(batch => !batch.dry_run);
   expect(saved).toHaveLength(1);
+  // A visit ahead is titled by its clinic, never its doctor (fc883d27e).
   expect(saved[0].items).toEqual([
     expect.objectContaining({provider_id: "klinik", doctor_id: "klein", date: "2026-11-17", time_start: "11:00", time_end: "12:00",
-      interpreter_needed: null, interpreter_id: null, title: "Dr. Klein", location: "Klinik Nord"}),
+      interpreter_needed: null, interpreter_id: null, title: "Klinik Nord", location: "Klinik Nord"}),
     expect.objectContaining({doctor_id: "weber", date: "2026-11-16", time_start: "10:00", time_end: "11:30",
       title: "Echo und Gespräch", interpreter_needed: true, interpreter_id: "olga"}),
   ]);
   await expect(planner.getByTestId("order-visit-planner-draft")).toHaveCount(0);
-  // Created: nothing waits any more, the release is free and a reload brings no old grid back.
-  await expect(section.getByTestId("order-plan-release-blocker")).toHaveCount(0);
+  // Created: nothing waits any more, a reload brings no old grid back and the release is free.
   await page.reload();
   await expect(planner).toBeVisible();
   await expect(planner.getByTestId("order-visit-planner-plan-row")).toHaveCount(0);
+  await page.getByTestId("order-planning-step-tab-plan").click();
+  await expect(portal).toBeVisible();
+  await expect(portal.getByTestId("order-plan-release-blocker")).toHaveCount(0);
 });
 
 test("the planning grid shows the server's refusal per visit and creates nothing (plan stage 6)", async ({page}) => {
@@ -837,10 +867,14 @@ test("after the visits papers, interpreter hours and clinic invoices sit at thei
     return route.fulfill({json: {ok: true}});
   });
 
-  await page.goto(`/orders/${orderId}?section=planning`);
+  // «После приёмов» lives in «Визиты и исполнение» (01e54c7f8).
+  await page.goto(`/orders/${orderId}?section=execution`);
   const block = page.getByTestId("order-after-visits");
   const rows = block.getByTestId("order-after-visit-row");
-  // Only visits that already happened; v3 is next week.
+  // Execution lists every visit of the order; «Прошедшие и сегодня» keeps only
+  // the visits that already happened, v3 is next week (01e54c7f8).
+  await expect(rows).toHaveCount(3);
+  await block.getByRole("button", {name: "Прошедшие и сегодня (2)"}).click();
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText("Arztbrief Weber");
   await expect(rows.nth(0)).toContainText("2,5 ч · утверждено");
@@ -865,7 +899,8 @@ test("after the visits papers, interpreter hours and clinic invoices sit at thei
 
   // A doctor's paper is uploaded straight onto the visit.
   const chooser = page.waitForEvent("filechooser");
-  await rows.nth(1).getByRole("button", {name: "Загрузить"}).click();
+  // «Загрузить счёт» sits next to it since aa9089829.
+  await rows.nth(1).getByRole("button", {name: "Загрузить", exact: true}).click();
   await (await chooser).setFiles({name: "Befund Klein.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 synthetic")});
   await expect.poll(() => posts.find(post => post.path.endsWith("/documents/upload"))?.body ?? "").toContain("Befund Klein");
   const upload = posts.find(post => post.path.endsWith("/documents/upload"))!.body;
@@ -874,9 +909,9 @@ test("after the visits papers, interpreter hours and clinic invoices sit at thei
   await page.setViewportSize({width: 1440, height: 1000});
   await block.screenshot({path: testInfo.outputPath("after-visits-desktop.png")});
   await page.setViewportSize({width: 390, height: 844});
-  await block.getByRole("heading", {name: "После приёмов", exact: true}).scrollIntoViewIfNeeded();
+  await block.getByRole("heading", {name: "Визиты заказа и сбор после приёмов", exact: true}).scrollIntoViewIfNeeded();
   expect(await block.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await expect(rows.nth(1).getByRole("button", {name: "Загрузить"})).toBeVisible();
+  await expect(rows.nth(1).getByRole("button", {name: "Загрузить", exact: true})).toBeVisible();
   await page.screenshot({path: testInfo.outputPath("after-visits-mobile.png")});
 });
 
@@ -903,20 +938,27 @@ test("planning shows the hidden plan to the patient in one step (plan stage 4)",
   });
   await page.goto(`/orders/${orderId}?section=planning`);
   const plan = page.getByTestId("order-planned-appointments");
-  await plan.getByRole("button", {name: "По дням"}).click();
+  await plan.getByRole("button", {name: "Список"}).click();
   await expect(plan.getByTestId("order-planned-appointment-hidden")).toHaveCount(2);
+  // The release is step 2 «План пациенту и портал» of planning (01e54c7f8).
+  await page.getByTestId("order-planning-step-tab-plan").click();
+  const portal = page.getByTestId("order-plan-portal-card");
   // A short confirmation first: cancelling sends nothing.
-  await plan.getByRole("button", {name: "Показать план пациенту (2)"}).click();
+  await portal.getByRole("button", {name: "Показать план пациенту (2)"}).click();
   const confirm = page.getByRole("alertdialog");
   await expect(confirm).toContainText("Пациент увидит в портале приёмы плана (2)");
   await confirm.getByRole("button", {name: "Отмена"}).click();
   await expect(confirm).toBeHidden();
   expect(releaseCalls).toBe(0);
-  await plan.getByRole("button", {name: "Показать план пациенту (2)"}).click();
+  await portal.getByRole("button", {name: "Показать план пациенту (2)"}).click();
   await page.getByRole("alertdialog").getByRole("button", {name: "Показать", exact: true}).dblclick();
-  await expect(plan.getByTestId("order-planned-appointment-hidden")).toHaveCount(0);
-  await expect(plan.getByTestId("order-plan-release")).toHaveCount(0);
+  await expect(portal.getByTestId("order-plan-release")).toHaveCount(0);
+  await expect(portal).toContainText("Опубликовано в портале");
   expect(releaseCalls).toBe(1);
+  await page.getByTestId("order-planning-step-tab-appointments").click();
+  await plan.getByRole("button", {name: "Список"}).click();
+  await expect(plan.getByTestId("order-planned-appointment")).toHaveCount(3);
+  await expect(plan.getByTestId("order-planned-appointment-hidden")).toHaveCount(0);
 });
 
 test("planning warns about a doctor outside the quote and records the agreement (plan stage 4)", async ({page}) => {
@@ -941,7 +983,7 @@ test("planning warns about a doctor outside the quote and records the agreement 
   await page.goto(`/orders/${orderId}?section=planning`);
 
   const plan = page.getByTestId("order-planned-appointments");
-  await plan.getByRole("button", {name: "По дням"}).click();
+  await plan.getByRole("button", {name: "Список"}).click();
   await expect(plan.getByTestId("order-planned-appointment-outside-quote")).toHaveCount(1);
   await expect(plan.locator("li", {hasText: "Ausserhalb KV"})).toContainText("Врача нет в подписанном КВ");
   // The note explains itself and offers the action: the order's service sheet, opened for the visit
@@ -953,6 +995,8 @@ test("planning warns about a doctor outside the quote and records the agreement 
   await page.keyboard.press("Escape");
   await expect(serviceSheet).toHaveCount(0);
 
+  // The agreement is step 2 «План пациенту и портал» (01e54c7f8).
+  await page.getByTestId("order-planning-step-tab-plan").click();
   const agreement = page.getByTestId("order-plan-agreement");
   await expect(agreement).toContainText("Черновик");
   await agreement.getByTestId("order-plan-pdf").click();
@@ -995,7 +1039,8 @@ test("planning names who set the plan status and warns when visits came later (Q
     id: "plan-pdf-old", order_id: orderId, generated_template_id: "treatment_plan", is_latest_version: true,
     status: "draft", created_at: "2026-11-02T14:00:00Z",
   }]}));
-  await page.goto(`/orders/${orderId}?section=planning`);
+  // The agreement is step 2 and the interpreters step 3 of planning (01e54c7f8).
+  await page.goto(`/orders/${orderId}?section=planning&step=plan`);
 
   const agreement = page.getByTestId("order-plan-agreement");
   await expect(agreement.getByTestId("order-plan-status-set")).toHaveText("Статус установил Petra Planer 02.11.2026 14:49");
@@ -1004,6 +1049,7 @@ test("planning names who set the plan status and warns when visits came later (Q
   // No automatic status change.
   await expect(agreement).toContainText("Финализировано");
 
+  await page.getByTestId("order-planning-step-tab-interpreters").click();
   await expect(page.getByText("2 из 3 назначено / 0 принято")).toBeVisible();
   // The blockers are listed once, in «Что нужно сделать» of the overview (owner 2026-12-10, QA T8-28).
   await expect(page.getByTestId("order-planning-readiness-reasons")).toHaveCount(0);
@@ -1022,10 +1068,13 @@ test("planning books one interpreter for a whole day in one request (plan stage 
     status: "planned", location: null, provider_name: "Klinik Nord", doctor_name: "Dr. Weber",
     interpreter_id: null, interpreter_name: null, interpreter_response: null, ...overrides,
   });
+  // The reload after a saved batch shows the day with the new interpreter.
+  let ivanBooked = false;
+  const ivan = () => (ivanBooked ? {interpreter_id: "int-ivan", interpreter_name: "Ivan Test", interpreter_response: "pending"} : {});
   await page.route(`**/api/v1/orders/${orderId}/pipeline`, route => route.fulfill({json: {
     order_id: orderId, phase: "intake", status: "active", stages: [], medical: {visible: false, required: false}, appointments: [
-      item("Kardiologie", {time_start: "09:00:00", time_end: "10:00:00", interpreter_id: "int-olga", interpreter_name: "Olga Test", interpreter_response: "pending"}),
-      item("Nachbesprechung", {time_start: "13:00:00", time_end: "14:00:00"}),
+      item("Kardiologie", {time_start: "09:00:00", time_end: "10:00:00", interpreter_id: "int-olga", interpreter_name: "Olga Test", interpreter_response: "pending", ...ivan()}),
+      item("Nachbesprechung", {time_start: "13:00:00", time_end: "14:00:00", ...ivan()}),
       item("Transfer", {date: "2026-11-04", appointment_type: "non_medical"}),
     ],
   }}));
@@ -1051,7 +1100,10 @@ test("planning books one interpreter for a whole day in one request (plan stage 
   // The first batch is refused for the hidden booking, as the server words it.
   let refuseBatch = true;
   await page.route(`**/api/v1/orders/${orderId}/appointments/assign-interpreter`, route => {
-    if (!refuseBatch) return route.fallback();
+    if (!refuseBatch) {
+      ivanBooked = true;
+      return route.fallback();
+    }
     refuseBatch = false;
     return route.fulfill({status: 409, json: {
       error: "Conflict", message: "Some appointments cannot take the interpreter; nothing was changed",
@@ -1066,7 +1118,8 @@ test("planning books one interpreter for a whole day in one request (plan stage 
       }],
     }});
   });
-  await page.goto(`/orders/${orderId}?section=planning`);
+  // The interpreters are step 3 of planning (01e54c7f8).
+  await page.goto(`/orders/${orderId}?section=planning&step=interpreters`);
 
   // «Переводчики по дням» replaces the older «Назначить переводчика» hint.
   await expect(page.getByTestId("order-interpreter-callout")).toHaveCount(0);
@@ -1106,9 +1159,12 @@ test("planning books one interpreter for a whole day in one request (plan stage 
   expect(batch[0].body.interpreter_id).toBe("int-ivan");
   expect([...(batch[0].body.appointment_ids as string[])].sort()).toEqual(["Kardiologie", "Nachbesprechung"]);
 
-  // Taking the interpreter off asks first.
+  // Taking the interpreter off asks first; it needs a checked visit that has one (01e54c7f8).
+  await expect(day).not.toContainText("Без переводчика");
   await day.getByRole("button", {name: "Назначить переводчика на день"}).click();
   await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole("checkbox", {name: "Kardiologie"})).toBeChecked();
+  await expect(sheet.getByRole("checkbox", {name: "Nachbesprechung"})).toBeChecked();
   await sheet.getByRole("button", {name: "Снять переводчика"}).click();
   const confirm = page.getByRole("alertdialog");
   await expect(confirm).toContainText("Переводчик будет снят с отмеченных приёмов");
@@ -1134,7 +1190,7 @@ test("the interpreter answer badge stays inside its card on a phone (QA round 13
       interpreter_name: "Alexandra Konstantinopolskaja-Hohenberg", interpreter_response: "pending",
     }],
   }}));
-  await page.goto(`/orders/${orderId}?section=planning`);
+  await page.goto(`/orders/${orderId}?section=planning&step=interpreters`);
   const row = page.getByTestId("order-interpreter-row");
   await expect(row).toContainText("Ждёт ответа");
   const card = await page.getByTestId("order-interpreters-by-day").boundingBox();
@@ -1145,21 +1201,25 @@ test("the interpreter answer badge stays inside its card on a phone (QA round 13
 
 test("saving a normalized note clears the dirty state", async ({page}) => {
   const {writes} = await prepare(page);
-  await page.goto(`/orders/${orderId}?section=planning`);
-  const note = page.locator("textarea").first();
+  const note = await openPlanNote(page);
   await note.fill("  Trimmed planning note  ");
-  const save = page.getByRole("button", {name:/Сохранить/}).last();
+  const save = page.getByTestId("order-plan-save-note");
   await save.click();
-  await expect(save).toBeDisabled();
+  // Clean again: the save is offered only for an unsaved note.
+  await expect(save).toHaveCount(0);
   await expect(note).toHaveValue("Trimmed planning note");
   expect(writes.find(write => write.path.endsWith("/planning-preparation"))?.body.treatment_plan_note)
     .toBe("Trimmed planning note");
 });
 
 test("opening debt management preserves other readiness drafts", async ({page}) => {
-  await prepare(page);
+  const {order} = await prepare(page);
+  // The debt block shows only while debt is an issue (01e54c7f8); the package
+  // coverage form is folded under «Изменить покрытие пакетом» (f2ed65745).
+  Object.assign(order.process_gates, {overdue_invoice_count:1});
   await page.goto(`/orders/${orderId}?section=gates`);
-  const note = page.locator("textarea").first();
+  await page.locator("summary", {hasText:"Изменить покрытие пакетом"}).click();
+  const note = page.getByPlaceholder("Заметка по покрытию");
   await note.fill("Unsent billing release note");
   await page.getByRole("button", {name:"Редактировать", exact:true}).click();
   const dialog = page.getByRole("dialog");
@@ -1175,9 +1235,11 @@ test("successful phase and status changes update the workspace", async ({page}) 
   await openOrderActions(page);
   await expect(page.getByRole("menuitem", {name:/^Завершить/})).toBeDisabled();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", {name:/Перейти в Исполнение/}).click();
+  await expect(page.getByTestId("order-phase-position")).toHaveText("Этап 2 из 5");
+  await page.getByRole("button", {name:/Перейти в «Исполнение»/}).click();
   await expect.poll(() => order.phase).toBe("execution");
-  await expect(page.locator('[data-workspace-rail="order"]').getByRole("link", {name:"Исполнение", exact:true})).toBeVisible();
+  // The rail names the sections, not the phases (01e54c7f8); the header shows the phase.
+  await expect(page.getByTestId("order-phase-position")).toHaveText("Этап 3 из 5");
   await openOrderActions(page);
   await page.getByRole("menuitem", {name:/^Приостановить/}).click();
   // A pause needs its reason (QA T2-34).
@@ -1185,7 +1247,7 @@ test("successful phase and status changes update the workspace", async ({page}) 
   await pauseDialog.getByTestId("order-pause-reason").fill("Synthetic pause reason");
   await pauseDialog.getByRole("button", {name:"На паузу", exact:true}).click();
   await expect.poll(() => order.status).toBe("paused");
-  await expect(page.getByRole("button", {name:/Перейти в Исполнение/})).toBeDisabled();
+  await expect(page.getByRole("button", {name:/Перейти в «Исполнение»/})).toBeDisabled();
   expect(writes.filter(write => write.path.endsWith("/phase"))).toHaveLength(1);
   expect(writes.filter(write => write.path.endsWith("/status"))).toHaveLength(1);
 });
@@ -1379,9 +1441,18 @@ test("a rejected invoice-to-service link is visible on the invoice page", async 
   await expect(page.getByText("Invoice link rejected", {exact:true})).toBeVisible();
 });
 
+// The amount amendments sit in the folded «Изменения суммы» block of
+// «Услуги, смета и счета» (01e54c7f8).
+async function openAmendments(page: Page) {
+  await page.goto(`/orders/${orderId}?section=services`);
+  const summary = page.locator("summary", {hasText:"Изменения суммы"});
+  await summary.click();
+  await expect(summary.locator("xpath=..")).toHaveAttribute("open", "");
+}
+
 test("amount amendments need a VAT treatment, accept decimal commas and reject zero or reductions", async ({page}) => {
   const {writes} = await prepare(page);
-  await page.goto(`/orders/${orderId}?section=services`);
+  await openAmendments(page);
   const delta = page.getByRole("textbox", {name:"Сумма увеличения с НДС", exact:true});
   await page.getByRole("textbox", {name:"Что согласовано с пациентом", exact:true}).fill("QA agreed change");
   const propose = page.getByRole("button", {name:"Предложить", exact:true});
@@ -1410,7 +1481,7 @@ test("approving an amount amendment adds a billing line and refreshes the order 
     Object.assign(amendment, {status:"approved", order_leistung_id:"line-amendment", order_leistung_status:"approved"});
     return route.fulfill({json:{amendment, order_total_estimated:"12600", order_leistung_id:"line-amendment"}});
   });
-  await page.goto(`/orders/${orderId}?section=services`);
+  await openAmendments(page);
   await expect(orderTotal(page)).toHaveText(/12.500|12 500/);
   await expect(page.getByText("Услуга агентства · НДС 19 %", {exact:true})).toBeVisible();
   await page.getByRole("button", {name:"Одобрить", exact:true}).click();
@@ -1424,7 +1495,7 @@ test("a pending amendment without a VAT treatment asks for it before approval", 
   const {writes} = await prepare(page);
   const amendment = {id:"amendment-legacy", order_id:orderId, delta_amount:"80", agreed_note:"Legacy change", status:"pending", currency:"EUR", created_at:"2026-09-06T12:02:00Z"};
   await page.route(`**/orders/${orderId}/amendments`, route => route.fulfill({json:[amendment]}));
-  await page.goto(`/orders/${orderId}?section=services`);
+  await openAmendments(page);
   const approve = page.getByRole("button", {name:"Одобрить", exact:true});
   await expect(approve).toBeDisabled();
   await chooseComboboxOption(page, page.getByRole("combobox", {name:"НДС для этой суммы", exact:true}).last(), "Организация лечения · НДС 0 %");
@@ -1436,7 +1507,7 @@ test("a pending amendment without a VAT treatment asks for it before approval", 
 test("a failed amendment load is visible and can be retried", async ({page}) => {
   await prepare(page);
   await page.route(`**/orders/${orderId}/amendments`, route => route.fulfill({status:503, json:{error:"Amendments unavailable"}}));
-  await page.goto(`/orders/${orderId}?section=services`);
+  await openAmendments(page);
   await expect(page.getByRole("alert")).toContainText("Amendments unavailable");
   await expect(page.getByText("Изменений пока нет.", {exact:true})).toBeHidden();
   await page.unroute(`**/orders/${orderId}/amendments`);

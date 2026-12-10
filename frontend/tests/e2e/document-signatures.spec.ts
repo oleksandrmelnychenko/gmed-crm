@@ -521,7 +521,9 @@ test("unconfigured integration does not offer sending", async ({ page }) => {
   const fixture = await prepare(page, false);
   await page.goto(`/documents/${documentId}`);
   await page.getByRole("button", { name: "Elektronische Unterschrift: vertrag.pdf", exact: true }).click();
-  await expect(page.getByText(/muss das deutsche Skribble-Konto eingerichtet/)).toBeVisible();
+  // The unconfigured service is named without a how-to text (24b9f93b6, owner rule 2026-11-15).
+  await expect(page.getByText("Skribble · Deutschland", { exact: true })).toBeVisible();
+  await expect(page.getByText(/muss das deutsche Skribble-Konto eingerichtet/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Zur Unterschrift senden", exact: true })).toHaveCount(0);
   expect(fixture.submissions).toHaveLength(0);
 });

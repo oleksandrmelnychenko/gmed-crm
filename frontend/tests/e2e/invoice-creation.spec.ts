@@ -27,7 +27,7 @@ async function prepare(page: Page, lang = "ru") {
     total_net: "1200", total_vat: "228", total_gross: "1428", deducted_gross: "0", due_gross: "1428",
     advances: [] as unknown[], interim_invoices: [] as unknown[],
   };
-  const fixture = { quote: quote as typeof quote & Record<string, unknown>, quotes, order, invoice, finalPreview, previewWrites: [] as unknown[], postError: "", quotesError: false, writes: [] as unknown[], commentWrites: [] as unknown[], noteWrites: [] as unknown[], pdfReads: 0, errors: [] as string[] };
+  const fixture = { quote: quote as typeof quote & Record<string, unknown>, quotes, order, invoice, finalPreview, previewWrites: [] as unknown[], previewQuotes: [] as string[], postError: "", quotesError: false, writes: [] as unknown[], commentWrites: [] as unknown[], noteWrites: [] as unknown[], pdfReads: 0, errors: [] as string[] };
   page.on("pageerror", error => fixture.errors.push(error.message));
   await page.addInitScript(language => {
     localStorage.setItem("gmed_access_token", "invoice-test-token");
@@ -54,15 +54,19 @@ async function prepare(page: Page, lang = "ru") {
       return route.fulfill({ json: invoice });
     }
     if (path === `/invoices/${invoiceId}/pdf`) { fixture.pdfReads++; return route.fulfill({ contentType: "application/pdf", body: previewPdf }); }
-    // The prepayment advance split comes from the server (bca23f8d).
-    if (path === `/quotes/${quoteId}/advance-preview`) {
+    // The prepayment advance split comes from the server (bca23f8d). Both previews
+    // answer for every listed quote: the generic `[]` made the final settlement of
+    // another quote throw (`interim_invoices` of an array) and re-mount the dialog.
+    if (/^\/quotes\/[^/]+\/advance-preview$/.test(path)) {
       return route.fulfill({ json: {
         quote_id: quoteId, billed_advances_gross: "0", total_net: "420.17", total_vat: "79.83", total_gross: "500.00",
         lines: [{ is_cost_passthrough: false, vat_rate: "19", net: "420.17", vat: "79.83", gross: "500.00" }],
       } });
     }
     // The set-off the release of the final invoice makes (owner 2026-11-17).
-    if (path === `/quotes/${quoteId}/final-preview`) {
+    if (/^\/quotes\/[^/]+\/final-preview$/.test(path)) {
+      fixture.previewQuotes.push(path.split("/")[2]);
+      if (!path.startsWith(`/quotes/${quoteId}/`)) return route.fulfill({ json: fixture.finalPreview });
       fixture.previewWrites.push(route.request().postDataJSON());
       return route.fulfill({ json: fixture.finalPreview });
     }
@@ -252,7 +256,7 @@ test("a position remark is sent with the invoice and can be changed on the draft
 });
 
 test("hides paid and rejected quotes but keeps a paid advance available for settlement", async ({ page }) => {
-  await prepare(page);
+  const fixture = await prepare(page);
   const dialog = await openCreate(page);
   const quote = dialog.getByRole("combobox", { name: "Предложение", exact: true });
   await quote.click();
@@ -260,10 +264,21 @@ test("hides paid and rejected quotes but keeps a paid advance available for sett
   await expect(page.getByRole("option").filter({ hasText: "KV-REJECTED" })).toHaveCount(0);
   await page.getByRole("option").filter({ hasText: "KV-PREPAID" }).click();
   await expect(dialog.getByRole("button", { name: "Создать счёт", exact: true })).toBeEnabled();
+  // The settlement of the chosen quote has loaded before the type changes.
+  await expect.poll(() => fixture.previewQuotes).toContain("prepaid");
+  await expect(dialog.getByTestId("final-summary-estimate")).toBeVisible();
   await chooseComboboxOption(page, dialog.getByRole("combobox", { name: "Тип счёта", exact: true }), "Авансовый");
   await expect(quote).not.toContainText("KV-PREPAID");
   await quote.click();
-  await expect(page.getByRole("option").filter({ hasText: "KV-PREPAID" })).toHaveCount(0);
+  // A second advance on that quote cannot be chosen: it is listed disabled with
+  // the reason instead of vanishing (e80f8cf48, QA2 D S2-4).
+  const prepaid = page.getByRole("option").filter({ hasText: "KV-PREPAID" });
+  await expect(prepaid).toHaveCount(1);
+  await expect(prepaid).toBeDisabled();
+  await expect(prepaid).toContainText("аванс уже выставлен");
+  await page.keyboard.press("Escape");
+  await expect(quote).not.toContainText("KV-PREPAID");
+  expect(fixture.errors).toEqual([]);
 });
 
 test("refreshing exhausted quote scope clears the stale selection", async ({ page }) => {

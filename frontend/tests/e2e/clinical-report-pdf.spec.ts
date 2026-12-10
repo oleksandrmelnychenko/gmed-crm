@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { emptyPatientConsentState } from "./helpers";
 
 const patientId = "91c88f4c-6b3d-4af2-a8b1-066b178a6701";
 async function prepare(page: Page, lang: "ru" | "de", role = "ceo") {
@@ -23,6 +24,7 @@ async function prepare(page: Page, lang: "ru" | "de", role = "ceo") {
       birth_date:"1974-03-12", gender:"female", is_active:true, languages:["de"],
       functional_labels:[], created_at:"2026-08-01T00:00:00Z",
     };
+    if (path === "/patients/" + patientId + "/consent-choices") body = emptyPatientConsentState(patientId);
     if (path.endsWith("/clinical")) body = {diagnoses:[], medications:[], examinations:[], procedures:[], allergien:[], cave:[], verlauf:[], narrative:null};
     if (/\/(vitals|lab-results|risk-scores|card-entries|medical-orders|clinical-document-imports)$/.test(path)) body = {items:[]};
     await route.fulfill({json:body});

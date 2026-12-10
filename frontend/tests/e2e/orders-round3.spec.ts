@@ -193,12 +193,15 @@ test("service cards name their charge source and show system notes in Russian (Q
   );
   await page.goto(`/orders/${orderId}?section=services`);
   const reportLine = page.locator("article").filter({ has: page.getByRole("heading", { name: "Услуги переводчика", exact: true }) });
+  // The charge source is one of the line facts under «Подробности» (compact cards, 924964a56).
+  await reportLine.getByRole("button", { name: "Подробности" }).click();
   await expect(reportLine).toContainText("Отчёт переводчика · 1,5 ч · Kardiologie · 12.10.2026");
   await expect(reportLine).toContainText("Часы: 1,5");
   await expect(reportLine).toContainText("Запланированная услуга (3 ч) заменена фактическими часами");
   await expect(reportLine).not.toContainText(reportId);
   await expect(reportLine).not.toContainText("Stunden: 1.5");
   const visitLine = page.locator("article").filter({ has: page.getByRole("heading", { name: "Организация лечения", exact: true }) });
+  await visitLine.getByRole("button", { name: "Подробности" }).click();
   await expect(visitLine).toContainText("Завершённый приём · Kardiologie · 12.10.2026");
   await expect(visitLine).toContainText("Автоматически начислено по завершённому медицинскому приёму");
   await expect(visitLine).not.toContainText(visitId);
@@ -208,6 +211,8 @@ test("the group payer form fits a phone screen (QA C3-04)", async ({ page }) => 
   await prepare(page);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`/orders/${orderId}?section=services`);
+  // The order group sits in a collapsed «Групповой заказ» block (01e54c7f8).
+  await page.locator("summary", { hasText: "Групповой заказ" }).click();
   const recipient = page.getByRole("combobox", { name: "Получатель счёта" });
   await recipient.scrollIntoViewIfNeeded();
   await expect(recipient).toBeVisible();

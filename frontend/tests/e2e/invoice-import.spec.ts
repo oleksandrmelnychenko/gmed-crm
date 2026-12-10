@@ -566,9 +566,9 @@ test("hybrid invoice shows both conflicting values and keeps XML fields for revi
   await expect(dialog.getByLabel(grossAmountLabel)).toHaveValue("119,00");
 });
 
-test("review links corrected invoice and original to selected patient, retry reuses original", async ({ page }) => {
+test("review links corrected invoice and original to selected patient; a failed save discards the original and the retry uploads it again", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 1000 });
-  const { dialog, uploads, writes } = await prepare(page, { saveFailsOnce: true });
+  const { dialog, uploads, writes, discards } = await prepare(page, { saveFailsOnce: true });
   await expect(dialog.getByLabel(/Номер инвойса|Rechnungsnummer/)).toHaveValue("R-42");
   await expect(dialog.getByRole("img", { name: /Оригинал инвойса|Originalrechnung/ })).toBeVisible();
   const save = dialog.getByRole("button", { name: /Подтвердить и сохранить|Bestätigen und speichern/ });
@@ -586,12 +586,20 @@ test("review links corrected invoice and original to selected patient, retry reu
   await dialog.getByRole("checkbox", { name: /Я сверил|Ich habe/ }).check();
   await dialog.screenshot({ path: "test-results/design-qa/invoice-import-desktop.png" });
   await save.click();
-  await expect(dialog.getByRole("combobox", { name: /^(Клиент|Patient)$/ })).toBeDisabled();
+  // A failed save leaves no orphaned original behind (01e54c7f8): it is
+  // discarded, the client stays chosen but editable, and the retry uploads anew.
+  await expect(dialog.getByText(/Не удалось сохранить счёт\.|Rechnung konnte nicht gespeichert werden\./)).toBeVisible();
+  await expect.poll(() => discards).toEqual([`/documents/${documentId}/delete`]);
+  const client = dialog.getByRole("combobox", { name: /^(Клиент|Patient)$/ });
+  await expect(client).toBeEnabled();
+  await expect(client).toContainText("Beta");
   await save.click();
   await expect(dialog).toHaveCount(0);
-  expect(uploads).toHaveLength(1);
-  expect(uploads[0]).toContain(patientB);
-  expect(uploads[0]).toContain(orderB);
+  expect(uploads).toHaveLength(2);
+  for (const upload of uploads) {
+    expect(upload).toContain(patientB);
+    expect(upload).toContain(orderB);
+  }
   expect(writes).toHaveLength(2);
   expect(writes[1]).toMatchObject({ patient_id: patientB, source_document_id: documentId, external_invoice_number: "R-42-checked", amount_gross: 119, amount_net: 100, amount_vat: 19, currency: "EUR", status: "received", paid_by: "unpaid" });
 });

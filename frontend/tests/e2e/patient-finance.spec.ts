@@ -155,19 +155,31 @@ for (const lang of ["ru", "de"]) for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.goto(financeUrl);
     await expect(page.getByTestId("finance-closing")).toContainText("650,00");
+    // Since 01e54c7f8 (2026-11-29) the menu has three groups; invoices, billing, the
+    // period overview and contracts are one hub «Финансы и договоры» with sub-tabs.
+    const de = lang === "de";
+    const groups = de ? ["Kundenbetreuung", "Medizin & Dokumente", "Finanzen & Team"] : ["Работа с клиентом", "Медицина и документы", "Финансы и команда"];
+    const hubLabel = de ? "Finanzen & Verträge" : "Финансы и договоры";
+    const periodsLabel = de ? "Saldo & Zeiträume" : "Баланс и периоды";
     if (width >= 1024) {
       const rail = page.locator('[data-workspace-rail="patient"]');
-      await expect(rail.locator("h2")).toHaveText(lang === "de" ? ["Patient", "Medizin", "Betreuung", "Finanzen"] : ["Пациент", "Медицина", "Сопровождение", "Финансы"]);
-      await expect(rail.locator('[aria-current="page"]')).toContainText(lang === "de" ? "Übersicht nach Zeitraum" : "Обзор по периодам");
+      await expect(rail.locator("h2")).toHaveText(groups);
+      await expect(rail.locator('[aria-current="page"]')).toHaveText(hubLabel);
     } else {
-      const chooser = page.getByRole("combobox", { name: lang === "de" ? "Patientenbereich" : "Раздел пациента", exact: true });
+      const chooser = page.getByRole("combobox", { name: de ? "Patientenbereich" : "Раздел пациента", exact: true });
+      await expect(chooser).toContainText(hubLabel);
       await chooser.click();
-      await page.getByRole("option", { name: lang === "de" ? "Rechnungen" : "Счета", exact: true }).click();
-      await expect(page).toHaveURL(/tab=invoices/);
-      await chooser.click();
-      await page.getByRole("option", { name: lang === "de" ? "Übersicht nach Zeitraum" : "Обзор по периодам", exact: true }).click();
-      await expect(page.getByTestId("finance-closing")).toBeVisible();
+      for (const group of groups) await expect(page.getByRole("option", { name: group, exact: true })).toBeDisabled();
+      await expect(page.getByRole("option", { name: hubLabel, exact: true })).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("Escape");
     }
+    const hub = page.getByRole("tablist", { name: hubLabel, exact: true });
+    await expect(hub.getByRole("tab", { name: periodsLabel, exact: true })).toHaveAttribute("aria-selected", "true");
+    await hub.getByRole("tab", { name: de ? "Patientenrechnungen" : "Счета пациента", exact: true }).click();
+    await expect(page).toHaveURL(/tab=invoices/);
+    await hub.getByRole("tab", { name: periodsLabel, exact: true }).click();
+    await expect(page).toHaveURL(/tab=finance/);
+    await expect(page.getByTestId("finance-closing")).toBeVisible();
     await page.getByRole("button", { name: lang === "de" ? "Dieses Quartal" : "Этот квартал", exact: true }).click();
     await expect(page.getByTestId("finance-closing")).toContainText("650,00");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);

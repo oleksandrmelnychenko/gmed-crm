@@ -405,18 +405,20 @@ test("saved repeat drafts can be removed from the picker", async ({page}) => {
 
   await page.getByRole("button", {name: "Repeat intake", exact: true}).click();
   const picker = page.getByRole("dialog", {name: "Повторное обращение", exact: true});
-  await expect(picker.getByText("First saved draft", {exact: true})).toBeVisible();
+  // The picker renders the drafts as a table, and as cards only on a phone (19ede1ad5).
+  const draftList = picker.getByRole("table");
+  await expect(draftList.getByText("First saved draft", {exact: true})).toBeVisible();
   await picker.getByRole("button", {name: "Удалить черновик: First saved draft", exact: true}).click();
 
   const confirmation = page.getByRole("dialog", {name: "Удалить черновик?", exact: true});
   await confirmation.getByRole("button", {name: "Отмена", exact: true}).click();
-  await expect(picker.getByText("First saved draft", {exact: true})).toBeVisible();
+  await expect(draftList.getByText("First saved draft", {exact: true})).toBeVisible();
   expect(discarded).toEqual([]);
 
   await picker.getByRole("button", {name: "Удалить черновик: First saved draft", exact: true}).click();
   await confirmation.getByRole("button", {name: "Удалить черновик", exact: true}).click();
   await expect(picker.getByText("First saved draft", {exact: true})).toHaveCount(0);
-  await expect(picker.getByText("Черновик обращения", {exact: true})).toBeVisible();
+  await expect(draftList.getByText("Черновик обращения", {exact: true})).toBeVisible();
   expect(discarded).toEqual([{
     path: `/leads/${firstLeadId}/failed-flow`,
     body: {resolution: "archive", reason: "draft_discarded"},
@@ -497,7 +499,9 @@ test("clinical retry after a committed save and failed reload reuses the operati
   const section=wizard.locator("section").filter({has:page.locator("header").filter({hasText:"Аллергии"})}).last();
   await section.getByRole("button",{name:"Добавить",exact:true}).click();
   const editor=page.getByRole("dialog",{name:"Добавить: Аллергии",exact:true});
-  await editor.getByPlaceholder("Пенициллин",{exact:true}).fill("Synthetic new allergy");
+  // Allergies are added by category since aa9089829; a medication allergy needs its name.
+  await editor.getByRole("checkbox",{name:/^Медикаменты/}).check();
+  await editor.getByPlaceholder("Напр.: Пенициллин, Аспирин",{exact:true}).fill("Synthetic new allergy");
   await editor.getByRole("button",{name:"Сохранить",exact:true}).click();
   await expect.poll(()=>urls.length).toBe(1);
   await expect(editor.getByRole("button",{name:"Сохранить",exact:true})).toBeEnabled();
@@ -506,12 +510,15 @@ test("clinical retry after a committed save and failed reload reuses the operati
   expect(urls).toHaveLength(2);
   expect(new URL(urls[0]).search).toEqual(new URL(urls[1]).search);
   await expect(wizard.getByText("Synthetic new allergy",{exact:true})).toBeVisible();
-  await section.getByRole("button",{name:"Редактировать",exact:true}).last().click();
+  // Medication allergies are listed first (aa9089829), so the new one is found by its text.
+  await section.getByTestId("allergy-row-critical").filter({hasText:"Synthetic new allergy"}).getByRole("button",{name:"Редактировать",exact:true}).click();
   const editAgain=page.getByRole("dialog",{name:"Редактировать: Аллергии",exact:true});
   await editAgain.getByPlaceholder("Сыпь, отёк",{exact:true}).fill("Synthetic update");
   await editAgain.getByRole("button",{name:"Сохранить",exact:true}).click();
   await expect(editAgain).toBeHidden();
-  expect(saved).toHaveLength(2);expect(saved[1].id).toBe("00000000-0000-0000-0000-000000000991");
+  expect(saved).toHaveLength(2);
+  expect(saved.find(item=>item.reaction==="Synthetic update")).toEqual(expect.objectContaining({id:"00000000-0000-0000-0000-000000000991",label:"Synthetic new allergy"}));
+  expect(saved.find(item=>item.label==="Penicillin")?.id).toBe(allergyId);
   expect(new URL(urls[2]).searchParams.get("expected_revision")).toBe("1");
 });
 

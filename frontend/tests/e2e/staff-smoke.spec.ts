@@ -32,6 +32,9 @@ const STAFF_TODAY = "2026-10-12";
 
 async function setDatePickerValue(input: Locator, value: string) {
   const displayValue = value.split("-").reverse().join(".");
+  // The date picker is loaded lazily since 750d4035c (2026-12-09); until its chunk
+  // arrives a read-only placeholder with the same id stands in and drops the value.
+  await expect(input).toBeEditable();
   await input.evaluate((node, nextValue) => {
     const nativeInput = node as HTMLInputElement;
     const valueSetter = Object.getOwnPropertyDescriptor(
@@ -1785,11 +1788,14 @@ test.describe("staff smoke flows", () => {
       document_id: doc.id, status: "completed", test_mode: true, result_document_id: bundleId,
     }))));
     await page.goto(`/patients/${patientId}?tab=documents`);
+    // The table also renders a phone card list (hidden from `sm` up) with the same
+    // chips since 19ede1ad5 (2026-12-08): the desktop assertions read the table.
+    const table = page.getByRole("table");
     for (const doc of documents) {
-      await expect(page.getByTestId(`document-demo-signature-${doc.id}`)).toHaveText("DEMO · Unterzeichnet");
+      await expect(table.getByTestId(`document-demo-signature-${doc.id}`)).toHaveText("DEMO · Unterzeichnet");
       await expect(page.locator(`[data-document-signature-id="${doc.id}"]:visible`)).toHaveAttribute("data-signature-status", "completed");
     }
-    const statusCell = page.getByTestId(`document-demo-signature-${documents[0].id}`).locator('xpath=ancestor::*[@role="cell"]');
+    const statusCell = table.getByTestId(`document-demo-signature-${documents[0].id}`).locator('xpath=ancestor::*[@role="cell"]');
     await statusCell.scrollIntoViewIfNeeded();
     const statusMargins = await statusCell.evaluate(cell => {
       const bounds = cell.getBoundingClientRect();
@@ -2173,7 +2179,7 @@ test.describe("staff smoke flows", () => {
       assigneeSaveRequest,
       chooseComboboxOption(
         page,
-        sheet.getByRole("combobox", { name: /Assignee|Ausf/i }),
+        sheet.getByRole("combobox", { name: /Zuständig/i }),
         /Uliana Mu/i,
       ),
     ]);
@@ -2357,6 +2363,10 @@ test.describe("patient-profile RBAC shell", () => {
   test("ceo assistant reads the patient's documents and commercial tabs read-only", async ({
     page,
   }) => {
+    // The shared mock answers unknown paths with `[]`; the workflow tab needs the checklist shape.
+    await page.route("**/api/v1/patients/00000000-0000-0000-0000-000000000301/workflow-checklist", route => json(route, {
+      scope_type: "patient", scope_id: "00000000-0000-0000-0000-000000000301", open_count: 0, completed_count: 0, items: [],
+    }));
     await page.goto("/patients/00000000-0000-0000-0000-000000000301?tab=documents");
     const workspaceNav = page.getByRole("complementary");
 
@@ -2379,11 +2389,6 @@ test.describe("patient-profile RBAC shell", () => {
     await expect(
       workspaceNav.getByRole("link", { name: /Relations/i }),
     ).toHaveCount(0);
-    // The assistant reads every tab, the workflow too (owner rule "reads
-    // everything", QA 2026-10-12 B2-06).
-    await expect(
-      workspaceNav.getByRole("link", { name: /Arbeitsablauf|Workflow/i }),
-    ).toBeVisible();
     await expect(
       workspaceNav.getByRole("link", { name: /Timeline/i }),
     ).toHaveCount(0);
@@ -2391,18 +2396,32 @@ test.describe("patient-profile RBAC shell", () => {
       page.getByRole("button", { name: /Open documents/i }),
     ).toHaveCount(0);
 
-    await expect(
-      workspaceNav.locator('a[href*="tab=contracts"]'),
-    ).toBeVisible();
-    await expect(
-      workspaceNav.locator('a[href*="tab=invoices"]'),
-    ).toBeVisible();
+    // Since 01e54c7f8 (2026-11-29) the menu has two hubs with sub-tabs: relations,
+    // curators, workflow and timeline under «Kontakte, Team & Verlauf»; invoices,
+    // billing, period overview and contracts under «Finanzen & Verträge».
+    const teamHub = workspaceNav.getByRole("link", { name: "Kontakte, Team & Verlauf", exact: true });
+    const financeHub = workspaceNav.getByRole("link", { name: "Finanzen & Verträge", exact: true });
+    await expect(teamHub).toBeVisible();
+    await expect(financeHub).toBeVisible();
 
-    await workspaceNav.locator('a[href*="tab=contracts"]').click();
-    await expect(page.getByText("CTR-001").first()).toBeVisible();
+    // The assistant reads every tab, the workflow too (owner rule "reads
+    // everything", QA 2026-10-12 B2-06).
+    await teamHub.click();
+    await expect(page).toHaveURL(/tab=relations/);
+    const teamTabs = page.getByRole("tablist", { name: "Kontakte, Team & Verlauf", exact: true });
+    await teamTabs.getByRole("tab", { name: "Arbeitsablauf", exact: true }).click();
+    await expect(page).toHaveURL(/tab=workflow/);
+    await expect(teamTabs.getByRole("tab", { name: "Arbeitsablauf", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tabpanel")).toBeVisible();
 
-    await workspaceNav.locator('a[href*="tab=invoices"]').click();
+    await financeHub.click();
+    await expect(page).toHaveURL(/tab=invoices/);
     await expect(page.getByText("INV-001").first()).toBeVisible();
+
+    await page.getByRole("tablist", { name: "Finanzen & Verträge", exact: true })
+      .getByRole("tab", { name: "Verträge & Pakete", exact: true }).click();
+    await expect(page).toHaveURL(/tab=contracts/);
+    await expect(page.getByText("CTR-001").first()).toBeVisible();
   });
 
   test("a malformed account statement does not crash the patient workspace", async ({
@@ -3624,7 +3643,10 @@ test.describe("lead onboarding wizard", () => {
     await allergySection.getByRole("button", { name: "Hinzufügen" }).click();
     const allergySheet = page.getByRole("dialog", { name: "Hinzufügen: Allergien" });
     await expect(allergySheet).toBeVisible();
-    await allergySheet.getByRole("textbox", { name: "Allergen", exact: true }).fill("Penicillin");
+    // Allergies are added by category since aa9089829 (2026-12-09): a drug allergy
+    // is the critical category «Medikamente» with the drug named.
+    await allergySheet.getByRole("checkbox", { name: /^Medikamente/ }).check();
+    await allergySheet.getByRole("textbox", { name: "Welche Medikamente", exact: true }).fill("Penicillin");
     await allergySheet.getByRole("button", { name: "Speichern" }).click();
 
     await wizard.getByRole("button", { name: "Hauptdiagnose hinzufügen" }).click();
@@ -3674,7 +3696,7 @@ test.describe("lead onboarding wizard", () => {
     await expect.poll(() => lastWrite("medications")).toMatchObject({
       items: [{ wirkstoff: "Ibuprofen", on_hold: true, hold_note: "Vor Untersuchung pausieren" }],
     });
-    expect(lastWrite("clinical-warnings")).toMatchObject({ kind: "allergie", items: [{ label: "Penicillin" }] });
+    expect(lastWrite("clinical-warnings")).toMatchObject({ kind: "allergie", items: [{ label: "Penicillin", allergy_category: "medication" }] });
     expect(lastWrite("diagnoses")).toMatchObject({ items: [{ label: "Gonarthrose" }] });
     expect(lastWrite("narrative")).toMatchObject({ anamnese_aktuelle: "Beschwerden seit drei Wochen" });
 

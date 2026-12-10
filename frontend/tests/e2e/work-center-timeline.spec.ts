@@ -176,7 +176,8 @@ for (const role of ["ceo", "concierge", "interpreter"] as const) {
     const link = dialog.getByTestId("task-detail-order-link");
     if (role !== "interpreter") {
       await expect(link).toContainText("ORD-2026-0001");
-      await expect(link).toHaveAttribute("href", "/orders?order=order-1");
+      // The order's own URL since eb4db63ad (2026-12-01); `/orders?order=` only redirects there.
+      await expect(link).toHaveAttribute("href", "/orders/order-1");
     } else {
       // Only people who may open orders get the link.
       await expect(link).toHaveCount(0);

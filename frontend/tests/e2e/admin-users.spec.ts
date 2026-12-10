@@ -159,7 +159,10 @@ async function setup(page: Page, options: { role?: string } = {}) {
   return state;
 }
 
-test("IT admin creates a user with a one-time password that is shown once", async ({ page }) => {
+test("IT admin creates a user with a one-time password that is shown once", async ({ page, context, baseURL }) => {
+  // Headless Chromium refuses navigator.clipboard.writeText without the grant;
+  // the panel then (correctly) keeps «Скопировать».
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(baseURL!).origin });
   const state = await setup(page);
   await page.goto("/admin/users");
   await expect(page.getByRole("heading", { name: "Управление пользователями" }).first()).toBeVisible();
@@ -197,6 +200,7 @@ test("IT admin creates a user with a one-time password that is shown once", asyn
   await expect(panel).toContainText("показывается только сейчас");
   await sheet.getByRole("button", { name: "Скопировать", exact: true }).click();
   await expect(sheet.getByRole("button", { name: "Скопировано", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ONE_TIME_PASSWORD);
 
   // Closing the sheet discards the secret; reopening starts a fresh form.
   // One "Готово" only: nothing is left to cancel here.

@@ -658,6 +658,9 @@ async function setup(page: Page, options: Options = {}) {
 /** Sets a date field (a date picker that takes "DD.MM.YYYY") like typing does. */
 async function setDatePickerValue(input: Locator, value: string) {
   const displayValue = value.split("-").reverse().join(".");
+  // The date picker is loaded lazily since 750d4035c (2026-12-09); until its chunk
+  // arrives a read-only placeholder with the same id stands in and drops the value.
+  await expect(input).toBeEditable();
   await input.evaluate((node, nextValue) => {
     const nativeInput = node as HTMLInputElement;
     const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;

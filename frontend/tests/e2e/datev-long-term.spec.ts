@@ -52,7 +52,11 @@ test("sign-in is offered only on the site DATEV returns to, and new keys never d
   await panel.getByText("Ключи приложения", { exact: true }).click();
   const redirect = panel.getByRole("combobox", { name: /^Redirect URL/ });
   await expect(redirect).toHaveText("https://console-dev.gmed-health.com/api/v1/datev/oauth/callback");
+  // Outside the two registered consoles the callback follows the environment's
+  // default (DEV for Sandbox, PROD for Production; 01e54c7f8); it is never localhost.
   await chooseComboboxOption(page, panel.getByRole("combobox", { name: /^Среда DATEV/ }), "Production");
+  await expect(redirect).toHaveText("https://console.gmed-health.com/api/v1/datev/oauth/callback");
+  await chooseComboboxOption(page, panel.getByRole("combobox", { name: /^Среда DATEV/ }), "Sandbox");
   await expect(redirect).toHaveText("https://console-dev.gmed-health.com/api/v1/datev/oauth/callback");
   await redirect.click();
   await expect(page.getByRole("option")).toHaveText(["https://console-dev.gmed-health.com/api/v1/datev/oauth/callback", "https://console.gmed-health.com/api/v1/datev/oauth/callback"]);
