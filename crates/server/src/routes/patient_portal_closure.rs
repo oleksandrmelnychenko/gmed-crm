@@ -64,7 +64,14 @@ pub(crate) const CLINICAL_SECTIONS: &[(&str, &[&str])] = &[
     ("examinations", &["examinations"]),
     ("lab_results", &["lab_results"]),
     ("vitals", &["vitals_history"]),
-    ("vaccination", &["vaccination"]),
+    (
+        "vaccination",
+        &[
+            "vaccination",
+            "vaccination_overview",
+            "vaccination_updated_at",
+        ],
+    ),
     ("doctors", &["doctors"]),
 ];
 

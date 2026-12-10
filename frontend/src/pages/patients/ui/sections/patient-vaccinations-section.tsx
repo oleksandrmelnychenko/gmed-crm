@@ -48,6 +48,7 @@ import {
   vaccinationInputProblems,
   vaccinationSourceLabel,
   vaccinationStatusLabel,
+  vaccinationDoseProgress,
   vaccineSuggestions,
   type VaccinationInputProblem,
 } from "@/pages/patients/model/vaccinations";
@@ -232,6 +233,7 @@ export function PatientVaccinationsSection({
               <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
                 <th className="py-1.5 pr-3 font-medium">{tx("Заболевание", "Erkrankung")}</th>
                 <th className="py-1.5 pr-3 font-medium">{tx("Статус", "Status")}</th>
+                <th className="py-1.5 pr-3 font-medium">{tx("Дозы", "Dosen")}</th>
                 <th className="py-1.5 pr-3 font-medium">{tx("Последняя прививка", "Letzte Impfung")}</th>
                 <th className="py-1.5 font-medium">{tx("Следующая ревакцинация", "Nächste Auffrischung")}</th>
               </tr>
@@ -266,6 +268,7 @@ export function PatientVaccinationsSection({
                         ) : null}
                       </div>
                     </td>
+                    <td className="py-1.5 pr-3 tabular-nums" data-testid="vaccination-dose-progress">{vaccinationDoseProgress(row, lang)}</td>
                     <td className="py-1.5 pr-3 tabular-nums">{row.last_vaccinated_on ? formatAppDate(row.last_vaccinated_on) : "—"}</td>
                     <td className="py-1.5 tabular-nums">{row.next_booster_due ? formatAppDate(row.next_booster_due) : "—"}</td>
                   </tr>

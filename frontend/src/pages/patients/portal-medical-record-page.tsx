@@ -6,7 +6,7 @@ import { StaffLink } from "@/components/staff-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { StatusChip } from "@/components/ui/status-chip";
+import { StatusChip, type StatusChipTone } from "@/components/ui/status-chip";
 import { Banner, EmptyCell, PageHeader, TabLoader, TabShell, tokens } from "@/components/ui-shell";
 import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKeyOf, appWallClock, parseDateKey } from "@/lib/app-time-zone";
@@ -17,6 +17,7 @@ import type { PortalVitalPoint } from "./ui/portal-vitals-trends";
 import { cn } from "@/lib/utils";
 import { NO_KNOWN_ALLERGIES_TEXT, allergyCategoryLabel, splitAllergiesByPriority, withoutNoKnownAllergies } from "./model/allergy-categories";
 import { allergySeverityLabel } from "./model/allergy-severity";
+import { vaccinationDiseaseName, vaccinationDoseProgress, vaccinationStatusName } from "./model/vaccinations";
 
 /**
  * The patient's own medical record (owner 2026-11-28): the sections of the
@@ -49,6 +50,13 @@ type LabResult = {
   id: string; measured_at: string; panel: Text; laboratory_name: Text; analyte_name: string;
   result_text: string; unit: Text; reference_text: Text; abnormal_flag: string;
 };
+type VaccinationOverviewItem = {
+  disease: string; disease_other: Text; status: string; primary_done: number; required_doses: number;
+  seasonal: boolean; last_vaccinated_on: Text; next_booster_due: Text;
+};
+const VACCINATION_TONES: Record<string, StatusChipTone> = {
+  vaccinated: "success", incomplete: "warning", not_vaccinated: "error", unknown: "neutral",
+};
 type Doctor = { id: string; name: Text; title: Text; fachbereich: Text; fachbereich_ru?: Text; fachbereich_de?: Text; treating: boolean };
 type MedicalRecord = {
   diagnoses: Diagnosis[]; allergies: Allergy[]; medications: Medication[]; procedures: Procedure[];
@@ -58,6 +66,8 @@ type MedicalRecord = {
   medication_list?: MedicationState[];
   lab_results?: LabResult[];
   vitals_history?: PortalVitalPoint[];
+  vaccination_overview?: VaccinationOverviewItem[];
+  vaccination_updated_at?: Text;
 };
 
 const AGE_YEARS: PluralWords = { ru: ["год", "года", "лет"], de: ["Jahr", "Jahre"] };
@@ -364,6 +374,7 @@ export function PatientMedicalRecordPage() {
   const labFlagClass = (flag: string) => flag === "normal" ? "text-emerald-700 dark:text-emerald-400" : ["low", "high", "abnormal"].includes(flag) ? "text-rose-700 dark:text-rose-400" : "text-foreground";
   const splitAllergies = splitAllergiesByPriority(record?.allergies ?? []);
   const labs = record?.lab_results ?? [];
+  const vaccinations = record?.vaccination_overview ?? [];
   const vitals = [...(record?.vitals_history ?? [])].reverse();
   const hasClinicalEntries = Boolean(
     record && (
@@ -376,6 +387,7 @@ export function PatientMedicalRecordPage() {
       record.examinations.length > 0 ||
       labs.length > 0 ||
       vitals.length > 0 ||
+      vaccinations.length > 0 ||
       Boolean(record.vaccination?.trim())
     ),
   );
@@ -917,8 +929,33 @@ export function PatientMedicalRecordPage() {
             </>
           )) : null}
 
-          {record.vaccination?.trim() ? section(Syringe, copy.vaccination, "portal-medical-vaccination", null, (
-            <p className="whitespace-pre-wrap px-4 py-3 text-sm text-foreground">{tr(record.vaccination)}</p>
+          {vaccinations.length > 0 || record.vaccination?.trim() ? section(Syringe, copy.vaccination, "portal-medical-vaccination", vaccinations.length > 0 ? vaccinations.length : null, (
+            <>
+              {record.vaccination_updated_at ? (
+                <p className="px-4 pt-3 text-xs text-muted-foreground" data-testid="portal-vaccination-updated">
+                  {ptx({ ru: "Обновлено", de: "Aktualisiert", en: "Updated", es: "Actualizado" })}: {clinicalDate(appDateKeyOf(record.vaccination_updated_at))}
+                </p>
+              ) : null}
+              {vaccinations.length > 0 ? rows(vaccinations.map((item) => ({ ...item, id: `${item.disease}:${item.disease_other ?? ""}` })), (item) => {
+                const facts = [
+                  [ptx({ ru: "Дозы", de: "Dosen", en: "Doses", es: "Dosis" }), vaccinationDoseProgress(item, portalLang)],
+                  [ptx({ ru: "Последняя прививка", de: "Letzte Impfung", en: "Last dose", es: "Última dosis" }), item.last_vaccinated_on ? clinicalDate(item.last_vaccinated_on) : null],
+                  [ptx({ ru: "Следующая прививка", de: "Nächste Impfung fällig", en: "Next dose due", es: "Próxima dosis" }), item.next_booster_due ? clinicalDate(item.next_booster_due) : null],
+                ].filter((fact): fact is [string, string] => Boolean(fact[1]));
+                return (
+                  <div data-testid="portal-vaccination-row" className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+                    <span className={cn(rowTitle, "sm:min-w-[12rem]")}>{vaccinationDiseaseName(item.disease, item.disease_other, portalLang)}</span>
+                    <StatusChip tone={VACCINATION_TONES[item.status] ?? "neutral"}>{vaccinationStatusName(item.status, portalLang)}</StatusChip>
+                    {facts.length > 0 ? (
+                      <span className={cn(rowMeta, "tabular-nums sm:ml-auto")}>{facts.map(([label, value]) => `${label}: ${value}`).join(" · ")}</span>
+                    ) : null}
+                  </div>
+                );
+              }) : null}
+              {record.vaccination?.trim() ? (
+                <p className="whitespace-pre-wrap px-4 py-3 text-sm text-foreground">{tr(record.vaccination)}</p>
+              ) : null}
+            </>
           )) : null}
         </>
       ) : null}

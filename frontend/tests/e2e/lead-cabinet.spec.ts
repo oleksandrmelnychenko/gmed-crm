@@ -841,6 +841,33 @@ test.describe("lead cabinet", () => {
   });
 
 
+  test("the patient's medical record shows the vaccination status per disease and its last update", async ({ page }) => {
+    await setup(page, "patient");
+    await page.route("**/api/v1/me/clinical", (route) => route.fulfill({ json: {
+      diagnoses: [], allergies: [], medications: [], procedures: [], examinations: [], vaccination: null,
+      vitals_history: [], lab_results: [], doctors: [], medication_list: [],
+      vaccination_updated_at: "2026-12-09T10:00:00Z",
+      vaccination_overview: [
+        { disease: "tetanus", disease_other: null, status: "vaccinated", primary_done: 3, required_doses: 3, seasonal: false, last_vaccinated_on: "2024-05-02", next_booster_due: "2034-05-02" },
+        { disease: "hepatitis_b", disease_other: null, status: "incomplete", primary_done: 2, required_doses: 3, seasonal: false, last_vaccinated_on: "2023-02-10", next_booster_due: null },
+        { disease: "influenza", disease_other: null, status: "not_vaccinated", primary_done: 0, required_doses: 1, seasonal: true, last_vaccinated_on: null, next_booster_due: null },
+      ],
+    } }));
+    await page.goto("/medical-record");
+    const section = page.getByTestId("portal-medical-vaccination");
+    await expect(section.getByTestId("portal-vaccination-updated")).toHaveText("Aktualisiert: 09.12.2026");
+    const rows = section.getByTestId("portal-vaccination-row");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText("Tetanus");
+    await expect(rows.nth(0)).toContainText("Geimpft");
+    await expect(rows.nth(0)).toContainText("Dosen: 3/3 · Letzte Impfung: 02.05.2024 · Nächste Impfung fällig: 02.05.2034");
+    await expect(rows.nth(1)).toContainText("Unvollständig");
+    await expect(rows.nth(1)).toContainText("Dosen: 2/3");
+    await expect(rows.nth(2)).toContainText("Nicht geimpft");
+    await expect(rows.nth(2)).toContainText("Dosen: Jährlich");
+    await expect(section.getByRole("button")).toHaveCount(0);
+  });
+
   test("an inherited portal theme follows the server until the user chooses their own", async ({ page }) => {
     await setup(page, "lead");
     let defaultId = "gmed-orange";

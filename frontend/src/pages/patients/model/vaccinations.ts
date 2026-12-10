@@ -4,6 +4,7 @@ import type {
   VaccinationInput,
   VaccinationSource,
   VaccinationStatus,
+  VaccinationOverviewRow,
 } from "@/pages/patients/data/patient-vaccinations";
 
 type Lang = "ru" | "de" | string;
@@ -14,37 +15,37 @@ function pick(label: Label, lang: Lang) {
 }
 
 /** Target diseases in the server's order (`patient_vaccinations::DISEASES`), with common vaccines. */
-export const VACCINATION_DISEASES: { value: string; ru: string; de: string; vaccines: string[] }[] = [
-  { value: "tetanus", ru: "Столбняк", de: "Tetanus", vaccines: ["Boostrix", "Boostrix Polio", "Repevax", "Covaxis", "Td-pur", "Tetanol pur"] },
-  { value: "diphtheria", ru: "Дифтерия", de: "Diphtherie", vaccines: ["Boostrix", "Boostrix Polio", "Repevax", "Covaxis", "Td-pur"] },
-  { value: "pertussis", ru: "Коклюш", de: "Pertussis", vaccines: ["Boostrix", "Boostrix Polio", "Repevax", "Covaxis"] },
-  { value: "polio", ru: "Полиомиелит", de: "Poliomyelitis", vaccines: ["IPV Merieux", "Boostrix Polio", "Repevax"] },
-  { value: "hib", ru: "Гемофильная инфекция (Hib)", de: "Haemophilus influenzae Typ b (Hib)", vaccines: ["Act-HIB", "Infanrix hexa", "Hexyon", "Vaxelis"] },
-  { value: "hepatitis_a", ru: "Гепатит A", de: "Hepatitis A", vaccines: ["Havrix", "Vaqta", "Twinrix"] },
-  { value: "hepatitis_b", ru: "Гепатит B", de: "Hepatitis B", vaccines: ["Engerix-B", "HBVaxPro", "Heplisav B", "Twinrix"] },
-  { value: "measles", ru: "Корь", de: "Masern", vaccines: ["M-M-RvaxPro", "Priorix", "Priorix-Tetra", "ProQuad"] },
-  { value: "mumps", ru: "Эпидемический паротит", de: "Mumps", vaccines: ["M-M-RvaxPro", "Priorix", "Priorix-Tetra", "ProQuad"] },
-  { value: "rubella", ru: "Краснуха", de: "Röteln", vaccines: ["M-M-RvaxPro", "Priorix", "Priorix-Tetra", "ProQuad"] },
-  { value: "varicella", ru: "Ветряная оспа", de: "Varizellen", vaccines: ["Varivax", "Varilrix", "Priorix-Tetra", "ProQuad"] },
-  { value: "herpes_zoster", ru: "Опоясывающий лишай", de: "Herpes zoster", vaccines: ["Shingrix"] },
-  { value: "hpv", ru: "ВПЧ", de: "HPV", vaccines: ["Gardasil 9", "Cervarix"] },
-  { value: "influenza", ru: "Грипп", de: "Influenza", vaccines: ["Vaxigrip Tetra", "Influsplit Tetra", "Fluad Tetra", "Efluelda"] },
-  { value: "covid19", ru: "COVID-19", de: "COVID-19", vaccines: ["Comirnaty", "Spikevax", "Nuvaxovid"] },
-  { value: "pneumococcus", ru: "Пневмококковая инфекция", de: "Pneumokokken", vaccines: ["Prevenar 20", "Vaxneuvance", "Pneumovax 23"] },
-  { value: "meningococcus_acwy", ru: "Менингококк ACWY", de: "Meningokokken ACWY", vaccines: ["Nimenrix", "Menveo", "MenQuadfi"] },
-  { value: "meningococcus_b", ru: "Менингококк B", de: "Meningokokken B", vaccines: ["Bexsero", "Trumenba"] },
-  { value: "tbe", ru: "Клещевой энцефалит", de: "FSME", vaccines: ["FSME-Immun", "Encepur"] },
-  { value: "rabies", ru: "Бешенство", de: "Tollwut", vaccines: ["Rabipur", "Verorab"] },
-  { value: "typhoid", ru: "Брюшной тиф", de: "Typhus", vaccines: ["Typhim Vi", "Vivotif"] },
-  { value: "yellow_fever", ru: "Жёлтая лихорадка", de: "Gelbfieber", vaccines: ["Stamaril"] },
-  { value: "cholera", ru: "Холера", de: "Cholera", vaccines: ["Dukoral"] },
-  { value: "japanese_encephalitis", ru: "Японский энцефалит", de: "Japanische Enzephalitis", vaccines: ["Ixiaro"] },
-  { value: "rotavirus", ru: "Ротавирус", de: "Rotaviren", vaccines: ["Rotarix", "RotaTeq"] },
-  { value: "rsv", ru: "РСВ", de: "RSV", vaccines: ["Abrysvo", "Arexvy"] },
-  { value: "mpox", ru: "Оспа обезьян (Mpox)", de: "Mpox", vaccines: ["Imvanex"] },
-  { value: "dengue", ru: "Лихорадка денге", de: "Dengue", vaccines: ["Qdenga"] },
-  { value: "tuberculosis", ru: "Туберкулёз (БЦЖ)", de: "Tuberkulose (BCG)", vaccines: ["BCG"] },
-  { value: "other", ru: "Другое", de: "Andere", vaccines: [] },
+export const VACCINATION_DISEASES: { value: string; ru: string; de: string; en: string; es: string; vaccines: string[] }[] = [
+  { value: "tetanus", ru: "Столбняк", de: "Tetanus", en: "Tetanus", es: "Tétanos", vaccines: ["Boostrix", "Boostrix Polio", "Repevax", "Covaxis", "Td-pur", "Tetanol pur"] },
+  { value: "diphtheria", ru: "Дифтерия", de: "Diphtherie", en: "Diphtheria", es: "Difteria", vaccines: ["Boostrix", "Boostrix Polio", "Repevax", "Covaxis", "Td-pur"] },
+  { value: "pertussis", ru: "Коклюш", de: "Pertussis", en: "Pertussis (whooping cough)", es: "Tos ferina", vaccines: ["Boostrix", "Boostrix Polio", "Repevax", "Covaxis"] },
+  { value: "polio", ru: "Полиомиелит", de: "Poliomyelitis", en: "Polio", es: "Poliomielitis", vaccines: ["IPV Merieux", "Boostrix Polio", "Repevax"] },
+  { value: "hib", ru: "Гемофильная инфекция (Hib)", de: "Haemophilus influenzae Typ b (Hib)", en: "Haemophilus influenzae type b (Hib)", es: "Haemophilus influenzae tipo b (Hib)", vaccines: ["Act-HIB", "Infanrix hexa", "Hexyon", "Vaxelis"] },
+  { value: "hepatitis_a", ru: "Гепатит A", de: "Hepatitis A", en: "Hepatitis A", es: "Hepatitis A", vaccines: ["Havrix", "Vaqta", "Twinrix"] },
+  { value: "hepatitis_b", ru: "Гепатит B", de: "Hepatitis B", en: "Hepatitis B", es: "Hepatitis B", vaccines: ["Engerix-B", "HBVaxPro", "Heplisav B", "Twinrix"] },
+  { value: "measles", ru: "Корь", de: "Masern", en: "Measles", es: "Sarampión", vaccines: ["M-M-RvaxPro", "Priorix", "Priorix-Tetra", "ProQuad"] },
+  { value: "mumps", ru: "Эпидемический паротит", de: "Mumps", en: "Mumps", es: "Paperas", vaccines: ["M-M-RvaxPro", "Priorix", "Priorix-Tetra", "ProQuad"] },
+  { value: "rubella", ru: "Краснуха", de: "Röteln", en: "Rubella", es: "Rubéola", vaccines: ["M-M-RvaxPro", "Priorix", "Priorix-Tetra", "ProQuad"] },
+  { value: "varicella", ru: "Ветряная оспа", de: "Varizellen", en: "Chickenpox (varicella)", es: "Varicela", vaccines: ["Varivax", "Varilrix", "Priorix-Tetra", "ProQuad"] },
+  { value: "herpes_zoster", ru: "Опоясывающий лишай", de: "Herpes zoster", en: "Shingles (herpes zoster)", es: "Herpes zóster", vaccines: ["Shingrix"] },
+  { value: "hpv", ru: "ВПЧ", de: "HPV", en: "HPV", es: "VPH", vaccines: ["Gardasil 9", "Cervarix"] },
+  { value: "influenza", ru: "Грипп", de: "Influenza", en: "Influenza", es: "Gripe", vaccines: ["Vaxigrip Tetra", "Influsplit Tetra", "Fluad Tetra", "Efluelda"] },
+  { value: "covid19", ru: "COVID-19", de: "COVID-19", en: "COVID-19", es: "COVID-19", vaccines: ["Comirnaty", "Spikevax", "Nuvaxovid"] },
+  { value: "pneumococcus", ru: "Пневмококковая инфекция", de: "Pneumokokken", en: "Pneumococcal disease", es: "Neumococo", vaccines: ["Prevenar 20", "Vaxneuvance", "Pneumovax 23"] },
+  { value: "meningococcus_acwy", ru: "Менингококк ACWY", de: "Meningokokken ACWY", en: "Meningococcal ACWY", es: "Meningococo ACWY", vaccines: ["Nimenrix", "Menveo", "MenQuadfi"] },
+  { value: "meningococcus_b", ru: "Менингококк B", de: "Meningokokken B", en: "Meningococcal B", es: "Meningococo B", vaccines: ["Bexsero", "Trumenba"] },
+  { value: "tbe", ru: "Клещевой энцефалит", de: "FSME", en: "Tick-borne encephalitis (TBE)", es: "Encefalitis transmitida por garrapatas", vaccines: ["FSME-Immun", "Encepur"] },
+  { value: "rabies", ru: "Бешенство", de: "Tollwut", en: "Rabies", es: "Rabia", vaccines: ["Rabipur", "Verorab"] },
+  { value: "typhoid", ru: "Брюшной тиф", de: "Typhus", en: "Typhoid fever", es: "Fiebre tifoidea", vaccines: ["Typhim Vi", "Vivotif"] },
+  { value: "yellow_fever", ru: "Жёлтая лихорадка", de: "Gelbfieber", en: "Yellow fever", es: "Fiebre amarilla", vaccines: ["Stamaril"] },
+  { value: "cholera", ru: "Холера", de: "Cholera", en: "Cholera", es: "Cólera", vaccines: ["Dukoral"] },
+  { value: "japanese_encephalitis", ru: "Японский энцефалит", de: "Japanische Enzephalitis", en: "Japanese encephalitis", es: "Encefalitis japonesa", vaccines: ["Ixiaro"] },
+  { value: "rotavirus", ru: "Ротавирус", de: "Rotaviren", en: "Rotavirus", es: "Rotavirus", vaccines: ["Rotarix", "RotaTeq"] },
+  { value: "rsv", ru: "РСВ", de: "RSV", en: "RSV", es: "VRS", vaccines: ["Abrysvo", "Arexvy"] },
+  { value: "mpox", ru: "Оспа обезьян (Mpox)", de: "Mpox", en: "Mpox", es: "Mpox", vaccines: ["Imvanex"] },
+  { value: "dengue", ru: "Лихорадка денге", de: "Dengue", en: "Dengue", es: "Dengue", vaccines: ["Qdenga"] },
+  { value: "tuberculosis", ru: "Туберкулёз (БЦЖ)", de: "Tuberkulose (BCG)", en: "Tuberculosis (BCG)", es: "Tuberculosis (BCG)", vaccines: ["BCG"] },
+  { value: "other", ru: "Другое", de: "Andere", en: "Other", es: "Otra", vaccines: [] },
 ];
 
 export const VACCINATION_DOSE_TYPES: { value: VaccinationDoseType; ru: string; de: string }[] = [
@@ -87,6 +88,36 @@ export function vaccinationSourceLabel(source: string | null | undefined, lang: 
 export function vaccinationStatusLabel(status: string, lang: Lang) {
   const known = VACCINATION_STATUSES.find((item) => item.value === status);
   return known ? pick(known, lang) : status;
+}
+
+/** Basic-immunisation progress of a disease («2/3»), or «yearly» for seasonal vaccines. */
+export function vaccinationDoseProgress(
+  row: Pick<VaccinationOverviewRow, "primary_done" | "required_doses" | "seasonal">,
+  lang: Lang,
+) {
+  if (row.seasonal) return VACCINATION_YEARLY[lang as keyof typeof VACCINATION_YEARLY] ?? VACCINATION_YEARLY.ru;
+  if (!row.required_doses) return "—";
+  return `${row.primary_done}/${row.required_doses}`;
+}
+
+const VACCINATION_YEARLY = { ru: "Ежегодно", de: "Jährlich", en: "Yearly", es: "Anual" };
+
+/** A disease name in one of the portal languages. */
+export function vaccinationDiseaseName(disease: string, diseaseOther: string | null | undefined, lang: "ru" | "de" | "en" | "es") {
+  if (disease === "other" && diseaseOther?.trim()) return diseaseOther.trim();
+  const known = VACCINATION_DISEASES.find((item) => item.value === disease);
+  return known ? known[lang] : disease;
+}
+
+/** A vaccination status in one of the portal languages. */
+export function vaccinationStatusName(status: string, lang: "ru" | "de" | "en" | "es") {
+  const names: Record<string, Record<"ru" | "de" | "en" | "es", string>> = {
+    vaccinated: { ru: "Привит", de: "Geimpft", en: "Vaccinated", es: "Vacunado" },
+    incomplete: { ru: "Неполная", de: "Unvollständig", en: "Incomplete", es: "Incompleta" },
+    not_vaccinated: { ru: "Не привит", de: "Nicht geimpft", en: "Not vaccinated", es: "No vacunado" },
+    unknown: { ru: "Неизвестно", de: "Unbekannt", en: "Unknown", es: "Desconocido" },
+  };
+  return names[status]?.[lang] ?? status;
 }
 
 export function vaccineSuggestions(disease: string): string[] {

@@ -31,6 +31,9 @@ export type VaccinationOverviewRow = {
   computed_status: VaccinationStatus;
   manual_status: VaccinationStatus | null;
   dose_count: number;
+  primary_done: number;
+  required_doses: number;
+  seasonal: boolean;
   last_vaccinated_on: string | null;
   next_booster_due: string | null;
 };

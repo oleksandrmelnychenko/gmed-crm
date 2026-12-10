@@ -258,6 +258,49 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
         overview_status(&body, "hepatitis_b").as_deref(),
         Some("vaccinated")
     );
+    let hep = body["overview"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["disease"] == "hepatitis_b")
+        .unwrap();
+    assert_eq!(hep["required_doses"], 3, "{hep}");
+    assert_eq!(hep["primary_done"], 3, "{hep}");
+
+    // The patient reads the overview and the last change in the portal:
+    // statuses and dates only, and only diseases on record.
+    let patient_user_id = seed_user(&pool, &format!("{tag}-self"), "patient").await;
+    assign(&pool, patient_id, patient_user_id, admin_id).await;
+    let (status, portal) = json_request(
+        &app,
+        "GET",
+        "/api/v1/me/clinical",
+        &bearer(patient_user_id, "patient"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{portal}");
+    let rows = portal["vaccination_overview"].as_array().unwrap();
+    let diseases = rows
+        .iter()
+        .map(|row| row["disease"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(diseases, ["tetanus", "hepatitis_b"], "{portal}");
+    assert_eq!(rows[0]["status"], "vaccinated");
+    assert_eq!(rows[0]["next_booster_due"], "2034-05-02");
+    assert_eq!(rows[1]["required_doses"], 3);
+    assert!(portal["vaccination_updated_at"].is_string(), "{portal}");
+    let text = portal["vaccination_overview"].to_string();
+    for hidden in [
+        "AB123",
+        "Praxis Synthetic",
+        "keine Reaktion",
+        "Boostrix",
+        "computed_status",
+    ] {
+        assert!(!text.contains(hidden), "{hidden} leaked: {text}");
+    }
+    assert!(!text.contains(&proof.to_string()));
 
     // An entry of another patient is not found through this patient.
     let ceo_id = seed_user(&pool, &tag, "ceo").await;

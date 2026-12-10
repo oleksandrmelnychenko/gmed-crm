@@ -1,7 +1,8 @@
 //! Vaccinations («Impfungen») of the patient's clinical record (staff side).
 //!
 //! One row per dose in `patient_vaccinations`; the per-disease status
-//! overview is computed from those rows on read ([`computed_status`]) unless
+//! overview is computed from those rows and the disease's dose scheme on
+//! read ([`dose_scheme`], [`computed_status`]) unless
 //! staff set the status of a disease by hand
 //! (`patient_vaccination_status_overrides`). Access follows the other clinical
 //! sections: reading needs the clinical record (never interpreters) and the
@@ -132,26 +133,147 @@ pub(crate) struct DoseFact {
     pub next_booster_due: Option<NaiveDate>,
 }
 
-/// Status of one disease from its doses (GMED default rule, 2026-12-10):
-/// no dose → `unknown`; a booster or the third primary dose → `vaccinated`,
-/// unless the booster due date of the latest dose has passed → `incomplete`;
-/// only primary doses 1–2 → `incomplete`. «nicht geimpft» is never derived:
+/// Dose scheme of one disease: the doses of the basic immunisation
+/// («Grundimmunisierung»), the years after which a booster
+/// («Auffrischung») is due, or a yearly («saisonal») vaccination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DoseScheme {
+    pub primary_doses: u8,
+    pub booster_years: Option<u32>,
+    pub seasonal: bool,
+}
+
+const fn primary(doses: u8, booster_years: Option<u32>) -> DoseScheme {
+    DoseScheme {
+        primary_doses: doses,
+        booster_years,
+        seasonal: false,
+    }
+}
+
+const SEASONAL: DoseScheme = DoseScheme {
+    primary_doses: 1,
+    booster_years: None,
+    seasonal: true,
+};
+
+fn years_between(from: NaiveDate, to: NaiveDate) -> Option<u32> {
+    to.years_since(from)
+}
+
+/// The scheme of a disease after the STIKO calendar (standard vaccinations)
+/// and, for travel and indication vaccines, the usual product schemes
+/// (GMED defaults, 2026-12-10). `birth_date` and the first recorded dose
+/// pick the age-dependent variants: pneumococci and MenB in infancy, HPV
+/// started from 15, COVID-19 and influenza yearly from 60, TBE boosters
+/// every 3 instead of 5 years from 60.
+pub(crate) fn dose_scheme(
+    disease: &str,
+    birth_date: Option<NaiveDate>,
+    first_dose: Option<NaiveDate>,
+    today: NaiveDate,
+) -> DoseScheme {
+    let age_now = birth_date.and_then(|born| years_between(born, today));
+    let age_at_start = birth_date
+        .zip(first_dose)
+        .and_then(|(born, first)| years_between(born, first));
+    match disease {
+        "tetanus" | "diphtheria" | "pertussis" => primary(3, Some(10)),
+        "polio" | "hib" | "hepatitis_b" => primary(3, None),
+        "pneumococcus" => match age_at_start {
+            Some(age) if age < 2 => primary(3, None),
+            _ => primary(1, None),
+        },
+        "meningococcus_b" => match age_at_start {
+            Some(age) if age < 2 => primary(3, None),
+            _ => primary(2, None),
+        },
+        "hpv" => match age_at_start {
+            Some(age) if age >= 15 => primary(3, None),
+            _ => primary(2, None),
+        },
+        "measles"
+        | "mumps"
+        | "rubella"
+        | "varicella"
+        | "herpes_zoster"
+        | "hepatitis_a"
+        | "rotavirus"
+        | "japanese_encephalitis"
+        | "mpox"
+        | "dengue" => primary(2, None),
+        "influenza" => SEASONAL,
+        "covid19" => match age_now {
+            Some(age) if age >= 60 => SEASONAL,
+            _ => primary(3, None),
+        },
+        "tbe" => match age_now {
+            Some(age) if age >= 60 => primary(3, Some(3)),
+            _ => primary(3, Some(5)),
+        },
+        "rabies" => primary(3, None),
+        "cholera" => primary(2, Some(2)),
+        "typhoid" => primary(1, Some(3)),
+        _ => primary(1, None),
+    }
+}
+
+/// The basic-immunisation doses a disease counts: the highest primary dose
+/// or the number of primary doses, whichever is more; a booster means the
+/// basic immunisation was complete. Capped at the scheme's dose count.
+pub(crate) fn primary_done(doses: &[DoseFact], scheme: DoseScheme) -> u8 {
+    if doses.iter().any(|dose| dose.dose_type == "booster") {
+        return scheme.primary_doses;
+    }
+    let highest = doses
+        .iter()
+        .filter_map(|dose| match dose.dose_type.as_str() {
+            "primary_1" => Some(1u8),
+            "primary_2" => Some(2),
+            "primary_3" => Some(3),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let count = u8::try_from(doses.len()).unwrap_or(u8::MAX);
+    highest.max(count).min(scheme.primary_doses)
+}
+
+/// When the next dose is due: the date staff entered on the latest dose, or
+/// its date plus the scheme's booster interval (a year for seasonal
+/// vaccines). `None` without a dose or interval.
+pub(crate) fn booster_due(doses: &[DoseFact], scheme: DoseScheme) -> Option<NaiveDate> {
+    let latest = doses.iter().max_by_key(|dose| dose.vaccinated_on)?;
+    if latest.next_booster_due.is_some() {
+        return latest.next_booster_due;
+    }
+    let years = if scheme.seasonal {
+        1
+    } else {
+        scheme.booster_years?
+    };
+    latest
+        .vaccinated_on
+        .checked_add_months(chrono::Months::new(years * 12))
+}
+
+/// Status of one disease from its doses and scheme: no dose → `unknown`;
+/// fewer basic-immunisation doses than the scheme asks → `incomplete`;
+/// complete but the next dose overdue (entered or from the interval) →
+/// `incomplete`; otherwise `vaccinated`. «nicht geimpft» is never derived:
 /// staff set it as the disease's status.
-pub(crate) fn computed_status(doses: &[DoseFact], today: NaiveDate) -> &'static str {
+pub(crate) fn computed_status(
+    doses: &[DoseFact],
+    scheme: DoseScheme,
+    today: NaiveDate,
+) -> &'static str {
     if doses.is_empty() {
         return "unknown";
     }
-    let complete = doses
-        .iter()
-        .any(|dose| matches!(dose.dose_type.as_str(), "booster" | "primary_3"));
-    if !complete {
+    if !scheme.seasonal && primary_done(doses, scheme) < scheme.primary_doses {
         return "incomplete";
     }
-    let latest = doses
-        .iter()
-        .max_by_key(|dose| dose.vaccinated_on)
-        .expect("not empty");
-    match latest.next_booster_due {
+    match booster_due(doses, scheme) {
         Some(due) if due < today => "incomplete",
         _ => "vaccinated",
     }
@@ -354,54 +476,60 @@ struct OverviewGroup {
     doses: Vec<DoseFact>,
 }
 
-async fn load_payload(state: &AppState, patient_id: Uuid) -> Result<Value, sqlx::Error> {
-    let rows = sqlx::query(
-        r#"
-    SELECT v.id, v.disease, v.disease_other, v.vaccine_name, v.vaccinated_on, v.dose_type,
-           v.lot_number, v.administered_by, v.administered_country, v.source,
-           v.proof_document_id, v.next_booster_due, v.note,
-           v.created_at, v.updated_at, v.created_by, v.updated_by,
-           cu.name AS created_by_name, uu.name AS updated_by_name,
-           COALESCE(NULLIF(btrim(d.auto_name), ''), d.original_filename) AS proof_document_name
-    FROM patient_vaccinations v
-    LEFT JOIN users cu ON cu.id = v.created_by
-    LEFT JOIN users uu ON uu.id = v.updated_by
-    LEFT JOIN documents d ON d.id = v.proof_document_id AND d.file_deleted_at IS NULL
-    WHERE v.patient_id = $1 AND v.deleted_at IS NULL
-    ORDER BY v.vaccinated_on DESC, v.created_at DESC, v.id"#,
+/// The per-disease overview and the date of the section's last change.
+/// `recorded_only` leaves out the diseases without any dose or status (the
+/// portal lists only what is on record).
+pub(crate) async fn load_overview(
+    db: &sqlx::PgPool,
+    patient_id: Uuid,
+    recorded_only: bool,
+) -> Result<(Vec<Value>, Option<chrono::DateTime<chrono::Utc>>), sqlx::Error> {
+    let doses = sqlx::query(
+        r#"SELECT disease, disease_other, dose_type, vaccinated_on, next_booster_due
+           FROM patient_vaccinations
+           WHERE patient_id = $1 AND deleted_at IS NULL
+           ORDER BY vaccinated_on, created_at, id"#,
     )
     .bind(patient_id)
-    .fetch_all(&state.db)
+    .fetch_all(db)
     .await?;
     let overrides = sqlx::query(
-        r#"SELECT disease, disease_other, status, updated_at
+        r#"SELECT disease, disease_other, status
            FROM patient_vaccination_status_overrides
            WHERE patient_id = $1"#,
     )
     .bind(patient_id)
-    .fetch_all(&state.db)
+    .fetch_all(db)
     .await?;
+    let birth_date =
+        sqlx::query_scalar::<_, Option<NaiveDate>>("SELECT birth_date FROM patients WHERE id = $1")
+            .bind(patient_id)
+            .fetch_optional(db)
+            .await?
+            .flatten();
     // The last change of the section, deletions and status resets included.
     let last_updated = sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
         r#"SELECT max(created_at) FROM patient_clinical_versions
            WHERE patient_id = $1 AND section = 'vaccinations'"#,
     )
     .bind(patient_id)
-    .fetch_one(&state.db)
+    .fetch_one(db)
     .await?;
 
     let today = crate::app_time::today();
     let mut groups: BTreeMap<(String, String), OverviewGroup> = BTreeMap::new();
-    for disease in CORE_DISEASES {
-        groups.insert(
-            ((*disease).to_string(), String::new()),
-            OverviewGroup {
-                label_other: None,
-                doses: Vec::new(),
-            },
-        );
+    if !recorded_only {
+        for disease in CORE_DISEASES {
+            groups.insert(
+                ((*disease).to_string(), String::new()),
+                OverviewGroup {
+                    label_other: None,
+                    doses: Vec::new(),
+                },
+            );
+        }
     }
-    for row in &rows {
+    for row in &doses {
         let disease = row.get::<String, _>("disease");
         let disease_other = row.get::<Option<String>, _>("disease_other");
         let group = groups
@@ -441,12 +569,15 @@ async fn load_payload(state: &AppState, patient_id: Uuid) -> Result<Value, sqlx:
     overview.sort_by(|((a, a_other), _), ((b, b_other), _)| {
         order(a).cmp(&order(b)).then_with(|| a_other.cmp(b_other))
     });
+    let day = |date: NaiveDate| date.format("%Y-%m-%d").to_string();
     let overview = overview
         .into_iter()
         .map(|((disease, other_key), group)| {
-            let computed = computed_status(&group.doses, today);
+            let first = group.doses.iter().map(|dose| dose.vaccinated_on).min();
+            let scheme = dose_scheme(&disease, birth_date, first, today);
+            let computed = computed_status(&group.doses, scheme, today);
             let manual_status = manual.get(&(disease.clone(), other_key)).cloned();
-            let latest = group.doses.iter().max_by_key(|dose| dose.vaccinated_on);
+            let latest = group.doses.iter().map(|dose| dose.vaccinated_on).max();
             json!({
                 "disease": disease,
                 "disease_other": group.label_other,
@@ -454,14 +585,37 @@ async fn load_payload(state: &AppState, patient_id: Uuid) -> Result<Value, sqlx:
                 "computed_status": computed,
                 "manual_status": manual_status,
                 "dose_count": group.doses.len(),
-                "last_vaccinated_on": latest.map(|dose| dose.vaccinated_on.format("%Y-%m-%d").to_string()),
-                "next_booster_due": latest
-                    .and_then(|dose| dose.next_booster_due)
-                    .map(|due| due.format("%Y-%m-%d").to_string()),
+                "primary_done": primary_done(&group.doses, scheme),
+                "required_doses": scheme.primary_doses,
+                "seasonal": scheme.seasonal,
+                "last_vaccinated_on": latest.map(day),
+                "next_booster_due": booster_due(&group.doses, scheme).map(day),
             })
         })
         .collect::<Vec<_>>();
+    Ok((overview, last_updated))
+}
 
+async fn load_payload(state: &AppState, patient_id: Uuid) -> Result<Value, sqlx::Error> {
+    let rows = sqlx::query(
+        r#"
+    SELECT v.id, v.disease, v.disease_other, v.vaccine_name, v.vaccinated_on, v.dose_type,
+           v.lot_number, v.administered_by, v.administered_country, v.source,
+           v.proof_document_id, v.next_booster_due, v.note,
+           v.created_at, v.updated_at, v.created_by, v.updated_by,
+           cu.name AS created_by_name, uu.name AS updated_by_name,
+           COALESCE(NULLIF(btrim(d.auto_name), ''), d.original_filename) AS proof_document_name
+    FROM patient_vaccinations v
+    LEFT JOIN users cu ON cu.id = v.created_by
+    LEFT JOIN users uu ON uu.id = v.updated_by
+    LEFT JOIN documents d ON d.id = v.proof_document_id AND d.file_deleted_at IS NULL
+    WHERE v.patient_id = $1 AND v.deleted_at IS NULL
+    ORDER BY v.vaccinated_on DESC, v.created_at DESC, v.id"#,
+    )
+    .bind(patient_id)
+    .fetch_all(&state.db)
+    .await?;
+    let (overview, last_updated) = load_overview(&state.db, patient_id, false).await?;
     let items = rows.iter().map(vaccination_json).collect::<Vec<_>>();
     Ok(json!({
         "items": items,
@@ -901,41 +1055,118 @@ mod tests {
         }
     }
 
+    fn day(value: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap()
+    }
+
     #[test]
-    fn status_follows_the_recorded_doses() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
-        assert_eq!(computed_status(&[], today), "unknown");
+    fn status_follows_the_disease_scheme() {
+        let today = day("2026-12-10");
+        let adult = Some(day("1985-03-04"));
+        let senior = Some(day("1950-06-01"));
+        let td = dose_scheme("tetanus", adult, None, today);
+        assert_eq!(td, primary(3, Some(10)));
+        assert_eq!(computed_status(&[], td, today), "unknown");
         assert_eq!(
-            computed_status(&[dose("primary_1", "2026-01-01", None)], today),
+            computed_status(&[dose("primary_1", "2026-01-01", None)], td, today),
+            "incomplete"
+        );
+        let basic = [
+            dose("primary_1", "2025-01-01", None),
+            dose("primary_2", "2025-02-01", None),
+            dose("primary_3", "2025-08-01", None),
+        ];
+        assert_eq!(computed_status(&basic, td, today), "vaccinated");
+        assert_eq!(booster_due(&basic, td), Some(day("2035-08-01")));
+        assert_eq!(
+            computed_status(&[dose("booster", "2010-05-01", None)], td, today),
+            "incomplete",
+            "ten years after the last Td dose the booster is overdue"
+        );
+        assert_eq!(
+            computed_status(
+                &[dose("booster", "2010-05-01", Some("2027-01-01"))],
+                td,
+                today
+            ),
+            "vaccinated",
+            "a due date staff entered wins over the interval"
+        );
+
+        let mmr = dose_scheme("measles", adult, None, today);
+        assert_eq!(
+            computed_status(&[dose("primary_1", "1990-01-01", None)], mmr, today),
             "incomplete"
         );
         assert_eq!(
             computed_status(
                 &[
-                    dose("primary_1", "2025-01-01", None),
-                    dose("primary_2", "2025-02-01", None),
-                    dose("primary_3", "2025-08-01", Some("2035-08-01")),
+                    dose("primary_1", "1990-01-01", None),
+                    dose("primary_2", "1992-01-01", None)
                 ],
-                today
-            ),
-            "vaccinated"
-        );
-        assert_eq!(
-            computed_status(&[dose("booster", "2010-05-01", Some("2020-05-01"))], today),
-            "incomplete",
-            "an overdue booster makes the protection incomplete"
-        );
-        assert_eq!(
-            computed_status(
-                &[
-                    dose("booster", "2010-05-01", Some("2020-05-01")),
-                    dose("booster", "2021-05-01", Some("2031-05-01")),
-                ],
+                mmr,
                 today
             ),
             "vaccinated",
-            "the latest dose's due date counts"
+            "two MMR doses protect for life"
         );
+
+        let flu = dose_scheme("influenza", adult, None, today);
+        assert!(flu.seasonal);
+        assert_eq!(
+            computed_status(&[dose("primary_1", "2026-10-15", None)], flu, today),
+            "vaccinated"
+        );
+        assert_eq!(
+            computed_status(&[dose("booster", "2025-10-15", None)], flu, today),
+            "incomplete",
+            "last season's flu shot is not enough"
+        );
+
+        assert_eq!(dose_scheme("covid19", adult, None, today), primary(3, None));
+        assert!(dose_scheme("covid19", senior, None, today).seasonal);
+        assert_eq!(dose_scheme("tbe", adult, None, today), primary(3, Some(5)));
+        assert_eq!(dose_scheme("tbe", senior, None, today), primary(3, Some(3)));
+        assert_eq!(
+            dose_scheme(
+                "hpv",
+                Some(day("2000-01-01")),
+                Some(day("2012-01-01")),
+                today
+            ),
+            primary(2, None)
+        );
+        assert_eq!(
+            dose_scheme(
+                "hpv",
+                Some(day("2000-01-01")),
+                Some(day("2016-01-01")),
+                today
+            ),
+            primary(3, None),
+            "HPV started from 15 takes three doses"
+        );
+        assert_eq!(
+            dose_scheme(
+                "pneumococcus",
+                Some(day("2026-01-01")),
+                Some(day("2026-03-01")),
+                today
+            ),
+            primary(3, None)
+        );
+        assert_eq!(
+            dose_scheme("pneumococcus", senior, None, today),
+            primary(1, None)
+        );
+        assert_eq!(dose_scheme("other", adult, None, today), primary(1, None));
+
+        assert_eq!(
+            primary_done(&[dose("primary_3", "2020-01-01", None)], td),
+            3,
+            "a card that names only the third dose counts the series"
+        );
+        assert_eq!(primary_done(&[dose("booster", "2020-01-01", None)], mmr), 2);
     }
 
     #[test]

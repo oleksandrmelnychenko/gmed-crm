@@ -13,8 +13,9 @@ async function fillDate(scope: Locator, name: string, day: string, month: string
 
 // Vaccinations («Impfungen») of the clinical record against a mocked API.
 // The mock keeps the entries in memory and computes the overview like the
-// server's default rule (booster or third primary dose = vaccinated, doses
-// 1–2 = incomplete, none = unknown, manual status wins). Synthetic data only.
+// server's scheme rule for the diseases used here (basic immunisation
+// complete or a booster = vaccinated, fewer doses = incomplete, none =
+// unknown, manual status wins). Synthetic data only.
 
 type Entry = Record<string, unknown> & { id: string; disease: string; dose_type: string; vaccinated_on: string };
 type Mock = {
@@ -26,14 +27,18 @@ type Mock = {
 
 const patientId = "patient-vaccination-test";
 const CORE = ["tetanus", "diphtheria", "polio", "measles", "hepatitis_b", "covid19"];
+const REQUIRED: Record<string, number> = { measles: 2 };
 
 function overview(mock: Mock) {
   const diseases = [...new Set([...CORE, ...mock.entries.map((entry) => entry.disease), ...Object.keys(mock.manual)])];
   return diseases.map((disease) => {
     const doses = mock.entries.filter((entry) => entry.disease === disease);
-    const computed = doses.length === 0
-      ? "unknown"
-      : doses.some((dose) => dose.dose_type === "booster" || dose.dose_type === "primary_3") ? "vaccinated" : "incomplete";
+    const required = REQUIRED[disease] ?? 3;
+    const highest = Math.max(0, ...doses.map((dose) => Number(/^primary_(\d)$/.exec(dose.dose_type)?.[1] ?? 0)));
+    const primaryDone = doses.some((dose) => dose.dose_type === "booster")
+      ? required
+      : Math.min(required, Math.max(highest, doses.length));
+    const computed = doses.length === 0 ? "unknown" : primaryDone >= required ? "vaccinated" : "incomplete";
     const latest = [...doses].sort((a, b) => b.vaccinated_on.localeCompare(a.vaccinated_on))[0];
     return {
       disease,
@@ -42,6 +47,9 @@ function overview(mock: Mock) {
       computed_status: computed,
       manual_status: mock.manual[disease] ?? null,
       dose_count: doses.length,
+      primary_done: primaryDone,
+      required_doses: required,
+      seasonal: false,
       last_vaccinated_on: latest?.vaccinated_on ?? null,
       next_booster_due: (latest?.next_booster_due as string | null) ?? null,
     };
@@ -196,6 +204,7 @@ test("Russian: edits, sets a manual status, opens the proof and deletes", async 
   const section = page.getByTestId("patient-vaccinations");
   const hepRow = section.getByTestId("vaccination-overview").locator('tr[data-disease="hepatitis_b"]');
   await expect(hepRow.getByTestId("vaccination-status")).toHaveText("Неполная");
+  await expect(hepRow.getByTestId("vaccination-dose-progress")).toHaveText("2/3");
 
   await section.getByRole("button", { name: "Impfpass Seite 3" }).click();
   expect(await page.evaluate(() => (window as unknown as { __openedDocuments: string[] }).__openedDocuments)).toEqual(["doc-old"]);
@@ -210,6 +219,7 @@ test("Russian: edits, sets a manual status, opens the proof and deletes", async 
   expect(mock.posts.at(-1)?.body.dose_type).toBe("primary_3");
   expect(mock.posts.at(-1)?.body.proof_document_id).toBe("doc-old");
   await expect(hepRow.getByTestId("vaccination-status")).toHaveText("Привит");
+  await expect(hepRow.getByTestId("vaccination-dose-progress")).toHaveText("3/3");
 
   const measlesRow = section.getByTestId("vaccination-overview").locator('tr[data-disease="measles"]');
   await chooseComboboxOption(page, measlesRow.getByRole("combobox", { name: "Статус: Корь" }), "Не привит");

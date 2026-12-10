@@ -202,15 +202,33 @@ pub(crate) async fn portal_clinical_view(
         .bind(patient_id)
         .fetch_all(&state.db)
         .await?;
+        // The vaccination status per disease and the section's last change
+        // («Für den Patienten»): statuses and dates only, never the lot,
+        // the vaccinating site, the note or the proof document.
+        let (overview, vaccinations_updated_at) =
+            super::patient_vaccinations::load_overview(&state.db, patient_id, true).await?;
+        let vaccination_overview = overview
+            .iter()
+            .map(|row| pick(row, VACCINATION_OVERVIEW_FIELDS))
+            .collect::<Vec<_>>();
         Ok::<_, sqlx::Error>((
             patient.unwrap_or(Value::Null),
             doctors,
             medication_list,
             lab_results,
+            vaccination_overview,
+            vaccinations_updated_at.map(|at| at.to_rfc3339()),
         ))
     }
     .await;
-    let (patient, doctors, medication_list, lab_results) = match extras {
+    let (
+        patient,
+        doctors,
+        medication_list,
+        lab_results,
+        vaccination_overview,
+        vaccinations_updated_at,
+    ) = match extras {
         Ok(value) => value,
         Err(error) => {
             tracing::error!(error = %error, patient_id = %patient_id, "load my record head");
@@ -228,6 +246,8 @@ pub(crate) async fn portal_clinical_view(
             view["doctors"] = json!(doctors);
             view["medication_list"] = json!(medication_list);
             view["lab_results"] = json!(lab_results);
+            view["vaccination_overview"] = json!(vaccination_overview);
+            view["vaccination_updated_at"] = json!(vaccinations_updated_at);
             Ok(view)
         }
         Ok(None) => Err(err(
@@ -254,6 +274,17 @@ fn err(status: StatusCode, message: &str) -> Response {
     )
         .into_response()
 }
+
+const VACCINATION_OVERVIEW_FIELDS: &[&str] = &[
+    "disease",
+    "disease_other",
+    "status",
+    "primary_done",
+    "required_doses",
+    "seasonal",
+    "last_vaccinated_on",
+    "next_booster_due",
+];
 
 const DIAGNOSIS_FIELDS: &[&str] = &[
     "id",

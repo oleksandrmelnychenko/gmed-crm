@@ -7,6 +7,9 @@ import {
   emptyVaccinationInput,
   sameVaccinationInput,
   vaccinationDiseaseLabel,
+  vaccinationDiseaseName,
+  vaccinationDoseProgress,
+  vaccinationStatusName,
   vaccinationDoseLabel,
   vaccinationInputProblems,
   vaccinationSourceLabel,
@@ -17,6 +20,18 @@ import {
 const today = "2026-12-10";
 
 describe("vaccination model", () => {
+  it("names diseases and statuses in all portal languages and shows the dose progress", () => {
+    for (const disease of VACCINATION_DISEASES) {
+      for (const lang of ["ru", "de", "en", "es"] as const) expect(disease[lang].trim()).not.toBe("");
+    }
+    expect(vaccinationDiseaseName("measles", null, "en")).toBe("Measles");
+    expect(vaccinationDiseaseName("other", " Q-Fieber ", "es")).toBe("Q-Fieber");
+    expect(vaccinationStatusName("incomplete", "es")).toBe("Incompleta");
+    expect(vaccinationDoseProgress({ primary_done: 2, required_doses: 3, seasonal: false }, "de")).toBe("2/3");
+    expect(vaccinationDoseProgress({ primary_done: 1, required_doses: 1, seasonal: true }, "ru")).toBe("Ежегодно");
+    expect(vaccinationDoseProgress({ primary_done: 0, required_doses: 0, seasonal: false }, "de")).toBe("—");
+  });
+
   it("lists every disease once, other last, with Russian and German names", () => {
     const values = VACCINATION_DISEASES.map((item) => item.value);
     expect(new Set(values).size).toBe(values.length);
