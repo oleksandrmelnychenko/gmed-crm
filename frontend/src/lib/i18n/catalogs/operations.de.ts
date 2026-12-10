@@ -44,7 +44,7 @@ export const operationsDe: OperationsTranslations = {
   documents_assigned: "Zugewiesen",
   documents_unassigned: "Nicht zugewiesen",
   documents_ready_document: "Fertiges Dokument",
-  documents_assignee: "Assignee",
+  documents_assignee: "Zuständig",
   documents_assignee_updated: "Zuweisung aktualisiert.",
   documents_requested: "Angefragt",
   documents_assign_to_me: "Mir zuweisen",

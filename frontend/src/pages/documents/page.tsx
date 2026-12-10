@@ -8012,7 +8012,7 @@ function StaffDocumentsPage({
                                 ) : null}
                                 {canEditWorkspace ? (
                                   <div>
-                                    <div className="grid gap-3 px-3 py-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+                                    <div className="grid gap-3 px-3 py-3 xl:grid-cols-[minmax(24rem,1fr)_auto] xl:items-end">
                                       <div className="grid gap-3 md:grid-cols-2">
                                         <Field label={t.documents_source_language}>
                                           <NativeComboboxSelect
