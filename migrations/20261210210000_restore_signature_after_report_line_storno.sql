@@ -13,7 +13,7 @@
 --   * the order's latest `reset_order_client_signature` came from
 --     `order_service_cancellation` on 2026-12-10 (Europe/Berlin) and nothing
 --     restored it yet;
---   * that reset changed nothing but the line 2b80c68f… (an interpreter report
+--   * that reset changed nothing but the line 2b80c68f… (the interpreter report
 --     line, cancelled now): the terms before it without that line equal the
 --     terms after it — period, prepayment, purpose and contract included;
 --   * the order is still unsigned, still has the version the client signed
@@ -52,6 +52,7 @@ BEGIN
         OR reset_row.context ->> 'source' IS DISTINCT FROM 'order_service_cancellation'
         OR (reset_row.created_at AT TIME ZONE 'Europe/Berlin')::date <> DATE '2026-12-10'
     THEN
+        RAISE NOTICE 'signature repair: no reset of order % by a cancellation on 2026-12-10, skipped', target;
         RETURN;
     END IF;
     IF EXISTS (
@@ -61,6 +62,7 @@ BEGIN
           AND entity_id = target
           AND created_at >= reset_row.created_at
     ) THEN
+        RAISE NOTICE 'signature repair: order % already restored', target;
         RETURN;
     END IF;
 
@@ -73,17 +75,19 @@ BEGIN
         OR order_row.client_terms_changed_at NOT BETWEEN reset_row.created_at - interval '5 minutes'
                                                     AND reset_row.created_at + interval '5 minutes'
     THEN
+        RAISE NOTICE 'signature repair: order % signed again or changed after the reset, skipped', target;
         RETURN;
     END IF;
 
-    -- The cancelled line: an interpreter report's line of this order.
+    -- The cancelled line of this order (its report link may have been
+    -- detached since, e.g. by a report reversal).
     SELECT line.id INTO cancelled_line
     FROM order_leistungen line
     WHERE line.order_id = target
       AND line.id::text LIKE line_prefix || '%'
-      AND line.status = 'cancelled'
-      AND line.source_interpreter_report_id IS NOT NULL;
+      AND line.status = 'cancelled';
     IF NOT FOUND THEN
+        RAISE NOTICE 'signature repair: line % not cancelled on order %, skipped', line_prefix, target;
         RETURN;
     END IF;
 
@@ -111,6 +115,7 @@ BEGIN
             WHERE before_terms -> term.key IS DISTINCT FROM after_terms -> term.key
         )
     THEN
+        RAISE NOTICE 'signature repair: the reset of order % changed more than line %, skipped', target, cancelled_line;
         RETURN;
     END IF;
 
@@ -118,6 +123,7 @@ BEGIN
         (order_row.client_signed_terms ->> 'signed_at')::timestamptz,
         (reset_row.context -> 'signed_terms' ->> 'signed_at')::timestamptz);
     IF patient_time IS NULL OR patient_time > reset_row.created_at THEN
+        RAISE NOTICE 'signature repair: no client signature time on order %, skipped', target;
         RETURN;
     END IF;
     SELECT MAX(signature.created_at) INTO agency_time
