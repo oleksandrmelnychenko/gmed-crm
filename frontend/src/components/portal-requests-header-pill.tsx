@@ -62,8 +62,10 @@ export function PortalRequestsHeaderPill({ role, lang }: { role: string | undefi
   }, [open]);
 
   if (!enabled || !summary) return null;
-  const patients = summary.patients.requests;
-  const leads = summary.leads.requests;
+  // A partial or unexpected answer counts as nothing open; it never breaks the header.
+  const answer: Partial<PortalRequestSummary> = summary;
+  const patients = Number(answer.patients?.requests) || 0;
+  const leads = Number(answer.leads?.requests) || 0;
   const total = patients + leads;
   if (total <= 0) return null;
 
