@@ -1441,17 +1441,35 @@ test("a rejected invoice-to-service link is visible on the invoice page", async 
   await expect(page.getByText("Invoice link rejected", {exact:true})).toBeVisible();
 });
 
-// The amount amendments sit in the folded «Изменения суммы» block of
-// «Услуги, смета и счета» (01e54c7f8).
-async function openAmendments(page: Page) {
+// The amount amendments sit in the «Изменения суммы» block of «Услуги, смета
+// и счета» (01e54c7f8). It stays folded while nothing waits there and unfolds
+// by itself for an amendment to decide or bill, or a failed load.
+function amendmentsSummary(page: Page) {
+  return page.locator("summary", {hasText:"Изменения суммы"});
+}
+
+async function openServicesWithAmendments(page: Page) {
+  const loaded = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/orders/${orderId}/amendments`));
   await page.goto(`/orders/${orderId}?section=services`);
-  const summary = page.locator("summary", {hasText:"Изменения суммы"});
+  await loaded;
+}
+
+async function openAmendments(page: Page) {
+  await openServicesWithAmendments(page);
+  const summary = amendmentsSummary(page);
+  await expect(summary.locator("xpath=..")).not.toHaveAttribute("open");
   await summary.click();
   await expect(summary.locator("xpath=..")).toHaveAttribute("open", "");
 }
 
+async function expectAmendmentsUnfolded(page: Page) {
+  await openServicesWithAmendments(page);
+  await expect(amendmentsSummary(page).locator("xpath=..")).toHaveAttribute("open", "");
+}
+
 test("amount amendments need a VAT treatment, accept decimal commas and reject zero or reductions", async ({page}) => {
   const {writes} = await prepare(page);
+  // Nothing waits in an empty list: the block stays folded until opened.
   await openAmendments(page);
   const delta = page.getByRole("textbox", {name:"Сумма увеличения с НДС", exact:true});
   await page.getByRole("textbox", {name:"Что согласовано с пациентом", exact:true}).fill("QA agreed change");
@@ -1481,7 +1499,8 @@ test("approving an amount amendment adds a billing line and refreshes the order 
     Object.assign(amendment, {status:"approved", order_leistung_id:"line-amendment", order_leistung_status:"approved"});
     return route.fulfill({json:{amendment, order_total_estimated:"12600", order_leistung_id:"line-amendment"}});
   });
-  await openAmendments(page);
+  // A pending amendment unfolds the block by itself.
+  await expectAmendmentsUnfolded(page);
   await expect(orderTotal(page)).toHaveText(/12.500|12 500/);
   await expect(page.getByText("Услуга агентства · НДС 19 %", {exact:true})).toBeVisible();
   await page.getByRole("button", {name:"Одобрить", exact:true}).click();
@@ -1495,7 +1514,7 @@ test("a pending amendment without a VAT treatment asks for it before approval", 
   const {writes} = await prepare(page);
   const amendment = {id:"amendment-legacy", order_id:orderId, delta_amount:"80", agreed_note:"Legacy change", status:"pending", currency:"EUR", created_at:"2026-09-06T12:02:00Z"};
   await page.route(`**/orders/${orderId}/amendments`, route => route.fulfill({json:[amendment]}));
-  await openAmendments(page);
+  await expectAmendmentsUnfolded(page);
   const approve = page.getByRole("button", {name:"Одобрить", exact:true});
   await expect(approve).toBeDisabled();
   await chooseComboboxOption(page, page.getByRole("combobox", {name:"НДС для этой суммы", exact:true}).last(), "Организация лечения · НДС 0 %");
@@ -1507,7 +1526,8 @@ test("a pending amendment without a VAT treatment asks for it before approval", 
 test("a failed amendment load is visible and can be retried", async ({page}) => {
   await prepare(page);
   await page.route(`**/orders/${orderId}/amendments`, route => route.fulfill({status:503, json:{error:"Amendments unavailable"}}));
-  await openAmendments(page);
+  // A failed load unfolds the block by itself, so the error is not hidden.
+  await expectAmendmentsUnfolded(page);
   await expect(page.getByRole("alert")).toContainText("Amendments unavailable");
   await expect(page.getByText("Изменений пока нет.", {exact:true})).toBeHidden();
   await page.unroute(`**/orders/${orderId}/amendments`);

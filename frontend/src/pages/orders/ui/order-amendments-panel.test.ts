@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   amendmentDecisionActions,
+  amendmentsNeedAttention,
   amendmentVatLabel,
   formatAmendmentDelta,
   localizedAmendmentError,
@@ -72,6 +73,28 @@ describe("amendmentDecisionActions", () => {
         billable: true,
       }).canBill,
     ).toBe(false);
+  });
+});
+
+describe("amendmentsNeedAttention", () => {
+  const pending = { status: "pending", requested_by: "pm-1", billable: false };
+  const unbilled = { status: "approved", requested_by: "pm-1", billable: true };
+  const decided = [
+    { status: "approved", requested_by: "pm-1", billable: false },
+    { status: "rejected", requested_by: "pm-1", billable: false },
+  ];
+
+  it("asks for attention while an amendment waits for a decision or for billing", () => {
+    expect(amendmentsNeedAttention([...decided, pending], "billing-1", true)).toBe(true);
+    // The requester can still withdraw their own proposal.
+    expect(amendmentsNeedAttention([pending], "pm-1", true)).toBe(true);
+    expect(amendmentsNeedAttention([...decided, unbilled], "billing-1", true)).toBe(true);
+  });
+
+  it("stays quiet for decided amendments, an empty list or a read-only role", () => {
+    expect(amendmentsNeedAttention(decided, "billing-1", true)).toBe(false);
+    expect(amendmentsNeedAttention([], "billing-1", true)).toBe(false);
+    expect(amendmentsNeedAttention([pending, unbilled], "assistant-1", false)).toBe(false);
   });
 });
 

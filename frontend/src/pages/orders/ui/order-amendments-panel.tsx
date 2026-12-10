@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { ChevronDown, Coins } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
+import { SectionHeading } from "@/components/ui/section-heading";
 import { useLang } from "@/lib/i18n";
 import { normalizeMoneyInput } from "@/lib/money";
 
@@ -119,6 +121,27 @@ export function amendmentDecisionActions(params: {
   };
 }
 
+/**
+ * Whether an amendment waits for this user: a pending one to approve or
+ * withdraw, or an approved one still to add to the order services.
+ */
+export function amendmentsNeedAttention(
+  amendments: readonly Pick<OrderAmendment, "status" | "requested_by" | "billable">[],
+  currentUserId: string | null,
+  canManage: boolean,
+): boolean {
+  return amendments.some((item) => {
+    const { canReject, canBill } = amendmentDecisionActions({
+      status: item.status,
+      requestedBy: item.requested_by,
+      currentUserId,
+      canManage,
+      billable: item.billable,
+    });
+    return canReject || canBill;
+  });
+}
+
 /** The server's amendment errors in the staff language; unknown texts pass through. */
 export function localizedAmendmentError(message: string, tx: Bilingual): string {
   switch (message) {
@@ -227,6 +250,45 @@ function VatTreatmentSelect({
   );
 }
 
+type OrderAmendmentsPanelProps = {
+  orderId: string;
+  refreshKey?: number;
+  onChanged?: () => void;
+  currentUserId?: string | null;
+  canManage?: boolean;
+  /** Called when an amendment starts waiting for this user or the list fails to load. */
+  onNeedsAttention?: () => void;
+};
+
+/**
+ * «Изменения суммы», folded in the order services. It unfolds by itself when
+ * an amendment waits for this user or the list failed to load, so neither
+ * stays hidden; it never folds by itself, so a decision's result stays in view.
+ */
+export function OrderAmendmentsSection(props: Omit<OrderAmendmentsPanelProps, "onNeedsAttention">) {
+  const { lang } = useLang();
+  const [open, setOpen] = useState(false);
+  const unfold = useCallback(() => setOpen(true), []);
+
+  return (
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="group overflow-hidden rounded-xl border border-border/70 bg-card"
+    >
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+        <SectionHeading icon={Coins}>
+          {lang === "de" ? "Betragsänderungen" : "Изменения суммы"}
+        </SectionHeading>
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="border-t border-border/60 p-4">
+        <OrderAmendmentsPanel {...props} onNeedsAttention={unfold} />
+      </div>
+    </details>
+  );
+}
+
 /**
  * Order amount amendments under approval (#10): propose an increase of the
  * order amount with the note of what was agreed with the patient and how the
@@ -241,13 +303,8 @@ export function OrderAmendmentsPanel({
   onChanged,
   currentUserId = null,
   canManage = true,
-}: {
-  orderId: string;
-  refreshKey?: number;
-  onChanged?: () => void;
-  currentUserId?: string | null;
-  canManage?: boolean;
-}) {
+  onNeedsAttention,
+}: OrderAmendmentsPanelProps) {
   const { lang } = useLang();
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
 
@@ -304,6 +361,14 @@ export function OrderAmendmentsPanel({
       active = false;
     };
   }, [orderId, refreshKey, lang]);
+
+  // Only a change to "needs attention" unfolds the block: a reload that still
+  // finds the same pending amendment leaves a block the user folded alone.
+  const needsAttention =
+    Boolean(loadError) || amendmentsNeedAttention(amendments ?? [], currentUserId, canManage);
+  useEffect(() => {
+    if (needsAttention) onNeedsAttention?.();
+  }, [needsAttention, onNeedsAttention]);
 
   async function run(action: () => Promise<unknown>, notice = "") {
     if (busy) return;

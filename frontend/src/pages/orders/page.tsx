@@ -360,7 +360,7 @@ import type {
   WorkflowChecklistFormState,
   WorkflowChecklistResponse,
 } from "./model/types";
-import { OrderAmendmentsPanel } from "./ui/order-amendments-panel";
+import { OrderAmendmentsSection } from "./ui/order-amendments-panel";
 import { OrderConciergeSales } from "./ui/order-concierge-sales";
 import {
   OrderCommercialSubNav,
@@ -6801,28 +6801,21 @@ function useOrdersPageContent() {
                       </div>
                     </section>
 
-                    <details className="group overflow-hidden rounded-xl border border-border/70 bg-card">
-                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
-                        <SectionHeading icon={Coins}>
-                          {lang === "de" ? "Betragsänderungen" : "Изменения суммы"}
-                        </SectionHeading>
-                        <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
-                      </summary>
-                      <div className="border-t border-border/60 p-4">
-                        <OrderAmendmentsPanel
-                          key={orderDetail.id}
-                          orderId={orderDetail.id}
-                          refreshKey={reloadNonce}
-                          onChanged={triggerReload}
-                          currentUserId={user?.id ?? null}
-                          canManage={
-                            canManageOrderGroupAndAmendments &&
-                            !orderStepsLocked &&
-                            Boolean(orderDetail.patient_id)
-                          }
-                        />
-                      </div>
-                    </details>
+                    {/* The server refuses amendments to a role that reads only its part of the order. */}
+                    {!permissions.readsOnlyOrderPart ? (
+                      <OrderAmendmentsSection
+                        key={orderDetail.id}
+                        orderId={orderDetail.id}
+                        refreshKey={reloadNonce}
+                        onChanged={triggerReload}
+                        currentUserId={user?.id ?? null}
+                        canManage={
+                          canManageOrderGroupAndAmendments &&
+                          !orderStepsLocked &&
+                          Boolean(orderDetail.patient_id)
+                        }
+                      />
+                    ) : null}
 
                     <details
                       open={orderServiceGroups.length > 0}
