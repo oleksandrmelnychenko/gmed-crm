@@ -1213,6 +1213,16 @@ FROM orders o
 WHERE o.id IN (SELECT a.entity_id FROM audit_log a
                WHERE a.action = 'reset_order_client_signature' AND a.created_at > now() - interval '3 days');
 
+-- [INFO] Signature repair of A-20261207-0020 (owner «так» 2026-12-10).
+SELECT 'I19_order_signature_state' AS check_id, o.order_number, o.signed_patient, o.signed_agency,
+       o.signed_patient_at, o.signed_at, o.client_terms_changed_at
+FROM orders o WHERE o.id = '2a38455a-e0ce-42e2-9c69-4ca9ec64a0f1';
+SELECT 'I19_order_signature_audit' AS check_id, a.action, a.created_at
+FROM audit_log a
+WHERE a.entity_id = '2a38455a-e0ce-42e2-9c69-4ca9ec64a0f1'
+  AND a.action IN ('reset_order_client_signature', 'restore_order_client_signature')
+ORDER BY a.created_at;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
