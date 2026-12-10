@@ -74,14 +74,19 @@ for (const lang of ["ru", "de"] as const) {
       if (format === "compact-90x48") {
         await page.screenshot({ path: `test-results/design-qa/patient-label-menu-${lang}.png` });
       }
+      // The tab opens before the request and then shows the PDF at a blob: URL. The
+      // headless shell CI runs has no PDF viewer: there the same tab saves the PDF instead,
+      // often before the click returns, so the tab is watched from the moment it opens.
+      let saved = "";
+      const watch = (opened: Page) => {
+        opened.on("download", (download) => { saved = download.suggestedFilename(); });
+      };
+      page.context().on("page", watch);
       const popup = page.waitForEvent("popup");
       await option.click();
       const tab = await popup;
-      // The tab opens before the request and then shows the PDF at a blob: URL. The
-      // headless shell CI runs has no PDF viewer: there the same tab saves the PDF instead.
-      let saved = "";
-      tab.on("download", (download) => { saved = download.suggestedFilename(); });
       await expect.poll(() => (tab.url().startsWith("blob:") ? "shown" : saved ? "saved" : "")).not.toBe("");
+      page.context().off("page", watch);
       await tab.close();
       await expect.poll(() => requests.at(-1)).toBe(format);
     }
