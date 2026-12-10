@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use axum::{
     Extension, Json, Router, extract::State, http::StatusCode, response::IntoResponse, routing::get,
 };
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -187,7 +188,9 @@ async fn summary(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
 ) -> axum::response::Response {
-    if let Err(resp) = auth.require_any_role(&[Role::Ceo, Role::PatientManager]) {
+    // `patients.edit` is held by exactly the CEO and the patient manager
+    // (PORTAL_REQUEST_HANDLER_ROLES in frontend/src/lib/portal-requests.ts).
+    if let Err(resp) = auth.require_capability(Capability::PatientsEdit) {
         return resp;
     }
     let own_patients_only = auth.role != Role::Ceo;

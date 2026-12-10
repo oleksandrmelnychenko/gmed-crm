@@ -23,7 +23,10 @@ export type PortalRequestSummary = {
   leads: { subjects: number; requests: number };
 };
 
-/** The roles that handle portal requests and see the header count. */
+/**
+ * The roles that handle portal requests and see the header count: the holders
+ * of `patients.edit`, which the server checks on `/portal-requests/summary`.
+ */
 export const PORTAL_REQUEST_HANDLER_ROLES: ReadonlySet<string> = new Set([
   "ceo",
   "patient_manager",
