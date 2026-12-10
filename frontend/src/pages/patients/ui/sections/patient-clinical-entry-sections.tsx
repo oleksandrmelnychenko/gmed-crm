@@ -517,7 +517,6 @@ function AllergyCategoryChecklistRow({
   onChange: (patch: Partial<AllergyChecklistEntry>) => void;
 }) {
   const meta = ALLERGY_CATEGORY_META[category];
-  const defaultLabel = defaultAllergyLabelForCategory(category, lang);
 
   return (
     <div
@@ -547,15 +546,6 @@ function AllergyCategoryChecklistRow({
         <span className={cn(meta.critical && entry.checked && "text-destructive")}>
           {meta.label[lang]}
         </span>
-        {meta.detailRequired ? (
-          <span className="text-[11px] font-normal text-muted-foreground">
-            {tx("укажите название", "Bezeichnung angeben")}
-          </span>
-        ) : (
-          <span className="text-[11px] font-normal text-muted-foreground">
-            {tx("в 1 клик", "1-Klick")}
-          </span>
-        )}
       </label>
 
       {entry.checked ? (
@@ -570,14 +560,6 @@ function AllergyCategoryChecklistRow({
               placeholder={meta.placeholder[lang]}
             />
           </Field>
-          {!meta.detailRequired && defaultLabel ? (
-            <p className="text-[11px] text-muted-foreground">
-              {tx(
-                `Если оставить пустым, сохранится «${defaultLabel}».`,
-                `Ohne Angabe wird „${defaultLabel}“ gespeichert.`,
-              )}
-            </p>
-          ) : null}
           <div className="grid gap-2 sm:grid-cols-2">
             <Field label={tx("Реакция", "Reaktion")}>
               <Input
@@ -928,12 +910,6 @@ export function PatientAllergySection({
                 {tx("Добавить: Аллергии", "Hinzufügen: Allergien")}
               </SectionHeading>
             </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
-              {tx(
-                "Отметьте одну или несколько категорий. Медицински значимые аллергии всегда отображаются сверху и выделены красным.",
-                "Wählen Sie eine oder mehrere Kategorien aus. Medizinisch relevante Allergien werden immer oben rot hervorgehoben.",
-              )}
-            </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-muted px-3 py-3 sm:px-4">
             <div className="space-y-2 rounded-xl border border-destructive/35 bg-destructive/[0.04] p-3">
