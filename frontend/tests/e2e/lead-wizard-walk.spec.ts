@@ -205,8 +205,13 @@ test("clearing the insurance answers persists them as cleared (owner decision 20
   await chooseComboboxOption(page, wizard.locator("#lead-wizard-has-insurance"), "Не указано");
   await chooseComboboxOption(page, wizard.locator("#lead-wizard-insurance-type"), "Выберите");
   await chooseComboboxOption(page, wizard.locator("#lead-wizard-insurance-covers-germany"), "Не указано");
+  // What the server holds after all the saves: a later save leaves out an answer an
+  // earlier one already sent (CI often saves the first change on its own).
+  const stored = () => Object.assign({}, ...calls
+    .filter((call) => call.path === `/leads/${leadId}/update`)
+    .map((call) => call.body));
   await expect
-    .poll(() => calls.filter((call) => call.path === `/leads/${leadId}/update`).at(-1)?.body, { timeout: 15_000 })
+    .poll(stored, { timeout: 15_000 })
     .toMatchObject({
       // Sent as cleared, so the server drops what it holds; left out, it stayed.
       has_insurance: null,
