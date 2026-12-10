@@ -5209,6 +5209,7 @@ async fn scrub_patient_free_text_in_tx(
             &[
                 ("note", Some(2000)),
                 ("administered_by", Some(200)),
+                ("administered_doctor", Some(200)),
                 ("deletion_note", Some(500)),
             ],
             "patient_id = $1",

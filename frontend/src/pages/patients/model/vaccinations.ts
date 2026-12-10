@@ -1,3 +1,4 @@
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import type {
   PatientVaccination,
   VaccinationDoseType,
@@ -92,6 +93,21 @@ export function vaccinationStatusLabel(status: string, lang: Lang) {
   return known ? pick(known, lang) : status;
 }
 
+/** Who vaccinated, as one line: the directory's doctor and provider, or the free texts. */
+export function vaccinationSiteLabel(item: {
+  provider_name?: string | null;
+  doctor_name?: string | null;
+  doctor_title?: string | null;
+  administered_by?: string | null;
+  administered_doctor?: string | null;
+}) {
+  const doctor = doctorNameWithTitle(item.doctor_title, item.doctor_name).trim();
+  const parts = item.provider_name
+    ? [doctor || null, item.provider_name]
+    : [item.administered_doctor ?? null, item.administered_by ?? null];
+  return parts.filter(Boolean).join(", ") || null;
+}
+
 /** Basic-immunisation progress of a disease («2/3»), or «yearly» for seasonal vaccines. */
 export function vaccinationDoseProgress(
   row: Pick<VaccinationOverviewRow, "primary_done" | "required_doses" | "seasonal">,
@@ -134,7 +150,15 @@ export function emptyVaccinationInput(): VaccinationInput {
     vaccinated_on: "",
     dose_type: "",
     lot_number: null,
+    from_directory: true,
+    provider_id: null,
+    provider_name: null,
+    doctor_id: null,
+    doctor_name: null,
+    doctor_title: null,
+    doctor_fachbereich: null,
     administered_by: null,
+    administered_doctor: null,
     administered_country: null,
     source: null,
     proof_document_id: null,
@@ -151,7 +175,16 @@ export function vaccinationInputOf(item: PatientVaccination): VaccinationInput {
     vaccinated_on: item.vaccinated_on,
     dose_type: item.dose_type,
     lot_number: item.lot_number,
+    // An older entry with only a free-text site stays «not from our directory».
+    from_directory: Boolean(item.provider_id) || !(item.administered_by || item.administered_doctor),
+    provider_id: item.provider_id ?? null,
+    provider_name: item.provider_name ?? null,
+    doctor_id: item.doctor_id ?? null,
+    doctor_name: item.doctor_name ?? null,
+    doctor_title: item.doctor_title ?? null,
+    doctor_fachbereich: null,
     administered_by: item.administered_by,
+    administered_doctor: item.administered_doctor ?? null,
     administered_country: item.administered_country,
     source: item.source,
     proof_document_id: item.proof_document_id,
@@ -171,7 +204,14 @@ export function cleanVaccinationInput(input: VaccinationInput): VaccinationInput
     disease_other: input.disease === "other" ? text(input.disease_other) : null,
     vaccine_name: text(input.vaccine_name),
     lot_number: text(input.lot_number),
-    administered_by: text(input.administered_by),
+    provider_id: input.from_directory ? input.provider_id : null,
+    provider_name: input.from_directory ? input.provider_name : null,
+    doctor_id: input.from_directory ? input.doctor_id : null,
+    doctor_name: input.from_directory ? input.doctor_name : null,
+    doctor_title: input.from_directory ? input.doctor_title : null,
+    doctor_fachbereich: input.from_directory ? input.doctor_fachbereich : null,
+    administered_by: input.from_directory ? null : text(input.administered_by),
+    administered_doctor: input.from_directory ? null : text(input.administered_doctor),
     administered_country: text(input.administered_country),
     next_booster_due: text(input.next_booster_due),
     note: text(input.note),

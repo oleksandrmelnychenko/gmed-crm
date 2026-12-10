@@ -19,6 +19,8 @@ import { StatusChip, type StatusChipTone } from "@/components/ui/status-chip";
 import { toast } from "@/components/ui/toast";
 import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
+import type { AllDoctorOption } from "@/pages/patients/data/patient-clinical";
+import type { ProviderSummary } from "@/pages/providers/model/types";
 import {
   createPatientVaccination,
   deletePatientVaccination,
@@ -44,12 +46,14 @@ import {
   vaccinationDoseLabel,
   vaccinationInputOf,
   vaccinationInputProblems,
+  vaccinationSiteLabel,
   vaccinationSourceLabel,
   vaccinationStatusLabel,
   vaccinationDoseProgress,
   vaccineSuggestions,
   type VaccinationInputProblem,
 } from "@/pages/patients/model/vaccinations";
+import { ProviderDoctorFields } from "./provider-doctor-fields";
 
 type Tx = (ru: string, de: string) => string;
 type Editor = { id: string | null; initial: VaccinationInput; draft: VaccinationInput; proofName: string | null };
@@ -95,9 +99,14 @@ export function PatientVaccinationsSection({
   lang,
   reloadKey = 0,
   onOpenDocument,
+  providers = [],
+  allDoctors = [],
 }: {
   patientId: string;
   canManage: boolean;
+  /** The provider directory for «Из нашей базы» (as the other clinical sections). */
+  providers?: ProviderSummary[];
+  allDoctors?: AllDoctorOption[];
   lang: string;
   /** Changes when the card hears of a clinical change elsewhere. */
   reloadKey?: number;
@@ -242,7 +251,7 @@ export function PatientVaccinationsSection({
                   <ul className="space-y-1">
                     {entriesOf(row).map((item) => {
                       const place = [
-                        item.administered_by,
+                        vaccinationSiteLabel(item),
                         item.administered_country ? countryLabel(item.administered_country, lang) : null,
                       ].filter(Boolean).join(", ");
                       const facts = [
@@ -322,6 +331,8 @@ export function PatientVaccinationsSection({
 
       <VaccinationDialog
         patientId={patientId}
+        providers={providers}
+        allDoctors={allDoctors}
         editor={editor}
         saving={saving}
         lang={lang}
@@ -368,6 +379,8 @@ export function PatientVaccinationsSection({
 
 function VaccinationDialog({
   patientId,
+  providers,
+  allDoctors,
   editor,
   saving,
   lang,
@@ -377,6 +390,8 @@ function VaccinationDialog({
   onSubmit,
 }: {
   patientId: string;
+  providers: ProviderSummary[];
+  allDoctors: AllDoctorOption[];
   editor: Editor | null;
   saving: boolean;
   lang: string;
@@ -509,14 +524,56 @@ function VaccinationDialog({
                   onChange={(event) => onChange({ lot_number: event.target.value })}
                 />
               </Field>
-              <Field label={tx("Место вакцинации (практика или клиника)", "Impfende Stelle (Praxis oder Klinik)")}>
-                <Input
-                  className={inputClass}
-                  maxLength={200}
-                  value={draft.administered_by ?? ""}
-                  onChange={(event) => onChange({ administered_by: event.target.value })}
-                />
-              </Field>
+              <div data-testid="vaccination-site" className="space-y-2 rounded-xl border border-border/50 p-3 sm:col-span-2">
+                <span className="block text-[12px] font-medium text-muted-foreground">{tx("Кто провёл прививку", "Impfende Stelle")}</span>
+                <label className="flex cursor-pointer items-center gap-2 text-[13px] text-foreground">
+                  <input
+                    type="checkbox"
+                    className="size-3.5 rounded border-border accent-[var(--brand)]"
+                    checked={draft.from_directory}
+                    onChange={(event) => onChange(event.target.checked
+                      ? { from_directory: true, administered_by: null, administered_doctor: null }
+                      : {
+                          from_directory: false,
+                          provider_id: null,
+                          provider_name: null,
+                          doctor_id: null,
+                          doctor_name: null,
+                          doctor_title: null,
+                          doctor_fachbereich: null,
+                        })}
+                  />
+                  {tx("Из нашей базы", "Aus unserer Basis")}
+                </label>
+                {draft.from_directory ? (
+                  <ProviderDoctorFields
+                    value={draft}
+                    providers={providers}
+                    allDoctors={allDoctors}
+                    tx={tx}
+                    onChange={(attribution) => onChange(attribution)}
+                  />
+                ) : (
+                  <div className="grid gap-2 md:grid-cols-2">
+                    <Field label={tx("Клиника", "Klinik")}>
+                      <Input
+                        className={inputClass}
+                        maxLength={200}
+                        value={draft.administered_by ?? ""}
+                        onChange={(event) => onChange({ administered_by: event.target.value })}
+                      />
+                    </Field>
+                    <Field label={tx("Врач", "Arzt")}>
+                      <Input
+                        className={inputClass}
+                        maxLength={200}
+                        value={draft.administered_doctor ?? ""}
+                        onChange={(event) => onChange({ administered_doctor: event.target.value })}
+                      />
+                    </Field>
+                  </div>
+                )}
+              </div>
               <Field label={tx("Страна", "Land")}>
                 <CountrySelect
                   aria-label={tx("Страна", "Land")}

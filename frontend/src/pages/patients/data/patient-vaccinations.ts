@@ -14,6 +14,12 @@ export type PatientVaccination = {
   dose_type: VaccinationDoseType;
   lot_number: string | null;
   administered_by: string | null;
+  administered_doctor?: string | null;
+  provider_id?: string | null;
+  provider_name?: string | null;
+  doctor_id?: string | null;
+  doctor_name?: string | null;
+  doctor_title?: string | null;
   administered_country: string | null;
   source: VaccinationSource | null;
   proof_document_id: string | null;
@@ -49,13 +55,44 @@ export type VaccinationInput = {
   vaccinated_on: string;
   dose_type: VaccinationDoseType | "";
   lot_number: string | null;
+  /** «Из нашей базы»: provider and doctor from the directory; otherwise free texts. */
+  from_directory: boolean;
+  provider_id: string | null;
+  provider_name: string | null;
+  doctor_id: string | null;
+  doctor_name: string | null;
+  doctor_title: string | null;
+  doctor_fachbereich: string | null;
   administered_by: string | null;
+  administered_doctor: string | null;
   administered_country: string | null;
   source: VaccinationSource | null;
   proof_document_id: string | null;
   next_booster_due: string | null;
   note: string | null;
 };
+
+/** The body the server takes: the directory ids or the free texts, never both. */
+export function vaccinationPayload(input: VaccinationInput) {
+  const intern = input.from_directory;
+  return {
+    disease: input.disease,
+    disease_other: input.disease_other,
+    vaccine_name: input.vaccine_name,
+    vaccinated_on: input.vaccinated_on,
+    dose_type: input.dose_type,
+    lot_number: input.lot_number,
+    provider_id: intern ? input.provider_id : null,
+    doctor_id: intern ? input.doctor_id : null,
+    administered_by: intern ? null : input.administered_by,
+    administered_doctor: intern ? null : input.administered_doctor,
+    administered_country: input.administered_country,
+    source: input.source,
+    proof_document_id: input.proof_document_id,
+    next_booster_due: input.next_booster_due,
+    note: input.note,
+  };
+}
 
 function base(patientId: string) {
   return `/patients/${encodeURIComponent(patientId)}/vaccinations`;
@@ -80,11 +117,11 @@ export async function fetchPatientVaccinations(patientId: string) {
 }
 
 export function createPatientVaccination(patientId: string, input: VaccinationInput) {
-  return post<{ ok: boolean; id: string }>(base(patientId), input);
+  return post<{ ok: boolean; id: string }>(base(patientId), vaccinationPayload(input));
 }
 
 export function updatePatientVaccination(patientId: string, id: string, input: VaccinationInput) {
-  return post<{ ok: boolean; id: string }>(`${base(patientId)}/${encodeURIComponent(id)}/update`, input);
+  return post<{ ok: boolean; id: string }>(`${base(patientId)}/${encodeURIComponent(id)}/update`, vaccinationPayload(input));
 }
 
 export function deletePatientVaccination(patientId: string, id: string) {

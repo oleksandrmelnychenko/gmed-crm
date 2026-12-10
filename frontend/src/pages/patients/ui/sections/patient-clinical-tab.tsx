@@ -43,7 +43,6 @@ import {
   PillBottle,
   PlayCircle,
   Plus,
-  Syringe,
   TestTubes,
   Trash2,
   TriangleAlert,
@@ -82,7 +81,6 @@ import {
   savePatientClinicalWarnings,
   savePatientDiagnoses,
   savePatientExaminations,
-  savePatientImpfstatus,
   savePatientMedications,
   savePatientNarrative,
   savePatientProcedures,
@@ -99,7 +97,6 @@ import {
   type ClinicalVerlaufEntry,
   type ClinicalWarning,
   type ClinicalWarningKind,
-  type PatientImpfstatus,
   type PatientRecommendation,
   type RecommendationLifecycleStatus,
 } from "@/pages/patients/data/patient-clinical";
@@ -129,7 +126,7 @@ import { ClinicalDocumentImportSheet } from "./clinical-document-import-sheet";
 import { DiagnosisTreeSection } from "./diagnosis-tree";
 import { ClinicalSpecializationsField } from "./clinical-specializations-field";
 import { ClinicalRecordSource } from "./clinical-record-source";
-import { doctorsForProviderBranch } from "./provider-doctor-selection";
+import { ProviderDoctorFields } from "./provider-doctor-fields";
 import { MedicationBmpImportAction } from "./medication-bmp-import-sheet";
 import { LabResultsPdfAction } from "./lab-results-pdf-action";
 import { PatientSymptomsPainSections } from "./patient-symptoms-pain-sections";
@@ -929,84 +926,6 @@ export function PatientMedicationTable({
           </tbody>
         </table>
       </div>
-    </div>
-  );
-}
-
-/** Provider + doctor attribution selector, reused by every section's form. */
-function ProviderDoctorFields({
-  value,
-  providers,
-  allDoctors,
-  onChange,
-  tx,
-}: {
-  value: ClinicalAttribution;
-  providers: ProviderSummary[];
-  allDoctors: AllDoctorOption[];
-  onChange: (next: ClinicalAttribution) => void;
-  tx: Bilingual;
-}) {
-  const doctors = doctorsForProviderBranch(providers, allDoctors, value.provider_id);
-
-  return (
-    <div className="grid gap-2 md:grid-cols-2">
-      <Field label={tx("Провайдер", "Anbieter")}>
-        <NativeComboboxSelect
-          value={value.provider_id ?? ""}
-          aria-label={tx("Провайдер", "Anbieter")}
-          className={inputClass}
-          onChange={(event) => {
-            const id = event.target.value || null;
-            const name = providers.find((p) => p.id === id)?.name ?? null;
-            onChange({
-              provider_id: id,
-              provider_name: name,
-              doctor_id: null,
-              doctor_name: null,
-              doctor_title: null,
-              doctor_fachbereich: null,
-            });
-          }}
-        >
-          <option value="">{tx("Провайдер", "Anbieter")}</option>
-          {providers.map((provider) => (
-            <option key={provider.id} value={provider.id}>
-              {provider.name}
-            </option>
-          ))}
-        </NativeComboboxSelect>
-      </Field>
-      <Field label={tx("Врач", "Arzt")}>
-        <NativeComboboxSelect
-          value={value.doctor_id ?? ""}
-          disabled={!value.provider_id}
-          aria-label={tx("Врач", "Arzt")}
-          className={inputClass}
-          onChange={(event) => {
-            const id = event.target.value || null;
-            const doctor = doctors.find((d) => d.id === id);
-            // The chosen provider stays as chosen; the list is only filtered to its branch.
-            onChange({
-              ...value,
-              doctor_id: id,
-              doctor_name: doctor?.name ?? null,
-              doctor_title: doctor?.title ?? null,
-              doctor_fachbereich: doctor?.fachbereich ?? null,
-            });
-          }}
-        >
-          <option value="">{tx("Врач", "Arzt")}</option>
-          {doctors.map((doctor) => (
-            <option key={doctor.id} value={doctor.id}>
-              {[
-                doctorNameWithTitle(doctor.title, doctor.name),
-                doctor.selected_provider_name,
-              ].filter(Boolean).join(" · ")}
-            </option>
-          ))}
-        </NativeComboboxSelect>
-      </Field>
     </div>
   );
 }
@@ -2772,9 +2691,6 @@ export function PatientClinicalTab({
   const [procedures, setProcedures] = useState<ClinicalProcedure[]>([]);
   const [verlauf, setVerlauf] = useState<ClinicalVerlaufEntry[]>([]);
   const [narrative, setNarrative] = useState<ClinicalNarrative | null>(null);
-  const [impfstatus, setImpfstatus] = useState<PatientImpfstatus | null>(null);
-  const [impfstatusDraft, setImpfstatusDraft] = useState("");
-  const [impfstatusBusy, setImpfstatusBusy] = useState(false);
   const [recommendations, setRecommendations] = useState<PatientRecommendation[]>([]);
   const [vitalsHistory, setVitalsHistory] = useState<PatientVitalMeasurement[]>([]);
   const [labResults, setLabResults] = useState<PatientLabResult[]>([]);
@@ -2846,8 +2762,6 @@ export function PatientClinicalTab({
         setProcedures(clinical.procedures ?? []);
         setVerlauf((current) => mergeVerlaufDoctorAttribution(clinical.verlauf ?? [], current));
         setNarrative(clinical.narrative ?? null);
-        setImpfstatus(clinical.impfstatus ?? null);
-        setImpfstatusDraft(clinical.impfstatus?.status_text ?? "");
         setRecommendations(recs ?? []);
         setProviders(clinicalMedicalProviderRows(providerRows ?? []));
         setAllDoctors(doctorRows ?? []);
@@ -4035,65 +3949,9 @@ export function PatientClinicalTab({
         lang={lang}
         reloadKey={version}
         onOpenDocument={onOpenDocument}
+        providers={providers}
+        allDoctors={allDoctors}
       />
-
-      {/* ---- Impfstatus (patient state, moved from the case per RFC D4) ---- */}
-      <section className="rounded-xl border border-border/70 bg-card">
-        <header className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-foreground"><SectionHeading icon={Syringe}>{tx("Статус вакцинации", "Impfstatus")}</SectionHeading></h3>
-            {impfstatus?.updated_at ? (
-              <span className="text-[11px] text-muted-foreground">
-                {formatAppDate(impfstatus.updated_at)}
-              </span>
-            ) : null}
-          </div>
-        </header>
-        <div className="space-y-3 p-4">
-          <textarea
-            value={impfstatusDraft}
-            onChange={(e) => setImpfstatusDraft(e.target.value)}
-            className={cn(inputClass, "h-24 border-border/40 bg-field py-2")}
-            placeholder={tx(
-              "Свободный текст о статусе вакцинации",
-              "Freitext zum Impfstatus",
-            )}
-            disabled={!canManage || impfstatusBusy}
-          />
-          {canManage ? (
-            <div className="flex justify-end">
-              <Button
-                size="sm"
-                className="h-8 rounded-lg"
-                disabled={
-                  impfstatusBusy ||
-                  impfstatusDraft.trim() === (impfstatus?.status_text ?? "").trim()
-                }
-                onClick={async () => {
-                  setImpfstatusBusy(true);
-                  try {
-                    await savePatientImpfstatus(
-                      patientId,
-                      impfstatusDraft.trim() || null,
-                    );
-                    setVersion((current) => current + 1);
-                  } catch (err: unknown) {
-                    toast.error(
-                      err instanceof Error
-                        ? err.message
-                        : tx("Не удалось сохранить", "Speichern fehlgeschlagen"),
-                    );
-                  } finally {
-                    setImpfstatusBusy(false);
-                  }
-                }}
-              >
-                {tx("Сохранить", "Speichern")}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      </section>
 
       {/* ---- Vitalwerte-Verlauf (moved from Profile) ---- */}
       {(canManage || vitalsHistory.length > 0) && (

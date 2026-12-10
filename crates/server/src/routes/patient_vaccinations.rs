@@ -330,6 +330,9 @@ struct VaccinationInput {
     dose_type: Option<String>,
     lot_number: Option<String>,
     administered_by: Option<String>,
+    administered_doctor: Option<String>,
+    provider_id: Option<Uuid>,
+    doctor_id: Option<Uuid>,
     administered_country: Option<String>,
     source: Option<String>,
     proof_document_id: Option<Uuid>,
@@ -346,6 +349,9 @@ struct Vaccination {
     dose_type: String,
     lot_number: Option<String>,
     administered_by: Option<String>,
+    administered_doctor: Option<String>,
+    provider_id: Option<Uuid>,
+    doctor_id: Option<Uuid>,
     administered_country: Option<String>,
     source: Option<String>,
     proof_document_id: Option<Uuid>,
@@ -392,6 +398,18 @@ fn normalize(input: VaccinationInput, today: NaiveDate) -> Result<Vaccination, R
             "next_booster_due must not be before vaccinated_on",
         ));
     }
+    if input.doctor_id.is_some() && input.provider_id.is_none() {
+        return Err(unprocessable("doctor_id needs provider_id"));
+    }
+    // From our directory: the provider (and doctor) replace the free texts.
+    let (administered_by, administered_doctor) = if input.provider_id.is_some() {
+        (None, None)
+    } else {
+        (
+            opt_text(input.administered_by, 200, "administered_by")?,
+            opt_text(input.administered_doctor, 200, "administered_doctor")?,
+        )
+    };
     Ok(Vaccination {
         disease,
         disease_other,
@@ -399,7 +417,10 @@ fn normalize(input: VaccinationInput, today: NaiveDate) -> Result<Vaccination, R
         vaccinated_on,
         dose_type,
         lot_number: opt_text(input.lot_number, 60, "lot_number")?,
-        administered_by: opt_text(input.administered_by, 200, "administered_by")?,
+        administered_by,
+        administered_doctor,
+        provider_id: input.provider_id,
+        doctor_id: input.doctor_id,
         administered_country,
         source: one_of(input.source, SOURCES, "source")?,
         proof_document_id: input.proof_document_id,
@@ -442,6 +463,12 @@ fn vaccination_json(row: &PgRow) -> Value {
         "dose_type": row.get::<String, _>("dose_type"),
         "lot_number": row.get::<Option<String>, _>("lot_number"),
         "administered_by": row.get::<Option<String>, _>("administered_by"),
+        "administered_doctor": row.get::<Option<String>, _>("administered_doctor"),
+        "provider_id": row.get::<Option<Uuid>, _>("provider_id"),
+        "provider_name": row.get::<Option<String>, _>("provider_name"),
+        "doctor_id": row.get::<Option<Uuid>, _>("doctor_id"),
+        "doctor_name": row.get::<Option<String>, _>("doctor_name"),
+        "doctor_title": row.get::<Option<String>, _>("doctor_title"),
         "administered_country": row.get::<Option<String>, _>("administered_country"),
         "source": row.get::<Option<String>, _>("source"),
         "proof_document_id": row.get::<Option<Uuid>, _>("proof_document_id"),
@@ -558,7 +585,9 @@ async fn load_payload(state: &AppState, patient_id: Uuid) -> Result<Value, sqlx:
     let rows = sqlx::query(
         r#"
     SELECT v.id, v.disease, v.disease_other, v.vaccine_name, v.vaccinated_on, v.dose_type,
-           v.lot_number, v.administered_by, v.administered_country, v.source,
+           v.lot_number, v.administered_by, v.administered_doctor, v.administered_country,
+           v.source, v.provider_id, v.doctor_id,
+           pr.name AS provider_name, dr.name AS doctor_name, dr.title AS doctor_title,
            v.proof_document_id, v.next_booster_due, v.note,
            v.created_at, v.updated_at, v.created_by, v.updated_by,
            cu.name AS created_by_name, uu.name AS updated_by_name,
@@ -566,6 +595,8 @@ async fn load_payload(state: &AppState, patient_id: Uuid) -> Result<Value, sqlx:
     FROM patient_vaccinations v
     LEFT JOIN users cu ON cu.id = v.created_by
     LEFT JOIN users uu ON uu.id = v.updated_by
+    LEFT JOIN providers pr ON pr.id = v.provider_id
+    LEFT JOIN provider_doctors dr ON dr.id = v.doctor_id
     LEFT JOIN documents d ON d.id = v.proof_document_id AND d.file_deleted_at IS NULL
     WHERE v.patient_id = $1 AND v.deleted_at IS NULL
     ORDER BY v.vaccinated_on DESC, v.created_at DESC, v.id"#,
@@ -627,6 +658,8 @@ fn audit_facts(vaccination: &Vaccination) -> Value {
         "administered_country": vaccination.administered_country,
         "has_proof_document": vaccination.proof_document_id.is_some(),
         "has_next_booster_due": vaccination.next_booster_due.is_some(),
+        "provider_id": vaccination.provider_id,
+        "doctor_id": vaccination.doctor_id,
     })
 }
 
@@ -702,6 +735,30 @@ async fn finish_versioned(
     Ok(())
 }
 
+/// A provider (and its doctor) from the directory must exist.
+async fn check_provider(tx: &mut Tx, vaccination: &Vaccination) -> Result<(), Response> {
+    let Some(provider_id) = vaccination.provider_id else {
+        return Ok(());
+    };
+    let known = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(SELECT 1 FROM providers WHERE id = $1)
+              AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM provider_doctors WHERE id = $2))"#,
+    )
+    .bind(provider_id)
+    .bind(vaccination.doctor_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, %provider_id, "check vaccination provider");
+        internal()
+    })?;
+    if known {
+        Ok(())
+    } else {
+        Err(unprocessable("Unknown provider or doctor"))
+    }
+}
+
 async fn check_proof(tx: &mut Tx, patient_id: Uuid, proof: Option<Uuid>) -> Result<(), Response> {
     let Some(document_id) = proof else {
         return Ok(());
@@ -732,12 +789,15 @@ async fn create_vaccination(
         let vaccination = normalize(body, crate::app_time::today())?;
         let (mut tx, old_value) = begin_versioned(&state, patient_id).await?;
         check_proof(&mut tx, patient_id, vaccination.proof_document_id).await?;
+        check_provider(&mut tx, &vaccination).await?;
         let id = sqlx::query_scalar::<_, Uuid>(
             r#"INSERT INTO patient_vaccinations (
                    patient_id, disease, disease_other, vaccine_name, vaccinated_on, dose_type,
                    lot_number, administered_by, administered_country, source,
-                   proof_document_id, next_booster_due, note, created_by, updated_by
-               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
+                   proof_document_id, next_booster_due, note, created_by, updated_by,
+                   administered_doctor, provider_id, doctor_id
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14,
+                         $15, $16, $17)
                RETURNING id"#,
         )
         .bind(patient_id)
@@ -754,6 +814,9 @@ async fn create_vaccination(
         .bind(vaccination.next_booster_due)
         .bind(&vaccination.note)
         .bind(auth.user_id)
+        .bind(&vaccination.administered_doctor)
+        .bind(vaccination.provider_id)
+        .bind(vaccination.doctor_id)
         .fetch_one(&mut *tx)
         .await
         .map_err(|error| {
@@ -821,12 +884,14 @@ async fn update_vaccination(
         let (mut tx, old_value) = begin_versioned(&state, patient_id).await?;
         let old_facts = lock_entry(&mut tx, patient_id, vaccination_id).await?;
         check_proof(&mut tx, patient_id, vaccination.proof_document_id).await?;
+        check_provider(&mut tx, &vaccination).await?;
         sqlx::query(
             r#"UPDATE patient_vaccinations
                SET disease = $3, disease_other = $4, vaccine_name = $5, vaccinated_on = $6,
                    dose_type = $7, lot_number = $8, administered_by = $9,
                    administered_country = $10, source = $11, proof_document_id = $12,
-                   next_booster_due = $13, note = $14, updated_by = $15, updated_at = now()
+                   next_booster_due = $13, note = $14, updated_by = $15, updated_at = now(),
+                   administered_doctor = $16, provider_id = $17, doctor_id = $18
                WHERE id = $1 AND patient_id = $2"#,
         )
         .bind(vaccination_id)
@@ -844,6 +909,9 @@ async fn update_vaccination(
         .bind(vaccination.next_booster_due)
         .bind(&vaccination.note)
         .bind(auth.user_id)
+        .bind(&vaccination.administered_doctor)
+        .bind(vaccination.provider_id)
+        .bind(vaccination.doctor_id)
         .execute(&mut *tx)
         .await
         .map_err(|error| {
@@ -1067,6 +1135,9 @@ mod tests {
             dose_type: Some("booster".to_string()),
             lot_number: None,
             administered_by: None,
+            administered_doctor: None,
+            provider_id: None,
+            doctor_id: None,
             administered_country: Some("de".to_string()),
             source: Some("vaccination_card".to_string()),
             proof_document_id: None,

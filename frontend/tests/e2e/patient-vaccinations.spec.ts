@@ -93,6 +93,9 @@ async function mount(page: Page, lang: "ru" | "de", options: { edit?: boolean; e
           ...body,
           id: `vacc-${mock.entries.length + 1}`,
           proof_document_name: body.proof_document_id ? "Impfnachweis · impfpass.png" : null,
+          provider_name: body.provider_id === "prov-1" ? "Praxis am Park" : null,
+          doctor_name: body.doctor_id === "doc-1" ? "Muster" : null,
+          doctor_title: body.doctor_id === "doc-1" ? "Dr." : null,
           created_at: "2026-12-10T09:00:00Z",
           updated_at: "2026-12-10T09:00:00Z",
         } as Entry, ...mock.entries];
@@ -156,7 +159,11 @@ test("German: adds a vaccination with its proof and the overview turns to Geimpf
   await fillDate(dialog, "Impfdatum", "02", "05", "2024");
   await chooseComboboxOption(page, dialog.getByRole("combobox", { name: "Dosis / Typ" }), "Auffrischung");
   await dialog.getByLabel("Chargennummer").fill("AB123");
-  await dialog.getByLabel("Impfende Stelle (Praxis oder Klinik)").fill("Praxis Synthetisch");
+  // The vaccinating site from our directory (default), provider then doctor.
+  const site = dialog.getByTestId("vaccination-site");
+  await expect(site.getByRole("checkbox", { name: "Aus unserer Basis" })).toBeChecked();
+  await chooseComboboxOption(page, site.getByRole("combobox", { name: "Anbieter" }), "Praxis am Park");
+  await chooseComboboxOption(page, site.getByRole("combobox", { name: "Arzt" }), "Dr. Muster · Praxis am Park");
   await chooseComboboxOption(page, dialog.getByRole("combobox", { name: "Quelle" }), "Impfpass");
   await fillDate(dialog, "Nächste Auffrischung fällig am", "02", "05", "2034");
   await dialog.locator('input[type="file"]').setInputFiles({ name: "impfpass.png", mimeType: "image/png", buffer: Buffer.from("png") });
@@ -176,7 +183,10 @@ test("German: adds a vaccination with its proof and the overview turns to Geimpf
       vaccinated_on: "2024-05-02",
       dose_type: "booster",
       lot_number: "AB123",
-      administered_by: "Praxis Synthetisch",
+      provider_id: "prov-1",
+      doctor_id: "doc-1",
+      administered_by: null,
+      administered_doctor: null,
       administered_country: null,
       source: "vaccination_card",
       proof_document_id: "proof-doc-1",
@@ -191,6 +201,7 @@ test("German: adds a vaccination with its proof and the overview turns to Geimpf
   await expect(entry).toHaveCount(1);
   await expect(entry).toContainText("02.05.2024");
   await expect(entry).toContainText("Auffrischung");
+  await expect(entry).toContainText("Dr. Muster, Praxis am Park");
   await expect(entry).toContainText("Impfpass");
   await expect(section.getByTestId("vaccinations-updated-at")).toContainText("09.12.2026");
 });
@@ -208,12 +219,18 @@ test("Russian: edits, opens the proof and deletes", async ({ page }) => {
   await section.getByRole("button", { name: "Редактировать" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Номер партии")).toHaveValue("HB-0042");
+  // An entry with a free-text practice opens «not from our directory».
+  const site = dialog.getByTestId("vaccination-site");
+  await expect(site.getByRole("checkbox", { name: "Из нашей базы" })).not.toBeChecked();
+  await expect(site.getByLabel("Клиника")).toHaveValue("Praxis Synthetisch");
   await chooseComboboxOption(page, dialog.getByRole("combobox", { name: "Доза / тип" }), "Базовая иммунизация 3");
   await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(mock.posts.at(-1)?.path).toBe("/vacc-existing/update");
   expect(mock.posts.at(-1)?.body.dose_type).toBe("primary_3");
   expect(mock.posts.at(-1)?.body.proof_document_id).toBe("doc-old");
+  expect(mock.posts.at(-1)?.body.administered_by).toBe("Praxis Synthetisch");
+  expect(mock.posts.at(-1)?.body.provider_id).toBeNull();
   await expect(hepRow.getByTestId("vaccination-status")).toHaveText("Привит");
   await expect(hepRow.getByTestId("vaccination-dose-progress")).toHaveText("3/3");
 

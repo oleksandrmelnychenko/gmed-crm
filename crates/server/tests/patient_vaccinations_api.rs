@@ -299,6 +299,89 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     }
     assert!(!text.contains(&proof.to_string()));
 
+    // The vaccinating site from our directory: provider and doctor ids, the
+    // free texts dropped; an unknown provider or a doctor alone is refused.
+    let provider_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO providers (name, provider_type) VALUES ($1, 'medical') RETURNING id",
+    )
+    .bind(format!("Praxis {tag}"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let doctor_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO provider_doctors (provider_id, name, title) VALUES ($1, 'Synthetisch', 'Dr.') RETURNING id",
+    )
+    .bind(provider_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for payload in [
+        json!({"disease": "influenza", "vaccinated_on": "2026-10-01", "dose_type": "primary_1", "provider_id": Uuid::new_v4()}),
+        json!({"disease": "influenza", "vaccinated_on": "2026-10-01", "dose_type": "primary_1", "doctor_id": doctor_id}),
+    ] {
+        let (status, body) = json_request(&app, "POST", &base, &manager, Some(payload)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    let (status, created) = json_request(
+        &app,
+        "POST",
+        &base,
+        &manager,
+        Some(json!({
+            "disease": "influenza", "vaccinated_on": "2026-10-01", "dose_type": "primary_1",
+            "provider_id": provider_id, "doctor_id": doctor_id,
+            "administered_by": "ignored", "administered_doctor": "ignored",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let flu_id = created["id"].as_str().unwrap().to_string();
+    let (_, body) = json_request(&app, "GET", &base, &manager, None).await;
+    let flu = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == flu_id.as_str())
+        .unwrap();
+    assert_eq!(flu["provider_id"], provider_id.to_string());
+    assert_eq!(flu["provider_name"], format!("Praxis {tag}"));
+    assert_eq!(flu["doctor_name"], "Synthetisch");
+    assert_eq!(flu["doctor_title"], "Dr.");
+    assert_eq!(flu["administered_by"], Value::Null);
+    assert_eq!(flu["administered_doctor"], Value::Null);
+    // Not from our directory: free-text practice and doctor.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("{base}/{flu_id}/update"),
+        &manager,
+        Some(json!({
+            "disease": "influenza", "vaccinated_on": "2026-10-01", "dose_type": "primary_1",
+            "administered_by": "Praxis Extern", "administered_doctor": "Dr. Extern",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = json_request(&app, "GET", &base, &manager, None).await;
+    let flu = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == flu_id.as_str())
+        .unwrap();
+    assert_eq!(flu["provider_id"], Value::Null);
+    assert_eq!(flu["administered_by"], "Praxis Extern");
+    assert_eq!(flu["administered_doctor"], "Dr. Extern");
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &format!("{base}/{flu_id}/delete"),
+        &manager,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
     // An entry of another patient is not found through this patient.
     let ceo_id = seed_user(&pool, &tag, "ceo").await;
     let (status, _) = json_request(
@@ -353,7 +436,7 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // 3 creates + 1 update + 1 delete = 5 versions and audit rows.
+    // 4 creates + 2 updates + 2 deletes = 8 versions and audit rows.
     let versions: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM patient_clinical_versions WHERE patient_id = $1 AND section = 'vaccinations'",
     )
@@ -361,7 +444,7 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(versions, 5);
+    assert_eq!(versions, 8);
     let audits: Vec<(String, Value)> = sqlx::query_as(
         r#"SELECT action, COALESCE(new_value, old_value, '{}'::jsonb)
            FROM audit_log
@@ -383,6 +466,9 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
             "create_patient_vaccination",
             "create_patient_vaccination",
             "update_patient_vaccination",
+            "create_patient_vaccination",
+            "update_patient_vaccination",
+            "delete_patient_vaccination",
             "delete_patient_vaccination",
         ]
     );

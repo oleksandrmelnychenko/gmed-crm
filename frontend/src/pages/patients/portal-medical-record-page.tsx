@@ -267,7 +267,6 @@ export function PatientMedicalRecordPage() {
       ...(portalLang === "en" || portalLang === "es"
         ? (record?.doctors ?? []).map((doctor) => doctor.fachbereich_de ?? doctor.fachbereich)
         : []),
-      record?.vaccination,
     ],
     portalLang,
   );
@@ -388,8 +387,7 @@ export function PatientMedicalRecordPage() {
       record.examinations.length > 0 ||
       labs.length > 0 ||
       vitals.length > 0 ||
-      vaccinations.length > 0 ||
-      Boolean(record.vaccination?.trim())
+      vaccinations.length > 0
     ),
   );
   const cell = (value: unknown) => (value === null || value === undefined || value === "" ? <span aria-hidden="true" className="text-muted-foreground/35">—</span> : String(value));
@@ -930,7 +928,7 @@ export function PatientMedicalRecordPage() {
             </>
           )) : null}
 
-          {vaccinations.length > 0 || record.vaccination?.trim() ? section(Syringe, copy.vaccination, "portal-medical-vaccination", vaccinations.length > 0 ? vaccinations.length : null, (
+          {vaccinations.length > 0 ? section(Syringe, copy.vaccination, "portal-medical-vaccination", vaccinations.length, (
             <>
               {record.vaccination_updated_at ? (
                 <p className="px-4 pt-3 text-xs text-muted-foreground" data-testid="portal-vaccination-updated">
@@ -953,9 +951,6 @@ export function PatientMedicalRecordPage() {
                   </div>
                 );
               }) : null}
-              {record.vaccination?.trim() ? (
-                <p className="whitespace-pre-wrap px-4 py-3 text-sm text-foreground">{tr(record.vaccination)}</p>
-              ) : null}
             </>
           )) : null}
         </>
