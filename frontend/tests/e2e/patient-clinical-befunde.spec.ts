@@ -83,6 +83,15 @@ test("Befunde start collapsed, open per row and all at once, and keep paragraphs
   await expect(page.getByRole("button", { name: "Развернуть все", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Свернуть все", exact: true }).click();
   await expect(page.getByText("Herz und Lunge unauffällig.")).toBeHidden();
+
+  // An open Befund stays open when the list is saved and re-rendered.
+  await page.getByRole("button", { name: "Развернуть: Sonografie Abdomen" }).click();
+  const saved = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith(`/patients/${patientId}/examinations`));
+  await page.locator("[data-examination-row]").filter({ hasText: "Röntgen-Thorax" }).locator("xpath=../..").getByRole("button", { name: "Удалить" }).click();
+  await saved;
+  await expect(page.getByText("Röntgen-Thorax", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Свернуть: Sonografie Abdomen" })).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByText("Kein Hinweis auf fokale Läsionen.")).toBeVisible();
 });
 
 test("Befunde header actions are German in the German UI", async ({ page }) => {

@@ -47,7 +47,7 @@ import type { ProviderSummary } from "@/pages/providers/model/types";
 
 import { CaseItemList } from "./case-item-list";
 import { useCaseWorkspace } from "./context";
-import { Field, Panel, inputBaseClassName, nativeSelectClassName } from "./primitives";
+import { Field, Panel, inputBaseClassName, nativeSelectClassName, textareaBaseClassName } from "./primitives";
 
 type RecordScope = "episode" | "all";
 
@@ -731,10 +731,11 @@ export function CaseRecordBefundeSection() {
             </NativeComboboxSelect>
           </Field>
           <Field label={tx("Результат", "Ergebnis")}>
-            <Input
+            <textarea
               value={form.result ?? ""}
               onChange={(event) => updateField("result", event.target.value || null)}
-              className={inputBaseClassName}
+              className={cn(textareaBaseClassName, "min-h-32 resize-y")}
+              rows={6}
               disabled={disabled}
             />
           </Field>
