@@ -1141,6 +1141,15 @@ WHERE ol.source_interpreter_report_id IS NOT NULL
 ORDER BY ol.created_at
 LIMIT 20;
 
+-- [INFO] The lines of the order whose interpreter report billed a 95 € line
+-- (owner 2026-12-10), to repair it through the reversal path.
+SELECT 'I14_interpreter_order_lines' AS check_id, ol.id, ol.status, ol.quantity, ol.unit_price,
+       ol.agency_service_id, ol.agency_service_key_snapshot, ol.split_from_leistung_id,
+       ol.source_interpreter_report_id, ol.delivered_at::date, ol.invoice_id IS NOT NULL AS invoiced
+FROM order_leistungen ol
+WHERE ol.order_id = '2a38455a-e0ce-42e2-9c69-4ca9ec64a0f1'
+ORDER BY ol.created_at;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
