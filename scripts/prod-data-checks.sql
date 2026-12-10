@@ -1122,6 +1122,24 @@ SELECT 'I11_finance_catalog_prices' AS check_id,
        (SELECT count(*) FROM service_packages) AS packages,
        (SELECT count(*) FROM service_package_price_versions) AS package_price_versions;
 
+-- [INFO] Catalog rows of the interpreter service and the order lines interpreter
+-- reports billed (owner 2026-12-10: a report billed a new 95 € line instead of the
+-- order's planned 60 € interpreter line).
+SELECT 'I12_catalog_interpreter_rows' AS check_id, c.id, c.service_key, c.service_name,
+       c.unit_label, c.unit_price, c.is_active, c.created_at::date
+FROM agency_service_catalog c
+WHERE c.service_key = 'interpreter_hours' OR c.service_name ILIKE '%dolmetsch%'
+ORDER BY c.created_at;
+
+SELECT 'I13_report_billed_lines' AS check_id, ol.id, ol.order_id, ol.status, ol.quantity,
+       ol.unit_price, ol.agency_service_key_snapshot, c.service_name AS catalog_name,
+       ol.created_at::date
+FROM order_leistungen ol
+LEFT JOIN agency_service_catalog c ON c.id = ol.agency_service_id
+WHERE ol.source_interpreter_report_id IS NOT NULL
+ORDER BY ol.created_at
+LIMIT 20;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
