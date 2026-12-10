@@ -1545,6 +1545,34 @@ def _is_lab_reference_cell(value: str) -> bool:
     )
 
 
+def _normwert_precedes_date(page: str) -> bool | None:
+    """Return whether the reference column header comes before the date.
+
+    'Testbezeichnung  Normwert  03.02.26' is name, reference, result;
+    'Testbezeichnung / 07.01.26 / Normwert' is name, result, reference.
+    """
+
+    lines = [line.strip() for line in page.splitlines() if line.strip()]
+    start = next(
+        (
+            index
+            for index, line in enumerate(lines[:40])
+            if _DATED_NORMWERT_ANALYTE_HEADER_RE.match(line)
+        ),
+        None,
+    )
+    if start is None:
+        return None
+    window = "\n".join(lines[start : start + 4])
+    reference = re.search(
+        r"\b(?:normwert|normbereich|referenzbereich|referenz|norm)\b", window, re.IGNORECASE
+    )
+    date = LAB_COLUMN_DATE_RE.search(window)
+    if reference is None or date is None:
+        return None
+    return reference.start() < date.start()
+
+
 def _normwert_column_lab_row(
     cells: list[str],
     metadata_headers: list[str],
@@ -1554,7 +1582,7 @@ def _normwert_column_lab_row(
 
     Without a unit a reference such as '<= 0.5' also reads as a result, so the
     column order decides. A footnote marker in the result cell ('*1') takes
-    the footnote text below the table ('<0.5 Index').
+    the footnote text below the table ('<0.4 Index').
     """
 
     header_keys = [_heading_key(header) for header in metadata_headers]
@@ -2825,6 +2853,9 @@ def _laboratory_candidates(
     candidates.extend(_single_result_laboratory_candidates(text))
     current_panel = "Labor"
     laboratory_mode = False
+    # Column order of a 'Testbezeichnung | Normwert | <date>' sheet. It is
+    # carried to continuation pages that repeat no header.
+    normwert_first = False
     column_dates: list[str] = []
     column_positions: list[int] = []
     metadata_headers: list[str] = []
@@ -2861,6 +2892,9 @@ def _laboratory_candidates(
         contextual_unit: str | None = None
         footnotes = _laboratory_footnotes(page)
         split_header_date, split_header_end_line = _dated_normwert_table_header(page)
+        page_normwert_first = _normwert_precedes_date(page)
+        if page_normwert_first is not None:
+            normwert_first = page_normwert_first
         inherited_header_date = (
             document_table_date
             if split_header_date is None and _looks_like_dated_normwert_body(page)
@@ -2981,7 +3015,11 @@ def _laboratory_candidates(
                     capturing_interpretation = False
                     continue
 
-                normwert_row = _normwert_column_lab_row(cells, metadata_headers, footnotes)
+                normwert_row = (
+                    _normwert_column_lab_row(cells, metadata_headers, footnotes)
+                    if normwert_first
+                    else None
+                )
                 if normwert_row is not None:
                     analyte, result_text, unit, reference_text, row_reasons = normwert_row
                     candidate = _lab_candidate(

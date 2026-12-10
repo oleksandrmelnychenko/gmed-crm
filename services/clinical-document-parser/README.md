@@ -75,7 +75,7 @@ supported qualifiers are preserved. `Euthyreose` is recognized alongside
 adjectival German renderings of `euthyroid`.
 
 Native PDF tables keep their layout text when the content stream only glues
-cells together (`13.3Erythrozyten`, `16.10.20261/3`); a letter-spaced line
+cells together (`0.050eosinophile`, `05.02.20261/2`); a letter-spaced line
 takes the stream's spacing, and a kerning split inside a number keeps the
 stream text. Office ligature glyphs mapped to `Ɵ`/`ƞ` are read as `ti`/`tf`.
 In `Testbezeichnung | Normwert | <date>` sheets the column order decides

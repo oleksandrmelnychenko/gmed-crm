@@ -217,3 +217,14 @@ def test_footnote_marker_without_footnote_is_not_read_from_the_reference() -> No
     row = next(c.normalized for c in draft.candidates if c.target == "lab_result")
 
     assert (row["result_text"], row["reference_text"], row["auto_select"]) == ("*1", "<= 0.5", False)
+
+
+def test_split_header_with_the_date_before_normwert_keeps_value_first_rows() -> None:
+    draft = parse_clinical_text(
+        "Testbezeichnung\n07.01.26\nNormwert\n"
+        "Serologie\n"
+        "EBV-CA IgM-Ak\t<0,5\t<0,8\n"
+    )
+    row = next(c.normalized for c in draft.candidates if c.target == "lab_result")
+
+    assert (row["result_text"], row["reference_text"]) == ("<0,5", "< 0,8")

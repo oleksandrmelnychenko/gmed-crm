@@ -471,8 +471,8 @@ def _extract_native_page_text(page: object) -> str:
         # (e.g. '1 72.4' instead of '172.4'). Prefer the complete original
         # text stream when layout changes its numbers; never guess a repair.
         # The stream can be damaged too: table exports draw cells out of
-        # reading order and glue them ('<= 14.9 (%) 13.3Erythrozyten',
-        # '16.10.20261/3Seite'). Layout text is kept only when every numeric
+        # reading order and glue them ('<= 0.4 (Tsd./µl) 0.050eosinophile',
+        # '05.02.20261/2Seite'). Layout text is kept only when every numeric
         # difference is explained without changing a number.
         reconciled = _layout_text_with_stream_numbers(layout_text, legacy_text)
         return reconciled if reconciled is not None else legacy_text
@@ -493,9 +493,9 @@ def _layout_text_with_stream_numbers(layout_text: str, stream_text: str) -> str 
 
     1. A layout line holding exactly the glyphs of one stream line (spacing
        aside) takes that stream line: letter-spaced headers such as
-       'Te l . : 0 8 9 / 2 5' and kerning splits inside one line.
+       'Te l . : 0 3 0 / 1 2' and kerning splits inside one line.
     2. Remaining stream tokens must be stream glue of separate layout cells
-       ('16.10.2026' and '1/3' drawn into '16.10.20261/3'). Two layout
+       ('05.02.2026' and '1/2' drawn into '05.02.20261/2'). Two layout
        numbers split only by spaces whose join occurs in a differing stream
        token are a kerning split, so the stream text is kept instead.
     """
