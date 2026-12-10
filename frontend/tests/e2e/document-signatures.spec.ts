@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { readFileSync, readdirSync } from "node:fs";
 
 const previewPdf = readFileSync(new URL("./fixtures/signature-preview.pdf", import.meta.url));
@@ -1427,14 +1427,9 @@ for (const lang of ["ru", "de"] as const) {
     await expect(dialog.getByRole("img", { name: tx("PDF, страница 1", "PDF, Seite 1"), exact: true })).toBeVisible();
     await dialog.screenshot({ path: `test-results/design-qa/signature-result-${lang}-desktop.png` });
     await page.keyboard.press("Escape");
-    // Closing after a completed signature refreshes the list: reopen once the dialog is
-    // gone and that refresh has landed, as a person would (CI reopened mid-refresh).
-    await expect(dialog).toHaveCount(0);
-    await page.waitForLoadState("networkidle");
     await expect(action).toHaveAttribute("data-signature-status", "completed");
     await expect(action).toHaveAttribute("title", `TEST · ${tx("Подписано", "Unterzeichnet")}`);
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(action).toBeVisible();
     await action.click();
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("img", { name: tx("PDF, страница 1", "PDF, Seite 1"), exact: true })).toBeVisible();
@@ -1445,6 +1440,60 @@ for (const lang of ["ru", "de"] as const) {
     await expect(action).toHaveAttribute("title", `TEST · ${tx("Подписано", "Unterzeichnet")}`);
   });
 }
+
+test("a signature dialog reopened while the list reloads after the signature stays open", async ({ page }) => {
+  await prepare(page);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.addInitScript(() => localStorage.setItem("gmed_lang", "ru"));
+  const resultId = "ea3a0c15-792b-4a3a-9a7e-006300000099";
+  const otherId = "ea3a0c15-792b-4a3a-9a7e-006300000088";
+  let completed = false;
+  let holdList = false;
+  let heldLoads = 0;
+  let releaseList = () => {};
+  const listReleased = new Promise<void>(resolve => { releaseList = resolve; });
+  const person = { first_name: "Erika", last_name: "Mustermann", email: "erika@example.org", role: "client" };
+  // The reload after closing the signed dialog stays pending until released and then
+  // brings a second document, so the reloaded list can be told apart.
+  const list = async (route: Route) => {
+    if (!holdList) return route.fulfill({ json: [document] });
+    heldLoads += 1;
+    await listReleased;
+    await route.fulfill({ json: [document, { ...document, id: otherId, original_filename: "second.pdf" }] });
+  };
+  await page.route("**/api/v1/documents?*", list);
+  await page.route("**/api/v1/documents", list);
+  await page.route("**/api/v1/document-signatures/statuses?*", route => route.fulfill({ json: [{ document_id: documentId, status: completed ? "completed" : "pending", test_mode: true, result_document_id: completed ? resultId : null }] }));
+  await page.route(`**/api/v1/documents/${documentId}/signature-requests`, route => route.fulfill({ json: {
+    enabled: true, region: "DE", test_mode: true, can_send: true, can_configure: true, ineligible_reason: null,
+    requests: [{ id: "current", status: completed ? "completed" : "pending", test_mode: true, signers: [person],
+      evidence: { signatures: [{ email: person.email, status: completed ? "SIGNED" : "OPEN", signed_at: completed ? document.created_at : null }] },
+      has_report: completed, result_document_id: completed ? resultId : null, last_error: null, created_at: "2026-09-06T11:15:29Z" }],
+  } }));
+  await page.route("**/api/v1/documents/*/download", route => route.fulfill({ contentType: "application/pdf", body: previewPdf }));
+  await page.goto("/documents");
+  const action = page.locator(`[data-document-signature-id="${documentId}"]:visible`);
+  await action.click();
+  const dialog = page.getByRole("dialog", { name: "Электронная подпись", exact: true });
+  const pdfPage = dialog.getByRole("img", { name: "PDF, страница 1", exact: true });
+  await expect(dialog.getByText("DEMO · Готов к подписи", { exact: true })).toBeVisible();
+  completed = true;
+  await expect(dialog.getByRole("button", { name: "Открыть PDF", exact: true })).toBeVisible({ timeout: 12_000 });
+  // Closing the signed dialog reloads the list; the action is clicked again while that
+  // reload is still out (CI nightly 2026-12-10: the reopened dialog closed by itself).
+  holdList = true;
+  await page.keyboard.press("Escape");
+  await expect.poll(() => heldLoads).toBeGreaterThan(0);
+  await action.click({ timeout: 5_000 });
+  await expect(pdfPage).toBeVisible();
+  releaseList();
+  await expect(page.locator(`[data-document-preview-id="${otherId}"]`).first()).toBeAttached();
+  await expect(dialog).toBeVisible();
+  await expect(pdfPage).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(action).toHaveAttribute("data-signature-status", "completed");
+});
 
 test("an old signed PDF does not hide a newer pending request", async ({ page }) => {
   const fixture = await prepare(page);

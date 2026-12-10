@@ -1277,6 +1277,8 @@ function StaffDocumentsPage({
   const [intakeError, setIntakeError] = useState("");
   const [notice, setNotice] = useState("");
   const [version, setVersion] = useState(0);
+  // The next list load keeps the list on screen instead of the loader (reloadQuietly).
+  const quietReloadRef = useRef(false);
   const [intakeActionId, setIntakeActionId] = useState("");
 
   const [patients, setPatients] = useState<PatientOption[]>([]);
@@ -1687,6 +1689,8 @@ function StaffDocumentsPage({
         clearApiCache(`/documents/${event.entity_id}`);
       }
     }
+    // A change elsewhere (e.g. the signed PDF arriving) keeps an open row dialog.
+    quietReloadRef.current = true;
     startTransition(() => setVersion((current) => current + 1));
   }, 250);
 
@@ -1977,8 +1981,10 @@ function StaffDocumentsPage({
   useEffect(() => {
     if (!canView) return;
     let active = true;
+    const quiet = quietReloadRef.current;
+    quietReloadRef.current = false;
     async function loadDocuments() {
-      setBusy(true);
+      if (!quiet) setBusy(true);
       setError("");
       try {
         const page = await fetchDocumentListPage(documentsPath, 0);
@@ -2330,9 +2336,17 @@ function StaffDocumentsPage({
     startTransition(() => setVersion((current) => current + 1));
   }
 
+  // The same list again while it stays mounted. The loader swap unmounted every
+  // row with its signature dialog: one reopened right after a finished signature
+  // closed by itself while that signature's reload ran (CI nightly 2026-12-10).
+  function reloadQuietly() {
+    quietReloadRef.current = true;
+    refresh();
+  }
+
   /** The list and the open document: a signature adds a version (QA T1-13). */
   function refreshWithDetail() {
-    refresh();
+    reloadQuietly();
     setDetailReloadNonce((value) => value + 1);
   }
 
@@ -4265,7 +4279,7 @@ function StaffDocumentsPage({
               </div>
             )}
             rowActionsWidth={canChangePatientConsents(user?.role) ? 76 : 40}
-            onSigned={refresh}
+            onSigned={reloadQuietly}
             onTranslateDocument={
               canUpdateTranslation
                 ? (id, title, language) => setTranslationDialog({ id, title, language })
@@ -6946,7 +6960,7 @@ function StaffDocumentsPage({
                     {documentTranslationActionLabel(lang)}
                   </Button>
                 ) : null}
-                <DocumentSignatureAction documentId={documentPreview.id} title={documentPreview.title} onDone={() => refresh()} />
+                <DocumentSignatureAction documentId={documentPreview.id} title={documentPreview.title} onDone={reloadQuietly} />
                 <DetachDocumentButton
                   className="size-10 rounded-lg pointer-coarse:size-11 lg:pointer-fine:size-8"
                   documentId={documentPreview.id}
