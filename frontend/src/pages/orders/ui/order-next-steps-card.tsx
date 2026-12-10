@@ -207,6 +207,11 @@ export function OrderNextStepsCard({
               </li>
             ))}
           </ol>
+        ) : orderNextStepBlocked ? (
+          // Held without a listed item (the server named none): no «nothing open».
+          <p className="px-4 py-3 text-sm text-muted-foreground">
+            {tx("Переход пока заблокирован.", "Der Wechsel ist noch gesperrt.")}
+          </p>
         ) : (
           <p className="flex items-center gap-2 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-300">
             <CheckCircle2 aria-hidden className="size-4 shrink-0" />

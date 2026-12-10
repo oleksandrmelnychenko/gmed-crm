@@ -1005,7 +1005,7 @@ test("planning names who set the plan status and warns when visits came later (Q
   await expect(agreement).toContainText("Финализировано");
 
   await expect(page.getByText("2 из 3 назначено / 0 принято")).toBeVisible();
-  // The blockers are listed once, in «Сейчас сделать» (owner 2026-11-30).
+  // The blockers are listed once, in «Что нужно сделать» of the overview (owner 2026-12-10, QA T8-28).
   await expect(page.getByTestId("order-planning-readiness-reasons")).toHaveCount(0);
   await expect(page.getByTestId("order-planning-non-medical-hint")).toContainText("В плане немедицинских приёмов: 1");
 });
@@ -1550,12 +1550,20 @@ test("follow-up blockers open the milestone planner, which plans and creates the
     closure_anchor_at:"2026-09-28T10:00:00+02:00", reminder_anchor_appointment_id:"appointment-anchor",
     blocking_reasons:[reason],
   });
-  // The blockers list lives in the "Что нужно сделать" section; the header
-  // only counts them and links there.
-  await page.goto(`/orders/${orderId}`);
-  await expect(page.getByText("До следующего этапа осталось: 1", {exact:true})).toBeVisible();
-  await page.getByRole("link", {name:"Что нужно сделать"}).first().click();
-  await page.getByRole("button", {name:/Недельный контроль ещё не запланирован/}).click();
+  // The phases and the open items are listed once, in «Что нужно сделать» of
+  // the overview; the header above every section only counts them and opens
+  // the list (owner 2026-10-12, again 2026-12-10, QA T8-28).
+  await page.goto(`/orders/${orderId}?section=commercial`);
+  const openNextSteps = page.getByTestId("order-next-steps-open");
+  await expect(openNextSteps).toHaveText("Сейчас сделать: 1");
+  await expect(page.getByTestId("order-lifecycle-stepper")).toHaveCount(0);
+  await expect(page.getByTestId("order-blocker-item")).toHaveCount(0);
+  await openNextSteps.click();
+  const nextSteps = page.getByTestId("order-next-steps");
+  await expect(nextSteps).toBeInViewport();
+  await expect(nextSteps.locator('[data-phase="closure"]')).toHaveAttribute("aria-current", "step");
+  await expect(nextSteps.getByTestId("order-blocker-item")).toHaveCount(1);
+  await nextSteps.getByRole("button", {name:/Недельный контроль ещё не запланирован/}).click();
   const planner = page.getByTestId("order-followup-milestones");
   await expect(planner).toBeInViewport();
   const week = planner.getByTestId("followup-milestone-post_1w");
