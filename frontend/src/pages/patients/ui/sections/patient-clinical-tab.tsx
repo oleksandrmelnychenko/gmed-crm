@@ -2500,10 +2500,7 @@ function MedicationHistoryTree({
       <div className="space-y-2 p-3">
         {series.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border/60 bg-muted/20 px-5 py-8 text-sm text-muted-foreground">
-            {tx(
-              "История появится после подтверждённого OCR-импорта медикаментов.",
-              "Der Verlauf erscheint nach einem bestätigten OCR-Medikamentenimport.",
-            )}
+            {tx("Пока нет записей", "Noch keine Einträge")}
           </div>
         ) : null}
         {series.map((group, index) => {
@@ -3903,9 +3900,10 @@ export function PatientClinicalTab({
               <span className="min-w-0 max-w-full break-words text-sm font-medium text-foreground">{e.title}</span>
               {e.performed_on ? (
                 <span className={datePillClass}>
-                  {e.performed_on}
+                  {formatAppDate(e.performed_on) || e.performed_on}
                 </span>
               ) : null}
+              <ClinicalRecordSource item={e} tx={tx} className="shrink-0" />
               {e.status === "pending" ? (
                 <Badge variant="outline" className="rounded-full border-amber-300 bg-amber-50 text-[10px] text-amber-700">
                   {tx("Ожидается", "Ausstehend")}
@@ -3941,7 +3939,6 @@ export function PatientClinicalTab({
                 {e.red_flags}
               </p>
             ) : null}
-            <ClinicalRecordSource item={e} tx={tx} />
             {attributionRow(e)}
           </div>
           );
