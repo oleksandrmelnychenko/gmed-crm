@@ -62,13 +62,8 @@ test("connection stays disconnected and demo never writes or contacts DATEV", as
   await panel.getByRole("button", { name: "Обновить демо" }).click();
   // The table also keeps a hidden mobile card list (19ede1ad5): read the visible row.
   await expect(panel.getByRole("row").filter({ hasText: "DEMO-2026-001" }).getByText("Привязан в демо", { exact: true })).toBeVisible();
-  // Each source switch lands before the next one (in CI a switch 0.3 s after the
-  // previous one was lost while the outgoing list was still mounting).
   await page.getByRole("button", { name: "Исходящие", exact: true }).click();
-  await expect(panel).toBeHidden();
   await page.getByRole("button", { name: "Из DATEV", exact: true }).click();
-  await expect(page).toHaveURL(/source=datev/);
-  await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "Демо", exact: true }).click();
   await panel.getByRole("button", { name: "DEMO-2026-001", exact: true }).click();
   await expect(invoice.getByRole("combobox", { name: "Демо-заказ", exact: true })).toContainText("DEMO-O-1001");
@@ -78,6 +73,42 @@ test("connection stays disconnected and demo never writes or contacts DATEV", as
   await expect(invoice.getByRole("checkbox")).not.toBeChecked();
   expect(writes).toEqual([]);
   expect(datevRequests).toEqual([]);
+});
+
+test("a source tab clicked while the previous switch still renders is not undone", async ({ page }) => {
+  await prepare(page);
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  await page.goto("/invoices?source=datev&datev_mode=demo");
+  const panel = page.getByTestId("datev-workspace");
+  await expect(panel).toBeVisible();
+  // «Из DATEV» follows «Исходящие» a few tasks later, while React still renders the
+  // outgoing list (CI nightly 2026-12-10). The URL is read once that render committed:
+  // its effects, which wrote the older URL back over the newer click, ran by then.
+  await page.evaluate(async () => {
+    const workspace = document.querySelector<HTMLElement>('[data-testid="datev-workspace"]')!;
+    const tab = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button[data-workspace-tab]")].find((button) => button.textContent?.trim() === name)!;
+    const nextTask = () => new Promise<void>((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => resolve();
+      channel.port2.postMessage(null);
+    });
+    const outgoingCommitted = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (!workspace.hidden) return;
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(workspace, { attributes: true, attributeFilter: ["hidden"] });
+      window.setTimeout(() => { observer.disconnect(); resolve(); }, 3_000);
+    });
+    tab("Исходящие").click();
+    for (let hop = 0; hop < 3; hop++) await nextTask();
+    tab("Из DATEV").click();
+    await outgoingCommitted;
+  });
+  await expect(page).toHaveURL(/\/invoices\?source=datev$/);
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Демо", exact: true })).toHaveAttribute("aria-pressed", "false");
 });
 
 test("a role without DATEV access is told that an administrator connects DATEV", async ({ page }) => {

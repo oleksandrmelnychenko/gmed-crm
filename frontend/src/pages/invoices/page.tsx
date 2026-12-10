@@ -503,6 +503,15 @@ function isStandalonePwa(): boolean {
   );
 }
 
+// The URL as it is now. React Router hands a functional `setSearchParams` the
+// params of the render that made the setter, and it commits navigations in a
+// transition: «Из DATEV» clicked while «Исходящие» still rendered was undone
+// when that render's page effect wrote its older URL back (CI nightly
+// 2026-12-10). Every URL write on this page patches this instead.
+function liveSearchParams() {
+  return new URLSearchParams(window.location.search);
+}
+
 function triggerBlobDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -1328,7 +1337,7 @@ function useStaffInvoicesPageContent() {
     patch: Record<string, string | null | undefined>,
     options: { replace?: boolean } = {},
   ) => {
-    setSearchParams((current) => buildSearchParams(current, patch), {
+    setSearchParams(() => buildSearchParams(liveSearchParams(), patch), {
       replace: options.replace ?? true,
     });
   };
@@ -1338,7 +1347,7 @@ function useStaffInvoicesPageContent() {
     if (filters.search.trim() === urlSearch) return;
     const timer = window.setTimeout(() => {
       setSearchParams(
-        (current) => buildSearchParams(current, invoiceListFilterQuery({ search: filters.search })),
+        () => buildSearchParams(liveSearchParams(), invoiceListFilterQuery({ search: filters.search })),
         { replace: true },
       );
     }, 400);
@@ -2254,14 +2263,13 @@ function useStaffInvoicesPageContent() {
     };
   }, [createdWithinDays, effectiveFilters, invoicePage, openAdvances, reloadToken, t.common_error]);
 
+  // `setSearchParams` changes with every URL change, so this runs after each
+  // one: it writes only a page that differs, into the live URL (see liveSearchParams).
   useEffect(() => {
-    setSearchParams(
-      (current) =>
-        buildSearchParams(current, {
-          page: invoicePage > 1 ? String(invoicePage) : null,
-        }),
-      { replace: true },
-    );
+    const page = invoicePage > 1 ? String(invoicePage) : null;
+    const live = liveSearchParams();
+    if (live.get("page") === page) return;
+    setSearchParams(() => buildSearchParams(live, { page }), { replace: true });
   }, [invoicePage, setSearchParams]);
 
   useEffect(() => {
