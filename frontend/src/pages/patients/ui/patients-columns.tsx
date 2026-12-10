@@ -1,4 +1,4 @@
-import { AlertTriangle, Mail } from "lucide-react";
+import { AlertTriangle, KeyRound, Mail } from "lucide-react";
 import type { ReactNode } from "react";
 
 import {
@@ -15,6 +15,7 @@ import {
   appDateKeyOf,
   daysBetweenDateKeys,
   formatAppDate,
+  formatAppDateTime,
 } from "@/lib/app-time-zone";
 import { formatUiText, getLang, useLanguageBound } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
@@ -288,6 +289,14 @@ export function buildPatientColumns(
           dataValueAttribute={normalizeFunctionalLabel}
           emptyLabel={tr.common_not_set}
           maxVisible={4}
+          leading={
+            p.portal_account?.access_requested_at ? (
+              <AccessRequestPill
+                requestedAt={p.portal_account.access_requested_at}
+                de={(options.expansion?.lang ?? getLang()) === "de"}
+              />
+            ) : null
+          }
         />
       ),
     },
@@ -610,6 +619,8 @@ type TagListCellProps = {
   dataValueAttribute?: (value: string) => string;
   emptyLabel?: string;
   format?: (value: string) => string;
+  /** Rendered before the tags (and instead of the empty label). */
+  leading?: ReactNode;
   maxVisible?: number;
   renderId: string;
   values: readonly string[];
@@ -620,12 +631,13 @@ function TagListCell({
   dataValueAttribute,
   emptyLabel = "—",
   format = (value) => value,
+  leading,
   maxVisible = 3,
   renderId,
   values,
 }: TagListCellProps) {
   const normalized = values.filter(Boolean);
-  if (normalized.length === 0) {
+  if (normalized.length === 0 && !leading) {
     return <TextCell renderId={renderId} value={null} emptyLabel={emptyLabel} />;
   }
 
@@ -634,6 +646,7 @@ function TagListCell({
 
   return (
     <div data-patient-cell-render={renderId} className="flex min-w-0 items-center gap-1 overflow-hidden">
+      {leading}
       {visible.map((value) => (
         <span
           key={value}
@@ -652,6 +665,21 @@ function TagListCell({
         </span>
       ) : null}
     </div>
+  );
+}
+
+/** Open «Passwort vergessen?» request of the patient's login, visible without expanding the row. */
+function AccessRequestPill({ requestedAt, de }: { requestedAt: string; de: boolean }) {
+  const label = de ? "Neuer Zugang angefragt" : "Просит новый доступ";
+  return (
+    <span
+      data-testid="patient-access-request"
+      title={`${label} · ${formatAppDateTime(requestedAt)}`}
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-rose-500/25 bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold leading-4 text-rose-700 dark:border-rose-400/25 dark:bg-rose-400/10 dark:text-rose-300"
+    >
+      <KeyRound aria-hidden="true" className="size-3 shrink-0" />
+      {label}
+    </span>
   );
 }
 

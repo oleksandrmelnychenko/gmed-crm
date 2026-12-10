@@ -660,6 +660,7 @@ test.describe("patients data-table", () => {
         last_login_at: "2026-10-04T08:30:00Z",
         login_emailed_at: "2026-10-04T09:00:00Z",
         login_email_delivery: "bounced",
+        access_requested_at: "2026-12-10T12:36:00Z",
       },
       subscription: {
         kind: "gmed_reserve",
@@ -696,6 +697,14 @@ test.describe("patients data-table", () => {
       },
     );
     await openPatientsAsCeo(page);
+
+    // The open «Passwort vergessen?» request shows in the collapsed row.
+    const request = patientGrid(page).getByTestId("patient-access-request");
+    await expect(request).toHaveCount(1);
+    await expect(request).toBeInViewport();
+    await expect(request).toContainText(/Neuer Zugang angefragt|Просит новый доступ/);
+    await expect(request).toHaveAttribute("title", /10\.12\.2026 13:36/);
+    await page.screenshot({ path: test.info().outputPath("patients-access-request.png") });
 
     await patientGrid(page).getByTestId(`patient-expand-${anna.id}`).click();
     const row = page.getByTestId("patient-portal-access").first();
