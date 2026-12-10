@@ -113,6 +113,8 @@ export type AppointmentListItem = {
   end_date?: string | null;
   time_start: string | null;
   time_end: string | null;
+  /** Takes its days as a whole (a hospital stay); no times (client list 2026-12-10). */
+  all_day?: boolean;
   type: AppointmentKind;
   care_path_kind: AppointmentCarePathKind | null;
   status: AppointmentStatus;
@@ -684,6 +686,8 @@ export type AppointmentFormState = {
   endDate: string;
   timeStart: string;
   timeEnd: string;
+  /** «Весь день»: no times, the visit takes its days as a whole. */
+  allDay?: boolean;
   location: string;
   category: string;
   notes: string;

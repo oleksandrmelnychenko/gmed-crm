@@ -178,6 +178,27 @@ const CATEGORY_RANK: Record<AllergyCategory, number> = {
   other: 5,
 };
 
+/** The documented answer «no known allergies» (client list 2026-12-10). */
+export const NO_KNOWN_ALLERGIES = "none" as const;
+
+export const NO_KNOWN_ALLERGIES_TEXT: Record<AllergyDisplayLang, string> = {
+  ru: "Аллергий нет",
+  de: "Keine bekannten Allergien",
+  en: "No known allergies",
+  es: "Sin alergias conocidas",
+};
+
+export function isNoKnownAllergies(item: { allergy_category?: string | null }): boolean {
+  return item.allergy_category?.trim().toLowerCase() === NO_KNOWN_ALLERGIES;
+}
+
+/** The allergies themselves, without a «no known allergies» entry. */
+export function withoutNoKnownAllergies<T extends { allergy_category?: string | null }>(
+  items: readonly T[],
+): T[] {
+  return items.filter((item) => !isNoKnownAllergies(item));
+}
+
 const CRITICAL_SET = new Set<string>(CRITICAL_ALLERGY_CATEGORIES);
 const CATEGORY_SET = new Set<string>(ALLERGY_CATEGORIES);
 
@@ -250,7 +271,7 @@ export function sortAllergiesCriticalFirst<T extends { allergy_category?: string
 export function splitAllergiesByPriority<T extends { allergy_category?: string | null }>(
   items: readonly T[],
 ): { critical: T[]; other: T[] } {
-  const sorted = sortAllergiesCriticalFirst(items);
+  const sorted = sortAllergiesCriticalFirst(withoutNoKnownAllergies(items));
   const critical: T[] = [];
   const other: T[] = [];
   for (const item of sorted) {

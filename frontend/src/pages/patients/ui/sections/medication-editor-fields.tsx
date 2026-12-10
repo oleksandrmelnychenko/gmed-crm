@@ -97,6 +97,11 @@ export function MedicationEditorFields({ draft, onChange, lang, dateRangeValid, 
         <Field label={tx("Причина", "Grund")}><Input value={draft.grund ?? ""} onChange={event => onChange({grund:nullable(event.target.value)})} className={controlClass} /></Field>
         <Field label={tx("Указания", "Hinweise")}><Input value={draft.hinweis ?? ""} onChange={event => onChange({hinweis:nullable(event.target.value)})} className={controlClass} /></Field>
       </div>
+      <Field label={tx("Примечание", "Notiz")}><Input value={draft.note ?? ""} data-testid="medication-note" onChange={event => onChange({note:nullable(event.target.value)})} className={controlClass} /></Field>
+      <label className="flex items-center gap-2 text-[13px] text-foreground">
+        <input type="checkbox" data-testid="medication-note-visible-to-patient" className={cn(checkboxClass, "shrink-0 accent-[var(--brand)]")} checked={Boolean(draft.note_visible_to_patient)} onChange={event => onChange({note_visible_to_patient:event.target.checked})} />
+        {tx("Примечание видно пациенту", "Notiz für Patienten sichtbar")}
+      </label>
     </MedicationFormSection>
 
     <MedicationFormSection icon={CalendarRange} title={tx("Назначение и сроки", "Verordnung und Zeitraum")}>

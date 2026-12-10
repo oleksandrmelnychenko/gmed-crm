@@ -1,4 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
+import { AllDayToggle } from "../shared/all-day-toggle";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   memo,
@@ -1109,44 +1110,48 @@ function useEditAppointmentSectionContentContent({
               className={inputClassName}
             />
           </Field>
-          <Field compact label={appointmentText("appointments_start")}>
-            <Input
-              type="time"
-              value={form.timeStart}
-              aria-invalid={
-                !hasValidAppointmentSpanTimes(
-                  form.date,
-                  form.endDate,
-                  form.timeStart,
-                  form.timeEnd,
-                )
-              }
-              onChange={(event) => {
-                const next = endAutofill.changeStart(form, event.target.value);
-                setFormFromUser((current) => ({ ...current, ...next }));
-              }}
-              className={inputClassName}
-            />
-          </Field>
-          <Field compact label={appointmentText("appointments_end")}>
-            <Input
-              type="time"
-              value={form.timeEnd}
-              aria-invalid={
-                !hasValidAppointmentSpanTimes(
-                  form.date,
-                  form.endDate,
-                  form.timeStart,
-                  form.timeEnd,
-                )
-              }
-              onChange={(event) => {
-                const next = endAutofill.changeEnd(form, event.target.value);
-                setFormFromUser((current) => ({ ...current, ...next }));
-              }}
-              className={inputClassName}
-            />
-          </Field>
+          {form.allDay ? null : (
+            <>
+              <Field compact label={appointmentText("appointments_start")}>
+                <Input
+                  type="time"
+                  value={form.timeStart}
+                  aria-invalid={
+                    !hasValidAppointmentSpanTimes(
+                      form.date,
+                      form.endDate,
+                      form.timeStart,
+                      form.timeEnd,
+                    )
+                  }
+                  onChange={(event) => {
+                    const next = endAutofill.changeStart(form, event.target.value);
+                    setFormFromUser((current) => ({ ...current, ...next }));
+                  }}
+                  className={inputClassName}
+                />
+              </Field>
+              <Field compact label={appointmentText("appointments_end")}>
+                <Input
+                  type="time"
+                  value={form.timeEnd}
+                  aria-invalid={
+                    !hasValidAppointmentSpanTimes(
+                      form.date,
+                      form.endDate,
+                      form.timeStart,
+                      form.timeEnd,
+                    )
+                  }
+                  onChange={(event) => {
+                    const next = endAutofill.changeEnd(form, event.target.value);
+                    setFormFromUser((current) => ({ ...current, ...next }));
+                  }}
+                  className={inputClassName}
+                />
+              </Field>
+            </>
+          )}
           <Field compact label={appointmentText("appointments_end_date")}>
             <Input
               type="date"
@@ -1162,6 +1167,10 @@ function useEditAppointmentSectionContentContent({
             />
           </Field>
         </div>
+        <AllDayToggle
+          form={form}
+          onChange={(patch) => setFormFromUser((current) => ({ ...current, ...patch }))}
+        />
         {endAutofill.isEndCapped(form.timeEnd, form) ? (
           <p className="text-xs text-amber-700 dark:text-amber-300">
             {t.appointments_time_end_capped}

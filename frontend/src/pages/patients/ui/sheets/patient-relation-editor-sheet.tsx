@@ -48,6 +48,8 @@ import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
 const RELATION_TYPE_OPTIONS = [
   "spouse",
+  "wife",
+  "husband",
   "parent",
   "mother",
   "father",

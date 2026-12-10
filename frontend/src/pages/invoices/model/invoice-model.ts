@@ -1106,7 +1106,7 @@ const STORED_PAYER_RELATIONSHIPS: Readonly<Record<string, PayerRelationshipKind>
 };
 
 /** Relation types a contact relationship may also hold ("father"), labelled like the relation editor. */
-const STORED_RELATION_TYPES: ReadonlySet<string> = new Set(["parent", "mother", "father", "relative", "sibling", "spouse"]);
+const STORED_RELATION_TYPES: ReadonlySet<string> = new Set(["parent", "mother", "father", "relative", "sibling", "spouse", "wife", "husband"]);
 
 /**
  * `contact_relationship` is free text: a German label of the lead's payer, a

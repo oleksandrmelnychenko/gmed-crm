@@ -354,21 +354,28 @@ fn report_sections(context: &ClinicalReportContext) -> Vec<Section> {
             let cat_opt = (!category.is_empty()).then_some(category.as_str());
             let is_critical = kind == "allergie"
                 && crate::routes::patients::is_critical_allergy_category(cat_opt);
-            let title = if kind == "allergie" {
-                match allergy_category_label(context, &category) {
-                    Some(cat_label) if is_critical => format!(
-                        "! {} — {} ({cat_label}): {label}",
-                        context.tx("ВАЖНО", "WICHTIG"),
+            let title =
+                if kind == "allergie" && category == crate::routes::patients::NO_KNOWN_ALLERGIES {
+                    format!(
+                        "{}: {}",
                         code(context, &kind),
-                    ),
-                    Some(cat_label) => {
-                        format!("{} ({cat_label}): {label}", code(context, &kind))
+                        context.tx("аллергий нет", "keine bekannten Allergien"),
+                    )
+                } else if kind == "allergie" {
+                    match allergy_category_label(context, &category) {
+                        Some(cat_label) if is_critical => format!(
+                            "! {} — {} ({cat_label}): {label}",
+                            context.tx("ВАЖНО", "WICHTIG"),
+                            code(context, &kind),
+                        ),
+                        Some(cat_label) => {
+                            format!("{} ({cat_label}): {label}", code(context, &kind))
+                        }
+                        None => format!("{}: {label}", code(context, &kind)),
                     }
-                    None => format!("{}: {label}", code(context, &kind)),
-                }
-            } else {
-                format!("{}: {label}", code(context, &kind))
-            };
+                } else {
+                    format!("{}: {label}", code(context, &kind))
+                };
             Entry {
                 title,
                 lines: {

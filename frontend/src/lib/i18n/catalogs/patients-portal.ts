@@ -197,6 +197,8 @@ export interface PatientsPortalTranslations {
   patient_relation_type_relative: string;
   patient_relation_type_sibling: string;
   patient_relation_type_spouse: string;
+  patient_relation_type_wife: string;
+  patient_relation_type_husband: string;
   patient_relation_title_add: string;
   patient_relation_title_edit: string;
   patient_relation_search_existing: string;

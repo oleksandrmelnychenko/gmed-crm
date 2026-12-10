@@ -56,6 +56,8 @@ const PATIENT_RELATION_TYPE_LABEL_KEYS = {
   relative: "patient_relation_type_relative",
   sibling: "patient_relation_type_sibling",
   spouse: "patient_relation_type_spouse",
+  wife: "patient_relation_type_wife",
+  husband: "patient_relation_type_husband",
 } satisfies Partial<Record<string, TranslationKey>>;
 
 export function patientRelationTypeLabel(value?: string | null) {

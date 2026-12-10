@@ -15,6 +15,9 @@ import {
   resolveAllergyChecklistLabel,
   sortAllergiesCriticalFirst,
   splitAllergiesByPriority,
+  NO_KNOWN_ALLERGIES_TEXT,
+  isNoKnownAllergies,
+  withoutNoKnownAllergies,
 } from "./allergy-categories";
 import { allergySeverityLabel } from "./allergy-severity";
 
@@ -180,5 +183,20 @@ describe("allergy-categories", () => {
     expect(allergySeverityLabel("life_threatening", "en")).toBe("Life-threatening");
     expect(allergySeverityLabel("life_threatening", "es")).toBe("Potencialmente mortal");
     expect(allergySeverityLabel("grave", "en")).toBe("Severe");
+  });
+});
+
+describe("no known allergies (client list 2026-12-10)", () => {
+  it("is its own entry and never counts as an allergy", () => {
+    const none = { allergy_category: "none", label: "Keine bekannten Allergien" };
+    const latex = { allergy_category: "latex", label: "Latex" };
+    expect(isNoKnownAllergies(none)).toBe(true);
+    expect(isNoKnownAllergies(latex)).toBe(false);
+    expect(withoutNoKnownAllergies([none, latex])).toEqual([latex]);
+    const split = splitAllergiesByPriority([none, latex]);
+    expect(split.critical).toEqual([latex]);
+    expect(split.other).toEqual([]);
+    expect(NO_KNOWN_ALLERGIES_TEXT.de).toBe("Keine bekannten Allergien");
+    expect(NO_KNOWN_ALLERGIES_TEXT.ru).toBe("Аллергий нет");
   });
 });

@@ -15,7 +15,7 @@ import { portalText, usePortalLang, type PortalLang } from "@/lib/portal-i18n";
 import type { PortalRecommendationItem } from "./model/portal-shared";
 import type { PortalVitalPoint } from "./ui/portal-vitals-trends";
 import { cn } from "@/lib/utils";
-import { allergyCategoryLabel, splitAllergiesByPriority } from "./model/allergy-categories";
+import { NO_KNOWN_ALLERGIES_TEXT, allergyCategoryLabel, splitAllergiesByPriority, withoutNoKnownAllergies } from "./model/allergy-categories";
 import { allergySeverityLabel } from "./model/allergy-severity";
 
 /**
@@ -27,6 +27,7 @@ type Text = string | null;
 type Diagnosis = {
   id: string; parent_id: Text; kind: Text; label: Text; icd_code: Text; grade: Text; laterality: Text;
   status: Text; certainty: Text; diagnosed_on: Text; provider_name: Text; doctor_name: Text; doctor_title: Text;
+  note?: Text;
 };
 type Allergy = {
   id: string;
@@ -39,6 +40,7 @@ type Medication = {
   id: string; handelsname: Text; wirkstoff: Text; staerke: Text; form: Text;
   dose_morgens: Text; dose_mittags: Text; dose_abends: Text; dose_nachts: Text;
   einheit: Text; einnahmeform: Text; hinweis: Text; grund: Text; einnahme_von: Text; einnahme_bis: Text;
+  note?: Text;
 };
 type Procedure = { id: string; label: Text; performed_on: Text; provider_name: Text; doctor_name: Text; doctor_title: Text };
 type Examination = Procedure & { kind: Text; title: Text; status: Text; result: Text };
@@ -245,10 +247,10 @@ export function PatientMedicalRecordPage() {
 
   const translation = useScreenTranslation(
     [
-      ...diagnoses.map((item) => item.label),
+      ...diagnoses.flatMap((item) => [item.label, item.note ?? null]),
       ...(record?.allergies ?? []).flatMap((item) => [item.label, item.reaction]),
       ...activeRecommendations.flatMap((item) => [item.title, item.description]),
-      ...medicationList.flatMap((item) => [item.hinweis, item.grund]),
+      ...medicationList.flatMap((item) => [item.hinweis, item.grund, item.note ?? null]),
       ...(record?.procedures ?? []).map((item) => item.label),
       ...(record?.examinations ?? []).flatMap((item) => [item.title, item.kind, item.result]),
       ...(portalLang === "en" || portalLang === "es"
@@ -447,9 +449,13 @@ export function PatientMedicalRecordPage() {
                     {columnTitle(
                       splitAllergies.critical.length > 0 ? ShieldAlert : Flower2,
                       copy.allergies,
-                      record.allergies.length,
+                      withoutNoKnownAllergies(record.allergies).length,
                     )}
-                    {record.allergies.length === 0 ? dash : (
+                    {record.allergies.length === 0 ? dash : withoutNoKnownAllergies(record.allergies).length === 0 ? (
+                      <p data-testid="portal-no-known-allergies" className="text-sm text-muted-foreground sm:text-[13px]">
+                        {NO_KNOWN_ALLERGIES_TEXT[portalLang]}
+                      </p>
+                    ) : (
                       <div className="space-y-2">
                         {splitAllergies.critical.length > 0 ? (
                           <div
@@ -549,6 +555,11 @@ export function PatientMedicalRecordPage() {
                             {item.diagnosed_on ? (
                               <span className="mt-0.5 block text-xs text-muted-foreground sm:text-[11px]">
                                 {ptx({ ru: "Впервые выявлен", de: "Erstdiagnose", en: "First diagnosed", es: "Diagnóstico inicial" })} {clinicalDate(item.diagnosed_on)}
+                              </span>
+                            ) : null}
+                            {item.note?.trim() ? (
+                              <span data-testid="portal-medical-diagnosis-note" className="mt-0.5 block whitespace-pre-line text-xs text-foreground sm:text-[11px]">
+                                {tr(item.note)}
                               </span>
                             ) : null}
                           </li>
@@ -660,6 +671,12 @@ export function PatientMedicalRecordPage() {
                                       <span className="text-foreground">{tr(item.grund)}</span>
                                     </p>
                                   ) : null}
+                                  {item.note?.trim() ? (
+                                    <p data-testid="portal-medical-medication-note" className="whitespace-pre-line text-xs leading-5 text-foreground">
+                                      <span className="font-medium text-muted-foreground">{ptx({ ru: "Примечание", de: "Notiz", en: "Note", es: "Nota" })}: </span>
+                                      {tr(item.note)}
+                                    </p>
+                                  ) : null}
                                 </article>
                               );
                             })}
@@ -718,7 +735,10 @@ export function PatientMedicalRecordPage() {
                     <td className={bodyDoseCell}>{dose(item.dose_abends)}</td>
                     <td className={bodyDoseCell}>{dose(item.dose_nachts)}</td>
                     <td className={cn(bodyCell, "whitespace-nowrap")}>{item.einheit}</td>
-                    <td className={cn(bodyCell, "whitespace-pre-line")}>{tr(item.hinweis)}</td>
+                    <td className={cn(bodyCell, "whitespace-pre-line")}>
+                      {tr(item.hinweis)}
+                      {item.note?.trim() ? <span className="block text-muted-foreground">{tr(item.note)}</span> : null}
+                    </td>
                     <td className={bodyCell}>{tr(item.grund)}</td>
                   </tr>
                     ))}

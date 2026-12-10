@@ -1,13 +1,20 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, LoaderCircle, Send } from "lucide-react";
+import { CheckCircle2, EyeOff, LoaderCircle, Send } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { StatusChip } from "@/components/ui/status-chip";
 import { toast } from "@/components/ui/toast";
 import { apiFetch, clearApiCache } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 import type { DocumentItem } from "../model/types";
-import { releaseDocumentToPortal } from "../data/document-api";
+import { releaseDocumentToPortal, revokeDocumentPortalRelease } from "../data/document-api";
 
 type ReleaseState = Pick<
   DocumentItem,
@@ -21,6 +28,10 @@ type ReleaseState = Pick<
  * account). A new version of a released document already follows its
  * predecessor (`release_new_version_like_predecessor`): then it only says that
  * the document is in the client's portal. Nothing happens without the click.
+ * A released document is taken back from the portal with «Скрыть из кабинета»
+ * after a confirmation (`POST /documents/:id/portal-release/revoke`, audited;
+ * the patient is told that the document is no longer there; client list
+ * 2026-12-10).
  */
 export function DocumentPortalReleaseAction({
   documentId,
@@ -38,11 +49,13 @@ export function DocumentPortalReleaseAction({
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const [fetchedState, setFetchedState] = useState<ReleaseState | null>(null);
-  const [releasedLocally, setReleasedLocally] = useState(false);
+  // true: released here, false: hidden here, null: as the server said.
+  const [releasedLocally, setReleasedLocally] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmHide, setConfirmHide] = useState(false);
 
   useEffect(() => {
-    setReleasedLocally(false);
+    setReleasedLocally(null);
     if (initialState !== undefined) {
       return;
     }
@@ -58,19 +71,66 @@ export function DocumentPortalReleaseAction({
   const state = baseState
     ? {
         ...baseState,
-        has_active_portal_release: baseState.has_active_portal_release || releasedLocally,
+        has_active_portal_release: releasedLocally ?? baseState.has_active_portal_release,
       }
     : null;
 
   // A draft is never released (server 422): no release button for it.
   if (!state || !state.patient_id || state.status === "archived" || state.status === "draft") return null;
   if (state.has_active_portal_release) {
-    if (compact) return null;
+    const hideLabel = tx("Скрыть из кабинета", "Aus dem Kundenportal entfernen");
+    const confirmDialog = (
+      <Dialog open={confirmHide} onOpenChange={(open) => { if (!busy) setConfirmHide(open); }}>
+        <DialogContent className="max-w-md" data-testid="document-hide-from-client-dialog">
+          <DialogHeader>
+            <DialogTitle>{tx("Скрыть документ из кабинета клиента?", "Dokument aus dem Kundenportal entfernen?")}</DialogTitle>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setConfirmHide(false)}>
+              {tx("Отмена", "Abbrechen")}
+            </Button>
+            <Button type="button" size="sm" disabled={busy} aria-busy={busy} data-testid="document-hide-from-client-confirm" onClick={() => void hide()}>
+              {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
+              {hideLabel}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+    if (compact) {
+      return (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            title={hideLabel}
+            aria-label={hideLabel}
+            disabled={busy}
+            data-testid="document-hide-from-client-row"
+            onClick={(event) => {
+              event.stopPropagation();
+              setConfirmHide(true);
+            }}
+          >
+            <EyeOff aria-hidden="true" className="size-3.5" />
+          </Button>
+          {confirmDialog}
+        </>
+      );
+    }
     return (
-      <StatusChip tone="success" data-testid="document-in-client-portal">
-        <CheckCircle2 aria-hidden="true" />
-        {tx("В кабинете клиента", "Im Kundenportal")}
-      </StatusChip>
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        <StatusChip tone="success" data-testid="document-in-client-portal">
+          <CheckCircle2 aria-hidden="true" />
+          {tx("В кабинете клиента", "Im Kundenportal")}
+        </StatusChip>
+        <Button type="button" size="sm" variant="outline" className="shrink-0 gap-1.5" disabled={busy} data-testid="document-hide-from-client" onClick={() => setConfirmHide(true)}>
+          <EyeOff aria-hidden="true" className="size-3.5" />
+          {hideLabel}
+        </Button>
+        {confirmDialog}
+      </span>
     );
   }
   if (!state.has_active_patient_portal_user) {
@@ -80,6 +140,23 @@ export function DocumentPortalReleaseAction({
         {tx("Нет доступа в кабинет", "Kein Portalzugang")}
       </StatusChip>
     );
+  }
+
+  async function hide() {
+    setBusy(true);
+    try {
+      await revokeDocumentPortalRelease(documentId);
+      clearApiCache("/documents");
+      clearApiCache("/patients");
+      setReleasedLocally(false);
+      setConfirmHide(false);
+      toast.success(tx("Документ скрыт из кабинета клиента.", "Dokument aus dem Kundenportal entfernt."));
+      onReleased?.();
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : tx("Не удалось скрыть документ.", "Das Dokument konnte nicht entfernt werden."));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function release() {

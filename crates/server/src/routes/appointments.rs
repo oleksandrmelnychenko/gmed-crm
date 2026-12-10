@@ -216,6 +216,10 @@ struct CreateAppointment {
     end_date: Option<String>,
     time_start: Option<String>,
     time_end: Option<String>,
+    /// The visit takes its days as a whole (a hospital stay): no times, and
+    /// it does not hold the patient's time (client list 2026-12-10).
+    #[serde(default)]
+    all_day: bool,
     location: Option<String>,
     category: Option<String>,
     notes: Option<String>,
@@ -262,6 +266,9 @@ struct UpdateAppointment {
     end_date: Option<Option<String>>,
     time_start: Option<String>,
     time_end: Option<String>,
+    /// Absent keeps the mark of a visit without times; a visit given times
+    /// is never all-day.
+    all_day: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
     location: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_explicit_nullable_string")]
@@ -691,6 +698,7 @@ fn build_patient_appointment_json(row: &sqlx::postgres::PgRow) -> serde_json::Va
         "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|value| value.format("%H:%M").to_string()),
         "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|value| value.to_string()),
+        "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
         "appointment_type": row.try_get::<String, _>("appointment_type").unwrap_or_default(),
         "care_path_kind": row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string()),
         "followup_milestone": row.try_get::<Option<String>, _>("followup_milestone").unwrap_or_default(),
@@ -839,7 +847,7 @@ async fn list_my_appointments(
     };
 
     match sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.appointment_type,
                   a.care_path_kind, a.followup_milestone,
                   a.status, a.location, a.category, a.created_at,
                   (a.interpreter_id IS NOT NULL AND a.interpreter_response IS DISTINCT FROM 'declined') AS has_interpreter,
@@ -1993,6 +2001,7 @@ async fn convert_appointment_request(
         time_start,
         time_end,
         &[],
+        false,
     )
     .await
     {
@@ -2285,7 +2294,7 @@ async fn list_appointments(
     let mask_medical_slots = auth.role == Role::Concierge;
 
     match sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
                   a.location, a.interpreter_response, a.checklist_phase, a.patient_id, a.interpreter_id,
                   a.provider_id, a.doctor_id, a.owner_user_id,
                   -- The visit's own mark, else its order's planning
@@ -2556,7 +2565,7 @@ async fn list_attention_items(
     let mask_medical_slots = auth.role == Role::Concierge;
 
     match sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
                   a.location, a.interpreter_response, a.checklist_phase, a.patient_id, a.interpreter_id,
                   a.provider_id, a.doctor_id, a.owner_user_id,
                   -- The visit's own mark, else its order's planning
@@ -3625,6 +3634,10 @@ async fn create_appointment(
     if let Err(message) = validate_appointment_time_range(time_start, time_end, end_date) {
         return appointment_time_range_refusal(message);
     }
+    let all_day = body.all_day;
+    if all_day && (time_start.is_some() || time_end.is_some()) {
+        return all_day_with_times_refused();
+    }
 
     let recurrence = match parse_appointment_recurrence(&body, date) {
         Ok(value) => value,
@@ -3632,6 +3645,9 @@ async fn create_appointment(
     };
     if end_date.is_some() && recurrence.is_some() {
         return multi_day_recurrence_refused();
+    }
+    if all_day && recurrence.is_some() {
+        return all_day_recurrence_refused();
     }
     let appointment_dates = match build_recurrence_dates(date, recurrence.as_ref()) {
         Ok(value) => value,
@@ -3656,6 +3672,7 @@ async fn create_appointment(
         end_date: _,
         time_start: _,
         time_end: _,
+        all_day: _,
         location,
         category,
         notes,
@@ -3720,6 +3737,7 @@ async fn create_appointment(
             time_start,
             time_end,
             &[],
+            all_day,
         )
         .await
         {
@@ -3736,9 +3754,9 @@ async fn create_appointment(
             // An appointment of an order is part of the plan the patient sees
             // only once it is released (owner decision 2026-11-02); one
             // without an order, or an internal one, is released at once.
-            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, recurrence_series_id, recurrence_frequency, recurrence_interval, recurrence_count, recurrence_until, recurrence_end_mode, recurrence_index, created_by, interpreter_response, portal_released_at, end_date)
+            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, care_path_kind, title, date, time_start, time_end, location, category, notes, recurrence_series_id, recurrence_frequency, recurrence_interval, recurrence_count, recurrence_until, recurrence_end_mode, recurrence_index, created_by, interpreter_response, portal_released_at, end_date, all_day)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,
-                     CASE WHEN $7::uuid IS NULL OR $8 = 'internal' THEN now() END, $26)
+                     CASE WHEN $7::uuid IS NULL OR $8 = 'internal' THEN now() END, $26, $27)
              RETURNING created_at",
         )
         .bind(appointment_id)
@@ -3768,6 +3786,7 @@ async fn create_appointment(
         .bind(initial_interpreter_response(&auth, interpreter_id))
         // A visit over several days never recurs, so there is one row.
         .bind(end_date)
+        .bind(all_day)
         .fetch_one(&mut *tx)
         .await;
 
@@ -6276,7 +6295,7 @@ async fn get_appointment(
     match sqlx::query(
         r#"SELECT a.id, a.patient_id, a.provider_id, a.doctor_id, a.order_id, o.order_number, a.interpreter_id,
                   a.owner_user_id,
-                  a.appointment_type, a.care_path_kind, a.followup_milestone, a.title, a.date, a.end_date, a.time_start, a.time_end, a.location,
+                  a.appointment_type, a.care_path_kind, a.followup_milestone, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.location,
                   a.category, a.status, a.interpreter_response, a.interpreter_response_comment,
                   a.checklist_phase,
                   a.preparation_notes, a.followup_notes, a.notes, a.patient_plan_text, a.patient_preparation_note, a.created_at,
@@ -7102,7 +7121,7 @@ async fn update_appointment(
     let current = match sqlx::query(
         r#"SELECT patient_id, appointment_type, care_path_kind, status, checklist_phase, provider_id, doctor_id, owner_user_id,
                   interpreter_id, interpreter_needed, interpreter_response, title, date, end_date, time_start, time_end,
-                  location, order_id, followup_milestone, category, notes, recurrence_series_id, recurrence_index,
+                  all_day, location, order_id, followup_milestone, category, notes, recurrence_series_id, recurrence_index,
                   recurrence_frequency, recurrence_interval, recurrence_count, recurrence_until,
                   recurrence_end_mode, updated_at
            FROM appointments
@@ -7502,6 +7521,24 @@ async fn update_appointment(
             || recurrence_scope != AppointmentRecurrenceScope::Single)
     {
         return multi_day_recurrence_refused();
+    }
+    // A visit given times is never all-day (a drag into the time grid sends
+    // times without the mark); one without times keeps its mark unless the
+    // request names it.
+    let all_day = if time_start.is_some() || time_end.is_some() {
+        if body.all_day == Some(true) {
+            return all_day_with_times_refused();
+        }
+        false
+    } else {
+        body.all_day
+            .unwrap_or_else(|| current.try_get::<bool, _>("all_day").unwrap_or(false))
+    };
+    if all_day
+        && (current_recurrence_series_id.is_some()
+            || recurrence_scope != AppointmentRecurrenceScope::Single)
+    {
+        return all_day_recurrence_refused();
     }
 
     let mut tx = match state.db.begin().await {
@@ -8030,6 +8067,7 @@ async fn update_appointment(
             time_start,
             time_end,
             &target_ids,
+            all_day,
         )
         .await
         {
@@ -8065,6 +8103,7 @@ async fn update_appointment(
                    order_id = $22,
                    followup_milestone = $23,
                    end_date = $24,
+                   all_day = $26,
                    -- «Подтверждён» means the clinic confirmed this slot: a
                    -- visit moved to another day, time, clinic or doctor is
                    -- planned again (owner rule, QA 2026-11-30 D-6).
@@ -8115,6 +8154,7 @@ async fn update_appointment(
                 || target.doctor_id != body.doctor_id
                 || additional_doctors_changed,
         )
+        .bind(all_day)
         .execute(&mut *tx)
         .await
         {
@@ -8286,6 +8326,7 @@ async fn update_appointment(
                 time_start,
                 time_end,
                 &[],
+                false,
             )
             .await
             {
@@ -9572,7 +9613,7 @@ async fn assign_interpreter(
     };
     let appointment_ctx = match sqlx::query(
         r#"SELECT patient_id, order_id, doctor_id, title, date, end_date, time_start, time_end,
-                  interpreter_id, interpreter_needed, interpreter_response, status
+                  all_day, interpreter_id, interpreter_needed, interpreter_response, status
            FROM appointments
            WHERE id = $1
            FOR UPDATE"#,
@@ -9686,6 +9727,9 @@ async fn assign_interpreter(
             time_start,
             time_end,
             &[apt_id],
+            appointment_ctx
+                .try_get::<bool, _>("all_day")
+                .unwrap_or(false),
         )
         .await
         {
@@ -15141,6 +15185,7 @@ fn build_conflict_item_json(
             .try_get::<Option<chrono::NaiveDate>, _>("end_date")
             .unwrap_or_default()
             .map(|value| value.to_string()),
+        "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
         "type": null,
         "care_path_kind": null,
         "status": null,
@@ -15248,6 +15293,7 @@ fn build_appointment_list_json(
         "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|v| v.to_string()),
+        "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
         "type": appointment_type,
         "care_path_kind": if blocked { None::<String> } else { Some(row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string())) },
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
@@ -15316,6 +15362,7 @@ fn build_appointment_detail_json(
         "time_start": row.try_get::<Option<chrono::NaiveTime>, _>("time_start").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "time_end": row.try_get::<Option<chrono::NaiveTime>, _>("time_end").unwrap_or_default().map(|v| v.format("%H:%M").to_string()),
         "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|v| v.to_string()),
+        "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
         "type": appointment_type,
         "care_path_kind": if blocked { None::<String> } else { Some(row.try_get::<String, _>("care_path_kind").unwrap_or_else(|_| "regular".to_string())) },
         "status": row.try_get::<String, _>("status").unwrap_or_default(),
@@ -15754,6 +15801,24 @@ fn appointment_span_from_row(row: &sqlx::postgres::PgRow) -> Option<AppointmentS
     ))
 }
 
+/// An all-day visit has no times (client list 2026-12-10).
+fn all_day_with_times_refused() -> axum::response::Response {
+    coded_err(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "appointment_all_day_with_times",
+        "An all-day appointment has no start or end time",
+    )
+}
+
+/// An all-day visit (a stay) is one row, like a visit over several days.
+fn all_day_recurrence_refused() -> axum::response::Response {
+    coded_err(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "appointment_all_day_recurrence",
+        "An all-day appointment cannot repeat",
+    )
+}
+
 fn multi_day_recurrence_refused() -> axum::response::Response {
     err_with_details(
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -16112,10 +16177,11 @@ async fn ensure_no_overlapping_appointments_in_tx(
     time_start: Option<chrono::NaiveTime>,
     time_end: Option<chrono::NaiveTime>,
     exclude_appointment_ids: &[Uuid],
+    all_day: bool,
 ) -> Result<(), axum::response::Response> {
     let span = AppointmentSpan::new(date, end_date, time_start, time_end);
     let rows = sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.appointment_type,
                   a.care_path_kind, a.followup_milestone, a.status, a.location, a.interpreter_response,
                   a.checklist_phase, a.patient_id, a.interpreter_id, a.provider_id,
                   a.doctor_id, a.owner_user_id, a.recurrence_series_id,
@@ -16205,10 +16271,15 @@ async fn ensure_no_overlapping_appointments_in_tx(
         }
 
         let mut scopes = Vec::new();
+        // An all-day visit (a stay) is the frame of the patient's other
+        // visits: it does not hold the patient's time, as the database's
+        // `appointments_patient_schedule_excl` (client list 2026-12-10).
+        let patient_exempt = all_day || row.try_get::<bool, _>("all_day").unwrap_or(false);
         if row
             .try_get::<Uuid, _>("patient_id")
             .unwrap_or_else(|_| Uuid::nil())
             == patient_id
+            && !patient_exempt
         {
             scopes.push("patient");
         }
@@ -16238,6 +16309,9 @@ async fn ensure_no_overlapping_appointments_in_tx(
                     .any(|id| doctor_ids.contains(id)))
         {
             scopes.push("doctor");
+        }
+        if scopes.is_empty() && patient_exempt {
+            continue;
         }
         let appointment_id = row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil());
         let existing_patient_id = row
@@ -16321,7 +16395,7 @@ async fn load_conflicts_for_scope(
 
     let span = AppointmentSpan::new(date, end_date, time_start, time_end);
     let rows = sqlx::query(
-        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
+        r#"SELECT a.id, a.title, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.appointment_type, a.care_path_kind, a.followup_milestone, a.status,
                   a.location, a.interpreter_response, a.checklist_phase, a.patient_id, a.interpreter_id,
                   a.provider_id, a.doctor_id, a.owner_user_id,
                   p.first_name, p.last_name, p.patient_id AS patient_code,
@@ -17091,7 +17165,7 @@ async fn ensure_appointment_order_link_allowed(
         r#"SELECT EXISTS(
                SELECT 1
                FROM patient_relations pr
-               WHERE pr.relation_type IN ('parent', 'mother', 'father', 'child', 'spouse', 'sibling', 'relative', 'guardian', 'ward', 'caregiver')
+               WHERE pr.relation_type IN ('parent', 'mother', 'father', 'child', 'spouse', 'wife', 'husband', 'sibling', 'relative', 'guardian', 'ward', 'caregiver')
                  AND (
                    (pr.patient_id = $1 AND pr.related_patient_id = $2)
                    OR (pr.patient_id = $2 AND pr.related_patient_id = $1)

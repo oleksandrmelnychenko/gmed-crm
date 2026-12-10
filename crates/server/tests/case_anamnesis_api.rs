@@ -511,6 +511,179 @@ async fn save_patient_allergies_round_trip_allergen_and_reaction() {
     assert!(allergien[2]["reaction"].is_null());
 }
 
+/// Client list 2026-12-10: «keine» as a documented allergy entry with a note,
+/// the day of entry or last change, and an optional proof document.
+#[tokio::test]
+async fn no_known_allergies_is_documented_dated_and_proved() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let bearer = auth_header_for(admin_id, "ceo");
+    let tag = unique_tag("case-allergy-none");
+    let patient_id = create_patient(&app, &bearer, &tag).await;
+    let other_patient = create_patient(&app, &bearer, &format!("{tag}-other")).await;
+    let path = format!("/api/v1/patients/{patient_id}/clinical-warnings");
+    let seed_document = |owner: Uuid| {
+        let pool = pool.clone();
+        async move {
+            let id = Uuid::new_v4();
+            sqlx::query(
+                r#"INSERT INTO documents (
+                        id, patient_id, auto_name, original_filename, art, category, status,
+                        visibility, is_medical, mime_type, file_size, version_root_document_id,
+                        version_number, uploaded_by
+                   ) VALUES ($1, $2, 'Allergienachweis', 'allergietest.pdf', 'befund', 'medical',
+                             'active', 'internal', true, 'application/pdf', 128, $1, 1, $3)"#,
+            )
+            .bind(id)
+            .bind(owner)
+            .bind(admin_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+            id
+        }
+    };
+    let proof = seed_document(patient_id).await;
+    let foreign = seed_document(other_patient).await;
+
+    // «keine» needs no label of its own; the server names it.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &path,
+        &bearer,
+        Some(json!({"kind": "allergie", "items": [
+            {"allergy_category": "none", "note": "Laut Patientin, Allergietest 2025",
+             "proof_document_id": proof.to_string()}
+        ]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let clinical = fetch_patient_clinical(&app, &bearer, patient_id).await;
+    let entry = clinical["allergien"][0].clone();
+    assert_eq!(entry["allergy_category"], "none");
+    assert_eq!(entry["label"], "Keine bekannten Allergien");
+    assert_eq!(entry["note"], "Laut Patientin, Allergietest 2025");
+    assert_eq!(entry["proof_document_id"], proof.to_string());
+    assert_eq!(entry["proof_document_name"], "allergietest.pdf");
+    assert_eq!(entry["created_at"], entry["updated_at"]);
+
+    // A save that leaves the entry as it was keeps its id, its days and its
+    // proof (the proof field left out).
+    sqlx::query(
+        "UPDATE patient_clinical_warnings SET created_at = created_at - interval '3 days',
+                updated_at = updated_at - interval '2 days' WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(entry["id"].as_str().unwrap()).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let before = fetch_patient_clinical(&app, &bearer, patient_id).await["allergien"][0].clone();
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &path,
+        &bearer,
+        Some(json!({"kind": "allergie", "items": [
+            {"id": before["id"], "allergy_category": "none", "label": before["label"],
+             "note": before["note"]}
+        ]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let kept = fetch_patient_clinical(&app, &bearer, patient_id).await["allergien"][0].clone();
+    assert_eq!(kept["id"], before["id"]);
+    assert_eq!(kept["created_at"], before["created_at"]);
+    assert_eq!(kept["updated_at"], before["updated_at"]);
+    assert_eq!(kept["proof_document_id"], proof.to_string());
+
+    // A changed note moves the last change, not the day of entry.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &path,
+        &bearer,
+        Some(json!({"kind": "allergie", "items": [
+            {"id": before["id"], "allergy_category": "none", "label": before["label"],
+             "note": "Allergietest 2026 ohne Befund"}
+        ]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let changed = fetch_patient_clinical(&app, &bearer, patient_id).await["allergien"][0].clone();
+    assert_eq!(changed["created_at"], before["created_at"]);
+    assert_ne!(changed["updated_at"], before["updated_at"]);
+
+    // «keine» never stands beside an allergy, also when a merge save adds one.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &path,
+        &bearer,
+        Some(json!({"kind": "allergie", "items": [
+            {"id": before["id"], "allergy_category": "none", "label": before["label"]},
+            {"allergy_category": "medication", "label": "Penicillin"}
+        ]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "allergy_none_with_allergies");
+    let clinical = fetch_patient_clinical(&app, &bearer, patient_id).await;
+    let revision = clinical["revision"].clone();
+    assert!(revision.is_i64(), "{clinical}");
+    {
+        let (status, body) = json_request(
+            &app,
+            "POST",
+            &format!(
+                "{path}?mode=merge&expected_revision={}&operation_id={}",
+                revision,
+                Uuid::new_v4()
+            ),
+            &bearer,
+            Some(json!({"kind": "allergie", "items": [
+                {"allergy_category": "latex", "label": "Latex"}
+            ]})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    // A proof is a document of this patient.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &path,
+        &bearer,
+        Some(json!({"kind": "allergie", "items": [
+            {"allergy_category": "medication", "label": "Penicillin",
+             "proof_document_id": foreign.to_string()}
+        ]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // A documented allergy replaces «keine».
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &path,
+        &bearer,
+        Some(json!({"kind": "allergie", "items": [
+            {"allergy_category": "medication", "label": "Penicillin",
+             "proof_document_id": proof.to_string()}
+        ]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let clinical = fetch_patient_clinical(&app, &bearer, patient_id).await;
+    let allergien = clinical["allergien"].as_array().unwrap();
+    assert_eq!(allergien.len(), 1);
+    assert_eq!(allergien[0]["allergy_category"], "medication");
+    assert_eq!(allergien[0]["proof_document_id"], proof.to_string());
+}
+
 // ============================================================================
 // EPIC 2 T-017 — pain block with NRS, localization, dynamics, cause
 // ============================================================================

@@ -141,6 +141,8 @@ describe("Staff patient documents portal-release UX", () => {
     expect(html).toContain("Черновик — не в портале");
     // Only the active unreleased doc gets the row-level release button (not released or draft).
     expect(html.match(/data-testid="document-release-to-client-row"/g)).toHaveLength(1);
+    // The released doc gets the row-level hide button (client list 2026-12-10).
+    expect(html.match(/data-testid="document-hide-from-client-row"/g)).toHaveLength(1);
   });
 
   it("shows visibility hint and opt-in immediate portal release checkbox on upload only for active patient_visible docs", () => {

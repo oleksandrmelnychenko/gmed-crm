@@ -357,3 +357,39 @@ describe("buildCreateAppointmentPayload additional doctors", () => {
     expect(nonMedicalPayload).not.toHaveProperty("additional_doctors");
   });
 });
+
+describe("all-day appointments", () => {
+  it("sends an all-day stay without times", () => {
+    const payload = buildCreateAppointmentPayload({
+      ...blankAppointmentForm(),
+      patientId: "patient-1",
+      providerId: "provider-1",
+      title: "Stationärer Aufenthalt",
+      date: "2026-12-10",
+      endDate: "2026-12-12",
+      timeStart: "09:00",
+      timeEnd: "10:00",
+      allDay: true,
+    });
+    expect(payload).toMatchObject({
+      provider_id: "provider-1",
+      doctor_id: null,
+      end_date: "2026-12-12",
+      time_start: null,
+      time_end: null,
+      all_day: true,
+    });
+  });
+
+  it("leaves the mark out of an ordinary visit", () => {
+    const payload = buildCreateAppointmentPayload({
+      ...blankAppointmentForm(),
+      patientId: "patient-1",
+      title: "Visit",
+      date: "2026-12-10",
+      timeStart: "09:00",
+      timeEnd: "10:00",
+    });
+    expect(payload).not.toHaveProperty("all_day");
+  });
+});

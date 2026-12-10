@@ -3421,9 +3421,15 @@ export function PatientClinicalTab({
         canManage={canManage}
         lang={lang}
         variant="card"
+        patientId={patientId}
         onSave={async (next) => {
           await savePatientClinicalWarnings(patientId, "allergie", next);
-          setAllergien(next);
+          // The server keeps the ids, the days and the proof of each entry.
+          const fresh = await fetchPatientClinical(patientId)
+            .then((clinical) => clinical.allergien ?? next)
+            .catch(() => next);
+          setAllergien(fresh);
+          return fresh;
         }}
       />
 

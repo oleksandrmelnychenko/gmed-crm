@@ -13931,6 +13931,163 @@ async fn patient_relations_crud_round_trip() {
 }
 
 #[tokio::test]
+async fn patient_relation_reverse_row_follows_create_update_and_delete() {
+    let Some((app, pool, admin_id, bearer)) = test_context().await else {
+        return;
+    };
+
+    // Client list 2026-12-10: linking patient A to patient B names A back on
+    // B's record, and that row follows A's edits and the delete.
+    let tag = unique_tag("patient-relation-reverse");
+    let husband_id = seed_patient(&pool, admin_id, &tag).await;
+    let wife_id = seed_patient(&pool, admin_id, &format!("{tag}-wife")).await;
+    sqlx::query("UPDATE patients SET gender = 'male' WHERE id = $1")
+        .bind(husband_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let reverse_rows = |pool: PgPool| async move {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT relation_type, related_name FROM patient_relations
+             WHERE patient_id = $1 AND related_patient_id = $2",
+        )
+        .bind(wife_id)
+        .bind(husband_id)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+
+    let (status, created) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{husband_id}/relations"),
+        &bearer,
+        Some(json!({
+            "related_patient_id": wife_id,
+            "related_name": "Wife",
+            "relation_type": "wife",
+            "phone": "+49 111 222"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let relation_id = created["id"].as_str().unwrap().to_string();
+    let rows = reverse_rows(pool.clone()).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, "husband");
+    assert_eq!(rows[0].1, format!("First {tag} Last {tag}"));
+
+    let update = |relation_type: &str| {
+        json!({
+            "related_name": "Wife",
+            "relation_type": relation_type,
+            "phone": "+49 111 222"
+        })
+    };
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{husband_id}/relations/{relation_id}/update"),
+        &bearer,
+        Some(update("sibling")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = reverse_rows(pool.clone()).await;
+    assert_eq!(
+        rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        ["sibling"]
+    );
+
+    // A type that names nobody back takes the reverse row away.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{husband_id}/relations/{relation_id}/update"),
+        &bearer,
+        Some(update("caregiver")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(reverse_rows(pool.clone()).await.is_empty());
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{husband_id}/relations/{relation_id}/update"),
+        &bearer,
+        Some(update("child")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = reverse_rows(pool.clone()).await;
+    assert_eq!(
+        rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        ["parent"]
+    );
+
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log
+         WHERE entity_id = $1 AND action IN ('add_reverse_patient_relation',
+               'update_reverse_patient_relation', 'delete_reverse_patient_relation')",
+    )
+    .bind(wife_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 4);
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{husband_id}/relations/{relation_id}/delete"),
+        &bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // A parent row carries the other record's representation: it stays.
+    let rows = reverse_rows(pool.clone()).await;
+    assert_eq!(
+        rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        ["parent"]
+    );
+    sqlx::query("DELETE FROM patient_relations WHERE patient_id = $1")
+        .bind(wife_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // A row the other record keeps for itself is never overwritten.
+    sqlx::query(
+        "INSERT INTO patient_relations (patient_id, related_patient_id, related_name, relation_type)
+         VALUES ($1, $2, 'Own row', 'friend')",
+    )
+    .bind(wife_id)
+    .bind(husband_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{husband_id}/relations"),
+        &bearer,
+        Some(json!({
+            "related_patient_id": wife_id,
+            "related_name": "Wife",
+            "relation_type": "spouse"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let rows = reverse_rows(pool.clone()).await;
+    assert_eq!(rows, vec![("friend".to_string(), "Own row".to_string())]);
+}
+
+#[tokio::test]
 async fn patient_relation_accepts_friend_type() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
         return;

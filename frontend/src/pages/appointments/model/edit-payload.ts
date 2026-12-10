@@ -153,8 +153,9 @@ export function buildEditAppointmentUpdatePayload({
     date: form.date,
     // Always explicit: without the key the server would keep the old length.
     end_date: normalizeAppointmentEndDate(form.date, form.endDate),
-    time_start: times.timeStart,
-    time_end: times.timeEnd,
+    time_start: form.allDay ? null : times.timeStart,
+    time_end: form.allDay ? null : times.timeEnd,
+    all_day: Boolean(form.allDay),
     location: form.location.trim() || null,
     category: form.category.trim() || null,
     notes: form.notes.trim() || null,

@@ -126,7 +126,33 @@ export type BusySlot = {
   /** The patient's own visit only: who it is with (older servers leave them out). */
   doctor_name?: string | null;
   provider_name?: string | null;
+  /** A stay that takes its days as a whole; it does not hold the patient's hours. */
+  all_day?: boolean;
 };
+
+/**
+ * The patient's all-day visits (a hospital stay, client list 2026-12-10) go
+ * above the day instead of filling its hours: the patient's other visits of
+ * those days lie inside the stay, as the server allows. What the same visit
+ * holds for its doctor or interpreter stays taken time.
+ */
+export function splitAllDayBusy(busy: readonly BusySlot[]): {
+  timedBusy: BusySlot[];
+  allDayBusy: BusySlot[];
+} {
+  const timedBusy: BusySlot[] = [];
+  const allDayBusy: BusySlot[] = [];
+  for (const slot of busy) {
+    if (!slot.all_day) {
+      timedBusy.push(slot);
+      continue;
+    }
+    if (slot.scopes.includes("patient")) allDayBusy.push(slot);
+    const others = slot.scopes.filter((scope) => scope !== "patient");
+    if (others.length > 0) timedBusy.push({ ...slot, scopes: others });
+  }
+  return { timedBusy, allDayBusy };
+}
 
 function busySlotDoctorIds(slot: BusySlot): string[] {
   if (Array.isArray(slot.doctor_ids) && slot.doctor_ids.length > 0) {

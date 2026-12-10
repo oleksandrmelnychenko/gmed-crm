@@ -9,6 +9,7 @@ import {
   type SetStateAction,
 } from "react";
 
+import { AllDayToggle } from "../shared/all-day-toggle";
 import { CalendarClock, CalendarPlus, Hospital, LoaderCircle, NotebookPen, Plus } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -908,44 +909,48 @@ function useCreateAppointmentSheetContent({
                       className={createSheetInputClassName}
                     />
                   </Field>
-                  <Field compact label={appointmentText("appointments_start")}>
-                    <Input
-                      type="time"
-                      value={form.timeStart}
-                      aria-invalid={
-                        !hasValidAppointmentSpanTimes(
-                          form.date,
-                          form.endDate,
-                          form.timeStart,
-                          form.timeEnd,
-                        )
-                      }
-                      onChange={(event) => {
-                        const next = endAutofill.changeStart(form, event.target.value);
-                        setForm((current) => ({ ...current, ...next }));
-                      }}
-                      className={createSheetInputClassName}
-                    />
-                  </Field>
-                  <Field compact label={appointmentText("appointments_end")}>
-                    <Input
-                      type="time"
-                      value={form.timeEnd}
-                      aria-invalid={
-                        !hasValidAppointmentSpanTimes(
-                          form.date,
-                          form.endDate,
-                          form.timeStart,
-                          form.timeEnd,
-                        )
-                      }
-                      onChange={(event) => {
-                        const next = endAutofill.changeEnd(form, event.target.value);
-                        setForm((current) => ({ ...current, ...next }));
-                      }}
-                      className={createSheetInputClassName}
-                    />
-                  </Field>
+                  {form.allDay ? null : (
+                    <>
+                      <Field compact label={appointmentText("appointments_start")}>
+                        <Input
+                          type="time"
+                          value={form.timeStart}
+                          aria-invalid={
+                            !hasValidAppointmentSpanTimes(
+                              form.date,
+                              form.endDate,
+                              form.timeStart,
+                              form.timeEnd,
+                            )
+                          }
+                          onChange={(event) => {
+                            const next = endAutofill.changeStart(form, event.target.value);
+                            setForm((current) => ({ ...current, ...next }));
+                          }}
+                          className={createSheetInputClassName}
+                        />
+                      </Field>
+                      <Field compact label={appointmentText("appointments_end")}>
+                        <Input
+                          type="time"
+                          value={form.timeEnd}
+                          aria-invalid={
+                            !hasValidAppointmentSpanTimes(
+                              form.date,
+                              form.endDate,
+                              form.timeStart,
+                              form.timeEnd,
+                            )
+                          }
+                          onChange={(event) => {
+                            const next = endAutofill.changeEnd(form, event.target.value);
+                            setForm((current) => ({ ...current, ...next }));
+                          }}
+                          className={createSheetInputClassName}
+                        />
+                      </Field>
+                    </>
+                  )}
                   <Field compact label={appointmentText("appointments_end_date")}>
                     <Input
                       type="date"
@@ -963,6 +968,10 @@ function useCreateAppointmentSheetContent({
                     />
                   </Field>
                 </div>
+                <AllDayToggle
+                  form={form}
+                  onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
+                />
                 {endAutofill.isEndCapped(form.timeEnd, form) ? (
                   <p className="text-xs text-amber-700 dark:text-amber-300">
                     {t.appointments_time_end_capped}
@@ -978,6 +987,7 @@ function useCreateAppointmentSheetContent({
                       id="appointment-repeat-enabled"
                       type="checkbox"
                       checked={form.repeatEnabled}
+                      disabled={Boolean(form.allDay)}
                       onChange={(event) =>
                         setForm((current) => ({
                           ...current,

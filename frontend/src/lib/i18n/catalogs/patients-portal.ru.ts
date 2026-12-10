@@ -208,6 +208,8 @@ export const patientsPortalRu: PatientsPortalTranslations = {
   patient_relation_type_relative: "Родственник",
   patient_relation_type_sibling: "Брат или сестра",
   patient_relation_type_spouse: "Супруг(а)",
+  patient_relation_type_wife: "Жена",
+  patient_relation_type_husband: "Муж",
   patient_relation_title_add: "Добавить связь",
   patient_relation_title_edit: "Редактировать связь",
   patient_relation_search_existing: "Найти существующего пациента",

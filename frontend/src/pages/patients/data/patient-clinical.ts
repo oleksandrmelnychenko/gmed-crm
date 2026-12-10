@@ -62,8 +62,9 @@ export type ClinicalWarning = {
   /** Server uuid; null/absent for a newly added entry. */
   id?: string | null;
   kind: ClinicalWarningKind;
-  /** Medical allergy category; allergie only, null/absent for legacy or CAVE entries. */
-  allergy_category?: AllergyCategory | null;
+  /** Medical allergy category; allergie only, null/absent for legacy or CAVE entries.
+   * `none` is the documented answer «no known allergies». */
+  allergy_category?: AllergyCategory | "none" | null;
   /** Allergen name / warning text; REQUIRED. */
   label: string;
   /** Allergy reaction; allergie only. */
@@ -71,6 +72,12 @@ export type ClinicalWarning = {
   /** Free text severity (e.g. leicht/mittel/schwer); allergie only, optional. */
   severity: string | null;
   note: string | null;
+  /** Day of entry and of the last change of the content (server-kept). */
+  created_at?: string | null;
+  updated_at?: string | null;
+  /** Allergies: optional proof, a document of the same patient (staff only). */
+  proof_document_id?: string | null;
+  proof_document_name?: string | null;
 };
 
 /** Provider + doctor attribution shared by every clinical entry. */
@@ -105,6 +112,8 @@ export type ClinicalDiagnosis = ClinicalAttribution & {
   ops_code: string | null;
   diagnosed_on: string | null;
   note: string | null;
+  /** The note is shown to the patient in the portal (default: staff only). */
+  note_visible_to_patient?: boolean;
   /** Free-text warning signs requiring special attention. */
   red_flags?: string | null;
   source_document_id?: string | null;
@@ -176,6 +185,9 @@ export type ClinicalMedication = ClinicalAttribution & {
   hold_from?: string | null;
   hold_until: string | null;
   hold_note: string | null;
+  note?: string | null;
+  /** The note is shown to the patient in the portal (default: staff only). */
+  note_visible_to_patient?: boolean;
 };
 
 export function updateClinicalMedicationLifecycle(

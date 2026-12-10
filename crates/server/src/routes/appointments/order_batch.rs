@@ -546,6 +546,7 @@ pub(super) async fn create_order_appointments(
             Some(slot.time_start),
             Some(slot.time_end),
             &[],
+            false,
         )
         .await
         {
@@ -807,7 +808,7 @@ pub(super) async fn list_order_busy_time(
     }
 
     let rows = match sqlx::query(
-        r#"SELECT a.id, a.date, a.end_date, a.time_start, a.time_end, a.patient_id, a.doctor_id,
+        r#"SELECT a.id, a.date, a.end_date, a.time_start, a.time_end, a.all_day, a.patient_id, a.doctor_id,
                   a.interpreter_id, a.interpreter_response, a.title, a.order_id,
                   NULLIF(concat_ws(', ', NULLIF(btrim(doctor.name), ''), extra_doctors.additional_doctor_names), '') AS doctor_name,
                   COALESCE(extra_doctors.participant_doctor_ids, ARRAY[]::uuid[]) AS participant_doctor_ids,
@@ -910,6 +911,9 @@ pub(super) async fn list_order_busy_time(
                 "time_start": time("time_start"),
                 "time_end": time("time_end"),
                 "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default(),
+                // A stay does not hold the patient's time: the grid shows it
+                // above the day, not as taken hours.
+                "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
                 "scopes": scopes,
                 "doctor_id": matching_doctor_ids.first().copied(),
                 "doctor_ids": matching_doctor_ids,

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { ClipboardList, Flower2, LoaderCircle, PauseCircle, Pencil, Pill, PlayCircle, Plus, ShieldAlert, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
+import { CircleSlash, ClipboardList, FileCheck, Flower2, LoaderCircle, PauseCircle, Pencil, Pill, PlayCircle, Plus, ShieldAlert, Trash2, TriangleAlert, Upload, X, type LucideIcon } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { DataTable } from "@/components/data-table/data-table";
@@ -18,7 +18,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
+import { appDateKey, appDateKeyOf, formatAppDate } from "@/lib/app-time-zone";
+import { downloadDocumentFile } from "@/pages/documents/data/document-api";
+import { uploadPatientDocument } from "@/pages/patients/data/patient-detail-mutations";
+import { blankDocumentUploadForm, buildPatientDocumentUploadFormData } from "@/pages/patients/model/sheet-forms";
 import { cn } from "@/lib/utils";
 import {
   darreichungsformLabel,
@@ -32,8 +35,12 @@ import {
   defaultAllergyLabelForCategory,
   isAllergyChecklistDraftValid,
   isCriticalAllergyCategory,
+  isNoKnownAllergies,
+  NO_KNOWN_ALLERGIES,
+  NO_KNOWN_ALLERGIES_TEXT,
   normalizeAllergyCategory,
   sortAllergiesCriticalFirst,
+  withoutNoKnownAllergies,
   splitAllergiesByPriority,
   type AllergyCategory,
   type AllergyChecklistDraft,
@@ -591,18 +598,63 @@ function AllergyCategoryChecklistRow({
   );
 }
 
+/** The category an edited allergy keeps: «no known allergies» stays itself. */
+function editedAllergyCategory(warning: ClinicalWarning): ClinicalWarning["allergy_category"] {
+  return isNoKnownAllergies(warning) ? NO_KNOWN_ALLERGIES : normalizeAllergyCategory(warning.allergy_category);
+}
+
+function AllergyEntryMeta({ warning, tx }: { warning: ClinicalWarning; tx: Bilingual }) {
+  const updated = warning.updated_at ?? warning.created_at ?? null;
+  if (!updated && !warning.proof_document_id) return null;
+  const changed = Boolean(
+    warning.created_at && warning.updated_at
+      && appDateKeyOf(warning.created_at) !== appDateKeyOf(warning.updated_at),
+  );
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+      {updated ? (
+        <span data-testid="allergy-entry-date">
+          {changed ? tx("Обновлено", "Aktualisiert") : tx("Внесено", "Erfasst")} {formatAppDate(updated)}
+        </span>
+      ) : null}
+      {warning.proof_document_id ? (
+        <button
+          type="button"
+          data-testid="allergy-proof-open"
+          className="inline-flex min-w-0 max-w-full items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline"
+          onClick={() => {
+            void downloadDocumentFile(
+              warning.proof_document_id as string,
+              warning.proof_document_name || "Nachweis",
+            ).catch(() => toast.error(tx("Не удалось открыть документ", "Dokument konnte nicht geöffnet werden")));
+          }}
+        >
+          <FileCheck aria-hidden="true" className="size-3 shrink-0" />
+          <span className="truncate">
+            {tx("Подтверждение", "Nachweis")}
+            {warning.proof_document_name ? `: ${warning.proof_document_name}` : ""}
+          </span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function PatientAllergySection({
   items,
   canManage,
   lang,
   onSave,
   variant = "compact",
+  patientId,
 }: {
   items: ClinicalWarning[];
   canManage: boolean;
   lang: string;
   onSave: (next: ClinicalWarning[]) => Promise<unknown>;
   variant?: "compact" | "card";
+  /** Enables the proof upload; without it a proof is only shown. */
+  patientId?: string;
 }) {
   const uiLang: AllergyLang = lang === "de" ? "de" : "ru";
   const tx: Bilingual = (ru, de) => (uiLang === "de" ? de : ru);
@@ -612,6 +664,7 @@ export function PatientAllergySection({
   const [checklist, setChecklist] = useState<AllergyChecklistDraft>(createEmptyAllergyChecklistDraft);
   const [editing, setEditing] = useState<{ index: number; draft: ClinicalWarning } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [proofBusy, setProofBusy] = useState(false);
 
   useEffect(() => {
     if (!addOpen && !editing) setList(items);
@@ -623,7 +676,46 @@ export function PatientAllergySection({
     allergy_category: item.allergy_category ?? null,
   }));
   const { critical, other } = splitAllergiesByPriority(indexed);
+  const noneEntry = indexed.find(({ item }) => isNoKnownAllergies(item)) ?? null;
+  const allergyCount = list.length - (noneEntry ? 1 : 0);
   const checklistValid = isAllergyChecklistDraftValid(checklist, uiLang);
+  const editingNone = editing ? isNoKnownAllergies(editing.draft) : false;
+
+  async function uploadProof(file: File) {
+    if (!patientId) return;
+    setProofBusy(true);
+    try {
+      const created = await uploadPatientDocument(
+        buildPatientDocumentUploadFormData(
+          {
+            ...blankDocumentUploadForm(),
+            autoName: "Allergienachweis",
+            art: "befund",
+            category: "medical",
+            isMedical: true,
+            status: "active",
+            visibility: "internal",
+          },
+          patientId,
+          file,
+        ),
+      );
+      setEditing((current) =>
+        current
+          ? {
+              ...current,
+              draft: { ...current.draft, proof_document_id: created.id, proof_document_name: file.name },
+            }
+          : current,
+      );
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : tx("Не удалось загрузить файл", "Datei konnte nicht hochgeladen werden"),
+      );
+    } finally {
+      setProofBusy(false);
+    }
+  }
 
   function updateChecklistCategory(
     category: AllergyCategory,
@@ -658,7 +750,8 @@ export function PatientAllergySection({
     if (!checklistValid) return;
     const additions = buildAllergyWarningsFromChecklist(checklist, uiLang);
     if (additions.length === 0) return;
-    void persist([...list, ...additions]);
+    // A documented allergy replaces «no known allergies».
+    void persist([...withoutNoKnownAllergies(list), ...additions]);
   }
 
   function submitEdit() {
@@ -666,7 +759,7 @@ export function PatientAllergySection({
     const cleaned = trimDraftStrings({
       ...editing.draft,
       kind: "allergie" as const,
-      allergy_category: normalizeAllergyCategory(editing.draft.allergy_category),
+      allergy_category: editedAllergyCategory(editing.draft),
     });
     const next = [...list];
     next[editing.index] = cleaned;
@@ -688,7 +781,7 @@ export function PatientAllergySection({
               index,
               draft: {
                 ...warning,
-                allergy_category: normalizeAllergyCategory(warning.allergy_category),
+                allergy_category: editedAllergyCategory(warning),
               },
             })
           }
@@ -772,6 +865,7 @@ export function PatientAllergySection({
               {warning.note}
             </p>
           ) : null}
+          <AllergyEntryMeta warning={warning} tx={tx} />
         </div>
         {renderActions(warning, index)}
       </div>
@@ -816,7 +910,7 @@ export function PatientAllergySection({
               isCard ? "text-[11px]" : "h-5 px-2 text-[10px] font-medium",
             )}
           >
-            {list.length}
+            {allergyCount}
           </Badge>
           {critical.length > 0 ? (
             <Badge
@@ -832,23 +926,70 @@ export function PatientAllergySection({
           ) : null}
         </div>
         {canManage ? (
-          <Button
-            type="button"
-            size="sm"
-            variant={isCard ? "outline" : "default"}
-            className={cn("rounded-lg", isCard ? "h-8" : "px-3")}
-            onClick={() => {
-              setChecklist(createEmptyAllergyChecklistDraft());
-              setAddOpen(true);
-            }}
-          >
-            <Plus className="size-3.5" />
-            {tx("Добавить", "Hinzufügen")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {allergyCount === 0 && !noneEntry ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="allergy-none-add"
+                className={cn("rounded-lg", isCard ? "h-8" : "px-3")}
+                onClick={() =>
+                  setEditing({
+                    index: list.length,
+                    draft: {
+                      kind: "allergie",
+                      allergy_category: NO_KNOWN_ALLERGIES,
+                      label: NO_KNOWN_ALLERGIES_TEXT.de,
+                      reaction: null,
+                      severity: null,
+                      note: null,
+                    },
+                  })
+                }
+              >
+                <CircleSlash className="size-3.5" />
+                {tx("Аллергий нет", "Keine Allergien")}
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              variant={isCard ? "outline" : "default"}
+              className={cn("rounded-lg", isCard ? "h-8" : "px-3")}
+              onClick={() => {
+                setChecklist(createEmptyAllergyChecklistDraft());
+                setAddOpen(true);
+              }}
+            >
+              <Plus className="size-3.5" />
+              {tx("Добавить", "Hinzufügen")}
+            </Button>
+          </div>
         ) : null}
       </header>
 
       <div className="space-y-3 p-3">
+        {noneEntry ? (
+          <div
+            data-testid="allergy-row-none"
+            className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg border border-border/60 bg-background px-3 py-2"
+          >
+            <div className="min-w-0 space-y-1">
+              <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+                <CircleSlash aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                {NO_KNOWN_ALLERGIES_TEXT[uiLang]}
+              </span>
+              {noneEntry.item.note ? (
+                <p className="min-w-0 max-w-full break-words text-[11px] text-muted-foreground">
+                  {noneEntry.item.note}
+                </p>
+              ) : null}
+              <AllergyEntryMeta warning={noneEntry.item} tx={tx} />
+            </div>
+            {renderActions(noneEntry.item, noneEntry.index)}
+          </div>
+        ) : null}
         {list.length === 0 ? (
           <p className={cn("px-1 text-center text-xs text-muted-foreground", isCard ? "py-4" : "py-2")}>
             {tx("Пока нет записей", "Noch keine Einträge")}
@@ -1002,8 +1143,9 @@ export function PatientAllergySection({
             {editing ? (
               <div className="min-w-0 space-y-3 rounded-xl border border-border/50 bg-card p-3.5">
                 <AdminSectionTitle icon={ClipboardList}>
-                  {tx("Общие сведения", "Allgemeine Angaben")}
+                  {editingNone ? NO_KNOWN_ALLERGIES_TEXT[uiLang] : tx("Общие сведения", "Allgemeine Angaben")}
                 </AdminSectionTitle>
+                {editingNone ? null : (<>
                 <Field label={tx("Категория", "Kategorie")}>
                   <NativeComboboxSelect
                     data-testid="allergy-edit-category-select"
@@ -1099,8 +1241,10 @@ export function PatientAllergySection({
                     }
                   />
                 </Field>
+                </>)}
                 <Field label={tx("Примечание", "Notiz")}>
                   <Input
+                    data-testid="allergy-edit-note"
                     value={editing.draft.note ?? ""}
                     onChange={(event) =>
                       setEditing((current) =>
@@ -1115,6 +1259,67 @@ export function PatientAllergySection({
                     className={inputClass}
                   />
                 </Field>
+                {patientId || editing.draft.proof_document_id ? (
+                  <Field label={tx("Подтверждающий документ", "Nachweis")}>
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      {editing.draft.proof_document_id ? (
+                        <span
+                          data-testid="allergy-edit-proof-name"
+                          className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-border/70 bg-background px-2 py-1 text-xs"
+                        >
+                          <FileCheck aria-hidden="true" className="size-3.5 shrink-0" />
+                          <span className="truncate">
+                            {editing.draft.proof_document_name || tx("Документ", "Dokument")}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={tx("Убрать", "Entfernen")}
+                            title={tx("Убрать", "Entfernen")}
+                            className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                            onClick={() =>
+                              setEditing((current) =>
+                                current
+                                  ? {
+                                      ...current,
+                                      draft: { ...current.draft, proof_document_id: null, proof_document_name: null },
+                                    }
+                                  : current,
+                              )
+                            }
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </span>
+                      ) : null}
+                      {patientId ? (
+                        <label
+                          className={cn(
+                            "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium hover:bg-muted",
+                            proofBusy && "pointer-events-none opacity-60",
+                          )}
+                        >
+                          {proofBusy ? (
+                            <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
+                          ) : (
+                            <Upload aria-hidden="true" className="size-3.5" />
+                          )}
+                          {tx("Загрузить", "Hochladen")}
+                          <input
+                            type="file"
+                            data-testid="allergy-edit-proof-input"
+                            className="sr-only"
+                            accept="application/pdf,image/*"
+                            onChange={(event) => {
+                              const file = event.target.files?.[0];
+                              event.target.value = "";
+                              if (file) void uploadProof(file);
+                            }}
+                          />
+                        </label>
+                      ) : null}
+                    </div>
+                  </Field>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -1132,7 +1337,7 @@ export function PatientAllergySection({
               type="button"
               size="sm"
               className="h-9 rounded-lg text-xs"
-              disabled={busy || !editing || editing.draft.label.trim() === ""}
+              disabled={busy || proofBusy || !editing || editing.draft.label.trim() === ""}
               onClick={submitEdit}
             >
               {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
@@ -1151,12 +1356,14 @@ export function PatientClinicalWarningSection({
   canManage,
   lang,
   onSave,
+  patientId,
 }: {
   kind: ClinicalWarningKind;
   items: ClinicalWarning[];
   canManage: boolean;
   lang: string;
   onSave: (next: ClinicalWarning[]) => Promise<unknown>;
+  patientId?: string;
 }) {
   if (kind === "allergie") {
     return (
@@ -1166,6 +1373,7 @@ export function PatientClinicalWarningSection({
         lang={lang}
         onSave={onSave}
         variant="compact"
+        patientId={patientId}
       />
     );
   }

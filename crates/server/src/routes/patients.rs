@@ -2232,8 +2232,8 @@ fn validate_relation_payload_fields(body: &UpsertRelationRequest) -> Result<(), 
     }
 
     match body.relation_type.trim() {
-        "spouse" | "parent" | "mother" | "father" | "child" | "sibling" | "relative"
-        | "guardian" | "ward" | "caregiver" | "friend" | "other" => {}
+        "spouse" | "wife" | "husband" | "parent" | "mother" | "father" | "child" | "sibling"
+        | "relative" | "guardian" | "ward" | "caregiver" | "friend" | "other" => {}
         _ => return Err("Invalid relation type"),
     }
 
@@ -11323,6 +11323,263 @@ fn relation_in_use_response(count: i64) -> axum::response::Response {
         .into_response()
 }
 
+/// The type the other record's row names this patient with (client list
+/// 2026-12-10, «Beziehung für beide Kontakte synchronisieren»): `forward` is
+/// what the patient's row calls the other person, `gender` the patient's own.
+/// A wife or husband is named back by the patient's gender, `spouse` stays
+/// `spouse`; a child names a generic `parent` (no role from the sex, as the
+/// parent-roles migration of 2026-10-17). Caregiver and other name nobody back.
+fn reverse_relation_type(forward: &str, gender: Option<&str>) -> Option<&'static str> {
+    match forward {
+        "parent" | "mother" | "father" => Some("child"),
+        "child" => Some("parent"),
+        "guardian" => Some("ward"),
+        "ward" => Some("guardian"),
+        "spouse" => Some("spouse"),
+        "wife" | "husband" => Some(match gender {
+            Some("male") => "husband",
+            Some("female") => "wife",
+            _ => "spouse",
+        }),
+        "sibling" => Some("sibling"),
+        "relative" => Some("relative"),
+        "friend" => Some("friend"),
+        _ => None,
+    }
+}
+
+/// The types a row on the other record may hold as the reverse of `forward`:
+/// only those rows follow the patient's row; any other row there is the
+/// other record's own and stays as it is.
+fn reverse_relation_family(forward: &str) -> &'static [&'static str] {
+    match forward {
+        "parent" | "mother" | "father" => &["child"],
+        "child" => &["parent", "mother", "father"],
+        "guardian" => &["ward"],
+        "ward" => &["guardian"],
+        "spouse" | "wife" | "husband" => &["spouse", "wife", "husband"],
+        "sibling" => &["sibling"],
+        "relative" => &["relative"],
+        "friend" => &["friend"],
+        _ => &[],
+    }
+}
+
+/// Reverse rows the far side keeps whatever the patient's row does: a parent
+/// or guardian of the other record carries its representation (signers,
+/// contracting party, payer), so only staff on that record change it.
+const PROTECTED_REVERSE_RELATION_TYPES: [&str; 4] = ["parent", "mother", "father", "guardian"];
+
+/// Keeps the other record's row naming `patient_id` back in step with the
+/// patient's relation `relation_id` (client list 2026-12-10): `before` is the
+/// linked record and type the relation had, `after` what it has now. Only the
+/// type and the link follow; phone, address, payer and emergency fields of
+/// the other row stay its own. A reverse row goes only while it holds no data
+/// of its own; a parent or guardian row is never retyped or deleted from here
+/// ([`PROTECTED_REVERSE_RELATION_TYPES`]); a record the actor cannot use is
+/// left alone. A reverse row that released invoices address refuses the
+/// whole change. Every change is audited on the other record in the same
+/// transaction.
+#[allow(clippy::too_many_arguments)]
+async fn sync_reverse_relation_in_tx(
+    state: &AppState,
+    auth: &AuthUser,
+    tx: &mut Transaction<'_, Postgres>,
+    actor: Uuid,
+    patient_id: Uuid,
+    relation_id: Uuid,
+    before: Option<(Uuid, &str)>,
+    after: Option<(Uuid, &str)>,
+    failed: &'static str,
+) -> Result<(), axum::response::Response> {
+    let failure = |error: sqlx::Error| relation_write_failed(error, failed);
+    let same_record = matches!((before, after), (Some((b0, _)), Some((b1, _))) if b0 == b1);
+    if same_record && before.map(|(_, t)| t) == after.map(|(_, t)| t) {
+        return Ok(());
+    }
+    // The old reverse goes when the link moves to another record or the new
+    // type names nobody back (a caregiver is no one's caregiver in return).
+    let new_type_has_reverse = after.is_some_and(|(_, t)| reverse_relation_type(t, None).is_some());
+    let protected: Vec<String> = PROTECTED_REVERSE_RELATION_TYPES
+        .iter()
+        .map(|value| (*value).to_string())
+        .collect();
+    if let Some((old_related, old_type)) = before
+        && (!same_record || !new_type_has_reverse)
+        && old_related != patient_id
+        && has_patient_use_access(state, auth, old_related).await?
+    {
+        let family: Vec<String> = reverse_relation_family(old_type)
+            .iter()
+            .map(|value| (*value).to_string())
+            .collect();
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            r#"SELECT id, relation_type FROM patient_relations
+               WHERE patient_id = $1 AND related_patient_id = $2 AND relation_type = ANY($3)
+                 AND relation_type <> ALL($4)
+                 AND NULLIF(btrim(COALESCE(phone, '')), '') IS NULL
+                 AND NULLIF(btrim(COALESCE(email, '')), '') IS NULL
+                 AND NULLIF(btrim(COALESCE(notes, '')), '') IS NULL
+                 AND NULLIF(btrim(COALESCE(address_street, '')), '') IS NULL
+                 AND NULLIF(btrim(COALESCE(address_supplement, '')), '') IS NULL
+                 AND NULLIF(btrim(COALESCE(address_zip, '')), '') IS NULL
+                 AND NULLIF(btrim(COALESCE(address_city, '')), '') IS NULL
+                 AND NULLIF(btrim(COALESCE(address_country, '')), '') IS NULL
+                 AND NOT is_emergency_contact
+                 AND NOT is_default_payer
+                 AND birth_date IS NULL
+                 AND COALESCE(cardinality(citizenships), 0) = 0
+               FOR UPDATE"#,
+        )
+        .bind(old_related)
+        .bind(patient_id)
+        .bind(&family)
+        .bind(&protected)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(failure)?;
+        for (reverse_id, reverse_type) in rows {
+            let count = relation_released_invoice_count(tx, reverse_id)
+                .await
+                .map_err(failure)?;
+            if count > 0 {
+                return Err(relation_in_use_response(count));
+            }
+            sqlx::query("DELETE FROM patient_relations WHERE id = $1")
+                .bind(reverse_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(failure)?;
+            audit::write_in_transaction(
+                tx,
+                &audit::domain_event(
+                    "delete_reverse_patient_relation",
+                    Some(actor),
+                    "patient",
+                    Some(old_related),
+                    json!({
+                        "relation_id": reverse_id,
+                        "reverse_of_relation_id": relation_id,
+                        "related_patient_id": patient_id,
+                        "relation_type": reverse_type,
+                    }),
+                ),
+            )
+            .await
+            .map_err(failure)?;
+        }
+    }
+    let Some((related, new_type)) = after else {
+        return Ok(());
+    };
+    if related == patient_id || !has_patient_use_access(state, auth, related).await? {
+        return Ok(());
+    }
+    let own: Option<(Option<String>, String)> = sqlx::query_as(
+        r#"SELECT gender,
+                  COALESCE(NULLIF(btrim(concat_ws(' ', NULLIF(btrim(first_name), ''),
+                                                  NULLIF(btrim(last_name), ''))), ''),
+                           patient_id, '')
+           FROM patients WHERE id = $1"#,
+    )
+    .bind(patient_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(failure)?;
+    let Some((gender, own_name)) = own else {
+        return Ok(());
+    };
+    let Some(reverse_type) = reverse_relation_type(new_type, gender.as_deref()) else {
+        return Ok(());
+    };
+    let family_of = if same_record {
+        before.map(|(_, t)| t).unwrap_or(new_type)
+    } else {
+        new_type
+    };
+    let family: Vec<String> = reverse_relation_family(family_of)
+        .iter()
+        .map(|value| (*value).to_string())
+        .collect();
+    let updated: Vec<(Uuid, String)> = sqlx::query_as(
+        r#"WITH target AS (
+               SELECT id, relation_type FROM patient_relations
+               WHERE patient_id = $1 AND related_patient_id = $2
+                 AND relation_type = ANY($3) AND relation_type <> $4
+                 AND relation_type <> ALL($5)
+               FOR UPDATE
+           )
+           UPDATE patient_relations pr SET relation_type = $4
+           FROM target
+           WHERE pr.id = target.id
+           RETURNING pr.id, target.relation_type"#,
+    )
+    .bind(related)
+    .bind(patient_id)
+    .bind(&family)
+    .bind(reverse_type)
+    .bind(&protected)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(failure)?;
+    for (reverse_id, previous_type) in &updated {
+        audit::write_in_transaction(
+            tx,
+            &audit::domain_event(
+                "update_reverse_patient_relation",
+                Some(actor),
+                "patient",
+                Some(related),
+                json!({
+                    "relation_id": reverse_id,
+                    "reverse_of_relation_id": relation_id,
+                    "related_patient_id": patient_id,
+                    "previous_relation_type": previous_type,
+                    "relation_type": reverse_type,
+                }),
+            ),
+        )
+        .await
+        .map_err(failure)?;
+    }
+    let inserted: Option<Uuid> = sqlx::query_scalar(
+        r#"INSERT INTO patient_relations (patient_id, related_patient_id, related_name, relation_type)
+           SELECT $1, $2, $3, $4
+           WHERE NOT EXISTS (
+               SELECT 1 FROM patient_relations existing
+               WHERE existing.patient_id = $1 AND existing.related_patient_id = $2
+           )
+           RETURNING id"#,
+    )
+    .bind(related)
+    .bind(patient_id)
+    .bind(&own_name)
+    .bind(reverse_type)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(failure)?;
+    if let Some(reverse_id) = inserted {
+        audit::write_in_transaction(
+            tx,
+            &audit::domain_event(
+                "add_reverse_patient_relation",
+                Some(actor),
+                "patient",
+                Some(related),
+                json!({
+                    "relation_id": reverse_id,
+                    "reverse_of_relation_id": relation_id,
+                    "related_patient_id": patient_id,
+                    "relation_type": reverse_type,
+                }),
+            ),
+        )
+        .await
+        .map_err(failure)?;
+    }
+    Ok(())
+}
+
 async fn create_relation(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -11393,6 +11650,20 @@ async fn create_relation(
     .fetch_one(&mut *transaction)
     .await
     .map_err(|error| relation_write_failed(error, FAILED))?;
+    let created_id = row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil());
+    sync_reverse_relation_in_tx(
+        &state,
+        &auth,
+        &mut transaction,
+        auth.user_id,
+        patient_uuid,
+        created_id,
+        None,
+        body.related_patient_id
+            .map(|related| (related, body.relation_type.trim())),
+        FAILED,
+    )
+    .await?;
     transaction
         .commit()
         .await
@@ -11451,8 +11722,9 @@ async fn update_relation(
         .await
         .map_err(|error| relation_write_failed(error, FAILED))?;
     let current = sqlx::query(
-        r#"SELECT related_patient_id, email, address_supplement, address_street, address_zip, address_city,
-                  address_country, is_default_payer, is_organisation, birth_date, citizenships
+        r#"SELECT related_patient_id, relation_type, email, address_supplement, address_street,
+                  address_zip, address_city, address_country, is_default_payer, is_organisation,
+                  birth_date, citizenships
            FROM patient_relations WHERE patient_id = $1 AND id = $2 FOR UPDATE"#,
     )
     .bind(patient_uuid)
@@ -11463,6 +11735,9 @@ async fn update_relation(
     .ok_or_else(|| err(StatusCode::NOT_FOUND, "Patient relation not found"))?;
     let current_related = current
         .try_get::<Option<Uuid>, _>("related_patient_id")
+        .unwrap_or_default();
+    let current_type = current
+        .try_get::<String, _>("relation_type")
         .unwrap_or_default();
     if !link_was_supplied {
         body.related_patient_id = current_related;
@@ -11578,6 +11853,19 @@ async fn update_relation(
     .fetch_one(&mut *transaction)
     .await
     .map_err(|error| relation_write_failed(error, FAILED))?;
+    sync_reverse_relation_in_tx(
+        &state,
+        &auth,
+        &mut transaction,
+        auth.user_id,
+        patient_uuid,
+        relation_id,
+        current_related.map(|related| (related, current_type.as_str())),
+        body.related_patient_id
+            .map(|related| (related, body.relation_type.trim())),
+        FAILED,
+    )
+    .await?;
     transaction
         .commit()
         .await
@@ -11726,14 +12014,21 @@ async fn link_relation(
     )
     .await
     .map_err(|error| relation_write_failed(error, FAILED))?;
-    super::lead_portal_account::add_reverse_relation_in_tx(
+    let linked_type = row
+        .try_get::<String, _>("relation_type")
+        .unwrap_or_default();
+    sync_reverse_relation_in_tx(
+        &state,
+        &auth,
         &mut transaction,
+        auth.user_id,
+        patient_uuid,
         relation_id,
         None,
-        auth.user_id,
+        Some((body.related_patient_id, linked_type.as_str())),
+        FAILED,
     )
-    .await
-    .map_err(|error| relation_write_failed(error, FAILED))?;
+    .await?;
     transaction
         .commit()
         .await
@@ -11755,17 +12050,18 @@ async fn delete_relation(
         .begin()
         .await
         .map_err(|error| relation_write_failed(error, FAILED))?;
-    let exists = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM patient_relations WHERE patient_id = $1 AND id = $2 FOR UPDATE",
+    let existing: Option<(Option<Uuid>, String)> = sqlx::query_as(
+        "SELECT related_patient_id, relation_type FROM patient_relations
+         WHERE patient_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(patient_uuid)
     .bind(relation_id)
     .fetch_optional(&mut *transaction)
     .await
     .map_err(|error| relation_write_failed(error, FAILED))?;
-    if exists.is_none() {
+    let Some((deleted_related, deleted_type)) = existing else {
         return Err(err(StatusCode::NOT_FOUND, "Patient relation not found"));
-    }
+    };
     let count = relation_released_invoice_count(&mut transaction, relation_id)
         .await
         .map_err(|error| relation_write_failed(error, FAILED))?;
@@ -11778,6 +12074,18 @@ async fn delete_relation(
         .execute(&mut *transaction)
         .await
         .map_err(|error| relation_write_failed(error, FAILED))?;
+    sync_reverse_relation_in_tx(
+        &state,
+        &auth,
+        &mut transaction,
+        auth.user_id,
+        patient_uuid,
+        relation_id,
+        deleted_related.map(|related| (related, deleted_type.as_str())),
+        None,
+        FAILED,
+    )
+    .await?;
     transaction
         .commit()
         .await
@@ -15199,6 +15507,9 @@ struct PatientDiagnosisInput {
     diagnosed_on: Option<String>,
     #[serde(default)]
     note: Option<String>,
+    /// Absent keeps what is stored; a new diagnosis starts internal.
+    #[serde(default)]
+    note_visible_to_patient: Option<bool>,
     #[serde(default)]
     red_flags: Option<String>,
     #[serde(default)]
@@ -15280,6 +15591,20 @@ struct PatientMedicationInput {
     hold_until: Option<String>,
     #[serde(default)]
     hold_note: Option<String>,
+    /// Absent keeps the stored note; null or an empty one clears it.
+    #[serde(default, deserialize_with = "deserialize_present_text")]
+    note: Option<Option<String>>,
+    /// Absent keeps what is stored; a new medication starts internal.
+    #[serde(default)]
+    note_visible_to_patient: Option<bool>,
+}
+
+/// A field that is present (`Some`, its value possibly null) or absent (`None`).
+fn deserialize_present_text<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -15675,7 +16000,7 @@ async fn get_patient_clinical(
 
     let diag_rows = sqlx::query(
         r#"SELECT d.id, d.case_id, d.parent_id, d.kind, d.label, d.icd_code, d.ops_code, d.grade, d.laterality,
-                  d.status, d.certainty, d.chronifizierung, d.diagnosed_on, d.note, d.red_flags,
+                  d.status, d.certainty, d.chronifizierung, d.diagnosed_on, d.note, d.note_visible_to_patient, d.red_flags,
                   d.source_mode, d.external_clinic, d.external_doctor, d.external_country,
                   d.source_document_id, d.source_import_id, d.source_candidate_id,
                   COALESCE(dd.original_filename, dd.auto_name) AS source_document_name,
@@ -15726,6 +16051,7 @@ async fn get_patient_clinical(
                   m.apothekenpflichtig, m.rezeptpflichtig, m.btm, m.aut_idem_sperre,
                   m.abgabebeschraenkung, m.sonstige_vermerke,
                   m.on_hold, m.hold_from, m.hold_until, m.hold_note,
+                  m.note, m.note_visible_to_patient,
                   m.medication_series_id, m.supersedes_medication_id,
                   m.regimen_fingerprint, m.source_country, m.source_date, m.source_page,
                   m.source_document_id, m.source_import_id, m.source_candidate_id,
@@ -15809,6 +16135,7 @@ async fn get_patient_clinical(
                 "status": row.get::<String, _>("status"),
                 "diagnosed_on": row.get::<Option<String>, _>("diagnosed_on"),
                 "note": row.get::<Option<String>, _>("note"),
+                "note_visible_to_patient": row.get::<bool, _>("note_visible_to_patient"),
                 "red_flags": row.get::<Option<String>, _>("red_flags"),
                 "source_mode": row.get::<String, _>("source_mode"),
                 "external_clinic": row.get::<Option<String>, _>("external_clinic"),
@@ -15865,6 +16192,8 @@ async fn get_patient_clinical(
                 "hold_from": row.get::<Option<String>, _>("hold_from"),
                 "hold_until": row.get::<Option<String>, _>("hold_until"),
                 "hold_note": row.get::<Option<String>, _>("hold_note"),
+                "note": row.get::<Option<String>, _>("note"),
+                "note_visible_to_patient": row.get::<bool, _>("note_visible_to_patient"),
                 "medication_series_id": row.get::<Uuid, _>("medication_series_id"),
                 "supersedes_medication_id": row.get::<Option<Uuid>, _>("supersedes_medication_id"),
                 "regimen_fingerprint": row.get::<Option<String>, _>("regimen_fingerprint"),
@@ -15956,22 +16285,26 @@ async fn get_patient_clinical(
     // Medically critical allergy categories always sort before general (`other`)
     // and legacy uncategorized entries.
     let warning_rows = sqlx::query(
-        r#"SELECT id, kind, label, allergy_category, reaction, severity, note
-           FROM patient_clinical_warnings
-           WHERE patient_id = $1
-           ORDER BY kind,
-                    CASE allergy_category
+        r#"SELECT w.id, w.kind, w.label, w.allergy_category, w.reaction, w.severity, w.note,
+                  w.created_at, w.updated_at, w.proof_document_id,
+                  COALESCE(pd.original_filename, pd.auto_name) AS proof_document_name
+           FROM patient_clinical_warnings w
+           LEFT JOIN documents pd ON pd.id = w.proof_document_id
+           WHERE w.patient_id = $1
+           ORDER BY w.kind,
+                    CASE w.allergy_category
                         WHEN 'medication' THEN 0
                         WHEN 'plaster' THEN 1
                         WHEN 'contrast_media' THEN 2
                         WHEN 'iodine' THEN 3
                         WHEN 'latex' THEN 4
                         WHEN 'other' THEN 5
+                        WHEN 'none' THEN 7
                         ELSE 6
                     END,
-                    sort_order,
-                    created_at,
-                    id"#,
+                    w.sort_order,
+                    w.created_at,
+                    w.id"#,
     )
     .bind(patient_uuid)
     .fetch_all(&mut *snapshot)
@@ -15990,6 +16323,10 @@ async fn get_patient_clinical(
             "reaction": row.get::<Option<String>, _>("reaction"),
             "severity": row.get::<Option<String>, _>("severity"),
             "note": row.get::<Option<String>, _>("note"),
+            "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+            "updated_at": row.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+            "proof_document_id": row.get::<Option<Uuid>, _>("proof_document_id"),
+            "proof_document_name": row.get::<Option<String>, _>("proof_document_name"),
         })
     };
     let allergien = warning_rows
@@ -16688,10 +17025,11 @@ async fn save_patient_diagnoses(
                      icd_code, ops_code, certainty, chronifizierung, grade, laterality, status,
                      diagnosed_on, note, red_flags, sort_order, source_mode, external_clinic, external_doctor,
                      external_country, treating_doctor_id, treating_none,
-                     source_document_id, source_import_id, source_candidate_id)
+                     source_document_id, source_import_id, source_candidate_id,
+                     note_visible_to_patient)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
                        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
-                       $26, $27, $28)
+                       $26, $27, $28, COALESCE($29, false))
                ON CONFLICT (id) DO UPDATE SET
                    case_id = EXCLUDED.case_id,
                    parent_id = EXCLUDED.parent_id,
@@ -16715,7 +17053,8 @@ async fn save_patient_diagnoses(
                    external_doctor = EXCLUDED.external_doctor,
                    external_country = EXCLUDED.external_country,
                    treating_doctor_id = EXCLUDED.treating_doctor_id,
-                   treating_none = EXCLUDED.treating_none
+                   treating_none = EXCLUDED.treating_none,
+                   note_visible_to_patient = COALESCE($29, diagnosis.note_visible_to_patient)
                WHERE diagnosis.patient_id = EXCLUDED.patient_id"#,
         )
         .bind(new_id)
@@ -16758,6 +17097,7 @@ async fn save_patient_diagnoses(
         .bind(source_document_id)
         .bind(source_import_id)
         .bind(source_candidate_id)
+        .bind(item.note_visible_to_patient)
         .execute(&mut *tx)
         .await
         {
@@ -17047,6 +17387,8 @@ async fn save_patient_medications(
         } else {
             false
         };
+        let item_note = item.note;
+        let item_note_visible = item.note_visible_to_patient;
         let statement = match row_id {
             Some(_) => {
                 r#"UPDATE patient_medications
@@ -17116,6 +17458,23 @@ async fn save_patient_medications(
                     .await
                 {
                     tracing::error!(error = %e, patient_id = %patient_uuid, medication_id = %id, "invalidate stale medication drug matches");
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                }
+                if (item_note.is_some() || item_note_visible.is_some())
+                    && let Err(e) = sqlx::query(
+                        "UPDATE patient_medications
+                         SET note = CASE WHEN $2::bool THEN $3 ELSE note END,
+                             note_visible_to_patient = COALESCE($4, note_visible_to_patient)
+                         WHERE id = $1",
+                    )
+                    .bind(id)
+                    .bind(item_note.is_some())
+                    .bind(clinical_opt_text(item_note.clone().flatten()))
+                    .bind(item_note_visible)
+                    .execute(&mut *tx)
+                    .await
+                {
+                    tracing::error!(error = %e, patient_id = %patient_uuid, medication_id = %id, "save medication note");
                     return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
                 }
                 written_ids.push(id);
@@ -18336,7 +18695,14 @@ pub(crate) const ALLERGY_CATEGORIES: &[&str] = &[
     "iodine",
     "latex",
     "other",
+    NO_KNOWN_ALLERGIES,
 ];
+
+/// The documented answer «no known allergies» (client list 2026-12-10): an
+/// allergy entry of its own, with a note and a proof, never beside another
+/// allergy.
+pub(crate) const NO_KNOWN_ALLERGIES: &str = "none";
+const NO_KNOWN_ALLERGIES_LABEL: &str = "Keine bekannten Allergien";
 
 pub(crate) fn is_critical_allergy_category(category: Option<&str>) -> bool {
     category.is_some_and(|value| CRITICAL_ALLERGY_CATEGORIES.contains(&value))
@@ -18350,6 +18716,7 @@ pub(crate) fn allergy_category_sort_rank(category: Option<&str>) -> u8 {
         Some("iodine") => 3,
         Some("latex") => 4,
         Some("other") => 5,
+        Some(NO_KNOWN_ALLERGIES) => 7,
         _ => 6,
     }
 }
@@ -18393,6 +18760,42 @@ struct PatientClinicalWarningInput {
     severity: Option<String>,
     #[serde(default)]
     note: Option<String>,
+    /// Allergies only. Absent keeps the stored proof; null removes it.
+    #[serde(default, deserialize_with = "deserialize_present_text")]
+    proof_document_id: Option<Option<String>>,
+}
+
+/// What an allergy or CAVE entry held before a save: (label, category,
+/// reaction, severity, note, proof) and its two days.
+type ClinicalWarningContent = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<Uuid>,
+);
+
+struct StoredClinicalWarning {
+    content: ClinicalWarningContent,
+    created_at: chrono::DateTime<chrono::Utc>,
+    updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// A proof for an allergy entry is a kept document of the same patient.
+async fn clinical_warning_proof_belongs_to(
+    tx: &mut Transaction<'_, Postgres>,
+    document_id: Uuid,
+    patient_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM documents
+                        WHERE id = $1 AND patient_id = $2 AND file_deleted_at IS NULL)",
+    )
+    .bind(document_id)
+    .bind(patient_id)
+    .fetch_one(&mut **tx)
+    .await
 }
 
 /// Body for POST /patients/:id/clinical-warnings: replace-all for a single
@@ -18615,15 +19018,39 @@ async fn save_patient_clinical_warnings(
         return response;
     }
     let merge_only = query.merge_only();
-    let existing_ids: HashSet<Uuid> = match sqlx::query_scalar(
-        "SELECT id FROM patient_clinical_warnings WHERE patient_id = $1 AND kind = $2",
+    // What each kept entry held before the save: its day of entry, its last
+    // change and its proof stay unless its content changes (client list
+    // 2026-12-10). A replace-all save rewrites the rows under their old ids.
+    let existing_rows: HashMap<Uuid, StoredClinicalWarning> = match sqlx::query(
+        "SELECT id, label, allergy_category, reaction, severity, note, created_at, updated_at,
+                proof_document_id
+         FROM patient_clinical_warnings WHERE patient_id = $1 AND kind = $2",
     )
     .bind(patient_uuid)
     .bind(&kind)
     .fetch_all(&mut *tx)
     .await
     {
-        Ok(ids) => ids.into_iter().collect(),
+        Ok(rows) => rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.get::<Uuid, _>("id"),
+                    StoredClinicalWarning {
+                        content: (
+                            row.get("label"),
+                            row.get("allergy_category"),
+                            row.get("reaction"),
+                            row.get("severity"),
+                            row.get("note"),
+                            row.get("proof_document_id"),
+                        ),
+                        created_at: row.get("created_at"),
+                        updated_at: row.get("updated_at"),
+                    },
+                )
+            })
+            .collect(),
         Err(e) => {
             tracing::error!(error = %e, patient_id = %patient_uuid, "load patient clinical warning ids");
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
@@ -18641,38 +19068,93 @@ async fn save_patient_clinical_warnings(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
     let mut saved = 0i32;
+    let mut kept_ids = HashSet::new();
     for (item, allergy_category) in body.items.into_iter().zip(parsed_categories) {
         let row_id = item
             .id
             .as_deref()
             .and_then(|value| Uuid::parse_str(value.trim()).ok())
-            .filter(|value| merge_only && existing_ids.contains(value));
-        let Some(label) = clinical_opt_text(item.label) else {
+            .filter(|value| existing_rows.contains_key(value) && kept_ids.insert(*value));
+        let no_known_allergies = allergy_category == Some(NO_KNOWN_ALLERGIES);
+        let Some(label) = clinical_opt_text(item.label)
+            .or_else(|| no_known_allergies.then(|| NO_KNOWN_ALLERGIES_LABEL.to_string()))
+        else {
             continue;
         };
         // allergy_category/reaction/severity are allergy-only; never persist them for CAVE rows.
-        let reaction = if is_allergie {
+        let reaction = if is_allergie && !no_known_allergies {
             clinical_opt_text(item.reaction)
         } else {
             None
         };
-        let severity = if is_allergie {
+        let severity = if is_allergie && !no_known_allergies {
             clinical_opt_text(item.severity)
         } else {
             None
         };
+        let note = clinical_opt_text(item.note);
+        let previous = row_id.and_then(|id| existing_rows.get(&id));
+        let proof_document_id = match item.proof_document_id {
+            _ if !is_allergie => None,
+            None => previous.and_then(|row| row.content.5),
+            Some(raw) => match clinical_opt_text(raw) {
+                None => None,
+                Some(raw) => match Uuid::parse_str(raw.trim()) {
+                    Ok(document_id) => {
+                        match clinical_warning_proof_belongs_to(&mut tx, document_id, patient_uuid)
+                            .await
+                        {
+                            Ok(true) => Some(document_id),
+                            Ok(false) => {
+                                return err(
+                                    StatusCode::UNPROCESSABLE_ENTITY,
+                                    "The proof document is not a document of this patient",
+                                );
+                            }
+                            Err(e) => {
+                                tracing::error!(error = %e, patient_id = %patient_uuid, "check allergy proof document");
+                                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        return err(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "Invalid proof_document_id",
+                        );
+                    }
+                },
+            },
+        };
+        let content = (
+            label.clone(),
+            allergy_category.map(str::to_string),
+            reaction.clone(),
+            severity.clone(),
+            note.clone(),
+            proof_document_id,
+        );
+        let now = chrono::Utc::now();
+        let (created_at, updated_at) = match previous {
+            Some(row) if row.content == content => (row.created_at, row.updated_at),
+            Some(row) => (row.created_at, now),
+            None => (now, now),
+        };
         let new_id = row_id.unwrap_or_else(Uuid::new_v4);
         if let Err(e) = sqlx::query(
             "INSERT INTO patient_clinical_warnings AS warning
-                 (id, patient_id, kind, label, allergy_category, reaction, severity, note, sort_order)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                 (id, patient_id, kind, label, allergy_category, reaction, severity, note, sort_order,
+                  created_at, updated_at, proof_document_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
              ON CONFLICT (id) DO UPDATE SET
                  label = EXCLUDED.label,
                  allergy_category = EXCLUDED.allergy_category,
                  reaction = EXCLUDED.reaction,
                  severity = EXCLUDED.severity,
                  note = EXCLUDED.note,
-                 sort_order = EXCLUDED.sort_order
+                 sort_order = EXCLUDED.sort_order,
+                 updated_at = EXCLUDED.updated_at,
+                 proof_document_id = EXCLUDED.proof_document_id
              WHERE warning.patient_id = EXCLUDED.patient_id
                AND warning.kind = EXCLUDED.kind",
         )
@@ -18683,8 +19165,11 @@ async fn save_patient_clinical_warnings(
         .bind(allergy_category)
         .bind(reaction)
         .bind(severity)
-        .bind(clinical_opt_text(item.note))
+        .bind(note)
         .bind(saved)
+        .bind(created_at)
+        .bind(updated_at)
+        .bind(proof_document_id)
         .execute(&mut *tx)
         .await
         {
@@ -18692,6 +19177,34 @@ async fn save_patient_clinical_warnings(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
         saved += 1;
+    }
+    if is_allergie {
+        // «No known allergies» and an allergy never stand side by side; the
+        // rule holds for what the record keeps after a merge save too.
+        match sqlx::query_scalar::<_, Option<bool>>(
+            "SELECT bool_or(allergy_category = 'none') AND bool_or(allergy_category IS DISTINCT FROM 'none')
+             FROM patient_clinical_warnings WHERE patient_id = $1 AND kind = 'allergie'",
+        )
+        .bind(patient_uuid)
+        .fetch_one(&mut *tx)
+        .await
+        {
+            Ok(Some(true)) => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({
+                        "error": "allergy_none_with_allergies",
+                        "message": "«No known allergies» cannot stand beside an allergy",
+                    })),
+                )
+                    .into_response();
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::error!(error = %e, patient_id = %patient_uuid, "check no known allergies");
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            }
+        }
     }
     let new_value = match load_patient_section_snapshot(
         &mut tx,
@@ -18968,7 +19481,7 @@ pub(crate) async fn load_clinical_report_data(
         data.insert(key.into(), json!(query.fetch_all(&mut *transaction).await?));
     }
     for (key, query) in [
-        ("warnings", "SELECT to_jsonb(w) FROM patient_clinical_warnings w WHERE patient_id = $1 ORDER BY kind, CASE allergy_category WHEN 'medication' THEN 0 WHEN 'plaster' THEN 1 WHEN 'contrast_media' THEN 2 WHEN 'iodine' THEN 3 WHEN 'latex' THEN 4 WHEN 'other' THEN 5 ELSE 6 END, sort_order, created_at, id"),
+        ("warnings", "SELECT to_jsonb(w) FROM patient_clinical_warnings w WHERE patient_id = $1 ORDER BY kind, CASE allergy_category WHEN 'medication' THEN 0 WHEN 'plaster' THEN 1 WHEN 'contrast_media' THEN 2 WHEN 'iodine' THEN 3 WHEN 'latex' THEN 4 WHEN 'other' THEN 5 WHEN 'none' THEN 7 ELSE 6 END, sort_order, created_at, id"),
         ("recommendations", "SELECT to_jsonb(r) || jsonb_build_object(
                 'doctor_name', dr.name, 'doctor_title', dr.title, 'doctor_fachbereich', dr.fachbereich,
                 'provider_name', p.name, 'source_document_name', COALESCE(d.original_filename, d.auto_name))

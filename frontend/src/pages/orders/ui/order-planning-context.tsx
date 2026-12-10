@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { withoutNoKnownAllergies } from "@/pages/patients/model/allergy-categories";
 import { CalendarDays, ChevronDown, NotebookText, Stethoscope } from "lucide-react";
 
 import { HeadingMarker } from "@/components/ui/section-heading";
@@ -54,7 +55,7 @@ export function OrderPlanningContext({
 
   const diagnoses = profile?.diagnoses ?? [];
   const caves = [...(profile?.cave ?? []).map((item) => item.label), ...caveNoteLines(profile?.cave_note)];
-  const allergies = profile?.allergien ?? [];
+  const allergies = withoutNoKnownAllergies(profile?.allergien ?? []);
   const medications = profile?.medications ?? [];
   const anamnesis = profile?.narrative?.anamnese_aktuelle?.trim() ?? "";
 

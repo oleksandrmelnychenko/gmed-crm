@@ -179,7 +179,8 @@ pub(crate) async fn portal_clinical_view(
                  'einnahmeform', m.einnahmeform, 'hinweis', m.hinweis, 'grund', m.grund,
                  'einnahme_von', m.einnahme_von, 'einnahme_bis', m.einnahme_bis,
                  'status', m.status, 'on_hold', COALESCE(m.on_hold, false),
-                 'hold_from', m.hold_from, 'hold_until', m.hold_until)
+                 'hold_from', m.hold_from, 'hold_until', m.hold_until,
+                 'note', CASE WHEN m.note_visible_to_patient THEN m.note END)
              FROM patient_medications m
              WHERE m.patient_id = $1 AND m.superseded_at IS NULL
              ORDER BY m.sort_order, m.created_at, m.id",
@@ -306,6 +307,32 @@ const EXAMINATION_FIELDS: &[&str] = &[
     "doctor_name",
     "doctor_title",
 ];
+/// The staff note of a diagnosis or a medication, only when staff marked it
+/// for the patient (client list 2026-12-10); otherwise `null`.
+fn with_visible_note(record: &Value, mut picked: Value) -> Value {
+    let visible = record
+        .get("note_visible_to_patient")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    picked["note"] = if visible {
+        record.get("note").cloned().unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
+    picked
+}
+
+fn pick_list_with_note(data: &Value, key: &str, fields: &[&str]) -> Vec<Value> {
+    data.get(key)
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .map(|row| with_visible_note(row, pick(row, fields)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Only the named fields of a record; a missing one is `null`.
 fn pick(record: &Value, fields: &[&str]) -> Value {
     let mut out = Map::new();
@@ -382,7 +409,7 @@ fn patient_clinical_view(data: &Value, today: &str) -> Value {
         .and_then(|value| value.get("status_text"))
         .cloned()
         .unwrap_or(Value::Null);
-    let mut diagnoses = pick_list(data, "diagnoses", DIAGNOSIS_FIELDS);
+    let mut diagnoses = pick_list_with_note(data, "diagnoses", DIAGNOSIS_FIELDS);
     for row in &mut diagnoses {
         let is_future = row
             .get("diagnosed_on")
@@ -397,7 +424,7 @@ fn patient_clinical_view(data: &Value, today: &str) -> Value {
     json!({
         "diagnoses": diagnoses,
         "allergies": allergies,
-        "medications": pick_list(data, "medications", MEDICATION_FIELDS),
+        "medications": pick_list_with_note(data, "medications", MEDICATION_FIELDS),
         "procedures": dated_list(data, "procedures", PROCEDURE_FIELDS, today),
         "examinations": dated_list(data, "examinations", EXAMINATION_FIELDS, today),
         "vaccination": vaccination,
@@ -471,6 +498,24 @@ mod tests {
         assert_eq!(allergies.len(), 1);
         assert_eq!(allergies[0]["label"], "Penicillin");
         assert!(!view.to_string().contains("Sturzgefahr"));
+    }
+
+    #[test]
+    fn a_note_marked_for_the_patient_reaches_the_portal_and_no_other() {
+        let mut record = staff_record();
+        record["diagnoses"][0]["note"] = json!("Kontrolle in 6 Wochen");
+        record["diagnoses"][0]["note_visible_to_patient"] = json!(true);
+        record["medications"][0]["note"] = json!("Mit Essen einnehmen");
+        record["medications"][0]["note_visible_to_patient"] = json!(true);
+        let view = patient_clinical_view(&record, "2026-11-28");
+        assert_eq!(view["diagnoses"][0]["note"], "Kontrolle in 6 Wochen");
+        assert_eq!(view["medications"][0]["note"], "Mit Essen einnehmen");
+        assert!(!view.to_string().contains("note_visible_to_patient"));
+
+        record["medications"][0]["note_visible_to_patient"] = json!(false);
+        let view = patient_clinical_view(&record, "2026-11-28");
+        assert_eq!(view["medications"][0]["note"], Value::Null);
+        assert_eq!(view["diagnoses"][0]["note"], "Kontrolle in 6 Wochen");
     }
 
     #[test]

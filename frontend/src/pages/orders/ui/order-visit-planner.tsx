@@ -19,6 +19,7 @@ import {
   appointmentTextareaControlClassName,
 } from "@/pages/appointments/appearance/surface-appearance";
 import {
+  appointmentCoversDay,
   appointmentEndDateBounds,
   isMultiDayAppointment,
 } from "@/pages/appointments/model/appointment-span";
@@ -59,6 +60,7 @@ import {
   gridSlots,
   busyDateWindows,
   busySpanLabel,
+  splitAllDayBusy,
   conflictDetailText,
   dedupeBusySlots,
   draftConflictDetails,
@@ -550,7 +552,8 @@ export function OrderVisitPlanner({
     };
   }, [drafts, draftMode, orderId, busyNonce, reloadNonce]);
 
-  const localConflicts = useMemo(() => draftConflicts(drafts, busy), [drafts, busy]);
+  const { timedBusy, allDayBusy } = useMemo(() => splitAllDayBusy(busy), [busy]);
+  const localConflicts = useMemo(() => draftConflicts(drafts, timedBusy), [drafts, timedBusy]);
   const failureByKey = useMemo(() => {
     const map = new Map<string, BatchFailure>();
     for (const draft of drafts) {
@@ -877,7 +880,7 @@ export function OrderVisitPlanner({
       });
   };
 
-  const conflictDetails = useMemo(() => draftConflictDetails(drafts, busy), [drafts, busy]);
+  const conflictDetails = useMemo(() => draftConflictDetails(drafts, timedBusy), [drafts, timedBusy]);
   // Names what the visit clashes with: «пациент уже записан на 08:00 Check up (Hölzenbein)».
   const conflictText = (draft: DraftVisit): { text: string; title?: string } | null => {
     const details = conflictDetails.get(draft.key);
@@ -1027,7 +1030,7 @@ export function OrderVisitPlanner({
             </div>
           ) : null}
           {(() => {
-            const existing = existingVisitAt(popover.date, popover.start, slotDuration, busy);
+            const existing = existingVisitAt(popover.date, popover.start, slotDuration, timedBusy);
             return existing ? (
               <p
                 data-testid="order-visit-planner-choose-warning"
@@ -1813,14 +1816,47 @@ export function OrderVisitPlanner({
         >
           {/* The hour column stays in view while the days scroll sideways (QA T2-25). */}
           <div className="sticky left-0 top-0 z-30 border-b border-border/70 bg-card" />
-          {days.map((day) => (
-            <div
-              key={day}
-              className="sticky top-0 z-20 border-b border-l border-border/70 bg-card px-1 py-1.5 text-center text-xs font-semibold"
-            >
-              {plannedDayLabel(day, lang)}
-            </div>
-          ))}
+          {days.map((day) => {
+            const stays = allDayBusy.filter((slot) => appointmentCoversDay(slot, day));
+            return (
+              <div
+                key={day}
+                className="sticky top-0 z-20 border-b border-l border-border/70 bg-card px-1 py-1.5 text-center text-xs font-semibold"
+              >
+                {plannedDayLabel(day, lang)}
+                {stays.map((slot, index) => {
+                  const text = `${tx("Весь день", "Ganztägig")}: ${slot.title ?? tx("Приём пациента", "Termin des Patienten")}`;
+                  const who = [slot.provider_name, slot.doctor_name].filter(Boolean).join(" · ");
+                  const href =
+                    appointmentsHref && slot.same_order && slot.id
+                      ? `${appointmentsHref}&appointment=${encodeURIComponent(slot.id)}`
+                      : null;
+                  const chipClass =
+                    "mt-1 block truncate rounded border border-sky-200 bg-sky-50 px-1 py-0.5 text-left text-[11px] font-normal text-sky-900 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-100";
+                  return href ? (
+                    <StaffLink
+                      key={slot.id ?? index}
+                      to={href}
+                      data-testid="order-visit-planner-all-day"
+                      title={[text, who].filter(Boolean).join(" · ")}
+                      className={cn(chipClass, "hover:underline")}
+                    >
+                      {text}
+                    </StaffLink>
+                  ) : (
+                    <span
+                      key={slot.id ?? index}
+                      data-testid="order-visit-planner-all-day"
+                      title={[text, who].filter(Boolean).join(" · ")}
+                      className={chipClass}
+                    >
+                      {text}
+                    </span>
+                  );
+                })}
+              </div>
+            );
+          })}
           <div className="sticky left-0 z-10 bg-card" style={{ height: totalHeight }}>
             {slots.map((minutes, index) =>
               minutes % 60 === 0 ? (
@@ -1835,11 +1871,11 @@ export function OrderVisitPlanner({
             )}
           </div>
           {days.map((day, dayIndex) => {
-            const covered = coveredSlotStarts(day, busy, drafts);
-            const taken = patientTakenSlotStarts(day, busy);
+            const covered = coveredSlotStarts(day, timedBusy, drafts);
+            const taken = patientTakenSlotStarts(day, timedBusy);
             // Every visit that touches the day, with its part of it: one that
             // began the day before takes the morning, one that ends later the evening.
-            const dayBusy = busy.flatMap((slot, index) => {
+            const dayBusy = timedBusy.flatMap((slot, index) => {
               const segment = gridDaySegment(slot, day);
               return segment ? [{ slot, segment, id: `busy-${index}` }] : [];
             });

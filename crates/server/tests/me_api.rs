@@ -2651,3 +2651,123 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
     .unwrap();
     assert_eq!(opened_rows, 1);
 }
+
+/// Client list 2026-12-10: notes on diagnoses and medications reach the
+/// portal only when staff mark them for the patient.
+#[tokio::test]
+async fn a_clinical_note_reaches_the_patient_only_when_staff_mark_it() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("portal-notes");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let login = seed_user(&pool, &tag, "patient").await;
+    seed_patient_assignment(&pool, patient_id, login, admin_id).await;
+    let patient_bearer = auth_header_for(login, "patient");
+    let staff = auth_header_for(admin_id, "ceo");
+    let clinical_path = format!("/api/v1/patients/{patient_id}/clinical");
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/diagnoses"),
+        &staff,
+        Some(json!({"items": [
+            {"kind": "main", "label": "Gonarthrose", "note": "Kontrolle in 6 Wochen",
+             "note_visible_to_patient": true},
+            {"kind": "main", "label": "Hypertonie", "note": "Compliance fraglich"}
+        ]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/medications"),
+        &staff,
+        Some(json!({"items": [
+            {"wirkstoff": "Ibuprofen", "handelsname": "Ibu", "category": "dauer",
+             "note": "Mit Essen einnehmen", "note_visible_to_patient": true},
+            {"wirkstoff": "Ramipril", "handelsname": "Ramipril", "category": "dauer",
+             "note": "Dosis prüfen"}
+        ]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, staff_view) = json_request(&app, "GET", &clinical_path, &staff, None).await;
+    assert_eq!(status, StatusCode::OK, "{staff_view}");
+    assert_eq!(staff_view["diagnoses"][0]["note_visible_to_patient"], true);
+    assert_eq!(staff_view["diagnoses"][1]["note_visible_to_patient"], false);
+    assert_eq!(staff_view["medications"][0]["note"], "Mit Essen einnehmen");
+    assert_eq!(
+        staff_view["medications"][0]["note_visible_to_patient"],
+        true
+    );
+    assert_eq!(staff_view["medications"][1]["note"], "Dosis prüfen");
+    assert_eq!(
+        staff_view["medications"][1]["note_visible_to_patient"],
+        false
+    );
+
+    let (status, mine) =
+        json_request(&app, "GET", "/api/v1/me/clinical", &patient_bearer, None).await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    let text = mine.to_string();
+    assert!(text.contains("Kontrolle in 6 Wochen"), "{mine}");
+    assert!(text.contains("Mit Essen einnehmen"), "{mine}");
+    assert!(!text.contains("Compliance fraglich"), "{mine}");
+    assert!(!text.contains("Dosis prüfen"), "{mine}");
+    let listed = mine["medication_list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["wirkstoff"] == "Ibuprofen")
+        .cloned()
+        .unwrap();
+    assert_eq!(listed["note"], "Mit Essen einnehmen");
+
+    // A save that leaves the note out keeps it and its mark; a null clears it.
+    let mut medications = staff_view["medications"].as_array().unwrap().clone();
+    for row in &mut medications {
+        let object = row.as_object_mut().unwrap();
+        object.remove("note");
+        object.remove("note_visible_to_patient");
+    }
+    medications[1]["note"] = Value::Null;
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/medications"),
+        &staff,
+        Some(json!({ "items": medications })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, staff_view) = json_request(&app, "GET", &clinical_path, &staff, None).await;
+    assert_eq!(staff_view["medications"][0]["note"], "Mit Essen einnehmen");
+    assert_eq!(
+        staff_view["medications"][0]["note_visible_to_patient"],
+        true
+    );
+    assert_eq!(staff_view["medications"][1]["note"], Value::Null);
+
+    // Staff take the mark back: the note stays with them.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/diagnoses"),
+        &staff,
+        Some(json!({"items": [
+            {"id": staff_view["diagnoses"][0]["id"], "kind": "main", "label": "Gonarthrose",
+             "note": "Kontrolle in 6 Wochen", "note_visible_to_patient": false}
+        ]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, mine) = json_request(&app, "GET", "/api/v1/me/clinical", &patient_bearer, None).await;
+    assert!(
+        !mine.to_string().contains("Kontrolle in 6 Wochen"),
+        "{mine}"
+    );
+}

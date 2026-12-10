@@ -208,6 +208,8 @@ export const patientsPortalDe: PatientsPortalTranslations = {
   patient_relation_type_relative: "Angehörige/r",
   patient_relation_type_sibling: "Geschwister",
   patient_relation_type_spouse: "Ehepartner/in",
+  patient_relation_type_wife: "Ehefrau",
+  patient_relation_type_husband: "Ehemann",
   patient_relation_title_add: "Beziehung hinzufügen",
   patient_relation_title_edit: "Beziehung bearbeiten",
   patient_relation_search_existing: "Bestehenden Patienten suchen",

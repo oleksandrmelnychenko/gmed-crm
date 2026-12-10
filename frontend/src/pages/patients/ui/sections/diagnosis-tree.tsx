@@ -569,7 +569,14 @@ function DiagnosisRow({
             ) : null}
           </div>
           {node.note ? (
-            <p className="min-w-0 max-w-full break-words text-[11px] text-muted-foreground">{node.note}</p>
+            <p className="min-w-0 max-w-full break-words text-[11px] text-muted-foreground">
+              {node.note}
+              {node.note_visible_to_patient ? (
+                <span className="ml-1.5 text-[10px] font-medium">
+                  · {tx("видно пациенту", "für Patienten sichtbar")}
+                </span>
+              ) : null}
+            </p>
           ) : null}
           {node.red_flags ? (
             <p className="min-w-0 max-w-full break-words rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] text-rose-800">
@@ -876,6 +883,16 @@ function DiagnosisForm({
           className={inputClass}
         />
       </Field>
+      <label className="flex cursor-pointer items-center gap-2 text-[13px] text-foreground">
+        <input
+          type="checkbox"
+          data-testid="diagnosis-note-visible-to-patient"
+          className="size-3.5 rounded border-border accent-[var(--brand)]"
+          checked={Boolean(draft.note_visible_to_patient)}
+          onChange={(e) => set({ note_visible_to_patient: e.target.checked })}
+        />
+        {tx("Примечание видно пациенту", "Notiz für Patienten sichtbar")}
+      </label>
 
       {isDiagnosis ? (
         <Field label={tx("Тревожные признаки", "Warnzeichen")}>

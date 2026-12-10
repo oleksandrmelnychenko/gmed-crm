@@ -7,6 +7,7 @@ import {
   UsersRound,
   type LucideIcon,
 } from "lucide-react";
+import { NO_KNOWN_ALLERGIES_TEXT, withoutNoKnownAllergies } from "@/pages/patients/model/allergy-categories";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -692,10 +693,14 @@ export function PatientOverviewCard({
         <div className="min-w-0 space-y-4">
           <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2 lg:grid-cols-[0.8fr_1.3fr_1.3fr]">
             <div className="min-w-0">
-              <ColumnTitle icon={Flower2} count={allergien.length || undefined}>{tx("Аллергии", "Allergien")}</ColumnTitle>
-              {allergien.length > 0 ? (
+              <ColumnTitle icon={Flower2} count={withoutNoKnownAllergies(allergien).length || undefined}>{tx("Аллергии", "Allergien")}</ColumnTitle>
+              {allergien.length > 0 && withoutNoKnownAllergies(allergien).length === 0 ? (
+                <p data-testid="overview-no-known-allergies" className="text-[13px] leading-snug text-muted-foreground">
+                  {tx(NO_KNOWN_ALLERGIES_TEXT.ru, NO_KNOWN_ALLERGIES_TEXT.de)}
+                </p>
+              ) : allergien.length > 0 ? (
                 <ul className="space-y-0.5 text-[13px] font-medium leading-snug text-orange-700">
-                  {allergien.map((item, index) => (
+                  {withoutNoKnownAllergies(allergien).map((item, index) => (
                     <li key={item.id ?? index}>
                       <span>{item.label}</span>
                       {item.reaction ? (

@@ -1927,6 +1927,27 @@ async fn persist_imported_medication(
                     );
                 }
             };
+        // The staff note and whether the patient sees it stay with the
+        // medication when an import changes its regimen.
+        if !historical_observation
+            && let Some(prior_id) = prior_id
+            && let Err(error) = sqlx::query(
+                "UPDATE patient_medications successor
+                 SET note = prior.note, note_visible_to_patient = prior.note_visible_to_patient
+                 FROM patient_medications prior
+                 WHERE successor.id = $1 AND prior.id = $2",
+            )
+            .bind(row.get::<Uuid, _>("id"))
+            .bind(prior_id)
+            .execute(&mut *tx)
+            .await
+        {
+            tracing::error!(error = %error, medication_id = %prior_id, "carry medication note to the new regimen");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to persist imported medication",
+            );
+        }
         (
             row.get::<Uuid, _>("id"),
             prior_id,

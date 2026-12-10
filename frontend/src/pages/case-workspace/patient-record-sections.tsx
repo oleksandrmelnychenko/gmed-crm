@@ -400,6 +400,7 @@ export function CaseRecordAllergiesSection() {
         canManage={canEdit}
         lang={lang}
         onSave={saveKind("allergie")}
+        patientId={patientId}
       />
       <PatientClinicalWarningSection
         kind="cave"

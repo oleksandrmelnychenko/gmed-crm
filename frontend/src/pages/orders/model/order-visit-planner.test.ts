@@ -12,6 +12,7 @@ import {
   buildPlannerEstimateItems,
   busyDateWindows,
   busySpanLabel,
+  splitAllDayBusy,
   busyWindowEnd,
   dedupeBusySlots,
   draftConflicts,
@@ -899,5 +900,37 @@ describe("high-priority estimate queue for the calendar planner", () => {
     expect(
       visitUpdatePayload(detail, { ...visitDraft, additionalDoctors: [] }).additional_doctors,
     ).toEqual([]);
+  });
+});
+
+describe("splitAllDayBusy", () => {
+  const base = {
+    id: "a1",
+    date: "2026-12-10",
+    end_date: "2026-12-12",
+    time_start: null,
+    time_end: null,
+    doctor_id: null,
+    interpreter_id: null,
+    title: "Stationärer Aufenthalt",
+    same_order: true,
+  };
+
+  it("puts the patient's stay above the day and keeps its doctor's time taken", () => {
+    const { timedBusy, allDayBusy } = splitAllDayBusy([
+      { ...base, all_day: true, scopes: ["patient"] },
+      { ...base, id: "a2", all_day: true, scopes: ["patient", "doctor"], doctor_id: "d1" },
+      { ...base, id: "a3", scopes: ["patient"] },
+    ]);
+    expect(allDayBusy.map((slot) => slot.id)).toEqual(["a1", "a2"]);
+    expect(timedBusy.map((slot) => [slot.id, slot.scopes])).toEqual([
+      ["a2", ["doctor"]],
+      ["a3", ["patient"]],
+    ]);
+    // A stay does not take the patient's hours on its middle day.
+    expect(patientTakenSlotStarts("2026-12-11", timedBusy).size).toBeGreaterThan(0);
+    expect(
+      patientTakenSlotStarts("2026-12-11", splitAllDayBusy([{ ...base, all_day: true, scopes: ["patient"] }]).timedBusy).size,
+    ).toBe(0);
   });
 });

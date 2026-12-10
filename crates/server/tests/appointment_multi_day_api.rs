@@ -1196,3 +1196,149 @@ async fn an_interpreter_on_the_overnight_visit_is_suggested_as_busy_until_it_end
     // From 10:00, when it ends, the interpreter is free.
     assert_eq!(busy_for("10:00", "10:30").await, Some(false));
 }
+
+/// Client list 2026-12-10: «All Day Termine eintragen (z.B. Stationärer
+/// Aufenthalt vom 10.12.26 bis 12.12.26. Mit Provider. Ohne Arzt)». An
+/// all-day visit has no times, needs no doctor and is the frame of the
+/// patient's other visits of those days; a visit without times and without
+/// the mark still takes its day.
+#[tokio::test]
+async fn an_all_day_stay_with_a_provider_and_no_doctor_frames_the_patients_visits() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let stay_body = |date: NaiveDate, end_date: NaiveDate| {
+        json!({
+            "patient_id": fx.patient,
+            "provider_id": fx.provider_id,
+            "appointment_type": "medical",
+            "title": "Stationärer Aufenthalt",
+            "date": date.to_string(),
+            "end_date": end_date.to_string(),
+            "all_day": true,
+        })
+    };
+    let all_day_of = |id: Uuid| {
+        let pool = fx.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, bool>("SELECT all_day FROM appointments WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+
+    let (status, stay) = create(&fx, stay_body(day(60), day(62))).await;
+    assert_eq!(status, StatusCode::CREATED, "{stay}");
+    let stay_id = Uuid::parse_str(stay["id"].as_str().unwrap()).unwrap();
+    assert!(all_day_of(stay_id).await);
+    let (stored_date, stored_end, _, _) = sqlx::query_as::<
+        _,
+        (NaiveDate, Option<NaiveDate>, Option<String>, Option<String>),
+    >(
+        "SELECT date, end_date, time_start::text, time_end::text FROM appointments WHERE id = $1",
+    )
+    .bind(stay_id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!((stored_date, stored_end), (day(60), Some(day(62))));
+
+    // An examination during the stay.
+    let (status, body) = create(
+        &fx,
+        visit_body(
+            &fx,
+            fx.patient,
+            fx.doctor_a,
+            day(61),
+            None,
+            "10:00",
+            "11:00",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // A visit without times and without the mark still takes its whole day.
+    let (status, body) = create(
+        &fx,
+        json!({
+            "patient_id": fx.patient,
+            "provider_id": fx.provider_id,
+            "appointment_type": "medical",
+            "title": "Date only",
+            "date": day(61).to_string(),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // The other way round: a stay laid over a visit that is already there.
+    let (status, body) = create(
+        &fx,
+        visit_body(
+            &fx,
+            fx.patient,
+            fx.doctor_b,
+            day(70),
+            None,
+            "09:00",
+            "10:00",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = create(&fx, stay_body(day(69), day(71))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // An all-day visit has no times and does not repeat.
+    let mut timed = stay_body(day(80), day(81));
+    timed["time_start"] = json!("08:00");
+    timed["time_end"] = json!("09:00");
+    let (status, body) = create(&fx, timed).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "appointment_all_day_with_times", "{body}");
+    let mut repeating = stay_body(day(80), day(81));
+    repeating["end_date"] = Value::Null;
+    repeating["recurrence_frequency"] = json!("weekly");
+    repeating["recurrence_interval"] = json!(1);
+    repeating["recurrence_count"] = json!(3);
+    let (status, body) = create(&fx, repeating).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "appointment_all_day_recurrence", "{body}");
+
+    // A stay dragged into the time grid gets times and loses the mark.
+    let (status, single) = create(&fx, stay_body(day(90), day(91))).await;
+    assert_eq!(status, StatusCode::CREATED, "{single}");
+    let single_id = Uuid::parse_str(single["id"].as_str().unwrap()).unwrap();
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/appointments/{single_id}/update"),
+        &fx.pm,
+        Some(json!({
+            "provider_id": fx.provider_id,
+            "title": "Stationärer Aufenthalt",
+            "date": day(90).to_string(),
+            "time_start": "08:00",
+            "time_end": "12:00",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!all_day_of(single_id).await);
+
+    // The detail answers the mark.
+    let (status, detail) = json_request(
+        &fx.app,
+        "GET",
+        &format!("/api/v1/appointments/{stay_id}"),
+        &fx.pm,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["all_day"], true, "{detail}");
+}

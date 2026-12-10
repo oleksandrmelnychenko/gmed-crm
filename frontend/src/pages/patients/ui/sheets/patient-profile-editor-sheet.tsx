@@ -427,6 +427,8 @@ function PatientProfileEditorFormSections({
     dictionary.common_not_set;
   const trustedRelationOptions = [
     ["spouse", dictionary.patient_relation_type_spouse],
+    ["wife", dictionary.patient_relation_type_wife],
+    ["husband", dictionary.patient_relation_type_husband],
     ["parent", parentLabel],
     ["mother", dictionary.patient_relation_type_mother],
     ["father", dictionary.patient_relation_type_father],

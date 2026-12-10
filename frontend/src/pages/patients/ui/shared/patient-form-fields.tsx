@@ -148,6 +148,8 @@ export function PatientFormFields({
   const notSetLabel = t.common_not_set;
   const trustedRelationOptions = [
     ["spouse", t.patient_relation_type_spouse],
+    ["wife", t.patient_relation_type_wife],
+    ["husband", t.patient_relation_type_husband],
     ["parent", t.patient_relation_type_parent],
     ["mother", t.patient_relation_type_mother],
     ["father", t.patient_relation_type_father],
