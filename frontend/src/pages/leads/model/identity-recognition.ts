@@ -120,10 +120,7 @@ export function recognitionDocumentRows(
   });
 }
 
-/**
- * The rows of the fields a form has (the patient card keeps number and
- * "valid until" only, owner 2026-11-13); every row without a limit.
- */
+/** The rows of the fields a form has; every row without a limit. */
 export function onlyFields<Field extends string>(
   rows: RecognitionRow<Field>[],
   fields: readonly Field[] | undefined,
