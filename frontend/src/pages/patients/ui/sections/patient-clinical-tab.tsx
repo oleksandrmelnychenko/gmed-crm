@@ -32,6 +32,7 @@ import {
   LayoutGrid,
   Activity,
   BriefcaseMedical,
+  ChevronRight,
   ClipboardCheck,
   FileHeart,
   FlaskConical,
@@ -126,6 +127,7 @@ import { ClinicalDocumentImportSheet } from "./clinical-document-import-sheet";
 import { DiagnosisTreeSection } from "./diagnosis-tree";
 import { ClinicalSpecializationsField } from "./clinical-specializations-field";
 import { ClinicalRecordSource } from "./clinical-record-source";
+import { ParagraphText } from "@/components/paragraph-text";
 import { ProviderDoctorFields } from "./provider-doctor-fields";
 import { MedicationBmpImportAction } from "./medication-bmp-import-sheet";
 import { LabResultsPdfAction } from "./lab-results-pdf-action";
@@ -526,6 +528,18 @@ export function mergeVerlaufDoctorAttribution(
  */
 function blankToNull(value: string): string | null {
   return value === "" ? null : value;
+}
+
+/** Stable key of a Befund for its open/closed state (id once saved). */
+function examinationKey(item: ClinicalExamination): string {
+  return item.id ?? `${item.title}|${item.performed_on ?? ""}|${item.result?.length ?? 0}`;
+}
+
+/** Clicks on controls inside a row keep their own meaning. */
+function isInteractiveClick(target: EventTarget | null, row: HTMLElement): boolean {
+  if (!(target instanceof Element)) return false;
+  const control = target.closest("a, button, input, select, textarea, label, [role='button'], [data-row-toggle-ignore]");
+  return Boolean(control && row.contains(control));
 }
 
 /** Trim every top-level string field at save time (empty -> null). */
@@ -2688,6 +2702,8 @@ export function PatientClinicalTab({
   const [medicationHistoryTotal, setMedicationHistoryTotal] = useState(0);
   const [medicationHistoryLoadingMore, setMedicationHistoryLoadingMore] = useState(false);
   const [examinations, setExaminations] = useState<ClinicalExamination[]>([]);
+  // Befunde open in full; kept across refetches while the page stays open.
+  const [expandedExaminations, setExpandedExaminations] = useState<ReadonlySet<string>>(() => new Set());
   const [procedures, setProcedures] = useState<ClinicalProcedure[]>([]);
   const [verlauf, setVerlauf] = useState<ClinicalVerlaufEntry[]>([]);
   const [narrative, setNarrative] = useState<ClinicalNarrative | null>(null);
@@ -3271,6 +3287,18 @@ export function PatientClinicalTab({
     : null;
   const visibleDiagnoses = filterClinicalDiagnosisTree(diagnoses, activeSpecializationId);
   const visibleExaminations = filterClinicalRecords(examinations, activeSpecializationId);
+  const collapsibleExaminationKeys = visibleExaminations
+    .filter((item) => Boolean(item.result?.trim()))
+    .map(examinationKey);
+  const allExaminationsExpanded = collapsibleExaminationKeys.every((key) => expandedExaminations.has(key));
+  const anyExaminationExpanded = collapsibleExaminationKeys.some((key) => expandedExaminations.has(key));
+  const toggleExamination = (key: string) =>
+    setExpandedExaminations((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   const visibleNarrative = filterClinicalNarrative(narrative, activeSpecializationId);
 
   if (loading) {
@@ -3804,8 +3832,73 @@ export function PatientClinicalTab({
           await savePatientExaminations(patientId, merged);
           setExaminations(merged);
         }}
-        rowView={(e) => (
-          <div className="min-w-0 space-y-1">
+        headerAction={
+          collapsibleExaminationKeys.length >= 2 ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 rounded-lg"
+                disabled={allExaminationsExpanded}
+                onClick={() =>
+                  setExpandedExaminations((current) => new Set([...current, ...collapsibleExaminationKeys]))
+                }
+              >
+                {tx("Развернуть все", "Alle aufklappen")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 rounded-lg"
+                disabled={!anyExaminationExpanded}
+                onClick={() =>
+                  setExpandedExaminations((current) => {
+                    const next = new Set(current);
+                    for (const key of collapsibleExaminationKeys) next.delete(key);
+                    return next;
+                  })
+                }
+              >
+                {tx("Свернуть все", "Alle zuklappen")}
+              </Button>
+            </>
+          ) : undefined
+        }
+        rowView={(e) => {
+          const key = examinationKey(e);
+          const hasDetails = Boolean(e.result?.trim());
+          const open = hasDetails && expandedExaminations.has(key);
+          const detailsId = `examination-befund-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+          return (
+          <div
+            className={cn("min-w-0 space-y-1", hasDetails && "cursor-pointer")}
+            data-examination-row
+            data-expanded={hasDetails ? String(open) : undefined}
+            onClick={
+              hasDetails
+                ? (event) => {
+                    if (isInteractiveClick(event.target, event.currentTarget)) return;
+                    if (window.getSelection()?.toString()) return;
+                    toggleExamination(key);
+                  }
+                : undefined
+            }
+          >
+            <div className="flex min-w-0 items-start gap-1">
+              {hasDetails ? (
+                <button
+                  type="button"
+                  className="-ml-1 mt-px inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-expanded={open}
+                  aria-controls={detailsId}
+                  aria-label={`${open ? tx("Свернуть", "Zuklappen") : tx("Развернуть", "Aufklappen")}: ${e.title}`}
+                  onClick={() => toggleExamination(key)}
+                >
+                  <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+                </button>
+              ) : null}
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <span className="min-w-0 max-w-full break-words text-sm font-medium text-foreground">{e.title}</span>
               {e.performed_on ? (
@@ -3819,8 +3912,14 @@ export function PatientClinicalTab({
                 </Badge>
               ) : null}
             </div>
-            {e.result ? (
-              <p className="min-w-0 max-w-full break-words text-[11px] text-muted-foreground">{e.result}</p>
+            </div>
+            {hasDetails ? (
+              <div id={detailsId} hidden={!open} data-row-toggle-ignore className="cursor-auto">
+                <ParagraphText
+                  text={e.result}
+                  className="pt-0.5 text-xs leading-relaxed text-foreground"
+                />
+              </div>
             ) : null}
             {(e.specializations ?? []).length > 0 ? (
               <div className="flex flex-wrap gap-1">
@@ -3845,7 +3944,8 @@ export function PatientClinicalTab({
             <ClinicalRecordSource item={e} tx={tx} />
             {attributionRow(e)}
           </div>
-        )}
+          );
+        }}
         form={(draft, set) => (
           <div className="space-y-2">
             <div className="grid gap-2 md:grid-cols-2">
@@ -3901,7 +4001,8 @@ export function PatientClinicalTab({
               <textarea
                 value={draft.result ?? ""}
                 onChange={(e) => set({ result: blankToNull(e.target.value) })}
-                className={cn(inputClass, "h-[136px] py-2")}
+                rows={8}
+                className={cn(inputClass, "h-auto min-h-[160px] resize-y py-2 leading-relaxed")}
                 placeholder={tx("Описание результата", "Befundtext")}
               />
             </Field>

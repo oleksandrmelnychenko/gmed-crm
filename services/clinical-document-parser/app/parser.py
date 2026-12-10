@@ -3513,7 +3513,9 @@ def _split_sections(text: str, *, preserve_paragraphs: bool = False) -> list[Sec
         for line_index, raw_line in enumerate(lines):
             line = raw_line.strip()
             if not line:
-                if preserve_paragraphs and current and current.text and not current.text.endswith("\n"):
+                # Befunde keep their paragraphs in every language.
+                keep_blank = preserve_paragraphs or (current is not None and current.target == "examination")
+                if keep_blank and current and current.text and not current.text.endswith("\n"):
                     current.text += "\n"
                     current.line_pages.append(page_number)
                 continue
@@ -5563,7 +5565,10 @@ def _english_section_candidates(section: Section) -> list[ClinicalCandidate]:
 
 
 def _section_candidate(section: Section) -> ClinicalCandidate | None:
-    value = _normalize_section_body(section.text)
+    # A Befund keeps the paragraphs of the source; staff read it as written.
+    value = _normalize_section_body(
+        section.text, keep_paragraphs=section.target == "examination"
+    )
     if not value:
         return None
     role = _section_role(section.heading)
@@ -5611,17 +5616,27 @@ def _section_candidate(section: Section) -> ClinicalCandidate | None:
     )
 
 
-def _normalize_section_body(text: str) -> str:
+def _normalize_section_body(text: str, *, keep_paragraphs: bool = False) -> str:
+    """One cleaned line per source line, hyphenated line ends joined.
+
+    With ``keep_paragraphs`` a blank source line (or a run of them) stays as
+    one blank line between paragraphs, unless a hyphenated word continues
+    after it (a page break inside a word).
+    """
     value = ""
-    for line in (
-        _repair_native_pdf_spacing_artifacts(" ".join(line.split()))
-        for line in text.splitlines()
-        if line.strip()
-    ):
+    paragraph_break = False
+    for raw in text.splitlines():
+        if not raw.strip():
+            paragraph_break = keep_paragraphs and bool(value)
+            continue
+        line = _repair_native_pdf_spacing_artifacts(" ".join(raw.split()))
         if value.endswith("-") and line[:1].islower():
             value = f"{value[:-1]}{line}"
+        elif paragraph_break:
+            value = f"{value}\n\n{line}"
         else:
             value = f"{value}\n{line}".strip()
+        paragraph_break = False
     return value
 
 

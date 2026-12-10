@@ -1066,6 +1066,21 @@ def test_narrative_sections_remove_only_safe_pdf_line_hyphenation() -> None:
     )
 
 
+def test_befund_keeps_paragraphs_and_line_breaks_of_the_source() -> None:
+    draft = parse_clinical_text(
+        "Befund:\nLeber homogen, 15 cm.\nMilz 11 cm.\n\n\nBeurteilung der Gal-\n\nlenblase: kein Stein.\n\n"
+        "Empfehlung:\nKontrolle in 6 Monaten.\n\nBitte nüchtern erscheinen."
+    )
+
+    finding = next(item for item in draft.candidates if item.target == "examination")
+    assert finding.value == (
+        "Leber homogen, 15 cm.\nMilz 11 cm.\n\nBeurteilung der Gallenblase: kein Stein."
+    )
+    assert finding.normalized["result"] == finding.value
+    recommendation = next(item for item in draft.candidates if item.target == "recommendation")
+    assert "\n\n" not in recommendation.value
+
+
 def test_radiology_native_pdf_spacing_artifacts_are_repaired_conservatively() -> None:
     draft = parse_clinical_text(
         """

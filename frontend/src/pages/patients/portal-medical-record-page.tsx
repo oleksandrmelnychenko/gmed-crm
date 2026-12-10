@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { NO_KNOWN_ALLERGIES_TEXT, allergyCategoryLabel, splitAllergiesByPriority, withoutNoKnownAllergies } from "./model/allergy-categories";
 import { allergySeverityLabel } from "./model/allergy-severity";
 import { vaccinationDiseaseName, vaccinationDoseProgress, vaccinationStatusName } from "./model/vaccinations";
+import { ParagraphText } from "@/components/paragraph-text";
 
 /**
  * The patient's own medical record (owner 2026-11-28): the sections of the
@@ -810,7 +811,7 @@ export function PatientMedicalRecordPage() {
                 {item.performed_on ? <span className={rowMeta}>{clinicalDate(item.performed_on)}</span> : null}
                 {doctorLine(item) ? <span className={cn(rowMeta, "sm:ml-auto")}>{doctorLine(item)}</span> : null}
               </div>
-              {item.result ? <p className="mt-1 whitespace-pre-wrap text-sm leading-snug text-foreground">{tr(item.result)}</p> : null}
+              {item.result ? <ParagraphText text={tr(item.result)} className="mt-1 text-sm leading-snug text-foreground" /> : null}
             </>
           ))) : null}
 
