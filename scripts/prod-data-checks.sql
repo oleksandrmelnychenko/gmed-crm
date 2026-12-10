@@ -1182,6 +1182,13 @@ LEFT JOIN reports r ON r.order_id = o.order_id
 GROUP BY o.order_id
 ORDER BY o.order_id;
 
+-- [INFO] Maintenance mode lets only CEO and IT admin in (DEV had it on since
+-- 2026-06-10 unnoticed, owner 2026-12-10); last non-staff logins.
+SELECT 'I16_maintenance_mode' AS check_id, s.key, s.value::text, s.updated_at::date,
+       (SELECT max(a.created_at) FROM audit_log a WHERE a.action = 'login_success'
+          AND a.context->>'role' IN ('patient', 'lead', 'payer')) AS last_client_login
+FROM system_settings s WHERE s.key IN ('maintenance_mode', 'maintenance_message');
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
