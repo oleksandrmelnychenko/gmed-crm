@@ -3584,10 +3584,175 @@ async fn interpreter_report_on_an_invoiced_free_text_line_adds_no_second_line() 
     assert_eq!(lines, 1);
 }
 
+/// Seeds an order with one planned 5 h interpreter line whose catalog row
+/// carries `interpreter_hours` but whose key snapshot is an old generated key
+/// (DEV/PROD 2026-12-10). Returns the order, the planned line and the fixture
+/// ids (patient, provider, doctor, PM, interpreter).
+async fn seed_order_with_old_keyed_interpreter_line(
+    pool: &PgPool,
+    admin_id: Uuid,
+    tag: &str,
+) -> (Uuid, Uuid, [Uuid; 5]) {
+    let patient_id = seed_patient(pool, admin_id, tag).await;
+    let provider_id = seed_provider(pool, tag).await;
+    let doctor_id = seed_doctor(pool, provider_id, tag).await;
+    let pm_id = seed_user(pool, tag, "patient_manager").await;
+    let interpreter_id = seed_user(pool, tag, "interpreter").await;
+    let order_id = seed_order(
+        pool,
+        patient_id,
+        pm_id,
+        &format!("ORD-OLDKEY-{tag}"),
+        "execution",
+        "active",
+        "Interpreter support",
+    )
+    .await;
+    seed_patient_assignment(pool, patient_id, pm_id, admin_id).await;
+    seed_patient_assignment(pool, patient_id, interpreter_id, admin_id).await;
+    let interpreter_service_id = seed_agency_service_catalog_item(
+        pool,
+        admin_id,
+        "interpreter_hours",
+        "Interpreter hours",
+        "2026-01-01",
+    )
+    .await;
+    let planned = seed_planned_order_service(
+        pool,
+        order_id,
+        patient_id,
+        Some(interpreter_service_id),
+        "Dolmetscher-/Betreuungsleistungen pro 1 Stunde",
+        "5",
+        2,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE order_leistungen SET agency_service_key_snapshot = 'old_generated_key_x'
+         WHERE id = $1",
+    )
+    .bind(planned)
+    .execute(pool)
+    .await
+    .unwrap();
+    (
+        order_id,
+        planned,
+        [patient_id, provider_id, doctor_id, pm_id, interpreter_id],
+    )
+}
+
+/// Owner 2026-12-10: the planned hourly line kept an old generated key snapshot
+/// while its catalog row now carries `interpreter_hours`. A 2 h report on the
+/// 5 h planned line still bills that line (2 h approved at the planned 60 €,
+/// 3 h stay planned on a new line) and adds no line at the 95 € catalog price.
+#[tokio::test]
+async fn interpreter_report_bills_a_planned_line_with_an_old_key_snapshot() {
+    let Some((app, pool, admin_id, _)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("interp-old-key");
+    let (order_id, planned, [patient_id, provider_id, doctor_id, pm_id, interpreter_id]) =
+        seed_order_with_old_keyed_interpreter_line(&pool, admin_id, &tag).await;
+    let fixture = InterpreterReportFixture {
+        app: &app,
+        pool: &pool,
+        order_id,
+        patient_id,
+        provider_id,
+        doctor_id,
+        pm_id,
+        interpreter_id,
+    };
+
+    let report = fixture.approved_report("2026-04-21", 2.0).await;
+    let (status, quantity, linked) = order_service_state(&pool, planned).await;
+    assert_eq!(status, "approved");
+    assert_eq!(quantity.parse::<f64>().unwrap(), 2.0);
+    assert_eq!(linked.map(|id| id.to_string()), Some(report));
+    let rest: (String, String, String, Option<String>) = sqlx::query_as(
+        "SELECT status, quantity::text, unit_price::text, agency_service_key_snapshot
+         FROM order_leistungen WHERE order_id = $1 AND id <> $2",
+    )
+    .bind(order_id)
+    .bind(planned)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rest.0, "planned");
+    assert_eq!(rest.1.parse::<f64>().unwrap(), 3.0);
+    assert_eq!(rest.2.parse::<f64>().unwrap(), 60.0);
+    assert_eq!(rest.3.as_deref(), Some("old_generated_key_x"));
+
+    let lines: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, status, unit_price::text FROM order_leistungen WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(lines.len(), 2, "planned rest + visit line only: {lines:?}");
+    assert!(
+        lines
+            .iter()
+            .all(|(_, _, price)| price.parse::<f64>().unwrap() == 60.0),
+        "no line at the catalog price: {lines:?}"
+    );
+}
+
+/// A storno of the planned rest leaves the visit's approved hours alone: the
+/// rest is not split from the visit's line.
+#[tokio::test]
+async fn cancelling_the_planned_interpreter_rest_keeps_the_approved_report_line() {
+    let Some((app, pool, admin_id, _)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("interp-old-key-storno");
+    let (order_id, planned, [patient_id, provider_id, doctor_id, pm_id, interpreter_id]) =
+        seed_order_with_old_keyed_interpreter_line(&pool, admin_id, &tag).await;
+    let fixture = InterpreterReportFixture {
+        app: &app,
+        pool: &pool,
+        order_id,
+        patient_id,
+        provider_id,
+        doctor_id,
+        pm_id,
+        interpreter_id,
+    };
+    let report = fixture.approved_report("2026-04-21", 2.0).await;
+    let visit = planned;
+    let rest: Uuid = sqlx::query_scalar(
+        "SELECT id FROM order_leistungen WHERE order_id = $1 AND status = 'planned'",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen/{rest}/cancel"),
+        &auth_header_for(pm_id, "patient_manager"),
+        Some(json!({ "reason": "Remaining interpreter hours not needed" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "cancelled");
+    assert_eq!(order_service_state(&pool, rest).await.0, "cancelled");
+    let (status, quantity, linked) = order_service_state(&pool, visit).await;
+    assert_eq!(status, "approved");
+    assert_eq!(quantity.parse::<f64>().unwrap(), 2.0);
+    assert_eq!(linked.map(|id| id.to_string()), Some(report));
+}
+
 /// An approved interpreter report consumes the order's planned interpreter
 /// line instead of adding a second one: the quote and invoice show the actual
-/// hours once, and no planned remainder blocks order completion. Only when no
-/// planned interpreter line is left is a new line created.
+/// hours once. With fewer hours than planned the rest stays planned on a new
+/// line for the next visits (owner 2026-12-10). Only when no planned
+/// interpreter line is left is a new line created.
 #[tokio::test]
 async fn approved_interpreter_report_consumes_the_planned_interpreter_line() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
@@ -3671,12 +3836,25 @@ async fn approved_interpreter_report_consumes_the_planned_interpreter_line() {
         interpreter_id,
     };
 
-    // 4 h planned, 2.5 h reported: the oldest planned line becomes 2.5 h approved.
+    // 4 h planned, 2.5 h reported: the oldest planned line becomes 2.5 h
+    // approved, the 1.5 h rest stays planned on a new line.
     let first_report = fixture.approved_report("2026-04-21", 2.5).await;
     let (status, quantity, report) = order_service_state(&pool, first_planned).await;
     assert_eq!(status, "approved");
     assert_eq!(quantity.parse::<f64>().unwrap(), 2.5);
     assert_eq!(report.map(|id| id.to_string()), Some(first_report.clone()));
+    let first_rest: (Uuid, String) = sqlx::query_as(
+        "SELECT id, quantity::text FROM order_leistungen
+         WHERE order_id = $1 AND status = 'planned' AND id NOT IN ($2, $3, $4)",
+    )
+    .bind(order_id)
+    .bind(first_planned)
+    .bind(second_planned)
+    .bind(other_planned)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(first_rest.1.parse::<f64>().unwrap(), 1.5);
     assert_eq!(
         order_service_state(&pool, second_planned).await.0,
         "planned"
@@ -3697,7 +3875,11 @@ async fn approved_interpreter_report_consumes_the_planned_interpreter_line() {
         .iter()
         .filter(|line| line["agency_service_key"] == "interpreter_hours")
         .collect::<Vec<_>>();
-    assert_eq!(interpreter_lines.len(), 2, "no second line for the report");
+    assert_eq!(
+        interpreter_lines.len(),
+        3,
+        "visit, its planned rest, next planned"
+    );
     let consumed = interpreter_lines
         .iter()
         .find(|line| line["id"] == first_planned.to_string())
@@ -3711,24 +3893,31 @@ async fn approved_interpreter_report_consumes_the_planned_interpreter_line() {
         "{consumed}"
     );
 
-    // The next report consumes the next planned line.
+    // The next report consumes the oldest planned line: the 1.5 h rest.
     let second_report = fixture.approved_report("2026-04-22", 1.5).await;
-    let (status, quantity, report) = order_service_state(&pool, second_planned).await;
+    let (status, quantity, report) = order_service_state(&pool, first_rest.0).await;
     assert_eq!(status, "approved");
     assert_eq!(quantity.parse::<f64>().unwrap(), 1.5);
     assert_eq!(report.map(|id| id.to_string()), Some(second_report));
 
+    // Then the next planned line: 3 h become 3 h approved.
+    let third_report = fixture.approved_report("2026-04-23", 3.0).await;
+    let (status, quantity, report) = order_service_state(&pool, second_planned).await;
+    assert_eq!(status, "approved");
+    assert_eq!(quantity.parse::<f64>().unwrap(), 3.0);
+    assert_eq!(report.map(|id| id.to_string()), Some(third_report));
+
     // No planned interpreter line left: a new approved line is created.
-    let third_report = fixture.approved_report("2026-04-23", 1.0).await;
+    let fourth_report = fixture.approved_report("2026-04-24", 1.0).await;
     let created: (Uuid, String, String) = sqlx::query_as(
         "SELECT id, status, quantity::text FROM order_leistungen
          WHERE source_interpreter_report_id::text = $1",
     )
-    .bind(&third_report)
+    .bind(&fourth_report)
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(created.0 != first_planned && created.0 != second_planned);
+    assert!(created.0 != first_planned && created.0 != second_planned && created.0 != first_rest.0);
     assert_eq!(created.1, "approved");
     assert_eq!(created.2.parse::<f64>().unwrap(), 1.0);
     assert_eq!(order_service_state(&pool, other_planned).await.0, "planned");
@@ -3753,8 +3942,9 @@ async fn approved_interpreter_report_consumes_the_planned_interpreter_line() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(lines, 4);
-    assert_eq!(interpreter_hours.parse::<f64>().unwrap(), 5.0);
+    // first_planned, its rest, second_planned, the extra visit, other.
+    assert_eq!(lines, 5);
+    assert_eq!(interpreter_hours.parse::<f64>().unwrap(), 8.0);
 
     support::wait_until("planned interpreter line consumption audit", || async {
         sqlx::query_scalar::<_, bool>(

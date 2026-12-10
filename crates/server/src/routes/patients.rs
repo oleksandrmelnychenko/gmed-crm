@@ -12456,6 +12456,7 @@ async fn get_patient_timeline(
                     OR ol.source_interpreter_report_id IS NOT NULL
                     OR COALESCE(ol.agency_service_key_snapshot, catalog.service_key)
                        = 'interpreter_hours'
+                    OR catalog.service_key = 'interpreter_hours'
               )
 
             UNION ALL

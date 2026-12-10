@@ -1523,12 +1523,13 @@ async fn interpreter_hours_of_two_days_are_two_dated_positions() {
     assert_eq!(status, StatusCode::OK);
     let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
     assert!(text.contains("DATUM"), "{text}");
-    // Each day stands in the period of the header and again in its row (the
-    // second report also carries its day in the description of its line).
+    // Each day stands in the period of the header and again in its row. Both
+    // reports bill planned hours (the second one the rest the first left
+    // planned, owner 2026-12-10), so neither line names its day in its text.
     let printed =
         |date: chrono::NaiveDate| text.matches(&date.format("%d.%m.%Y").to_string()).count();
     assert!(printed(day(2)) >= 2, "{text}");
-    assert!(printed(day(1)) >= 3, "{text}");
+    assert!(printed(day(1)) >= 2, "{text}");
 
     // Hours invoiced ahead with the first report linked afterwards: eight
     // hours are not the work of that one day.

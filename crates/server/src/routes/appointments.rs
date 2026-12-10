@@ -12294,6 +12294,7 @@ async fn sync_completed_medical_appointment_to_billing(
 fn order_line_is_catalog_service_sql(key: &str, name: &str, price: &str, vat: &str) -> String {
     format!(
         r#"(COALESCE(ol.agency_service_key_snapshot, catalog.service_key) = {key}
+            OR catalog.service_key = {key}
             OR (COALESCE(ol.agency_service_key_snapshot, catalog.service_key) IS NULL
                 AND (LOWER(BTRIM(ol.description)) = LOWER(BTRIM({name}))
                      OR (ol.unit_price = {price} AND ol.vat_rate = {vat}))))"#
@@ -12770,10 +12771,11 @@ fn interpreter_report_billing_notes(
 }
 
 /// Bills one approved interpreter report. The report consumes the order's
-/// oldest planned (not delivered) interpreter-hours line not linked yet: its quantity
-/// becomes the reported hours (a larger planned remainder does not stay
-/// planned), it is approved and linked to the report. Only when no planned
-/// line is left is a new approved line added. Runs in one transaction that
+/// oldest planned (not delivered) interpreter-hours line not linked yet: its
+/// quantity becomes the reported hours, it is approved and linked to the
+/// report; with fewer hours than planned, the rest stays planned on a new line
+/// (owner 2026-12-10). Only when no planned line is left is a new approved
+/// line added. Runs in one transaction that
 /// locks the report, so the approval handler and the scheduler cannot bill
 /// the same report twice.
 async fn sync_interpreter_report_billing_candidate(
@@ -12821,7 +12823,11 @@ async fn sync_interpreter_report_billing_candidate(
     // trigger copies price version, discount and tax profile). Without a
     // catalog entry only the key can match.
     let open_line = sqlx::query(sqlx::AssertSqlSafe(format!(
-        r#"SELECT ol.id, ol.quantity
+        r#"SELECT ol.id, ol.quantity,
+                  EXISTS (
+                      SELECT 1 FROM order_leistungen line
+                      WHERE line.id = ol.id AND {billed}
+                  ) AS billed
            FROM order_leistungen ol
            LEFT JOIN agency_service_catalog catalog ON catalog.id = ol.agency_service_id
            WHERE ol.order_id = $1
@@ -12834,6 +12840,7 @@ async fn sync_interpreter_report_billing_candidate(
            LIMIT 1
            FOR UPDATE OF ol"#,
         service = order_line_is_catalog_service_sql("$2", "$3", "$4", "$5"),
+        billed = crate::routes::orders::basket::LINE_BILLED_SQL,
     )))
     .bind(order_id)
     .bind(INTERPRETER_HOURS_SERVICE_KEY)
@@ -12843,15 +12850,76 @@ async fn sync_interpreter_report_billing_candidate(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(planned) = open_line {
-        let leistung_id: Uuid = planned.try_get("id")?;
+        let planned_id: Uuid = planned.try_get("id")?;
         let planned_quantity: rust_decimal::Decimal = planned.try_get("quantity")?;
-        let notes = interpreter_report_billing_notes(
-            candidate,
+        // An invoice already bills (part of) the planned line: its billed
+        // quantity stays on it, so no rest moves to a new, unbilled line.
+        let billed: bool = planned.try_get("billed")?;
+        // The planned line carries the visit's actual hours (the estimate and
+        // the invoices link this line). Fewer hours than planned (owner
+        // 2026-12-10): the rest stays planned on a new line with the same
+        // terms and planning date, for the next visits. No
+        // `split_from_leistung_id`: a storno of the visit's line cancels the
+        // open lines split from it and must not take the planned rest along.
+        let remaining = if billed {
+            rust_decimal::Decimal::ZERO
+        } else {
+            (planned_quantity - candidate.hours).max(rust_decimal::Decimal::ZERO)
+        };
+        let headline = if remaining > rust_decimal::Decimal::ZERO {
+            format!(
+                "Geplante Leistung ({} Std.) durch den freigegebenen Dolmetscherbericht erbracht, {} Std. bleiben geplant",
+                crate::order_document_texts::format_quantity_de(planned_quantity),
+                crate::order_document_texts::format_quantity_de(remaining)
+            )
+        } else {
             format!(
                 "Geplante Leistung ({} Std.) durch den freigegebenen Dolmetscherbericht mit den tatsächlichen Stunden ersetzt",
                 crate::order_document_texts::format_quantity_de(planned_quantity)
-            ),
-        );
+            )
+        };
+        let notes = interpreter_report_billing_notes(candidate, headline);
+        if remaining > rust_decimal::Decimal::ZERO {
+            let rest_id = sqlx::query_scalar::<_, Uuid>(
+                r#"INSERT INTO order_leistungen (
+                        order_id, patient_id, description, quantity, unit_price, currency, vat_rate,
+                        is_cost_passthrough, provider_id, doctor_id, status,
+                        agency_service_id, agency_service_price_version_id,
+                        tax_profile_id, vat_source, discount_percent, created_at,
+                        invoice_note, patient_billable, not_billable_reason,
+                        added_keeping_signature_at
+                   )
+                   SELECT order_id, patient_id, description, $2, unit_price, currency, vat_rate,
+                          is_cost_passthrough, provider_id, doctor_id, 'planned',
+                          agency_service_id, agency_service_price_version_id,
+                          tax_profile_id, vat_source, discount_percent, created_at,
+                          invoice_note, patient_billable, not_billable_reason,
+                          added_keeping_signature_at
+                   FROM order_leistungen
+                   WHERE id = $1
+                   RETURNING id"#,
+            )
+            .bind(planned_id)
+            .bind(remaining)
+            .fetch_one(&mut *tx)
+            .await?;
+            // Inserting refreshes the catalog wording; keep the wording the
+            // order was planned with.
+            sqlx::query(
+                r#"UPDATE order_leistungen rest
+                   SET agency_service_key_snapshot = planned.agency_service_key_snapshot,
+                       agency_service_name_snapshot = planned.agency_service_name_snapshot,
+                       agency_service_description_snapshot = planned.agency_service_description_snapshot,
+                       agency_service_unit_label_snapshot = planned.agency_service_unit_label_snapshot,
+                       agency_service_description_items_snapshot = planned.agency_service_description_items_snapshot
+                   FROM order_leistungen planned
+                   WHERE rest.id = $1 AND planned.id = $2"#,
+            )
+            .bind(rest_id)
+            .bind(planned_id)
+            .execute(&mut *tx)
+            .await?;
+        }
         sqlx::query(
             r#"UPDATE order_leistungen
                SET quantity = $2,
@@ -12863,7 +12931,7 @@ async fn sync_interpreter_report_billing_candidate(
                    notes = concat_ws(E'\n', NULLIF(btrim(COALESCE(notes, '')), ''), $6)
                WHERE id = $1"#,
         )
-        .bind(leistung_id)
+        .bind(planned_id)
         .bind(candidate.hours)
         .bind(approved_at)
         .bind(candidate.approved_by)
@@ -12874,7 +12942,7 @@ async fn sync_interpreter_report_billing_candidate(
         crate::routes::orders::sync_order_total_estimated(&mut tx, order_id).await?;
         tx.commit().await?;
         return Ok(InterpreterReportBillingOutcome::ConsumedPlanned {
-            leistung_id,
+            leistung_id: planned_id,
             planned_quantity,
         });
     }

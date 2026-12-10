@@ -14119,11 +14119,17 @@ async fn deliver_leistung(
                  AND line.source_medical_appointment_id IS NULL
                  -- '' for a line without a service key: a NULL here would
                  -- turn the whole NOT (...) into NULL and hide the line.
-                 AND COALESCE(
-                     line.agency_service_key_snapshot,
-                     (SELECT c.service_key FROM agency_service_catalog c WHERE c.id = line.agency_service_id),
-                     ''
-                 ) = 'interpreter_hours'
+                 AND (
+                     COALESCE(
+                         line.agency_service_key_snapshot,
+                         (SELECT c.service_key FROM agency_service_catalog c WHERE c.id = line.agency_service_id),
+                         ''
+                     ) = 'interpreter_hours'
+                     OR EXISTS (
+                         SELECT 1 FROM agency_service_catalog c
+                         WHERE c.id = line.agency_service_id AND c.service_key = 'interpreter_hours'
+                     )
+                 )
              )
            FOR UPDATE OF line"#,
         billed = basket::LINE_BILLED_SQL,
@@ -17229,7 +17235,8 @@ const INTERPRETER_TEAM_ORDER_SQL: &str = r#"(
         WHERE ol.order_id = o.id
           AND (ol.source_interpreter_report_id IS NOT NULL
                OR COALESCE(ol.agency_service_key_snapshot, catalog.service_key)
-                  = 'interpreter_hours')
+                  = 'interpreter_hours'
+               OR catalog.service_key = 'interpreter_hours')
     )
 )"#;
 
@@ -17286,6 +17293,7 @@ const CONCIERGE_SERVICE_LINE_SQL: &str = r#"COALESCE(
             AND COALESCE(ol.agency_service_key_snapshot, catalog.service_key) IS NOT NULL
             AND COALESCE(ol.agency_service_key_snapshot, catalog.service_key)
                 NOT IN ('interpreter_hours', 'treatment_organization')
+            AND COALESCE(catalog.service_key, '') <> 'interpreter_hours'
             AND COALESCE(ol.agency_service_key_snapshot, catalog.service_key)
                 NOT LIKE 'organisation\_treatment%' ESCAPE '\'
         )
@@ -17318,7 +17326,8 @@ async fn scoped_order_detail(
                  OR ($2::text = 'interpreter_team'
                      AND (ol.source_interpreter_report_id IS NOT NULL
                           OR COALESCE(ol.agency_service_key_snapshot, catalog.service_key)
-                             = 'interpreter_hours'))
+                             = 'interpreter_hours'
+                          OR catalog.service_key = 'interpreter_hours'))
              )
            ORDER BY ol.created_at, ol.id"#
     );
