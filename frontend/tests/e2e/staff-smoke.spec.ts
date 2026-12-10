@@ -3436,8 +3436,8 @@ test.describe("lead onboarding wizard", () => {
       emailCall.method() === "POST" &&
       new URL(emailCall.url()).pathname === `/api/v1/leads/${createdId}/portal-login-email`,
     );
-    // The button says «Per E-Mail senden» since the owner's polish (323f8bac); the address stands above it.
-    await credentials.getByRole("button", { name: "Per E-Mail senden" }).click();
+    // The window e-mails the password it shows (4666bd14b): «Per E-Mail an <address> senden».
+    await credentials.getByRole("button", { name: "Per E-Mail an neue.person@example.com senden" }).click();
     expect((await emailRequest).postDataJSON()).toEqual({
       user_id: "00000000-0000-0000-0000-000000000991",
       password: "Kq7-mP2x-Rw9t",
