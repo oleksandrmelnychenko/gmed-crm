@@ -17,6 +17,7 @@ mod patient_portal_agent2_api;
 mod patient_portal_subscriptions_api;
 mod patient_repeat_intake_api;
 mod patient_resource_access_api;
+mod patient_vaccinations_api;
 mod portal_access_request_api;
 mod portal_subscription_gate_api;
 mod support;

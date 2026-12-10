@@ -65,6 +65,7 @@ import {
   einnahmeformLabel,
 } from "../../data/medication-options";
 import { PatientAllergySection } from "./patient-clinical-entry-sections";
+import { PatientVaccinationsSection } from "./patient-vaccinations-section";
 
 import {
   createPatientRecommendation,
@@ -2735,6 +2736,7 @@ export function PatientClinicalTab({
   initialDocumentImport = null,
   onInitialDocumentImportConsumed,
   embedded = false,
+  onOpenDocument,
 }: {
   patientId: string;
   patientIdentity: {
@@ -2754,6 +2756,8 @@ export function PatientClinicalTab({
   initialDocumentImport?: ClinicalDocumentImport | null;
   onInitialDocumentImportConsumed?: () => void;
   embedded?: boolean;
+  /** Opens a document of the patient (the proof of a vaccination). */
+  onOpenDocument?: (documentId: string) => void;
 }) {
   const { lang } = useLang();
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
@@ -4018,6 +4022,15 @@ export function PatientClinicalTab({
             />
           </div>
         )}
+      />
+
+      {/* ---- Impfungen (structured entries + per-disease status) ---- */}
+      <PatientVaccinationsSection
+        patientId={patientId}
+        canManage={canManage}
+        lang={lang}
+        reloadKey={version}
+        onOpenDocument={onOpenDocument}
       />
 
       {/* ---- Impfstatus (patient state, moved from the case per RFC D4) ---- */}

@@ -13365,7 +13365,9 @@ pub(crate) const CLINICAL_SECTION_READ_ROLES: &[Role] =
 
 /// 403 unless [`can_read_clinical_record`].
 #[allow(clippy::result_large_err)]
-fn require_clinical_record_access(auth: &AuthUser) -> Result<(), axum::response::Response> {
+pub(crate) fn require_clinical_record_access(
+    auth: &AuthUser,
+) -> Result<(), axum::response::Response> {
     if can_read_clinical_record(auth) {
         Ok(())
     } else {
@@ -16153,7 +16155,7 @@ async fn list_all_doctors(
 }
 
 #[derive(Clone, Copy)]
-enum PatientClinicalSection {
+pub(crate) enum PatientClinicalSection {
     Diagnoses,
     Medications,
     Examinations,
@@ -16162,6 +16164,7 @@ enum PatientClinicalSection {
     Procedures,
     ClinicalWarnings,
     Impfstatus,
+    Vaccinations,
 }
 
 impl PatientClinicalSection {
@@ -16175,6 +16178,7 @@ impl PatientClinicalSection {
             PatientClinicalSection::Procedures => "procedures",
             PatientClinicalSection::ClinicalWarnings => "clinical_warnings",
             PatientClinicalSection::Impfstatus => "impfstatus",
+            PatientClinicalSection::Vaccinations => "vaccinations",
         }
     }
 
@@ -16268,6 +16272,22 @@ impl PatientClinicalSection {
                 r#"SELECT COALESCE(jsonb_agg(to_jsonb(t) - 'patient_id'), '[]'::jsonb) AS value
                    FROM patient_impfstatus t WHERE t.patient_id = $1"#
             }
+            PatientClinicalSection::Vaccinations => {
+                r#"SELECT jsonb_build_object(
+                       'entries', COALESCE(
+                           (SELECT jsonb_agg((to_jsonb(t) - 'patient_id')
+                                             ORDER BY t.vaccinated_on, t.created_at, t.id)
+                            FROM patient_vaccinations t WHERE t.patient_id = $1),
+                           '[]'::jsonb
+                       ),
+                       'status_overrides', COALESCE(
+                           (SELECT jsonb_agg((to_jsonb(o) - 'patient_id')
+                                             ORDER BY o.disease, o.disease_other)
+                            FROM patient_vaccination_status_overrides o WHERE o.patient_id = $1),
+                           '[]'::jsonb
+                       )
+                   ) AS value"#
+            }
         }
     }
 }
@@ -16328,6 +16348,7 @@ pub(crate) async fn load_patient_clinical_record_export(
         PatientClinicalSection::Procedures,
         PatientClinicalSection::ClinicalWarnings,
         PatientClinicalSection::Impfstatus,
+        PatientClinicalSection::Vaccinations,
     ] {
         let value = sqlx::query_scalar::<_, serde_json::Value>(section.snapshot_sql())
             .bind(patient_uuid)
@@ -16346,7 +16367,7 @@ pub(crate) async fn load_patient_clinical_record_export(
     Ok(serde_json::Value::Object(record))
 }
 
-async fn load_patient_section_snapshot(
+pub(crate) async fn load_patient_section_snapshot(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     patient_uuid: Uuid,
     section: PatientClinicalSection,
@@ -16377,7 +16398,7 @@ pub(crate) async fn load_patient_clinical_retention_years(state: &AppState, defa
 /// the version row commits (or rolls back) together with the section save, so
 /// the trail can never claim a change that was not persisted.
 #[allow(clippy::too_many_arguments)]
-async fn patient_version_log(
+pub(crate) async fn patient_version_log(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     patient_uuid: Uuid,
     user_id: Uuid,

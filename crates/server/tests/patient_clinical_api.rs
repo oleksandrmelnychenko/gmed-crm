@@ -5619,6 +5619,7 @@ async fn clinical_routes_follow_medical_capabilities_and_patient_assignment() {
             format!("/api/v1/patients/{patient}/lab-results"),
             format!("/api/v1/patients/{patient}/narrative/history"),
             format!("/api/v1/patients/{patient}/impfstatus"),
+            format!("/api/v1/patients/{patient}/vaccinations"),
         ]
     };
     let pdf_paths = |patient: Uuid| {

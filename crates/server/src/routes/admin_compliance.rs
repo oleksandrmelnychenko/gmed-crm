@@ -5204,6 +5204,15 @@ async fn scrub_patient_free_text_in_tx(
             &[("status_text", None)],
             "patient_id = $1",
         ),
+        scrub_statement(
+            "patient_vaccinations",
+            &[
+                ("note", Some(2000)),
+                ("administered_by", Some(200)),
+                ("deletion_note", Some(500)),
+            ],
+            "patient_id = $1",
+        ),
         // The episode's residue, older than the patient-level record.
         scrub_statement(
             "cases",

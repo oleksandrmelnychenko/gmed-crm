@@ -1158,6 +1158,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
               onDocumentImportOpenChange={handleClinicalDocumentImportOpenChange}
               initialDocumentImport={initialClinicalDocumentImport}
               onInitialDocumentImportConsumed={clearInitialClinicalDocumentImport}
+              onOpenDocument={(documentId) => staffGo(`/documents/${encodeURIComponent(documentId)}`)}
             />
           ) : null}
 

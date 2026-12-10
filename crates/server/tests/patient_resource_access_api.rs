@@ -2164,6 +2164,7 @@ async fn assigned_team_lead_reads_only_the_interpreter_part_of_a_patient() {
         "vitals",
         "lab-results",
         "impfstatus",
+        "vaccinations",
         "clinical.pdf",
     ] {
         let (status, body) = json_request(
