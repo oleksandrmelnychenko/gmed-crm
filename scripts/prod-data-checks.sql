@@ -1108,7 +1108,7 @@ LIMIT 20;
 
 -- [INFO] The finance catalog: services and packages with their price versions
 -- (owner 2026-12-10: «на продакшені немає цін» on «Финансовый каталог»).
-SELECT I11_finance_catalog_prices AS check_id,
+SELECT 'I11_finance_catalog_prices' AS check_id,
        (SELECT count(*) FROM agency_service_catalog) AS services,
        (SELECT count(*) FROM agency_service_catalog WHERE is_active) AS services_active,
        (SELECT count(*) FROM agency_service_catalog WHERE COALESCE(unit_price, 0) = 0) AS services_zero_price,
