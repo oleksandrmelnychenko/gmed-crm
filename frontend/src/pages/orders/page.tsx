@@ -6654,7 +6654,7 @@ function useOrdersPageContent() {
                                           setPlannedCostError(null);
                                           setPlannedCostEditor({
                                             leistungId: leistung.id,
-                                            serviceName: normalizeLeistungDescription(leistung.description),
+                                            serviceName: leistungTitle,
                                             amounts: partnerCostAmountsFrom(
                                               leistung.planned_partner_cost_net,
                                               leistung.planned_partner_cost_vat,
@@ -7259,13 +7259,15 @@ function useOrdersPageContent() {
           }
         }}
       >
-        <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-[620px]">
+        <SheetContent
+          side="right"
+          className="w-full border-l border-border p-0 data-[side=right]:sm:max-w-[min(92vw,30rem)] data-[side=right]:md:max-w-[30rem] data-[side=right]:lg:max-w-[30rem]"
+        >
           {plannedCostEditor ? (
             <form onSubmit={handlePlannedCostSave} className="flex h-full min-h-0 flex-col">
               <AdminSheetScaffold
                 icon={Coins}
                 title={lang === "de" ? "Geplante Partnerkosten" : "Плановые затраты на партнёра"}
-                description={plannedCostEditor.serviceName}
                 footer={
                   <SheetFormFooter
                     cancelLabel={t.common_cancel}
@@ -7277,43 +7279,39 @@ function useOrdersPageContent() {
                   />
                 }
                 headerClassName="px-4 py-3"
-                bodyClassName="min-h-0 space-y-4 px-5 py-4"
+                bodyClassName="min-h-0 space-y-3 px-4 py-3"
               >
                 {plannedCostError ? <Banner tone="error" withIcon>{plannedCostError}</Banner> : null}
-                <OrderSheetSection icon={Coins} title={lang === "de" ? "Kostenplanung" : "Планирование затрат"}>
-                  <div className="grid gap-3">
-                    <Field label={lang === "de" ? "Betrag ohne Mehrwertsteuer" : "Сумма без налога"}>
-                      <Input
-                        inputMode="decimal"
-                        value={plannedCostEditor.amounts.net}
-                        onChange={(event) => editPlannedCostEditorAmount("net", event.target.value)}
-                        className={inputClassName}
-                      />
-                    </Field>
-                    <Field label={lang === "de" ? "Mehrwertsteuer" : "Налог на добавленную стоимость"}>
-                      <Input
-                        inputMode="decimal"
-                        value={plannedCostEditor.amounts.vat}
-                        onChange={(event) => editPlannedCostEditorAmount("vat", event.target.value)}
-                        className={inputClassName}
-                      />
-                    </Field>
-                    <Field label={lang === "de" ? "Betrag mit Mehrwertsteuer" : "Сумма с налогом"}>
-                      <Input
-                        inputMode="decimal"
-                        value={plannedCostEditor.amounts.gross}
-                        onChange={(event) => editPlannedCostEditorAmount("gross", event.target.value)}
-                        className={inputClassName}
-                      />
-                    </Field>
-                    <Field label={lang === "de" ? "Grund der Änderung" : "Причина изменения"}>
-                      <textarea
-                        value={plannedCostEditor.reason}
-                        onChange={(event) => setPlannedCostEditor((current) => current ? ({ ...current, reason: event.target.value }) : current)}
-                        className={textareaClassName}
-                      />
-                    </Field>
+                <OrderSheetSection icon={Coins} title={plannedCostEditor.serviceName}>
+                  <div className="grid grid-cols-3 items-end gap-2">
+                    {([
+                      ["net", t.orders_external_invoice_net],
+                      ["vat", t.orders_external_invoice_vat],
+                      ["gross", t.orders_external_invoice_gross],
+                    ] as const).map(([key, label]) => (
+                      <Field key={key} htmlFor={`planned-partner-cost-${key}`} label={label}>
+                        <div className="relative">
+                          <Input
+                            id={`planned-partner-cost-${key}`}
+                            inputMode="decimal"
+                            placeholder="0,00"
+                            value={plannedCostEditor.amounts[key]}
+                            onChange={(event) => editPlannedCostEditorAmount(key, event.target.value)}
+                            className={cn(inputClassName, "money pr-7 text-right")}
+                          />
+                          <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center font-mono text-xs text-muted-foreground">€</span>
+                        </div>
+                      </Field>
+                    ))}
                   </div>
+                  <Field htmlFor="planned-partner-cost-reason" label={lang === "de" ? "Grund der Änderung" : "Причина изменения"}>
+                    <textarea
+                      id="planned-partner-cost-reason"
+                      value={plannedCostEditor.reason}
+                      onChange={(event) => setPlannedCostEditor((current) => current ? ({ ...current, reason: event.target.value }) : current)}
+                      className={textareaClassName}
+                    />
+                  </Field>
                 </OrderSheetSection>
               </AdminSheetScaffold>
             </form>

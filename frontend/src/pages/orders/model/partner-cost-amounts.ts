@@ -17,13 +17,16 @@ export function blankPartnerCostAmounts(): PartnerCostAmounts {
   return { net: "", vat: "", gross: "", source: "net" };
 }
 
-/** Amounts saved on a service, as the planned-cost editor starts from them. */
+/** Amounts saved on a service, as the planned-cost editor starts from them; no cost (all zero) starts blank. */
 export function partnerCostAmountsFrom(
   net: unknown,
   vat: unknown,
   gross: unknown,
 ): PartnerCostAmounts {
   const text = (value: unknown) => String(value ?? "0");
+  if ([net, vat, gross].every((value) => !(Number(value ?? 0) > 0))) {
+    return blankPartnerCostAmounts();
+  }
   return { net: text(net), vat: text(vat), gross: text(gross), source: "net" };
 }
 

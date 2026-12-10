@@ -78,10 +78,9 @@ describe("planned partner cost amounts", () => {
     const saved = partnerCostAmountsFrom("80.00", "15.20", "95.20");
     expect(partnerCostAmountsForSubmit(saved)).toEqual({ net: 80, vat: 15.2, gross: 95.2 });
     expect(editPartnerCostAmounts(saved, "net", "90").gross).toBe("105.20");
-    expect(partnerCostAmountsFrom(null, undefined, null)).toMatchObject({
-      net: "0",
-      vat: "0",
-      gross: "0",
-    });
+    expect(partnerCostAmountsFrom(null, undefined, null)).toMatchObject({ net: "", vat: "", gross: "" });
+    const none = partnerCostAmountsFrom("0.00", "0", "0.00");
+    expect(none).toMatchObject({ net: "", vat: "", gross: "" });
+    expect(partnerCostAmountsForSubmit(none)).toEqual({ net: 0, vat: 0, gross: 0 });
   });
 });

@@ -243,3 +243,34 @@ test("the order workspace loads once when the live connection opens (QA C-33)", 
   })), orderId);
   await expect.poll(detailReads).toBeGreaterThan(afterLoad);
 });
+
+test("the planned partner cost editor is a narrow sheet with the amounts in one row", async ({ page }) => {
+  const { order } = await prepare(page);
+  order.leistungen.push({
+    id: "line-partner", description: "Organisation der Behandlung", quantity: "1", unit_price: "550", currency: "EUR",
+    vat_rate: "0", is_cost_passthrough: false, status: "approved", provider_id: null, provider_name: null,
+    doctor_id: null, doctor_name: null, planned_partner_cost_net: "0", planned_partner_cost_vat: "0",
+    planned_partner_cost_gross: "0",
+  });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto(`/orders/${orderId}?section=services`);
+  await page.getByRole("button", { name: "Изменить плановые затраты на партнёра" }).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toContainText("Плановые затраты на партнёра");
+  if (process.env.PARTNER_COST_SHOT) await page.screenshot({ path: process.env.PARTNER_COST_SHOT });
+  // The base sheet width (50vw) used to win over the editor's own max width.
+  const box = await sheet.boundingBox();
+  expect(box?.width ?? 0).toBeLessThanOrEqual(480);
+  await expect(sheet).toContainText("Организация лечения");
+  const net = sheet.getByLabel("Нетто");
+  const vat = sheet.getByLabel("НДС");
+  const gross = sheet.getByLabel("Брутто");
+  // No saved cost starts blank, not with a bare "0".
+  await expect(net).toHaveValue("");
+  const [netBox, vatBox, grossBox] = await Promise.all([net.boundingBox(), vat.boundingBox(), gross.boundingBox()]);
+  expect(Math.abs((netBox?.y ?? 0) - (vatBox?.y ?? 1))).toBeLessThan(2);
+  expect(Math.abs((netBox?.y ?? 0) - (grossBox?.y ?? 1))).toBeLessThan(2);
+  await net.fill("100");
+  await vat.fill("19");
+  await expect(gross).toHaveValue("119.00");
+});
