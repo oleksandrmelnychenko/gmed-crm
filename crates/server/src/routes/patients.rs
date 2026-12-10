@@ -19742,6 +19742,17 @@ async fn get_patient_clinical_pdf(
         Ok(agency) => patient_pdf_brand(agency),
         Err(response) => return response,
     };
+    let specialization_labels =
+        match crate::services::specialization_labels::SpecializationLabels::load(&state.db).await {
+            Ok(labels) => labels,
+            Err(error) => {
+                tracing::error!(error = %error, "load specialization labels for clinical PDF");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to build clinical PDF",
+                );
+            }
+        };
     let context = crate::services::patient_clinical_pdf::ClinicalReportContext {
         russian,
         data,
@@ -19749,6 +19760,7 @@ async fn get_patient_clinical_pdf(
         printed_on: now.format("%d.%m.%Y %H:%M").to_string(),
         brand,
         included_sections,
+        specialization_labels,
     };
     let bytes = match crate::services::patient_clinical_pdf::build_clinical_report_pdf(&context) {
         Ok(bytes) => bytes,

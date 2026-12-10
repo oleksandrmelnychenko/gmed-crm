@@ -20248,6 +20248,19 @@ async fn generate_document(
             let weekday_second_language =
                 treatment_plan_second_language(language, &patient_languages);
             let line_language = weekday_second_language.as_deref().unwrap_or(language);
+            let specialization_labels =
+                match crate::services::specialization_labels::SpecializationLabels::load(&state.db)
+                    .await
+                {
+                    Ok(labels) => labels,
+                    Err(e) => {
+                        tracing::error!(error = %e, "load specialization labels for treatment plan");
+                        return err(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Failed to load appointment context",
+                        );
+                    }
+                };
             let localized_specialization = |row: &sqlx::postgres::PgRow, prefix: &str| {
                 let column = |suffix: &str| {
                     row.try_get::<Option<String>, _>(format!("{prefix}_{suffix}").as_str())
@@ -20278,14 +20291,15 @@ async fn generate_document(
                         "medical" => TreatmentPlanLineKind::MedicalVisit,
                         _ => TreatmentPlanLineKind::OtherAppointment,
                     };
+                    let fachbereich = optional_text("doctor_fachbereich");
                     let specialization = localized_specialization(row, "doctor_spec")
                         .or_else(|| {
-                            // The free-text Fachbereich is German.
-                            if line_language == "de" {
-                                optional_text("doctor_fachbereich")
-                            } else {
-                                None
-                            }
+                            // A catalogue key prints its name (owner
+                            // 2026-12-10); free text is German.
+                            let value = fachbereich.as_deref()?;
+                            specialization_labels
+                                .lookup(value, line_language)
+                                .or_else(|| (line_language == "de").then(|| value.to_string()))
                         })
                         .or_else(|| localized_specialization(row, "provider_spec"));
                     let mut private_names = ["doctor_name", "doctor_last_name", "provider_name"]
@@ -34328,6 +34342,16 @@ async fn load_generated_appointment_scope(
         )
     })?;
 
+    let specialization_labels =
+        crate::services::specialization_labels::SpecializationLabels::load(&state.db)
+            .await
+            .map_err(|error| {
+                tracing::error!(error = %error, "load specialization labels for appointment scope");
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to load appointment document context",
+                )
+            })?;
     let mut dates = BTreeSet::new();
     let mut medical_dates = BTreeSet::new();
     let mut specialties = BTreeSet::new();
@@ -34350,7 +34374,8 @@ async fn load_generated_appointment_scope(
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
         {
-            specialties.insert(specialty);
+            // A catalogue key prints its German name (owner 2026-12-10).
+            specialties.insert(specialization_labels.label(&specialty, "de"));
         }
 
         let provider_name = row

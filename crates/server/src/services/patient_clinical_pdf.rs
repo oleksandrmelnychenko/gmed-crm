@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::medication_labels::{dosage_form_label, route_label};
 use super::patient_pdf_brand::{PatientPdfBrand, append_company_chrome, append_company_footer};
+use super::specialization_labels::SpecializationLabels;
 
 const LEFT: f32 = 25.0;
 const RIGHT: f32 = 185.0;
@@ -26,6 +27,8 @@ pub struct ClinicalReportContext {
     pub brand: PatientPdfBrand,
     /// Stable section keys selected in the download dialog. `None` means all sections.
     pub included_sections: Option<Vec<String>>,
+    /// Catalogue names for a doctor's stored specialisation key.
+    pub specialization_labels: SpecializationLabels,
 }
 
 impl ClinicalReportContext {
@@ -300,15 +303,15 @@ fn doctor_name_with_title(title: &str, name: &str) -> String {
 fn source(context: &ClinicalReportContext, row: &Value) -> Vec<String> {
     let mut result = Vec::new();
     let doctor = doctor_name_with_title(&value(row, "doctor_title"), &value(row, "doctor_name"));
-    let attribution = [
-        doctor,
-        value(row, "doctor_fachbereich"),
-        value(row, "provider_name"),
-    ]
-    .into_iter()
-    .filter(|s| !s.is_empty())
-    .collect::<Vec<_>>()
-    .join(" | ");
+    // The stored key («innere_medizin») printed raw (owner 2026-12-10).
+    let specialty = context
+        .specialization_labels
+        .label(&value(row, "doctor_fachbereich"), context.tx("ru", "de"));
+    let attribution = [doctor, specialty, value(row, "provider_name")]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ");
     field(
         &mut result,
         context.tx("Врач / учреждение", "Arzt / Einrichtung"),
@@ -1376,6 +1379,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn doctor_specialty_key_prints_its_catalogue_name() {
+        let row = json!({
+            "doctor_title": "Dr.",
+            "doctor_name": "Herr Thomas Platzer",
+            "doctor_fachbereich": "innere_medizin",
+            "provider_name": "Klinikum DEMO",
+        });
+        for (russian, expected) in [
+            (
+                false,
+                "Herr Dr. Thomas Platzer | Innere Medizin | Klinikum DEMO",
+            ),
+            (
+                true,
+                "Herr Dr. Thomas Platzer | Внутренние болезни | Klinikum DEMO",
+            ),
+        ] {
+            let lines = source(&example(russian), &row).join("\n");
+            assert!(lines.contains(expected), "{lines}");
+            assert!(!lines.contains("innere_medizin"), "{lines}");
+        }
+        let free_text =
+            json!({"doctor_name": "Max Muster", "doctor_fachbereich": "Sportmedizin (privat)"});
+        let lines = source(&example(true), &free_text).join("\n");
+        assert!(
+            lines.contains("Max Muster | Sportmedizin (privat)"),
+            "{lines}"
+        );
+    }
+
     /// QA 2026-10-12 B2-03: a heading near the page bottom moves to the next
     /// page with its first entry instead of ending the page alone while the
     /// entry starts there as "(Fortsetzung)"; the ingredient reads
@@ -1506,6 +1540,12 @@ mod tests {
             printed_on: "06.09.2026 15:00".into(),
             printed_by: "GMED DEMO".into(),
             included_sections: None,
+            specialization_labels: SpecializationLabels::from_rows([(
+                "innere_medizin".to_string(),
+                Some("Innere Medizin".to_string()),
+                Some("Internal medicine".to_string()),
+                Some("Внутренние болезни".to_string()),
+            )]),
             brand: PatientPdfBrand {
                 name: "GMED - Agentur für Patientenbetreuung".into(),
                 responsible_person: "Heorhii Hudiiev".into(),
