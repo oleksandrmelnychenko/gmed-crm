@@ -907,6 +907,18 @@ export function OrderVisitPlanner({
     `${a.date} ${minutesToTime(a.start)}`.localeCompare(`${b.date} ${minutesToTime(b.start)}`),
   );
   const doctorName = (doctor: PlanningDoctor) => doctor.doctorName ?? doctor.providerName;
+  // A new «Весь день» visit is a chip in its days' header, as a stored one.
+  const timedDrafts = drafts.filter((draft) => !draft.allDay);
+  const allDayDrafts = drafts.filter((draft) => draft.allDay);
+  const allDayChipClass =
+    "mt-1 block truncate rounded border border-sky-200 bg-sky-50 px-1 py-0.5 text-left text-[11px] font-normal text-sky-900 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-100";
+  const draftWhenLabel = (draft: DraftVisit) => {
+    if (!draft.allDay) return draftSpanLabel(draft);
+    const endDate = draftSpan(draft).end_date;
+    return endDate
+      ? `${tx("Весь день", "Ganztägig")} – ${plannedDayLabel(endDate, lang)}`
+      : tx("Весь день", "Ganztägig");
+  };
 
   const totalHeight = slots.length * ROW_PX;
   const toneOf = (doctor: PlanningDoctor) =>
@@ -951,8 +963,10 @@ export function OrderVisitPlanner({
   })();
   const popoverDate = popover?.kind === "slot" ? popover.date : activeAnchor?.date ?? null;
   const popoverStart = popover?.kind === "slot" ? popover.start : activeAnchor?.start ?? null;
-  // A stored all-day visit is a chip in the day header: its editor hangs from there.
-  const popoverInHeader = popover?.kind === "visit" && Boolean(editingVisit?.detail.all_day);
+  // A stored or new all-day visit is a chip in the day header: its editor hangs from there.
+  const popoverInHeader =
+    (popover?.kind === "visit" && Boolean(editingVisit?.detail.all_day)) ||
+    (popover?.kind === "draft" && Boolean(activeDraft?.allDay));
   // A timed visit just marked «Весь день» keeps the editor at its stored time.
   const popoverAnchorStart =
     popover?.kind === "visit" && activeDraft?.allDay && editingVisit && !editingVisit.detail.all_day
@@ -1219,10 +1233,11 @@ export function OrderVisitPlanner({
           orderPeriod,
         });
     const allDay = Boolean(activeDraft.allDay);
-    // «Весь день» as in the appointment form: an existing visit outside a series
-    // (new grid visits are created with times).
+    // «Весь день» as in the appointment form: a new grid visit, or an existing
+    // one outside a series.
     const allDayEditable =
-      popover.kind === "visit" && Boolean(editingVisit) && !editingVisit?.detail.recurrence_series_id;
+      popover.kind === "draft" ||
+      (popover.kind === "visit" && Boolean(editingVisit) && !editingVisit?.detail.recurrence_series_id);
     return frame(
       "order-visit-planner-editor",
       cn(
@@ -1406,7 +1421,7 @@ export function OrderVisitPlanner({
               const next = draftWithAllDay(
                 activeDraft,
                 Boolean(patch.allDay),
-                editingVisit ? draftFromVisit(editingVisit.detail) : null,
+                popover.kind === "visit" && editingVisit ? draftFromVisit(editingVisit.detail) : null,
               );
               endDateRefusal.reset();
               setEndTimeError(null);
@@ -1901,6 +1916,7 @@ export function OrderVisitPlanner({
           <div className="sticky left-0 top-0 z-30 border-b border-border/70 bg-card" />
           {days.map((day) => {
             const stays = allDayBusy.filter((slot) => appointmentCoversDay(slot, day));
+            const dayAllDayDrafts = allDayDrafts.filter((draft) => appointmentCoversDay(draftSpan(draft), day));
             return (
               <div
                 key={day}
@@ -1910,6 +1926,27 @@ export function OrderVisitPlanner({
                   <span ref={bindPopoverAnchor} aria-hidden="true" className="pointer-events-none absolute inset-0" />
                 ) : null}
                 {plannedDayLabel(day, lang)}
+                {dayAllDayDrafts.map((draft) => {
+                  const text = `${tx("Весь день", "Ganztägig")}: ${draft.title || draftDoctorsLabel(draft)}`;
+                  return (
+                    <button
+                      key={draft.key}
+                      type="button"
+                      data-testid="order-visit-planner-all-day-draft"
+                      title={[text, draftDoctorsLabel(draft)].join(" · ")}
+                      disabled={saving}
+                      onClick={() => setPopover({ kind: "draft", key: draft.key, day })}
+                      className={cn(
+                        allDayChipClass,
+                        "w-full cursor-pointer border-dashed hover:underline",
+                        conflictText(draft) && "ring-2 ring-rose-500",
+                        popover?.kind === "draft" && popover.key === draft.key && "ring-2 ring-orange-500",
+                      )}
+                    >
+                      {text}
+                    </button>
+                  );
+                })}
                 {stays.map((slot, index) => {
                   const text = `${tx("Весь день", "Ganztägig")}: ${slot.title ?? tx("Приём пациента", "Termin des Patienten")}`;
                   const who = [slot.provider_name, slot.doctor_name].filter(Boolean).join(" · ");
@@ -1917,8 +1954,7 @@ export function OrderVisitPlanner({
                     appointmentsHref && slot.same_order && slot.id
                       ? `${appointmentsHref}&appointment=${encodeURIComponent(slot.id)}`
                       : null;
-                  const chipClass =
-                    "mt-1 block truncate rounded border border-sky-200 bg-sky-50 px-1 py-0.5 text-left text-[11px] font-normal text-sky-900 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-100";
+                  const chipClass = allDayChipClass;
                   // A visit of this order opens in the grid's editor, as a timed one does.
                   const editId = slot.same_order && slot.id && editableVisitIds?.has(slot.id) ? slot.id : null;
                   if (editId) {
@@ -1978,7 +2014,7 @@ export function OrderVisitPlanner({
             )}
           </div>
           {days.map((day, dayIndex) => {
-            const covered = coveredSlotStarts(day, timedBusy, drafts);
+            const covered = coveredSlotStarts(day, timedBusy, timedDrafts);
             const taken = patientTakenSlotStarts(day, timedBusy);
             // Every visit that touches the day, with its part of it: one that
             // began the day before takes the morning, one that ends later the evening.
@@ -1986,7 +2022,7 @@ export function OrderVisitPlanner({
               const segment = gridDaySegment(slot, day);
               return segment ? [{ slot, segment, id: `busy-${index}` }] : [];
             });
-            const dayDrafts = drafts.flatMap((draft) => {
+            const dayDrafts = timedDrafts.flatMap((draft) => {
               const span = draftSpan(draft);
               const segment = gridDaySegment(span, day);
               return segment ? [{ draft, span, segment }] : [];
@@ -2442,7 +2478,7 @@ export function OrderVisitPlanner({
                     >
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <span className="font-semibold text-foreground">{plannedDayLabel(draft.date, lang)}</span>
-                        <span className="font-mono text-xs tabular-nums text-muted-foreground">{draftSpanLabel(draft)}</span>
+                        <span className="font-mono text-xs tabular-nums text-muted-foreground">{draftWhenLabel(draft)}</span>
                       </div>
                       <div className="min-w-0 break-words font-medium text-foreground">
                         {draftDoctorsLabel(draft)}
@@ -2503,7 +2539,7 @@ export function OrderVisitPlanner({
                         className="cursor-pointer border-t border-border/60 hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <td className="px-3 py-1.5">{plannedDayLabel(draft.date, lang)}</td>
-                        <td className="px-3 py-1.5 tabular-nums">{draftSpanLabel(draft)}</td>
+                        <td className="px-3 py-1.5 tabular-nums">{draftWhenLabel(draft)}</td>
                         <td className="px-3 py-1.5">{draftDoctorsLabel(draft)}</td>
                         <td className="px-3 py-1.5">{draft.title || "—"}</td>
                         <td className="px-3 py-1.5">

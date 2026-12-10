@@ -58,6 +58,24 @@ export function normalizeAppointmentTimePair(
 }
 
 /**
+ * The times a new visit sends: none for an all-day visit, which says so with
+ * `all_day` (client list 2026-12-10); a visit with times leaves the mark out.
+ * The appointment form and the order grid's batch send them alike.
+ */
+export function appointmentCreateTimes(
+  allDay: boolean | null | undefined,
+  timeStart: string | null | undefined,
+  timeEnd: string | null | undefined,
+) {
+  const times = serializeAppointmentTimes(timeStart, timeEnd);
+  return {
+    time_start: allDay ? null : times.timeStart,
+    time_end: allDay ? null : times.timeEnd,
+    ...(allDay ? { all_day: true as const } : {}),
+  };
+}
+
+/**
  * The times an update sends: none for an all-day visit, which says so with
  * `all_day` (client list 2026-12-10); a visit with times sends `false`.
  */

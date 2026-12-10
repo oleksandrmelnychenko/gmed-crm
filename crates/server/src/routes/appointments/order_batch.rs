@@ -29,9 +29,10 @@ use uuid::Uuid;
 use super::{
     AppointmentSpan, BookingNoticeTarget, InterpreterBookingNotice,
     acquire_appointment_schedule_locks, appointment_write_error_response,
-    ensure_appointment_order_link_allowed, ensure_no_overlapping_appointments_in_tx,
-    ensure_patient_access, ensure_patient_change_access, ensure_provider_accepts_new_work, err,
-    err_with_details, insert_interpreter_booking_notifications, load_active_interpreter_role,
+    ensure_all_day_without_times, ensure_appointment_order_link_allowed,
+    ensure_no_overlapping_appointments_in_tx, ensure_patient_access, ensure_patient_change_access,
+    ensure_provider_accepts_new_work, err, err_with_details,
+    insert_interpreter_booking_notifications, load_active_interpreter_role,
     parse_optional_end_date, parse_optional_time, publish_appointment_notifications,
     validate_appointment_time_range, validate_provider_doctor_context,
 };
@@ -59,8 +60,12 @@ pub(super) struct BatchVisit {
     date: String,
     /// The day the visit ends when that is later than `date`.
     end_date: Option<String>,
-    time_start: String,
-    time_end: String,
+    /// Required unless `all_day`.
+    time_start: Option<String>,
+    time_end: Option<String>,
+    /// «Весь день» (owner 2026-12-10): no times, as in `POST /appointments`.
+    #[serde(default)]
+    all_day: bool,
     /// The visit's own mark; a chosen interpreter implies it.
     interpreter_needed: Option<bool>,
     interpreter_id: Option<Uuid>,
@@ -85,8 +90,10 @@ pub(super) struct PlannedSlot {
     pub(super) date: chrono::NaiveDate,
     /// `None` for a visit that ends on its first day.
     pub(super) end_date: Option<chrono::NaiveDate>,
-    pub(super) time_start: chrono::NaiveTime,
-    pub(super) time_end: chrono::NaiveTime,
+    /// `None` (both) for an all-day visit.
+    pub(super) time_start: Option<chrono::NaiveTime>,
+    pub(super) time_end: Option<chrono::NaiveTime>,
+    pub(super) all_day: bool,
     pub(super) doctor_ids: Vec<Uuid>,
     pub(super) additional_doctors: Vec<super::AdditionalAppointmentDoctorInput>,
     pub(super) interpreter_id: Option<Uuid>,
@@ -94,18 +101,14 @@ pub(super) struct PlannedSlot {
 
 impl PlannedSlot {
     fn span(&self) -> AppointmentSpan {
-        AppointmentSpan::new(
-            self.date,
-            self.end_date,
-            Some(self.time_start),
-            Some(self.time_end),
-        )
+        AppointmentSpan::new(self.date, self.end_date, self.time_start, self.time_end)
     }
 }
 
 /// Two visits of the batch that overlap, and who would be in two places:
-/// always the patient (every visit is the order patient's), and the doctor
-/// or the interpreter when both visits name the same one.
+/// the patient (every visit is the order patient's) unless one of them is an
+/// all-day visit, the frame of the others (as the shared overlap check), and
+/// the doctor or the interpreter when both visits name the same one.
 #[derive(Debug, PartialEq)]
 pub(super) struct BatchOverlap {
     pub(super) first: usize,
@@ -120,12 +123,18 @@ pub(super) fn batch_overlaps(slots: &[PlannedSlot]) -> Vec<BatchOverlap> {
             if !a.span().overlaps(&b.span()) {
                 continue;
             }
-            let mut scopes = vec!["patient"];
+            let mut scopes = Vec::new();
+            if !a.all_day && !b.all_day {
+                scopes.push("patient");
+            }
             if a.doctor_ids.iter().any(|id| b.doctor_ids.contains(id)) {
                 scopes.push("doctor");
             }
             if a.interpreter_id.is_some() && a.interpreter_id == b.interpreter_id {
                 scopes.push("interpreter");
+            }
+            if scopes.is_empty() {
+                continue;
             }
             found.push(BatchOverlap {
                 first,
@@ -181,6 +190,22 @@ async fn failure_from_response(
         object.insert("code".to_string(), serde_json::json!(code));
     }
     body
+}
+
+/// A coded refusal of a shared rule (`{ error: code, message }`) as one
+/// entry of the failure list, its code kept, so the batch answers as
+/// `POST /appointments` does.
+async fn coded_failure(index: usize, response: axum::response::Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap_or_default();
+    let body: serde_json::Value =
+        serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::json!({}));
+    failure(
+        index,
+        body["error"].as_str().unwrap_or("invalid"),
+        body["message"].as_str().unwrap_or("Refused"),
+    )
 }
 
 /// The answer when something is refused: a dry run reports it as a plan that
@@ -328,23 +353,29 @@ pub(super) async fn create_order_appointments(
             failures.push(failure(index, "invalid", "Invalid date (YYYY-MM-DD)"));
             continue;
         };
-        let times = parse_optional_time(Some(&item.time_start))
-            .and_then(|start| parse_optional_time(Some(&item.time_end)).map(|end| (start, end)));
+        let times = parse_optional_time(item.time_start.as_deref()).and_then(|start| {
+            parse_optional_time(item.time_end.as_deref()).map(|end| (start, end))
+        });
         let (time_start, time_end) = match times {
-            Ok((Some(start), Some(end))) => (start, end),
-            Ok(_) => {
-                failures.push(failure(
-                    index,
-                    "invalid",
-                    "time_start and time_end are required",
-                ));
-                continue;
-            }
+            Ok(value) => value,
             Err(message) => {
                 failures.push(failure(index, "invalid", message));
                 continue;
             }
         };
+        if let Err(resp) = ensure_all_day_without_times(item.all_day, time_start, time_end) {
+            failures.push(coded_failure(index, resp).await);
+            continue;
+        }
+        // A grid visit has its times, unless it takes its days whole.
+        if !item.all_day && (time_start.is_none() || time_end.is_none()) {
+            failures.push(failure(
+                index,
+                "invalid",
+                "time_start and time_end are required",
+            ));
+            continue;
+        }
         let end_date = match parse_optional_end_date(item.end_date.as_deref(), date) {
             Ok(value) => value,
             Err(message) => {
@@ -352,9 +383,7 @@ pub(super) async fn create_order_appointments(
                 continue;
             }
         };
-        if let Err(message) =
-            validate_appointment_time_range(Some(time_start), Some(time_end), end_date)
-        {
+        if let Err(message) = validate_appointment_time_range(time_start, time_end, end_date) {
             failures.push(failure(index, "invalid", message));
             continue;
         }
@@ -461,6 +490,7 @@ pub(super) async fn create_order_appointments(
                 end_date,
                 time_start,
                 time_end,
+                all_day: item.all_day,
                 doctor_ids,
                 additional_doctors,
                 interpreter_id: item.interpreter_id,
@@ -543,10 +573,10 @@ pub(super) async fn create_order_appointments(
             &slot.doctor_ids,
             slot.date,
             slot.end_date,
-            Some(slot.time_start),
-            Some(slot.time_end),
+            slot.time_start,
+            slot.time_end,
             &[],
-            false,
+            slot.all_day,
         )
         .await
         {
@@ -582,8 +612,8 @@ pub(super) async fn create_order_appointments(
         // A visit of an order waits for the plan's release to the portal
         // (owner decision 2026-11-02), as in `POST /appointments`.
         let inserted = sqlx::query(
-            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, title, date, time_start, time_end, location, notes, created_by, interpreter_response, interpreter_needed, portal_released_at, patient_plan_text, patient_preparation_note, end_date)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,'medical',$8,$9,$10,$11,$12,$13,$14,$15,$16,NULL,$17,$18,$19)",
+            "INSERT INTO appointments (id, patient_id, provider_id, doctor_id, owner_user_id, interpreter_id, order_id, appointment_type, title, date, time_start, time_end, location, notes, created_by, interpreter_response, interpreter_needed, portal_released_at, patient_plan_text, patient_preparation_note, end_date, all_day)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,'medical',$8,$9,$10,$11,$12,$13,$14,$15,$16,NULL,$17,$18,$19,$20)",
         )
         .bind(appointment_id)
         .bind(patient_id)
@@ -605,6 +635,7 @@ pub(super) async fn create_order_appointments(
         .bind(trimmed(item.patient_plan_text.as_deref()))
         .bind(trimmed(item.patient_preparation_note.as_deref()))
         .bind(slot.end_date)
+        .bind(slot.all_day)
         .execute(&mut *tx)
         .await;
         if let Err(e) = inserted {
@@ -644,6 +675,7 @@ pub(super) async fn create_order_appointments(
                     "interpreter_id": slot.interpreter_id,
                     "interpreter_needed": interpreter_needed,
                     "end_date": slot.end_date,
+                    "all_day": slot.all_day,
                     "batch": true,
                     "batch_size": batch_size,
                 }),
@@ -946,8 +978,9 @@ mod tests {
         PlannedSlot {
             date: chrono::NaiveDate::from_ymd_opt(2026, 11, day).unwrap(),
             end_date: None,
-            time_start: chrono::NaiveTime::parse_from_str(start, "%H:%M").unwrap(),
-            time_end: chrono::NaiveTime::parse_from_str(end, "%H:%M").unwrap(),
+            time_start: chrono::NaiveTime::parse_from_str(start, "%H:%M").ok(),
+            time_end: chrono::NaiveTime::parse_from_str(end, "%H:%M").ok(),
+            all_day: false,
             doctor_ids: doctor.into_iter().collect(),
             additional_doctors: Vec::new(),
             interpreter_id: interpreter,
@@ -986,6 +1019,28 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].first, found[0].second), (0, 1));
         assert_eq!(found[0].scopes, vec!["patient", "doctor"]);
+    }
+
+    #[test]
+    fn an_all_day_visit_frames_the_patient_but_still_holds_its_doctor() {
+        let doctor = Some(Uuid::new_v4());
+        let mut stay = slot(16, "", "", doctor, None);
+        stay.all_day = true;
+        stay.end_date = chrono::NaiveDate::from_ymd_opt(2026, 11, 17);
+        let found = batch_overlaps(&[
+            stay,
+            slot(16, "09:00", "10:00", Some(Uuid::new_v4()), None),
+            slot(17, "11:00", "12:00", doctor, None),
+            slot(18, "09:00", "10:00", doctor, None),
+        ]);
+        assert_eq!(
+            found,
+            vec![BatchOverlap {
+                first: 0,
+                second: 2,
+                scopes: vec!["doctor"],
+            }]
+        );
     }
 
     #[test]

@@ -3642,8 +3642,8 @@ async fn create_appointment(
         return appointment_time_range_refusal(message);
     }
     let all_day = body.all_day;
-    if all_day && (time_start.is_some() || time_end.is_some()) {
-        return all_day_with_times_refused();
+    if let Err(resp) = ensure_all_day_without_times(all_day, time_start, time_end) {
+        return resp;
     }
 
     let recurrence = match parse_appointment_recurrence(&body, date) {
@@ -15715,7 +15715,9 @@ fn normalize_optional_text(value: Option<String>) -> Option<String> {
     }
 }
 
-fn parse_optional_time(value: Option<&str>) -> Result<Option<chrono::NaiveTime>, &'static str> {
+pub(crate) fn parse_optional_time(
+    value: Option<&str>,
+) -> Result<Option<chrono::NaiveTime>, &'static str> {
     match value {
         Some(raw) if !raw.trim().is_empty() => chrono::NaiveTime::parse_from_str(raw, "%H:%M")
             .map(Some)
@@ -15876,13 +15878,30 @@ fn appointment_span_from_row(row: &sqlx::postgres::PgRow) -> Option<AppointmentS
     ))
 }
 
+pub(crate) const APPOINTMENT_ALL_DAY_WITH_TIMES: &str =
+    "An all-day appointment has no start or end time";
+
 /// An all-day visit has no times (client list 2026-12-10).
 fn all_day_with_times_refused() -> axum::response::Response {
     coded_err(
         StatusCode::UNPROCESSABLE_ENTITY,
         "appointment_all_day_with_times",
-        "An all-day appointment has no start or end time",
+        APPOINTMENT_ALL_DAY_WITH_TIMES,
     )
+}
+
+/// The rule of `all_day` for the times of a new visit, shared by
+/// `POST /appointments`, the order grid's batch and its draft: an all-day
+/// visit has none.
+pub(crate) fn ensure_all_day_without_times(
+    all_day: bool,
+    time_start: Option<chrono::NaiveTime>,
+    time_end: Option<chrono::NaiveTime>,
+) -> Result<(), axum::response::Response> {
+    if all_day && (time_start.is_some() || time_end.is_some()) {
+        return Err(all_day_with_times_refused());
+    }
+    Ok(())
 }
 
 /// An all-day visit (a stay) is one row, like a visit over several days.

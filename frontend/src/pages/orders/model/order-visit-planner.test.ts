@@ -16,6 +16,8 @@ import {
   busyWindowEnd,
   dedupeBusySlots,
   draftConflicts,
+  draftWithAllDay,
+  allDayDraftDuration,
   draftDurationForEnd,
   draftDurationForEndTime,
   draftForStartChange,
@@ -932,5 +934,47 @@ describe("splitAllDayBusy", () => {
     expect(
       patientTakenSlotStarts("2026-12-11", splitAllDayBusy([{ ...base, all_day: true, scopes: ["patient"] }]).timedBusy).size,
     ).toBe(0);
+  });
+});
+
+describe("a new «Весь день» grid visit (owner 2026-12-10)", () => {
+  const stay = {
+    ...newDraft("stay", mueller, "2026-12-10", 540),
+    ...draftWithAllDay(newDraft("stay", mueller, "2026-12-10", 540), true),
+    title: "Stationärer Aufenthalt",
+  };
+  const longStay = { ...stay, duration: allDayDraftDuration("2026-12-10", "2026-12-12") };
+
+  it("is sent with all_day and without times, as the appointment form sends it", () => {
+    const [item, timed] = batchPayload([longStay, newDraft("t", schmidt, "2026-12-11", 600)], false).items;
+    expect(item).toMatchObject({ date: "2026-12-10", end_date: "2026-12-12", time_start: null, time_end: null, all_day: true });
+    expect(timed).toMatchObject({ time_start: "10:00", time_end: "11:00" });
+    expect(timed).not.toHaveProperty("all_day");
+  });
+
+  it("frames the patient's other visits but keeps its doctor's time", () => {
+    const sameDoctor = newDraft("a", mueller, "2026-12-11", 600);
+    const otherDoctor = newDraft("b", schmidt, "2026-12-11", 540);
+    const conflicts = draftConflicts([longStay, sameDoctor, otherDoctor], [
+      busy({ scopes: ["patient"], date: "2026-12-12", time_start: "09:00", time_end: "10:00" }),
+    ]);
+    expect([...conflicts.get("stay")!]).toEqual(["doctor"]);
+    expect([...conflicts.get("a")!]).toEqual(["doctor"]);
+    expect(conflicts.has("b")).toBe(false);
+    const details = draftConflictDetails([longStay, otherDoctor], []);
+    expect(details.has("stay")).toBe(false);
+    expect(coveredSlotStarts("2026-12-11", [], [longStay]).size).toBe(0);
+  });
+
+  it("stays all-day in a lead order's saved draft", () => {
+    const saved = draftSavePayload([longStay]).items[0];
+    expect(saved).toMatchObject({ time_start: null, time_end: null, all_day: true, end_date: "2026-12-12" });
+    const [back] = draftsFromSaved([
+      { id: "s1", provider_id: mueller.providerId, provider_name: mueller.providerName, doctor_id: mueller.doctorId,
+        doctor_name: mueller.doctorName, title: "Stationärer Aufenthalt", date: "2026-12-10", end_date: "2026-12-12",
+        time_start: null, time_end: null, all_day: true, interpreter_needed: false, interpreter_id: null },
+    ]);
+    expect(back).toMatchObject({ allDay: true, start: 0, duration: longStay.duration });
+    expect(draftSavePayload([back]).items[0]).toMatchObject({ time_start: null, all_day: true });
   });
 });

@@ -44,8 +44,12 @@ struct DraftItem {
     date: String,
     /// The day the visit ends when that is later than `date`.
     end_date: Option<String>,
-    time_start: String,
-    time_end: String,
+    /// Required unless `all_day`.
+    time_start: Option<String>,
+    time_end: Option<String>,
+    /// «Весь день» (owner 2026-12-10): no times, as the visit it becomes.
+    #[serde(default)]
+    all_day: bool,
     #[serde(default)]
     interpreter_needed: bool,
     interpreter_id: Option<Uuid>,
@@ -64,38 +68,45 @@ pub(super) struct DraftSlot {
     pub(super) date: chrono::NaiveDate,
     /// `None` for a visit that ends on its first day.
     pub(super) end_date: Option<chrono::NaiveDate>,
-    pub(super) time_start: chrono::NaiveTime,
-    pub(super) time_end: chrono::NaiveTime,
+    /// `None` (both) for an all-day line.
+    pub(super) time_start: Option<chrono::NaiveTime>,
+    pub(super) time_end: Option<chrono::NaiveTime>,
+    pub(super) all_day: bool,
 }
 
 pub(super) fn parse_draft_slot(
     title: &str,
     date: &str,
     end_date: Option<&str>,
-    time_start: &str,
-    time_end: &str,
+    time_start: Option<&str>,
+    time_end: Option<&str>,
+    all_day: bool,
 ) -> Result<DraftSlot, &'static str> {
     if title.trim().is_empty() {
         return Err("title is required");
     }
     let date = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
         .map_err(|_| "Invalid date (YYYY-MM-DD)")?;
-    let time_start = chrono::NaiveTime::parse_from_str(time_start, "%H:%M")
-        .map_err(|_| "Invalid time (HH:MM)")?;
-    let time_end =
-        chrono::NaiveTime::parse_from_str(time_end, "%H:%M").map_err(|_| "Invalid time (HH:MM)")?;
+    let time_start = crate::routes::appointments::parse_optional_time(time_start)?;
+    let time_end = crate::routes::appointments::parse_optional_time(time_end)?;
+    // The visit's rules: an all-day line has no times, any other has both.
+    if crate::routes::appointments::ensure_all_day_without_times(all_day, time_start, time_end)
+        .is_err()
+    {
+        return Err(crate::routes::appointments::APPOINTMENT_ALL_DAY_WITH_TIMES);
+    }
+    if !all_day && (time_start.is_none() || time_end.is_none()) {
+        return Err("time_start and time_end are required");
+    }
     // The same span rules as a visit: a later end day lifts the time order.
     let end_date = crate::routes::appointments::parse_optional_end_date(end_date, date)?;
-    crate::routes::appointments::validate_appointment_time_range(
-        Some(time_start),
-        Some(time_end),
-        end_date,
-    )?;
+    crate::routes::appointments::validate_appointment_time_range(time_start, time_end, end_date)?;
     Ok(DraftSlot {
         date,
         end_date,
         time_start,
         time_end,
+        all_day,
     })
 }
 
@@ -123,7 +134,7 @@ async fn list_visit_drafts(
     let rows = match sqlx::query(
         r#"SELECT draft.id, draft.provider_id, provider.name AS provider_name,
                   draft.doctor_id, doctor.name AS doctor_name, draft.title, draft.date,
-                  draft.end_date, draft.time_start, draft.time_end, draft.interpreter_needed, draft.interpreter_id,
+                  draft.end_date, draft.time_start, draft.time_end, draft.all_day, draft.interpreter_needed, draft.interpreter_id,
                   interpreter.name AS interpreter_name,
                   draft.patient_plan_text, draft.patient_preparation_note,
                   COALESCE(extra_doctors.additional_doctors, '[]'::jsonb) AS additional_doctors
@@ -148,7 +159,7 @@ async fn list_visit_drafts(
            ) extra_doctors ON TRUE
            LEFT JOIN users interpreter ON interpreter.id = draft.interpreter_id
            WHERE draft.order_id = $1
-           ORDER BY draft.position, draft.date, draft.time_start"#,
+           ORDER BY draft.position, draft.date, draft.time_start NULLS FIRST"#,
     )
     .bind(order_id)
     .fetch_all(&state.db)
@@ -161,9 +172,9 @@ async fn list_visit_drafts(
         }
     };
     let time = |row: &sqlx::postgres::PgRow, name: &str| {
-        row.try_get::<chrono::NaiveTime, _>(name)
-            .map(|value| value.format("%H:%M").to_string())
+        row.try_get::<Option<chrono::NaiveTime>, _>(name)
             .unwrap_or_default()
+            .map(|value| value.format("%H:%M").to_string())
     };
     let items: Vec<serde_json::Value> = rows
         .iter()
@@ -182,6 +193,7 @@ async fn list_visit_drafts(
                 "time_start": time(row, "time_start"),
                 "time_end": time(row, "time_end"),
                 "end_date": row.try_get::<Option<chrono::NaiveDate>, _>("end_date").unwrap_or_default().map(|value| value.to_string()),
+                "all_day": row.try_get::<bool, _>("all_day").unwrap_or(false),
                 "interpreter_needed": row.try_get::<bool, _>("interpreter_needed").unwrap_or(false),
                 "interpreter_id": row.try_get::<Option<Uuid>, _>("interpreter_id").unwrap_or_default(),
                 "interpreter_name": row.try_get::<Option<String>, _>("interpreter_name").unwrap_or_default(),
@@ -222,8 +234,9 @@ async fn replace_visit_drafts(
             &item.title,
             &item.date,
             item.end_date.as_deref(),
-            &item.time_start,
-            &item.time_end,
+            item.time_start.as_deref(),
+            item.time_end.as_deref(),
+            item.all_day,
         ) {
             Ok(slot) => slots.push(slot),
             Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, message),
@@ -338,8 +351,8 @@ async fn replace_visit_drafts(
         let inserted = sqlx::query_scalar::<_, Uuid>(
             r#"INSERT INTO order_visit_drafts (order_id, provider_id, doctor_id, title, date,
                     time_start, time_end, interpreter_needed, interpreter_id, position, created_by,
-                    patient_plan_text, patient_preparation_note, end_date)
-               SELECT $1, $2, doctor.id, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
+                    patient_plan_text, patient_preparation_note, end_date, all_day)
+               SELECT $1, $2, doctor.id, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
                FROM providers provider
                LEFT JOIN provider_doctors doctor
                  ON doctor.id = $3
@@ -380,6 +393,7 @@ async fn replace_visit_drafts(
                 .filter(|text| !text.is_empty()),
         )
         .bind(slot.end_date)
+        .bind(slot.all_day)
         .fetch_optional(&mut *tx)
         .await;
         let draft_id = match inserted {
@@ -463,6 +477,49 @@ async fn replace_visit_drafts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_draft_slot(
+        title: &str,
+        date: &str,
+        end_date: Option<&str>,
+        time_start: &str,
+        time_end: &str,
+    ) -> Result<DraftSlot, &'static str> {
+        super::parse_draft_slot(
+            title,
+            date,
+            end_date,
+            Some(time_start),
+            Some(time_end),
+            false,
+        )
+    }
+
+    #[test]
+    fn an_all_day_draft_line_has_no_times() {
+        let slot =
+            super::parse_draft_slot("Klinik", "2026-12-01", Some("2026-12-03"), None, None, true)
+                .expect("all-day draft");
+        assert_eq!(
+            (slot.time_start, slot.time_end, slot.all_day),
+            (None, None, true)
+        );
+        assert_eq!(
+            super::parse_draft_slot(
+                "Klinik",
+                "2026-12-01",
+                None,
+                Some("09:00"),
+                Some("10:00"),
+                true
+            ),
+            Err(crate::routes::appointments::APPOINTMENT_ALL_DAY_WITH_TIMES)
+        );
+        assert_eq!(
+            super::parse_draft_slot("Klinik", "2026-12-01", None, None, None, false),
+            Err("time_start and time_end are required")
+        );
+    }
 
     #[test]
     fn a_draft_line_needs_a_title_a_day_and_a_forward_time_range() {

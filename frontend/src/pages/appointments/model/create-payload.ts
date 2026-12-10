@@ -5,8 +5,8 @@ import {
   normalizeAppointmentEndDate,
 } from "./appointment-span";
 import {
+  appointmentCreateTimes,
   hasPairedAppointmentTimes,
-  serializeAppointmentTimes,
 } from "./date-time";
 import type { AppointmentFormState } from "./types";
 import { parsePositiveIntegerInput } from "./workflow-helpers";
@@ -123,7 +123,6 @@ export function buildCreateAppointmentPayload(
   repeatInterval = parsePositiveIntegerInput(form.repeatInterval),
   repeatCount = parsePositiveIntegerInput(form.repeatCount),
 ) {
-  const times = serializeAppointmentTimes(form.timeStart, form.timeEnd);
   const additionalDoctors = serializeAdditionalDoctors(form);
   const recurrenceUntil =
     form.repeatEnabled &&
@@ -162,9 +161,7 @@ export function buildCreateAppointmentPayload(
     title: form.title.trim(),
     date: form.date,
     end_date: normalizeAppointmentEndDate(form.date, form.endDate),
-    time_start: form.allDay ? null : times.timeStart,
-    time_end: form.allDay ? null : times.timeEnd,
-    ...(form.allDay ? { all_day: true } : {}),
+    ...appointmentCreateTimes(form.allDay, form.timeStart, form.timeEnd),
     location: form.location.trim() || null,
     category: form.category.trim() || null,
     notes: form.notes.trim() || null,

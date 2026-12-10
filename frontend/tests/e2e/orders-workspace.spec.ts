@@ -104,6 +104,7 @@ async function prepare(page: Page, lang = "ru") {
     if (path.includes("taxonomy")) body = {nodes:[]};
     if (path === "/stats/overview") body = {};
     if (path === "/portal-requests/summary") body = {patients: {subjects: 0, requests: 0}, leads: {subjects: 0, requests: 0}};
+    if (path === "/patients/birthdays/today") body = {count: 0};
     await route.fulfill({json:body});
   });
   return {order, economics, writes, errors};
@@ -797,6 +798,79 @@ test("planning lays doctors out on the grid and creates every visit at once (pla
   await page.getByTestId("order-planning-step-tab-plan").click();
   await expect(portal).toBeVisible();
   await expect(portal.getByTestId("order-plan-release-blocker")).toHaveCount(0);
+});
+
+test("a new grid visit marked «Весь день» sits in the day header and is created without times (owner 2026-12-10)", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-11-13T09:00:00+01:00"));
+  await prepare(page);
+  const batches: Array<{dry_run: boolean; items: Array<Record<string, unknown>>}> = [];
+  await page.route(`**/api/v1/orders/${orderId}/pipeline`, route => route.fulfill({json: {
+    order_id: orderId, phase: "intake", status: "active", stages: [], medical: {visible: false, required: false},
+    care_team: [
+      {provider_id: "klinik", provider_name: "Klinik Nord", provider_type: "medical", doctor_id: "weber", doctor_name: "Dr. Weber",
+       doctor_title: null, doctor_specialty: null, services: 1, appointments: 1},
+      {provider_id: "klinik", provider_name: "Klinik Nord", provider_type: "medical", doctor_id: "klein", doctor_name: "Dr. Klein",
+       doctor_title: null, doctor_specialty: null, services: 1, appointments: 0},
+    ],
+    appointments: [
+      {id: "visit-1", title: "Kardiologie", appointment_type: "medical", date: "2026-11-16", time_start: "08:30", time_end: "09:30",
+       status: "planned", location: "Klinik Nord", provider_id: "klinik", provider_name: "Klinik Nord", doctor_id: "weber",
+       doctor_name: "Dr. Weber", interpreter_name: null, interpreter_response: null, portal_released_at: null},
+    ],
+  }}));
+  await page.route(`**/api/v1/orders/${orderId}/appointments/busy**`, route => route.fulfill({json: {items: []}}));
+  await page.route(`**/api/v1/orders/${orderId}/appointments/batch`, route => {
+    const body = route.request().postDataJSON();
+    batches.push(body);
+    if (body.dry_run) return route.fulfill({json: {ok: true, failures: []}});
+    return route.fulfill({status: 201, json: {created: body.items.map((_: unknown, index: number) => ({index, id: `new-${index}`}))}});
+  });
+
+  await page.goto(`/orders/${orderId}?section=planning`);
+  const planner = page.getByTestId("order-visit-planner");
+  await expect(planner).toContainText("Пн, 16.11.2026");
+  const slot = (date: string, time: string) =>
+    planner.locator(`[data-testid="order-visit-planner-day"][data-date="${date}"] [data-slot-time="${time}"]`);
+  const choose = page.getByTestId("order-visit-planner-choose");
+  const editor = page.getByTestId("order-visit-planner-editor");
+
+  // A stay at Klinik Nord on Tuesday: the new visit's editor has the mark of the appointment form.
+  await slot("2026-11-17", "10:00").click();
+  await choose.getByTestId("order-visit-planner-doctor").filter({hasText: "Dr. Weber"}).click();
+  await editor.getByTestId("appointment-all-day").check();
+  await expect(editor).toContainText("Весь день: ");
+  await expect(editor.getByText("Время начала")).toHaveCount(0);
+  await expect(editor.getByText("Время завершения")).toHaveCount(0);
+  await expect(editor.getByRole("group", {name: "Длительность"})).toHaveCount(0);
+  await editor.getByRole("textbox", {name: "Название приёма"}).fill("Stationärer Aufenthalt");
+  await editor.getByRole("button", {name: "Готово"}).click();
+  await expect(editor).toHaveCount(0);
+  // Drawn like a stored one: a chip above its day, no card in the hours.
+  const chip = planner.getByTestId("order-visit-planner-all-day-draft");
+  await expect(chip).toHaveCount(1);
+  await expect(chip).toHaveText("Весь день: Stationärer Aufenthalt");
+  await expect(planner.getByTestId("order-visit-planner-draft")).toHaveCount(0);
+  await expect(planner.getByTestId("order-visit-planner-plan-row")).toContainText("Весь день");
+  // The patient's examination that day lies inside the stay: no overlap.
+  await slot("2026-11-17", "11:00").click();
+  await choose.getByTestId("order-visit-planner-doctor").filter({hasText: "Dr. Klein"}).click();
+  await editor.getByRole("button", {name: "Готово"}).click();
+  await expect(planner.getByTestId("order-visit-planner-conflicts")).toContainText("Накладок нет");
+  // The chip opens the same editor; the mark stays on.
+  await chip.click();
+  await expect(editor.getByTestId("appointment-all-day")).toBeChecked();
+  await editor.getByRole("button", {name: "Готово"}).click();
+
+  await planner.getByTestId("order-visit-planner-create").click();
+  await expect(planner.getByTestId("order-visit-planner-notice")).toContainText("Создано приёмов: 2");
+  const saved = batches.filter(batch => !batch.dry_run);
+  expect(saved).toHaveLength(1);
+  const stay = saved[0].items.find(item => item.doctor_id === "weber")!;
+  expect(stay).toMatchObject({date: "2026-11-17", end_date: null, time_start: null, time_end: null, all_day: true,
+    title: "Stationärer Aufenthalt"});
+  const timed = saved[0].items.find(item => item.doctor_id === "klein")!;
+  expect(timed).toMatchObject({date: "2026-11-17", time_start: "11:00", time_end: "12:00"});
+  expect(timed).not.toHaveProperty("all_day");
 });
 
 test("the planning grid shows the server's refusal per visit and creates nothing (plan stage 6)", async ({page}) => {

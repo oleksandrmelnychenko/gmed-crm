@@ -1068,3 +1068,150 @@ async fn a_paused_order_takes_no_new_visits_or_services_but_delivery_stays_open(
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["ok"], true);
 }
+
+/// «Весь день» on the grid (owner 2026-12-10): an all-day item of the batch
+/// follows the rules of `POST /appointments`.
+fn all_day_visit(fx: &Fixture, doctor: Uuid, date: NaiveDate, end_date: NaiveDate) -> Value {
+    json!({
+        "provider_id": fx.provider_id,
+        "doctor_id": doctor,
+        "title": "Stationärer Aufenthalt",
+        "date": date.to_string(),
+        "end_date": end_date.to_string(),
+        "time_start": null,
+        "time_end": null,
+        "all_day": true,
+    })
+}
+
+#[tokio::test]
+async fn an_all_day_grid_visit_has_no_times_and_frames_the_patients_other_visits() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    // With times it is refused with the code of the single create.
+    let mut with_times = all_day_visit(&fx, fx.doctor_a, day(30), day(31));
+    with_times["time_start"] = json!("09:00");
+    with_times["time_end"] = json!("10:00");
+    let (status, body) = post_batch(&fx, &fx.pm, false, vec![with_times]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        failure_codes(&body),
+        vec![(0, "appointment_all_day_with_times".to_string())]
+    );
+    // A timed item still needs its times.
+    let mut no_times = visit(&fx, fx.doctor_b, day(30), "09:00", "10:00");
+    no_times["time_start"] = json!(null);
+    no_times["time_end"] = json!(null);
+    let (status, body) = post_batch(&fx, &fx.pm, false, vec![no_times]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(failure_codes(&body), vec![(0, "invalid".to_string())]);
+
+    // The stay's doctor is still taken on its days.
+    let (status, body) = post_batch(
+        &fx,
+        &fx.pm,
+        true,
+        vec![
+            all_day_visit(&fx, fx.doctor_a, day(30), day(31)),
+            visit(&fx, fx.doctor_a, day(31), "09:00", "10:00"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        failure_codes(&body),
+        vec![
+            (0, "batch_overlap".to_string()),
+            (1, "batch_overlap".to_string())
+        ]
+    );
+    assert_eq!(body["failures"][0]["scopes"], json!(["doctor"]));
+    assert_eq!(order_visit_count(&fx).await, 0);
+
+    // The patient's examination with another doctor lies inside the stay.
+    let (status, body) = post_batch(
+        &fx,
+        &fx.pm,
+        false,
+        vec![
+            all_day_visit(&fx, fx.doctor_a, day(30), day(31)),
+            visit(&fx, fx.doctor_b, day(31), "09:00", "10:00"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let stay_id: Uuid = body["created"][0]["id"].as_str().unwrap().parse().unwrap();
+    let (all_day, time_start, end_date): (bool, Option<chrono::NaiveTime>, Option<NaiveDate>) =
+        sqlx::query_as("SELECT all_day, time_start, end_date FROM appointments WHERE id = $1")
+            .bind(stay_id)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert!(all_day);
+    assert_eq!(time_start, None);
+    assert_eq!(end_date, Some(day(31)));
+    let audited: Option<Value> = sqlx::query_scalar(
+        "SELECT context FROM audit_log WHERE action = 'create_appointment' AND entity_id = $1",
+    )
+    .bind(stay_id)
+    .fetch_optional(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        audited.map(|details| details["all_day"].clone()),
+        Some(json!(true))
+    );
+
+    // A later visit of the patient inside the stay passes the existing-booking check.
+    let (status, body) = post_batch(
+        &fx,
+        &fx.pm,
+        true,
+        vec![visit(&fx, fx.doctor_b, day(30), "14:00", "15:00")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true, "{body}");
+}
+
+#[tokio::test]
+async fn a_lead_order_draft_keeps_an_all_day_line() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (_lead, lead_order) = seed_lead_order(&fx).await;
+    let drafts_path = format!("/api/v1/orders/{lead_order}/visit-drafts");
+    let (status, body) = json_request(
+        &fx.app,
+        "POST",
+        &drafts_path,
+        &fx.pm,
+        Some(json!({ "items": [
+            all_day_visit(&fx, fx.doctor_a, day(40), day(42)),
+            visit(&fx, fx.doctor_b, day(41), "09:00", "10:00"),
+        ] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = json_request(&fx.app, "GET", &drafts_path, &fx.pm, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["all_day"], true, "{body}");
+    assert_eq!(body["items"][0]["time_start"], json!(null));
+    assert_eq!(body["items"][0]["end_date"], day(42).to_string());
+    assert_eq!(body["items"][1]["all_day"], false);
+    assert_eq!(body["items"][1]["time_start"], "09:00");
+
+    let mut with_times = all_day_visit(&fx, fx.doctor_a, day(40), day(42));
+    with_times["time_start"] = json!("09:00");
+    with_times["time_end"] = json!("10:00");
+    let (status, _) = json_request(
+        &fx.app,
+        "POST",
+        &drafts_path,
+        &fx.pm,
+        Some(json!({ "items": [with_times] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
