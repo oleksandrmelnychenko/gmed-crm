@@ -93,6 +93,8 @@ import { hasCapability } from "@/lib/permissions";
 import { ReadOnlyScope } from "@/components/read-only-scope";
 import { formatUiText, uiText, useLang } from "@/lib/i18n";
 import { useDebouncedRealtimeSubscription } from "@/lib/realtime";
+import { PORTAL_REQUEST_CHANGED_EVENT } from "@/lib/portal-requests";
+import { PortalRequestPill } from "@/components/portal-request-pill";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { LinkedTasksSection } from "@/pages/concierge/linked-tasks-section";
 import type { CreateLeadBody, LeadDetail, LeadsStats } from "@/lib/api/types";
@@ -253,6 +255,8 @@ const LEAD_REALTIME_EVENTS = [
   "lead.failed_resolved",
   // The client's cabinet (sent request, uploads): the row's portal summary follows (QA 2026-10-30).
   "lead.portal_updated",
+  // An open request from the lead cabinet appeared or closed (owner 2026-12-10).
+  PORTAL_REQUEST_CHANGED_EVENT,
   // Timed events of the background jobs (owner request 2026-10-26): the
   // deletion warning, the 18th birthday — and the automatic deletion.
   ...LEAD_TIME_REFRESH_EVENTS,
@@ -763,16 +767,29 @@ function useLeadsPageContent() {
   );
   const leadsPath = useMemo(() => buildLeadsPath(effectiveFilters), [effectiveFilters]);
   const listPeriod = useMemo(() => leadListPeriodFromSearchParams(searchParams), [searchParams]);
+  // «Запросы лидов» in the header opens `?requests=open`: only leads with an
+  // open request from the cabinet (owner 2026-12-10).
+  const openRequestsOnly = searchParams.get("requests") === "open";
+  const clearOpenRequestsFilter = useCallback(() => {
+    const params = new URLSearchParams(searchParams);
+    params.delete("requests");
+    setSearchParams(params, { replace: true });
+  }, [searchParams, setSearchParams]);
   const filteredLeads = useMemo(
     () =>
       prioritizeLeadById(
         filterLeadsByPeriod(
-          filterLeadsByContact(leads, { email: filters.email, phone: filters.phone }),
+          filterLeadsByContact(
+            openRequestsOnly
+              ? leads.filter((lead) => (lead.open_portal_requests?.length ?? 0) > 0)
+              : leads,
+            { email: filters.email, phone: filters.phone },
+          ),
           listPeriod,
         ),
         accessTargetLeadId,
       ),
-    [accessTargetLeadId, filters.email, filters.phone, leads, listPeriod],
+    [accessTargetLeadId, filters.email, filters.phone, leads, listPeriod, openRequestsOnly],
   );
   const clearListPeriod = useCallback(() => {
     const params = new URLSearchParams(searchParams);
@@ -876,6 +893,12 @@ function useLeadsPageContent() {
                 />
               ) : null}
               <LeadSanctionsBadge flag={sanctionsFlags.get(row.id)} />
+              <PortalRequestPill
+                requests={row.open_portal_requests}
+                subject={{ kind: "lead", id: row.id }}
+                role={user?.role}
+                lang={lang === "de" ? "de" : "ru"}
+              />
               {row.identity_data_missing ? (
                 <span
                   role="img"
@@ -1168,6 +1191,7 @@ function useLeadsPageContent() {
       t,
       toggleLeadExpanded,
       tx,
+      user?.role,
     ]
   );
 
@@ -3579,6 +3603,19 @@ function useLeadsPageContent() {
               >
                 <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
               </Button>
+              {openRequestsOnly ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="leads-open-requests-filter"
+                  title={lang === "de" ? "Filter entfernen" : "Снять фильтр"}
+                  onClick={clearOpenRequestsFilter}
+                >
+                  {lang === "de" ? "Nur mit neuen Anfragen" : "Только с новыми запросами"}
+                  <X className="size-3.5" />
+                </Button>
+              ) : null}
               {listPeriod ? (
                 <Button
                   type="button"

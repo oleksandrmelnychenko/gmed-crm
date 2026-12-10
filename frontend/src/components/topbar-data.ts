@@ -1065,6 +1065,8 @@ export function notificationHrefForRole(item: Notification, role: string) {
   if (item.entity_type === "provider") return `/providers/${item.entity_id}`;
   if (item.entity_type === "order") return `/orders?order=${item.entity_id}`;
   if (item.entity_type === "appointment") return `/appointments?appointment=${item.entity_id}`;
+  // A new request opens the queue with the patients' requests (owner 2026-12-10).
+  if (item.kind === "appointment_request") return "/appointments?queue=requests";
   if (item.entity_type === "appointment_request") return "/appointments";
   if (item.entity_type === "recommendation") {
     const patientId =

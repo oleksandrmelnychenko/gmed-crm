@@ -1213,22 +1213,29 @@ async fn create_my_appointment_request(
     })
     .unwrap_or_else(|| "Patient".to_string());
 
+    // The same recipients as a service request: the patient's managers, and
+    // every CEO while the patient has no manager (owner 2026-12-10: a medical
+    // request reached only the one assigned CEO).
+    let recipients =
+        super::portal_requests::patient_request_recipients(&state.db, patient_id, None)
+            .await
+            .unwrap_or_default();
     if let Ok(notification_rows) = sqlx::query(
         r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
-           SELECT pa.user_id, 'appointment_request', $2, $3, 'appointment_request', $1, $5
-           FROM patient_assignments pa
-           JOIN users u ON u.id = pa.user_id
-           WHERE pa.patient_id = $4
-             AND pa.revoked_at IS NULL
-             AND u.is_active = true
-             AND u.role IN ('patient_manager', 'ceo')
+           SELECT recipient_id, 'appointment_request', $2, $3, 'appointment_request', $1, $5
+           FROM unnest($4::uuid[]) AS recipient_id
            RETURNING id, user_id"#,
     )
     .bind(request_id)
     .bind(format!("New appointment request: {patient_label}"))
     .bind("A patient requested appointment planning through the portal.")
-    .bind(patient_id)
-    .bind(serde_json::json!({ "patient_label": patient_label }))
+    .bind(&recipients)
+    .bind(serde_json::json!({
+        "patient_label": patient_label,
+        "appointment_type": appointment_type.clone(),
+        "specialty": specialty.clone(),
+        "preferred_date_from": preferred_date_from.map(|value| value.to_string()),
+    }))
     .fetch_all(&state.db)
     .await
     {
@@ -1681,20 +1688,20 @@ pub(super) async fn cancel_open_appointment_request(
     // Who has to know: the patient when staff cancelled, the patient's
     // managers when the patient withdrew.
     let notifications = if by_patient {
+        // The same people who heard about the new request.
+        let recipients =
+            super::portal_requests::patient_request_recipients(&state.db, patient_id, None)
+                .await
+                .unwrap_or_default();
         sqlx::query_as::<_, (Uuid, Uuid)>(
             r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id)
-               SELECT pa.user_id, 'appointment_request_withdrawn', 'Appointment request withdrawn',
+               SELECT recipient_id, 'appointment_request_withdrawn', 'Appointment request withdrawn',
                       $3, 'appointment_request', $1
-               FROM patient_assignments pa
-               JOIN users u ON u.id = pa.user_id
-               WHERE pa.patient_id = $2
-                 AND pa.revoked_at IS NULL
-                 AND u.is_active
-                 AND u.role IN ('patient_manager', 'ceo')
+               FROM unnest($2::uuid[]) AS recipient_id
                RETURNING id, user_id"#,
         )
         .bind(id)
-        .bind(patient_id)
+        .bind(&recipients)
         .bind(
             serde_json::json!({
                 "patient_pid": row.try_get::<Option<String>, _>("patient_pid").unwrap_or_default(),

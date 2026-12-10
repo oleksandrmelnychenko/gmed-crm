@@ -1,3 +1,5 @@
+import type { OpenPortalRequest } from "@/lib/portal-requests";
+
 
 
 export interface LeadsStats {
@@ -63,6 +65,8 @@ export interface Lead {
   identity_data_missing?: boolean;
   /** The patient login created with the lead; null for leads without one. */
   portal_account?: LeadPortalAccountSummary | null;
+  /** Open requests from the lead cabinet, oldest first (owner 2026-12-10). */
+  open_portal_requests?: OpenPortalRequest[];
   /** What the patient did in the portal (step-1 fields, uploads, sent, parents' logins). */
   portal_intake?: LeadPortalIntakeSummary | null;
 }

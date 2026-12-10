@@ -396,15 +396,16 @@ async fn create_my_privacy_request(
         ),
     };
 
+    // Like every portal request: the patient's managers, every CEO while the
+    // patient has no manager (owner 2026-12-10).
+    let recipients =
+        super::portal_requests::patient_request_recipients(&state.db, patient_id, None)
+            .await
+            .unwrap_or_default();
     if let Ok(notification_rows) = sqlx::query(
         r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
-           SELECT pa.user_id, 'privacy_request', $2, $3, 'patient', $1, $4
-           FROM patient_assignments pa
-           JOIN users u ON u.id = pa.user_id
-           WHERE pa.patient_id = $1
-             AND pa.revoked_at IS NULL
-             AND u.is_active = true
-             AND u.role IN ('patient_manager', 'ceo')
+           SELECT recipient_id, 'privacy_request', $2, $3, 'patient', $1, $4
+           FROM unnest($5::uuid[]) AS recipient_id
            RETURNING id, user_id"#,
     )
     .bind(patient_id)
@@ -416,6 +417,7 @@ async fn create_my_privacy_request(
         "patient_label": patient_label,
         "due_date": crate::app_time::local(due_at).format("%Y-%m-%d").to_string(),
     }))
+    .bind(&recipients)
     .fetch_all(&state.db)
     .await
     {

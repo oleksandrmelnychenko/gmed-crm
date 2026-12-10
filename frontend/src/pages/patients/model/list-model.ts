@@ -1,5 +1,6 @@
 import { normalizeCitizenships } from "@/components/ui/citizenship-multi-select";
 import type { LoginEmailDeliveryStatus } from "@/lib/api/types";
+import type { OpenPortalRequest } from "@/lib/portal-requests";
 import { nationalityCountryCode } from "./nationalities";
 import { appDateKeyOf, appWallClock, parseDateKey } from "@/lib/app-time-zone";
 import { actorRole, hasCapability, type Actor } from "@/lib/permissions";
@@ -41,6 +42,8 @@ export type PatientSummary = {
   portal_account?: PatientPortalAccountSummary | null;
   /** The current subscription — the account type; same audience. */
   subscription?: PatientSubscriptionSummary | null;
+  /** Open requests the patient sent from the portal, oldest first; same audience. */
+  open_portal_requests?: OpenPortalRequest[];
 };
 
 export type PatientPortalAccountSummary = {

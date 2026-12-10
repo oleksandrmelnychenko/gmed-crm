@@ -80,6 +80,7 @@ import {
 } from "@/components/build-release-widget";
 import { APPEARANCE_MENU_TEXT, AppearanceMenu } from "@/components/appearance-menu";
 import { openCommandPalette } from "@/components/command-palette";
+import { PortalRequestsHeaderPill } from "@/components/portal-requests-header-pill";
 import { AiMark } from "@/components/ui/ai-mark";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { countryNameForDisplay } from "@/components/ui/country-select";
@@ -688,6 +689,10 @@ export function Topbar() {
             >
               <Search aria-hidden="true" className="size-[18px] lg:size-[17px]" />
             </TopbarIconButton>
+          ) : null}
+
+          {!isPatientPortal && user ? (
+            <PortalRequestsHeaderPill role={user.role} lang={lang} />
           ) : null}
 
           {showLeadShortcut ? (

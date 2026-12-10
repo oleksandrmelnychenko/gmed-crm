@@ -17,6 +17,7 @@ import {
   formatAppDate,
   formatAppDateTime,
 } from "@/lib/app-time-zone";
+import { PortalRequestPill } from "@/components/portal-request-pill";
 import { formatUiText, getLang, useLanguageBound } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -172,6 +173,8 @@ export type PatientRowExpansion = {
   isExpanded: (patientId: string) => boolean;
   toggle: (patientId: string) => void;
   lang: string;
+  /** The viewer's role: where the «Новый запрос» chip leads. */
+  role?: string;
 };
 
 const PORTAL_STATUS_DOT: Record<string, string> = {
@@ -290,11 +293,21 @@ export function buildPatientColumns(
           emptyLabel={tr.common_not_set}
           maxVisible={4}
           leading={
-            p.portal_account?.access_requested_at ? (
-              <AccessRequestPill
-                requestedAt={p.portal_account.access_requested_at}
-                de={(options.expansion?.lang ?? getLang()) === "de"}
-              />
+            p.portal_account?.access_requested_at || p.open_portal_requests?.length ? (
+              <>
+                <PortalRequestPill
+                  requests={p.open_portal_requests}
+                  subject={{ kind: "patient", id: p.id }}
+                  role={options.expansion?.role}
+                  lang={(options.expansion?.lang ?? getLang()) === "de" ? "de" : "ru"}
+                />
+                {p.portal_account?.access_requested_at ? (
+                  <AccessRequestPill
+                    requestedAt={p.portal_account.access_requested_at}
+                    de={(options.expansion?.lang ?? getLang()) === "de"}
+                  />
+                ) : null}
+              </>
             ) : null
           }
         />

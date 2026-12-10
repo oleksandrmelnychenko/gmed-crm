@@ -51,6 +51,8 @@ type UsePatientsListDataArgs = {
   commonFailedLoad: string;
   filters: PatientFilters;
   listVersion: number;
+  /** Only patients with an open portal request (`?requests=open`). */
+  openRequestsOnly?: boolean;
 };
 
 export function usePatientsListData({
@@ -58,6 +60,7 @@ export function usePatientsListData({
   commonFailedLoad,
   filters,
   listVersion,
+  openRequestsOnly = false,
 }: UsePatientsListDataArgs) {
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [doctorOptions, setDoctorOptions] = useState<DoctorOption[]>([]);
@@ -66,7 +69,11 @@ export function usePatientsListData({
     INITIAL_PATIENTS_LIST_STATE,
   );
 
-  const patientsPath = useMemo(() => buildPatientsPath(filters), [filters]);
+  const patientsPath = useMemo(() => {
+    const path = buildPatientsPath(filters);
+    if (!openRequestsOnly) return path;
+    return `${path}${path.includes("?") ? "&" : "?"}open_requests=true`;
+  }, [filters, openRequestsOnly]);
   const doctors = useMemo(
     () => (filters.providerId ? doctorOptions : []),
     [doctorOptions, filters.providerId]

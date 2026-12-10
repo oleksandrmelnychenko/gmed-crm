@@ -290,6 +290,7 @@ pub async fn publish_appointment_request_event(
             .payload(payload),
     )
     .await;
+    publish_patient_portal_request_changed(state, actor_user_id, patient_id).await;
 }
 
 pub async fn publish_concierge_service_event(
@@ -300,7 +301,7 @@ pub async fn publish_concierge_service_event(
     payload: Value,
 ) {
     let row = sqlx::query(
-        "SELECT patient_id, assigned_concierge_id FROM concierge_services WHERE id = $1",
+        "SELECT patient_id, assigned_concierge_id, request_source FROM concierge_services WHERE id = $1",
     )
     .bind(service_id)
     .fetch_optional(&state.db)
@@ -316,6 +317,9 @@ pub async fn publish_concierge_service_event(
     };
     let assigned_concierge_id: Option<Uuid> =
         row.try_get("assigned_concierge_id").unwrap_or_default();
+    let from_portal = row
+        .try_get::<String, _>("request_source")
+        .is_ok_and(|source| source == "patient_portal");
     let mut target_user_ids = load_active_patient_assignment_user_ids(state, patient_id)
         .await
         .unwrap_or_default();
@@ -331,6 +335,9 @@ pub async fn publish_concierge_service_event(
             .payload(payload),
     )
     .await;
+    if from_portal {
+        publish_patient_portal_request_changed(state, actor_user_id, patient_id).await;
+    }
 }
 
 pub async fn publish_deleted_concierge_service_event(
@@ -356,6 +363,7 @@ pub async fn publish_deleted_concierge_service_event(
             .payload(payload),
     )
     .await;
+    publish_patient_portal_request_changed(state, actor_user_id, patient_id).await;
 }
 
 pub async fn publish_document_event(
@@ -396,6 +404,10 @@ pub async fn publish_document_event(
             .payload(payload),
     )
     .await;
+    // A translation request was sent from the portal or changed state.
+    if event_type.starts_with("document.translation_") {
+        publish_patient_portal_request_changed(state, actor_user_id, patient_id).await;
+    }
 }
 
 pub async fn publish_invoice_event(
@@ -489,6 +501,7 @@ pub async fn publish_privacy_request_event(
             .payload(payload),
     )
     .await;
+    publish_patient_portal_request_changed(state, actor_user_id, patient_id).await;
 }
 
 pub async fn publish_feedback_event(
@@ -861,6 +874,7 @@ pub async fn publish_task_event(
     }
 
     publish_event(state, event).await;
+    publish_portal_request_changed_for_task(state, actor_user_id, task_id).await;
 }
 
 pub async fn publish_concierge_operational_task_event(
@@ -923,6 +937,7 @@ pub async fn publish_concierge_operational_task_event(
         event = event.patient_id(patient_id);
     }
     publish_event(state, event).await;
+    publish_portal_request_changed_for_task(state, actor_user_id, task_id).await;
 }
 
 pub async fn publish_workflow_checklist_event(
@@ -1484,4 +1499,74 @@ fn dedupe_uuids(values: Vec<Uuid>) -> Vec<Uuid> {
         }
     }
     out
+}
+
+/// An open portal request of a patient appeared, was withdrawn or handled
+/// (owner 2026-12-10): the patients list chip and the header count reload.
+/// Reaches the CEO and the patient's assigned staff.
+pub async fn publish_patient_portal_request_changed(
+    state: &AppState,
+    actor_user_id: Option<Uuid>,
+    patient_id: Uuid,
+) {
+    let target_user_ids = load_active_patient_assignment_user_ids(state, patient_id)
+        .await
+        .unwrap_or_default();
+    publish_event(
+        state,
+        RealtimeEvent::new("portal_request.changed", "patient", patient_id)
+            .patient_id(patient_id)
+            .actor(actor_user_id)
+            .target_users(target_user_ids)
+            .roles(&["ceo"])
+            .payload(json!({ "subject": "patient" })),
+    )
+    .await;
+}
+
+/// The lead counterpart: every patient manager hears about lead portal
+/// requests, so the event reaches the CEO and the managers.
+pub async fn publish_lead_portal_request_changed(
+    state: &AppState,
+    actor_user_id: Option<Uuid>,
+    lead_id: Uuid,
+) {
+    publish_event(
+        state,
+        RealtimeEvent::new("portal_request.changed", "lead", lead_id)
+            .actor(actor_user_id)
+            .roles(&["ceo", "patient_manager"])
+            .payload(json!({ "subject": "lead" })),
+    )
+    .await;
+}
+
+/// A task event of a task behind a portal request (the concierge task of a
+/// patient's service request, the task of a lead's package request) changes
+/// whether that request is open.
+async fn publish_portal_request_changed_for_task(
+    state: &AppState,
+    actor_user_id: Option<Uuid>,
+    task_id: Uuid,
+) {
+    let Ok(Some(row)) = sqlx::query(
+        r#"SELECT
+              (SELECT cs.patient_id FROM tasks t
+                 JOIN concierge_services cs ON cs.id = t.concierge_service_id
+                WHERE t.id = $1 AND cs.request_source = 'patient_portal') AS patient_id,
+              (SELECT r.lead_id FROM lead_portal_plan_requests r
+                WHERE r.task_id = $1 LIMIT 1) AS lead_id"#,
+    )
+    .bind(task_id)
+    .fetch_optional(&state.db)
+    .await
+    else {
+        return;
+    };
+    if let Ok(Some(patient_id)) = row.try_get::<Option<Uuid>, _>("patient_id") {
+        publish_patient_portal_request_changed(state, actor_user_id, patient_id).await;
+    }
+    if let Ok(Some(lead_id)) = row.try_get::<Option<Uuid>, _>("lead_id") {
+        publish_lead_portal_request_changed(state, actor_user_id, lead_id).await;
+    }
 }

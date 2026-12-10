@@ -184,6 +184,40 @@ describe("notifications in the viewer's language (QA A-23, E-16, E-33)", () => {
     ).toBe("Terminanfrage angenommen");
   });
 
+  it("words a patient's new medical and translation requests with their facts", () => {
+    expect(
+      notificationCopyFromFacts(
+        notice("appointment_request", "New appointment request: P-1 · Ivan", "x", {
+          patient_label: "P-1 · Ivan",
+          appointment_type: "medical",
+          specialty: "Кардиология",
+          preferred_date_from: "2026-12-11",
+        }),
+        "ru",
+      ),
+    ).toEqual({
+      title: "Новый запрос на приём: P-1 · Ivan",
+      body: "Медицинский запрос · Кардиология · 11.12.2026",
+    });
+    expect(
+      notificationCopyFromFacts(
+        notice("translation_request", "Patient requested document translation", "x", {
+          patient_label: "P-1 · Ivan",
+          requested_language: "ru",
+        }),
+        "de",
+      ),
+    ).toEqual({
+      title: "Übersetzungsanfrage des Patienten: P-1 · Ivan",
+      body: "Übersetzung eines Dokuments ins Russische.",
+    });
+    // Rows written before the facts keep the general wording.
+    expect(
+      notificationCopyFromFacts(notice("translation_request", "Patient requested document translation", "x"), "ru")
+        ?.title,
+    ).toBe("Пациент запросил перевод документа");
+  });
+
   it("words signature outcomes, also from the English title of old rows", () => {
     const untrackable = notice("signature_request_failed", "Signature request could not be tracked", "… for 1 days …", {
       outcome: "untrackable",

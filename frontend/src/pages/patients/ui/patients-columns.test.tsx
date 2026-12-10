@@ -1,5 +1,13 @@
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The chip links through the RBAC-aware StaffLink; outside the app shell a plain anchor.
+vi.mock("@/components/staff-link", () => ({
+  StaffLink: ({ to, children, ...rest }: { to: string; children: ReactNode }) => (
+    <a href={to} {...rest}>{children}</a>
+  ),
+}));
 
 import type { PatientSummary } from "../model/list-model";
 
@@ -105,6 +113,28 @@ describe("buildPatientColumns", () => {
     expect(labelsHtml).toContain('data-patient-functional-label="high_risk"');
     expect(labelsHtml).toContain('data-patient-functional-label="fall_risk"');
     expect(labelsHtml).not.toContain("+1");
+  });
+
+  it("shows open portal requests as a «Новый запрос» chip that opens where staff handle them", () => {
+    const expansion = { isExpanded: () => false, toggle: () => {}, lang: "ru", role: "patient_manager" };
+    const columns = buildPatientColumns(translations, [], { expansion });
+    const labelsColumn = columns.find((column) => column.id === "functional_labels");
+    const row = patient({
+      open_portal_requests: [
+        { kind: "medical", id: "req-1", requested_at: "2026-12-10T13:41:43Z" },
+        { kind: "service", id: "svc-1", requested_at: "2026-12-10T13:42:00Z" },
+      ],
+    });
+    const html = renderToStaticMarkup(<>{labelsColumn?.render?.(row)}</>);
+    expect(html).toContain('data-testid="portal-request-pill"');
+    expect(html).toContain("Новый запрос");
+    expect(html).toContain("· 2");
+    expect(html).toContain('href="/appointments?queue=requests"');
+    expect(html).toContain("Медицинский запрос · 10.12.2026 14:41");
+    expect(html).toContain("Запрос услуги · 10.12.2026 14:42");
+
+    const none = renderToStaticMarkup(<>{labelsColumn?.render?.(patient())}</>);
+    expect(none).not.toContain("portal-request-pill");
   });
 
   it("shows patient debt in the main grid as a red balance", () => {

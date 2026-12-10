@@ -1326,6 +1326,8 @@ struct ListQuery {
     provider_id: Option<Uuid>,
     doctor_id: Option<Uuid>,
     lifecycle: Option<String>,
+    /// Only patients with an open portal request (the header «Запросы пациентов»).
+    open_requests: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -2876,8 +2878,14 @@ async fn list_patients(
                     )
                 )
              )
+             -- «Запросы пациентов» in the header: only patients with an open
+             -- portal request (owner 2026-12-10).
+             AND (NOT $18::bool OR EXISTS (
+                SELECT 1 FROM ({open_requests_sql}) open_request
+                WHERE open_request.patient_id = p.id))
            ORDER BY p.created_at DESC
            LIMIT 100"#,
+        open_requests_sql = crate::routes::portal_requests::OPEN_PATIENT_PORTAL_REQUESTS_SQL,
         login_sql = crate::routes::patient_portal_access::PATIENT_PORTAL_LOGIN_SQL,
         search_fields_sql = search_fields_sql,
     );
@@ -2899,6 +2907,7 @@ async fn list_patients(
         .bind(auth.role == Role::Interpreter)
         .bind(auth.user_id)
         .bind(search_phone_allowed)
+        .bind(query.open_requests.unwrap_or(false))
         .fetch_all(&state.db)
         .await;
 
@@ -3037,6 +3046,33 @@ async fn list_patients(
                 };
                 if let Some(Value::Object(map)) = patients.get_mut(index) {
                     apply_staff_balance_summary(map, summary);
+                }
+            }
+            // Open portal requests of the row's patient (owner 2026-12-10):
+            // the «Новый запрос» chip, for the staff who see the login row.
+            if include_portal_access {
+                let ids: Vec<Uuid> = patients
+                    .iter()
+                    .filter_map(|patient| patient.get("id")?.as_str()?.parse().ok())
+                    .collect();
+                let mut open_requests =
+                    crate::routes::portal_requests::load_open_patient_requests(&state.db, &ids)
+                        .await
+                        .map_err(|error| {
+                            tracing::error!(%error, "load open portal requests for the list");
+                            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to list patients")
+                        })?;
+                for patient in &mut patients {
+                    let id = patient
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .and_then(|value| value.parse::<Uuid>().ok());
+                    if let (Some(id), Value::Object(map)) = (id, patient) {
+                        map.insert(
+                            "open_portal_requests".to_string(),
+                            Value::Array(open_requests.remove(&id).unwrap_or_default()),
+                        );
+                    }
                 }
             }
             Ok(Json(patients))

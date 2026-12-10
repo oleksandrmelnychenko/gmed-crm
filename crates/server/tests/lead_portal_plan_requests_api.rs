@@ -151,6 +151,63 @@ async fn catalog_variants_and_concurrent_interest_create_one_task_without_activa
             .await
             .unwrap();
     assert_eq!(assignments, 0);
+    // The open request: a chip in the leads grid, the header count and a live
+    // event (owner 2026-12-10).
+    let ceo = bearer(suite.admin_id, "ceo");
+    let leads_list = suite
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/leads?search=Interest")
+                .header("Authorization", &ceo)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(leads_list.status(), StatusCode::OK);
+    let leads_list: Value = serde_json::from_slice(
+        &axum::body::to_bytes(leads_list.into_body(), 16 * 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let row = leads_list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == lead.to_string())
+        .expect("lead row");
+    assert_eq!(row["open_portal_requests"][0]["kind"], "plan");
+    let summary = suite
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/portal-requests/summary")
+                .header("Authorization", &ceo)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.status(), StatusCode::OK);
+    let summary: Value = serde_json::from_slice(
+        &axum::body::to_bytes(summary.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(summary["leads"]["requests"].as_i64().unwrap() >= 1);
+    let lead_events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM realtime_events WHERE event_type='portal_request.changed' AND entity_type='lead' AND entity_id=$1",
+    )
+    .bind(lead)
+    .fetch_one(&suite.pool)
+    .await
+    .unwrap();
+    assert!(lead_events >= 1);
     // Closing the staff task closes the receipt and permits a new intentional request.
     sqlx::query("UPDATE tasks SET status='completed',completed_at=clock_timestamp() WHERE id=$1")
         .bind(rows[0].get::<Uuid, _>("task_id"))

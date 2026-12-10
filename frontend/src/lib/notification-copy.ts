@@ -228,13 +228,6 @@ const FIXED_COPY: Record<string, { title: Texts; body: Texts | null }> = {
       de: "Der Kunde kann sich nicht anmelden. Neues Passwort ausgeben und per E-Mail senden.",
     },
   },
-  translation_request: {
-    title: { ru: "Пациент запросил перевод документа", de: "Patient hat eine Übersetzung angefragt" },
-    body: {
-      ru: "Пациент отправил запрос на перевод через портал.",
-      de: "Ein Patient hat über das Portal eine Übersetzung angefragt.",
-    },
-  },
 };
 
 const DELIVERY_PROBLEM: Record<string, Texts> = {
@@ -505,14 +498,50 @@ function appointmentRequest(item: NotificationFacts, lang: Lang): NotificationCo
   const patient = text(item, "patient_label")
     ?? legacy(item.title, /^New appointment request:\s*([\s\S]*)$/)?.[1]?.trim()
     ?? "";
+  // The facts of the request, like a service request (owner 2026-12-10).
+  const kind = text(item, "appointment_type");
+  const kindLabel = kind === "medical"
+    ? pick({ ru: "Медицинский запрос", de: "Medizinische Anfrage" }, lang)
+    : kind
+      ? pick({ ru: "Запрос на визит", de: "Terminanfrage" }, lang)
+      : null;
+  const preferred = text(item, "preferred_date_from");
+  const facts = [kindLabel, text(item, "specialty"), preferred ? formatAppDate(preferred) : null]
+    .filter(Boolean)
+    .join(" · ");
   return {
     title: patient
       ? fill({ ru: "Новый запрос на приём: {patient}", de: "Neue Terminanfrage: {patient}" }, lang, { patient })
       : pick({ ru: "Новый запрос на приём", de: "Neue Terminanfrage" }, lang),
-    body: pick({
+    body: facts || pick({
       ru: "Пациент запросил планирование приёма через портал.",
       de: "Der Patient hat über das Portal eine Terminplanung angefragt.",
     }, lang),
+  };
+}
+
+const TRANSLATION_LANGUAGES: Record<string, Texts> = {
+  de: { ru: "на немецкий", de: "ins Deutsche" },
+  en: { ru: "на английский", de: "ins Englische" },
+  ru: { ru: "на русский", de: "ins Russische" },
+  uk: { ru: "на украинский", de: "ins Ukrainische" },
+};
+
+// A document translation the patient asked for in the portal.
+function translationRequest(item: NotificationFacts, lang: Lang): NotificationCopy {
+  const patient = text(item, "patient_label");
+  const language = text(item, "requested_language");
+  const into = language ? TRANSLATION_LANGUAGES[language.toLowerCase()] : undefined;
+  return {
+    title: patient
+      ? fill({ ru: "Запрос перевода от пациента: {patient}", de: "Übersetzungsanfrage des Patienten: {patient}" }, lang, { patient })
+      : pick({ ru: "Пациент запросил перевод документа", de: "Patient hat eine Übersetzung angefragt" }, lang),
+    body: into
+      ? fill({ ru: "Перевод документа {into}.", de: "Übersetzung eines Dokuments {into}." }, lang, { into: pick(into, lang) })
+      : pick({
+          ru: "Пациент отправил запрос на перевод через портал.",
+          de: "Ein Patient hat über das Portal eine Übersetzung angefragt.",
+        }, lang),
   };
 }
 
@@ -1004,6 +1033,8 @@ export function notificationCopyFromFacts(
       return privacyOutcome(item, lang);
     case "appointment_request":
       return appointmentRequest(item, lang);
+    case "translation_request":
+      return translationRequest(item, lang);
     case "appointment_request_update":
       return appointmentRequestUpdate(item, lang);
     case "signature_request_closed":

@@ -649,6 +649,46 @@ test.describe("patients data-table", () => {
     await expect(patientGrid(page).getByText("PT-0001")).not.toBeVisible();
   });
 
+  test("open portal requests show as a chip in the row and as a count in the header", async ({ page }) => {
+    const anna = {
+      ...patients[0],
+      open_portal_requests: [
+        { kind: "medical", id: "req-1", requested_at: "2026-12-10T13:41:00Z" },
+        { kind: "service", id: "svc-1", requested_at: "2026-12-10T13:41:30Z" },
+      ],
+    };
+    const listCalls: string[] = [];
+    await page.route((url) => url.pathname === "/api/v1/patients", (route) => {
+      const url = new URL(route.request().url());
+      listCalls.push(url.search);
+      return json(route, url.searchParams.get("open_requests") === "true" ? [anna] : [anna, patients[1]]);
+    });
+    await page.route(
+      (url) => url.pathname === "/api/v1/portal-requests/summary",
+      (route) => json(route, { patients: { subjects: 1, requests: 2 }, leads: { subjects: 0, requests: 0 } }),
+    );
+    await openPatientsAsCeo(page);
+
+    // The collapsed row: «Новый запрос · 2», the kinds and times in the tooltip.
+    const chip = patientGrid(page).getByTestId("portal-request-pill");
+    await expect(chip).toHaveCount(1);
+    await expect(chip).toBeInViewport();
+    await expect(chip).toContainText(/Neue Anfrage|Новый запрос/);
+    await expect(chip).toContainText("· 2");
+    await expect(chip).toHaveAttribute("title", /(Medizinische Anfrage|Медицинский запрос) · 10\.12\.2026 14:41/);
+    await expect(chip).toHaveAttribute("href", "/appointments?queue=requests");
+
+    // The header count opens the patients with open requests.
+    const pill = page.getByTestId("portal-requests-header-pill");
+    await expect(pill).toContainText(/(Patientenanfragen|Запросы пациентов)\s*· 2/);
+    await page.screenshot({ path: test.info().outputPath("patients-portal-requests.png") });
+    await pill.click();
+    await expect(page).toHaveURL(/\/patients\?requests=open/);
+    await expect(page.getByTestId("patients-open-requests-filter")).toBeVisible();
+    await expect.poll(() => listCalls.some((search) => search.includes("open_requests=true"))).toBe(true);
+    await expect(patientGrid(page).getByText("PT-0002")).toHaveCount(0);
+  });
+
   test("a patient row shows the login and the account type and issues a new password", async ({ page }) => {
     const anna = {
       ...patients[0],

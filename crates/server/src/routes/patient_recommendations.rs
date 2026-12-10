@@ -2168,6 +2168,7 @@ async fn notify_assigned_staff(
         body,
         params,
         None,
+        true,
     )
     .await;
 }
@@ -2182,12 +2183,54 @@ async fn notify_assigned_staff_excluding(
     body: &str,
     params: &Value,
     exclude_user_id: Option<Uuid>,
+    // What the patient did in the portal (a decision, an appointment request)
+    // reaches every CEO while the patient has no manager, like every portal
+    // request (owner 2026-12-10).
+    patient_request: bool,
 ) {
     let mut enriched_params = params.clone();
     if let Some(obj) = enriched_params.as_object_mut() {
         obj.entry("patient_id")
             .or_insert_with(|| json!(patient_id.to_string()));
     }
+    let allowed_user_ids = if patient_request {
+        match super::portal_requests::patient_request_recipients(
+            &state.db,
+            patient_id,
+            exclude_user_id,
+        )
+        .await
+        {
+            Ok(ids) => ids,
+            Err(_) => return,
+        }
+    } else {
+        match assigned_staff_recipients(state, patient_id, exclude_user_id).await {
+            Some(ids) => ids,
+            None => return,
+        }
+    };
+    if allowed_user_ids.is_empty() {
+        return;
+    }
+    insert_staff_notifications(
+        state,
+        patient_id,
+        recommendation_id,
+        kind,
+        title,
+        body,
+        &enriched_params,
+        &allowed_user_ids,
+    )
+    .await;
+}
+
+async fn assigned_staff_recipients(
+    state: &AppState,
+    patient_id: Uuid,
+    exclude_user_id: Option<Uuid>,
+) -> Option<Vec<Uuid>> {
     let candidates = match sqlx::query(
         r#"SELECT DISTINCT pa.user_id, u.role
            FROM patient_assignments pa
@@ -2204,7 +2247,7 @@ async fn notify_assigned_staff_excluding(
     .await
     {
         Ok(rows) => rows,
-        Err(_) => return,
+        Err(_) => return None,
     };
     let mut allowed_user_ids = Vec::with_capacity(candidates.len());
     for row in candidates {
@@ -2224,17 +2267,27 @@ async fn notify_assigned_staff_excluding(
         }
         allowed_user_ids.push(user_id);
     }
-    if allowed_user_ids.is_empty() {
-        return;
-    }
+    Some(allowed_user_ids)
+}
 
+#[allow(clippy::too_many_arguments)]
+async fn insert_staff_notifications(
+    state: &AppState,
+    patient_id: Uuid,
+    recommendation_id: Uuid,
+    kind: &str,
+    title: &str,
+    body: &str,
+    enriched_params: &Value,
+    allowed_user_ids: &[Uuid],
+) {
     if let Ok(rows) = sqlx::query(
         r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
            SELECT recipient_id, $2, $3, $4, 'recommendation', $5, $6, $7
            FROM unnest($1::uuid[]) AS recipient_id
            RETURNING id, user_id"#,
     )
-    .bind(&allowed_user_ids)
+    .bind(allowed_user_ids)
     .bind(kind)
     .bind(title)
     .bind(body)
@@ -2908,6 +2961,7 @@ async fn send_recommendation_reminder(
         body,
         &staff_params,
         target.created_by,
+        false,
     )
     .await;
 }

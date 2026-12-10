@@ -1214,6 +1214,15 @@ function useStaffAppointmentsPageContent() {
     [appointmentsIndex, canOpenServicesTab],
   );
 
+  // `?queue=requests` (the bell, the «Новый запрос» chip; owner 2026-12-10):
+  // the queue with the patients' appointment requests opens once.
+  const queueParam = searchParams.get("queue");
+  useEffect(() => {
+    if (queueParam !== "requests") return;
+    syncQuery({ queue: null });
+    openQueueModal();
+  }, [openQueueModal, queueParam, syncQuery]);
+
   useEffect(() => {
     const appointmentParam = searchParams.get("appointment");
     if (!appointmentParam || searchParams.get("detailTab")) return;

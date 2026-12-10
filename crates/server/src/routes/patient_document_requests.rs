@@ -696,8 +696,17 @@ async fn notify_assigned_staff(
     }
 
     if let Ok(rows) = sqlx::query(
-        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id)
-           SELECT recipient_id, $2, $3, $4, 'translation_request', $5, $6
+        // The bell names the patient and the language, like a service request.
+        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
+           SELECT recipient_id, $2, $3, $4, 'translation_request', $5, $6,
+                  COALESCE((SELECT jsonb_build_object(
+                              'patient_label',
+                              concat_ws(' · ', p.patient_id,
+                                        NULLIF(trim(concat_ws(' ', p.first_name, p.last_name)), '')),
+                              'requested_language', dtr.requested_language)
+                   FROM document_translation_requests dtr
+                   JOIN patients p ON p.id = dtr.patient_id
+                   WHERE dtr.id = $5), '{}'::jsonb)
            FROM unnest($1::uuid[]) AS recipient_id
            RETURNING id, user_id"#,
     )

@@ -2256,6 +2256,34 @@ async fn list_leads(
                 // Patient portal progress for the access row (2026-10-03).
                 crate::routes::lead_portal_intake::attach_list_progress(&state.db, &mut leads)
                     .await;
+                // Open requests from the lead cabinet: the «Новый запрос» chip
+                // (owner 2026-12-10).
+                let ids: Vec<Uuid> = leads
+                    .iter()
+                    .filter_map(|lead| lead.get("id")?.as_str()?.parse().ok())
+                    .collect();
+                match crate::routes::portal_requests::load_open_lead_requests(&state.db, &ids)
+                    .await
+                {
+                    Ok(mut open_requests) => {
+                        for lead in &mut leads {
+                            let id = lead
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .and_then(|value| value.parse::<Uuid>().ok());
+                            if let (Some(id), Value::Object(map)) = (id, lead) {
+                                map.insert(
+                                    "open_portal_requests".to_string(),
+                                    Value::Array(open_requests.remove(&id).unwrap_or_default()),
+                                );
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "list leads: open portal requests");
+                        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+                    }
+                }
             }
             Json(leads).into_response()
         }

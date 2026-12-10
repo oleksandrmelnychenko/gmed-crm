@@ -81,6 +81,7 @@ pub mod patient_vaccinations;
 pub mod patients;
 pub mod personnel;
 pub mod portal_access_request;
+pub mod portal_requests;
 pub mod portal_subscription;
 pub mod projects;
 pub mod provider_documents;
@@ -167,6 +168,7 @@ pub fn protected_router() -> Router<AppState> {
         .merge(patient_vaccinations::router())
         .merge(patient_next_actions::router())
         .merge(patient_document_requests::router())
+        .merge(portal_requests::router())
         .merge(service_packages::router())
         .merge(tax_profiles::router())
         .merge(interpreters::router())

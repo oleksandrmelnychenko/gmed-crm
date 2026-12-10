@@ -2771,3 +2771,227 @@ async fn a_clinical_note_reaches_the_patient_only_when_staff_mark_it() {
         "{mine}"
     );
 }
+
+async fn appointment_request_notification_count(
+    pool: &PgPool,
+    user_id: Uuid,
+    request_id: &str,
+    kind: &str,
+) -> i64 {
+    sqlx::query_scalar(
+        r#"SELECT count(*)
+           FROM user_notifications
+           WHERE user_id = $1
+             AND kind = $3
+             AND entity_type = 'appointment_request'
+             AND entity_id = $2::uuid"#,
+    )
+    .bind(user_id)
+    .bind(request_id)
+    .bind(kind)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Owner 2026-12-10: a medical request of a patient with only an assigned CEO
+/// reached that one CEO; a service request reached every CEO. Every portal
+/// request now has the same recipients, the list chip, the header count and a
+/// live event.
+#[tokio::test]
+async fn patient_portal_requests_notify_like_service_requests_and_count_for_staff() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("me-portal-requests");
+    let assigned_ceo = seed_user(&pool, &format!("{tag}-a"), "ceo").await;
+    let other_ceo = seed_user(&pool, &format!("{tag}-b"), "ceo").await;
+    let manager = seed_user(&pool, &tag, "patient_manager").await;
+
+    // A patient with only an assigned CEO (the DEV case): every CEO hears.
+    let lonely_patient = seed_patient(&pool, admin_id, &format!("{tag}-1")).await;
+    let lonely_user = seed_user(&pool, &format!("{tag}-1"), "patient").await;
+    seed_patient_assignment(&pool, lonely_patient, lonely_user, admin_id).await;
+    seed_patient_assignment(&pool, lonely_patient, assigned_ceo, admin_id).await;
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/me/appointment-requests",
+        &auth_header_for(lonely_user, "patient"),
+        Some(json!({
+            "appointment_type": "medical",
+            "preferred_date_from": "2099-05-10",
+            "preferred_time_of_day": "flexible",
+            "specialty": "Cardiology",
+            "reason": "Prevention"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let lonely_request = body["id"].as_str().unwrap().to_string();
+    for ceo in [assigned_ceo, other_ceo] {
+        assert_eq!(
+            appointment_request_notification_count(
+                &pool,
+                ceo,
+                &lonely_request,
+                "appointment_request"
+            )
+            .await,
+            1
+        );
+    }
+    let params: Value = sqlx::query_scalar(
+        "SELECT params FROM user_notifications WHERE user_id = $1 AND entity_id = $2::uuid",
+    )
+    .bind(other_ceo)
+    .bind(&lonely_request)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(params["appointment_type"], "medical");
+    assert_eq!(params["specialty"], "Cardiology");
+
+    // A patient with a manager: the manager hears, an unassigned CEO not.
+    let managed_patient = seed_patient(&pool, admin_id, &format!("{tag}-2")).await;
+    let managed_user = seed_user(&pool, &format!("{tag}-2"), "patient").await;
+    seed_patient_assignment(&pool, managed_patient, managed_user, admin_id).await;
+    seed_patient_assignment(&pool, managed_patient, manager, admin_id).await;
+    let managed_bearer = auth_header_for(managed_user, "patient");
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/v1/me/appointment-requests",
+        &managed_bearer,
+        Some(json!({
+            "appointment_type": "medical",
+            "preferred_date_from": "2099-05-11",
+            "specialty": "Neurology"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let managed_request = body["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        appointment_request_notification_count(
+            &pool,
+            manager,
+            &managed_request,
+            "appointment_request"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        appointment_request_notification_count(
+            &pool,
+            other_ceo,
+            &managed_request,
+            "appointment_request"
+        )
+        .await,
+        0
+    );
+
+    // The header count: the manager's own patients only.
+    let manager_bearer = auth_header_for(manager, "patient_manager");
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        "/api/v1/portal-requests/summary",
+        &manager_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["patients"]["subjects"], 1);
+    assert_eq!(body["patients"]["requests"], 1);
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        "/api/v1/portal-requests/summary",
+        &auth_header_for(other_ceo, "ceo"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["patients"]["requests"].as_i64().unwrap() >= 2);
+    let (status, _) = json_request(
+        &app,
+        "GET",
+        "/api/v1/portal-requests/summary",
+        &managed_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // The list chip and the header filter.
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        "/api/v1/patients?open_requests=true",
+        &manager_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], managed_patient.to_string());
+    assert_eq!(rows[0]["open_portal_requests"][0]["kind"], "medical");
+    assert_eq!(rows[0]["open_portal_requests"][0]["id"], managed_request);
+
+    // The live event for the grid and the header.
+    let events: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM realtime_events
+           WHERE event_type = 'portal_request.changed'
+             AND entity_type = 'patient' AND entity_id = $1"#,
+    )
+    .bind(managed_patient)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(events >= 1);
+
+    // Withdrawn: the manager hears, the count drops, another event.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/me/appointment-requests/{managed_request}/withdraw"),
+        &managed_bearer,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        appointment_request_notification_count(
+            &pool,
+            manager,
+            &managed_request,
+            "appointment_request_withdrawn"
+        )
+        .await,
+        1
+    );
+    let (_, body) = json_request(
+        &app,
+        "GET",
+        "/api/v1/portal-requests/summary",
+        &manager_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(body["patients"]["requests"], 0);
+    let later_events: i64 = sqlx::query_scalar(
+        r#"SELECT count(*) FROM realtime_events
+           WHERE event_type = 'portal_request.changed'
+             AND entity_type = 'patient' AND entity_id = $1"#,
+    )
+    .bind(managed_patient)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(later_events > events);
+}

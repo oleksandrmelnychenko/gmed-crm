@@ -29,6 +29,8 @@ import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useDebouncedRealtimeSubscription } from "@/lib/realtime";
+import { PORTAL_REQUEST_CHANGED_EVENT } from "@/lib/portal-requests";
+import { useSearchParams } from "react-router-dom";
 
 import {
   canAssignTarget,
@@ -70,6 +72,8 @@ const PATIENT_REALTIME_EVENTS = [
   "patient.deactivated",
   // The 18th birthday ended the parents' access (owner request 2026-10-26).
   "patient.came_of_age",
+  // An open portal request appeared or closed: the «Новый запрос» chip.
+  PORTAL_REQUEST_CHANGED_EVENT,
 ] as const;
 
 const PATIENT_PAGE_SIZE = 50;
@@ -248,6 +252,15 @@ function PatientsPageContent() {
     () => ({ ...filters, search: deferredSearch || filters.search }),
     [deferredSearch, filters]
   );
+  // «Запросы пациентов» in the header opens `?requests=open`: only patients
+  // with an open portal request (owner 2026-12-10).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const openRequestsOnly = searchParams.get("requests") === "open";
+  const clearOpenRequestsFilter = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("requests");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
   const commonFailedLoad = t.common_failed_load;
   const {
     doctors,
@@ -260,6 +273,7 @@ function PatientsPageContent() {
     commonFailedLoad,
     filters: effectiveFilters,
     listVersion,
+    openRequestsOnly,
   });
   const {
     assignments,
@@ -304,8 +318,9 @@ function PatientsPageContent() {
       isExpanded: (patientId: string) => expandedPatientIds.has(patientId),
       toggle: togglePatientExpanded,
       lang,
+      role: user?.role,
     }),
-    [expandedPatientIds, lang, togglePatientExpanded],
+    [expandedPatientIds, lang, togglePatientExpanded, user?.role],
   );
   const canIssuePortalPassword = canIssueLeadPortalPassword(user?.role);
   const renderPatientRowDetail = useCallback(
@@ -505,6 +520,20 @@ function PatientsPageContent() {
           nextLabel={t.pagination_next}
           onPageChange={handlePatientPageChange}
         />
+
+        {openRequestsOnly ? (
+          <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2">
+            <span
+              data-testid="patients-open-requests-filter"
+              className="inline-flex items-center gap-1 rounded-full border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300"
+            >
+              {lang === "de" ? "Nur mit neuen Anfragen" : "Только с новыми запросами"}
+            </span>
+            <Button type="button" variant="ghost" size="sm" onClick={clearOpenRequestsFilter}>
+              {lang === "de" ? "Alle Patienten" : "Все пациенты"}
+            </Button>
+          </div>
+        ) : null}
 
         {listError ? (
           <div className="border-b border-border/60 px-3 py-2">
