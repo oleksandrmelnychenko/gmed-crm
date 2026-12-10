@@ -211,13 +211,18 @@ pub(crate) async fn portal_clinical_view(
             .iter()
             .map(|row| pick(row, VACCINATION_OVERVIEW_FIELDS))
             .collect::<Vec<_>>();
+        // The date only with something to show (a cleared section keeps its
+        // version trail).
+        let vaccinations_updated_at = vaccinations_updated_at
+            .filter(|_| !vaccination_overview.is_empty())
+            .map(|at| at.to_rfc3339());
         Ok::<_, sqlx::Error>((
             patient.unwrap_or(Value::Null),
             doctors,
             medication_list,
             lab_results,
             vaccination_overview,
-            vaccinations_updated_at.map(|at| at.to_rfc3339()),
+            vaccinations_updated_at,
         ))
     }
     .await;

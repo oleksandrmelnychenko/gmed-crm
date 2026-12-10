@@ -73,6 +73,7 @@ pub(crate) const DISEASES: &[&str] = &[
     "herpes_zoster",
     "hpv",
     "influenza",
+    "influenza_h5",
     "covid19",
     "pneumococcus",
     "meningococcus_acwy",
@@ -82,6 +83,7 @@ pub(crate) const DISEASES: &[&str] = &[
     "typhoid",
     "yellow_fever",
     "cholera",
+    "chikungunya",
     "japanese_encephalitis",
     "rotavirus",
     "rsv",
@@ -178,8 +180,10 @@ pub(crate) fn dose_scheme(
         .zip(first_dose)
         .and_then(|(born, first)| years_between(born, first));
     match disease {
-        "tetanus" | "diphtheria" | "pertussis" => primary(3, Some(10)),
-        "polio" | "hib" | "hepatitis_b" => primary(3, None),
+        "tetanus" | "diphtheria" => primary(3, Some(10)),
+        // Adults get pertussis once more with a Td booster (Tdap), not every
+        // ten years.
+        "pertussis" | "polio" | "hib" | "hepatitis_b" => primary(3, None),
         "pneumococcus" => match age_at_start {
             Some(age) if age < 2 => primary(3, None),
             _ => primary(1, None),
@@ -201,7 +205,8 @@ pub(crate) fn dose_scheme(
         | "rotavirus"
         | "japanese_encephalitis"
         | "mpox"
-        | "dengue" => primary(2, None),
+        | "dengue"
+        | "influenza_h5" => primary(2, None),
         "influenza" => SEASONAL,
         "covid19" => match age_now {
             Some(age) if age >= 60 => SEASONAL,
@@ -239,9 +244,10 @@ pub(crate) fn primary_done(doses: &[DoseFact], scheme: DoseScheme) -> u8 {
     highest.max(count).min(scheme.primary_doses)
 }
 
-/// When the next dose is due: the date staff entered on the latest dose, or
-/// its date plus the scheme's booster interval (a year for seasonal
-/// vaccines). `None` without a dose or interval.
+/// When the next dose is due: the date staff entered on the latest dose, or,
+/// once the basic immunisation is complete, its date plus the scheme's
+/// booster interval (a year for seasonal vaccines). `None` without a dose,
+/// while the series is incomplete, or without an interval.
 pub(crate) fn booster_due(doses: &[DoseFact], scheme: DoseScheme) -> Option<NaiveDate> {
     let latest = doses.iter().max_by_key(|dose| dose.vaccinated_on)?;
     if latest.next_booster_due.is_some() {
@@ -249,6 +255,8 @@ pub(crate) fn booster_due(doses: &[DoseFact], scheme: DoseScheme) -> Option<Naiv
     }
     let years = if scheme.seasonal {
         1
+    } else if primary_done(doses, scheme) < scheme.primary_doses {
+        return None;
     } else {
         scheme.booster_years?
     };
@@ -1070,6 +1078,24 @@ mod tests {
         assert_eq!(
             computed_status(&[dose("primary_1", "2026-01-01", None)], td, today),
             "incomplete"
+        );
+        assert_eq!(
+            booster_due(&[dose("primary_1", "2026-01-01", None)], td),
+            None,
+            "an open series has no booster date from the interval"
+        );
+        assert_eq!(
+            booster_due(&[dose("primary_1", "2026-01-01", Some("2026-02-01"))], td),
+            Some(day("2026-02-01"))
+        );
+        assert_eq!(
+            computed_status(
+                &[dose("booster", "2015-05-01", None)],
+                dose_scheme("pertussis", adult, None, today),
+                today
+            ),
+            "vaccinated",
+            "one adult Tdap dose is enough for pertussis"
         );
         let basic = [
             dose("primary_1", "2025-01-01", None),
