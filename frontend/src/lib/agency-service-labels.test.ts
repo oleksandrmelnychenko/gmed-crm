@@ -16,6 +16,7 @@ import {
   agencyServiceLineDisplayDescription,
   agencyServiceLineDisplayName,
   agencyServiceLineName,
+  agencyServiceDescriptionLabel,
   agencyServiceNameLabel,
   agencyServiceStoredName,
   agencyServiceUnitCount,
@@ -33,6 +34,17 @@ describe("catalogue names in the UI language", () => {
       expect(agencyServiceLineName(undefined, stored, t("de"))).toBe("Dolmetscherbetreuung");
     }
     expect(agencyServiceLineName(undefined, "ORGANISATION DER BEHANDLUNG", t("ru"))).toBe("Организация лечения");
+  });
+
+  it("keeps the own name of a catalog row that got a seeded key later", () => {
+    const name = "Dolmetscher-/ Betreuungsleistungen (pro 1 Stunde)";
+    expect(agencyServiceNameLabel("interpreter_hours", name, t("de"))).toBe(name);
+    expect(agencyServiceNameLabel("interpreter_hours", "Dolmetscherbetreuung", t("ru"))).toBe(
+      t("ru").revenue_agency_service_catalog_interpreter_hours,
+    );
+    expect(agencyServiceDescriptionLabel("interpreter_hours", "Sprachliche Unterstützung.", t("de"))).toBe(
+      "Sprachliche Unterstützung.",
+    );
   });
 
   it("keeps a line text staff typed themselves", () => {

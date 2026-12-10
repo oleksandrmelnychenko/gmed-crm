@@ -111,8 +111,13 @@ export function agencyServiceNameLabel(
   translations: Translations,
 ) {
   const normalizedServiceName = normalizedKey(serviceName);
-  const inferredServiceKey =
-    normalizedKey(serviceKey) || AGENCY_SERVICE_NAME_TO_KEY[normalizedServiceName] || "";
+  // A key localizes only an empty or a seeded name: a catalog row that got
+  // the key later (`interpreter_hours` on the hourly interpreter service,
+  // owner 2026-12-10) keeps its own name.
+  const seededName = !normalizedServiceName || normalizedServiceName in AGENCY_SERVICE_NAME_TO_KEY;
+  const inferredServiceKey = seededName
+    ? normalizedKey(serviceKey) || AGENCY_SERVICE_NAME_TO_KEY[normalizedServiceName] || ""
+    : "";
 
   return (
     translatedValue(AGENCY_SERVICE_NAME_LABEL_KEYS[inferredServiceKey], translations) ??
@@ -141,8 +146,13 @@ export function agencyServiceDescriptionLabel(
   description: string | null | undefined,
   translations: Translations,
 ) {
+  const normalizedDescription = normalizedKey(description);
+  const seededDescription =
+    !normalizedDescription || normalizedDescription in AGENCY_SERVICE_DESCRIPTION_TO_KEY;
   return (
-    translatedValue(AGENCY_SERVICE_DESCRIPTION_LABEL_KEYS[normalizedKey(serviceKey)], translations) ??
+    (seededDescription
+      ? translatedValue(AGENCY_SERVICE_DESCRIPTION_LABEL_KEYS[normalizedKey(serviceKey)], translations)
+      : undefined) ??
     description?.trim() ??
     translations.common_not_set
   );
