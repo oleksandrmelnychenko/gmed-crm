@@ -99,6 +99,7 @@ export const de = {
   login_error_password_short: "Mindestens 8 Zeichen",
   login_error_password_long: "Passwort zu lang",
   login_error_unknown: "Anmeldung nicht möglich",
+  login_error_maintenance: "Wartungsarbeiten. Bitte später erneut anmelden.",
   login_error_account_locked:
     "Das Konto wurde nach mehreren fehlgeschlagenen Versuchen vorübergehend gesperrt. Wenden Sie sich zum Entsperren an einen Administrator.",
   login_error_account_inactive:

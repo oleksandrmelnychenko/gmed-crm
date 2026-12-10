@@ -91,6 +91,7 @@ export interface Translations
   login_error_password_long: string;
   login_error_unknown: string;
   login_error_account_locked: string;
+  login_error_maintenance: string;
   login_error_account_inactive: string;
   login_mfa_rejected_title: string;
   login_mfa_rejected_msg: string;

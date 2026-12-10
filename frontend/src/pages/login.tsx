@@ -197,7 +197,9 @@ export function LoginPage() {
         const loginError =
           err instanceof AuthLoginError && err.code === "account_locked"
             ? tr.login_error_account_locked
-            : err instanceof AuthLoginError && err.code === "unauthorized"
+            : err instanceof AuthLoginError && err.code === "maintenance_mode"
+              ? tr.login_error_maintenance
+              : err instanceof AuthLoginError && err.code === "unauthorized"
               ? tr.login_error_invalid_or_held
               : err instanceof AuthLoginError &&
                   err.code === "forbidden" &&

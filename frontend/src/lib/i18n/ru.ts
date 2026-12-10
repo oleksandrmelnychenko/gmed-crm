@@ -99,6 +99,7 @@ export const ru = {
   login_error_password_short: "Минимум 8 символов",
   login_error_password_long: "Пароль слишком длинный",
   login_error_unknown: "Не удалось войти",
+  login_error_maintenance: "Идут технические работы. Попробуйте войти позже.",
   login_error_account_locked:
     "Аккаунт временно заблокирован после нескольких неудачных попыток. Обратитесь к администратору для разблокировки.",
   login_error_account_inactive:
