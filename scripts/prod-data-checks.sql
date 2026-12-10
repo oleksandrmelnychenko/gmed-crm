@@ -1196,6 +1196,23 @@ FROM order_leistungen ol
 WHERE ol.order_id IN (SELECT order_id FROM order_leistungen WHERE description ILIKE 'Concierge%')
 ORDER BY ol.order_id, ol.created_at;
 
+-- [INFO] Order signatures reset in the last 3 days (owner 2026-12-10: a
+-- storno reset a signed order) with the order's lines.
+SELECT 'I18_signature_resets' AS check_id, a.created_at, a.entity_id AS order_id, left(a.context::text, 260) AS context
+FROM audit_log a
+WHERE a.action = 'reset_order_client_signature' AND a.created_at > now() - interval '3 days'
+ORDER BY a.created_at;
+SELECT 'I18_reset_order_lines' AS check_id, ol.order_id, ol.id, ol.status, ol.quantity, ol.unit_price,
+       ol.vat_rate, ol.cancelled_at, left(ol.cancellation_reason, 40) AS reason, left(ol.description, 40) AS description
+FROM order_leistungen ol
+WHERE ol.order_id IN (SELECT a.entity_id FROM audit_log a
+                      WHERE a.action = 'reset_order_client_signature' AND a.created_at > now() - interval '3 days')
+ORDER BY ol.order_id, ol.created_at;
+SELECT 'I18_reset_order_state' AS check_id, o.id, o.status, o.client_terms_changed_at, o.order_number
+FROM orders o
+WHERE o.id IN (SELECT a.entity_id FROM audit_log a
+               WHERE a.action = 'reset_order_client_signature' AND a.created_at > now() - interval '3 days');
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
