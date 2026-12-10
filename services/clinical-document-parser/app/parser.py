@@ -632,7 +632,12 @@ def _parse_localized_number(value: str) -> float | None:
         return None
     if "," in compact:
         compact = compact.replace(".", "").replace(",", ".")
-    elif compact.count(".") == 1 and len(compact.rsplit(".", 1)[1]) == 3:
+    elif (
+        compact.count(".") == 1
+        and len(compact.rsplit(".", 1)[1]) == 3
+        # A thousands group never follows a lone zero: '0.040' is 0.04.
+        and compact.lstrip("+-").split(".", 1)[0] != "0"
+    ):
         compact = compact.replace(".", "")
     try:
         return float(compact)
@@ -1381,7 +1386,7 @@ def _looks_like_lab_unit(value: str) -> bool:
     return bool(
         re.fullmatch(
             r"(?:%|s|sec|fl|fL|pg|pg/Ery|g|mg|ng|µg|μg|ug|"
-            r"pmol|µmol|μmol|mmol|mol|U|IU|I\.E\.|G|T|"
+            r"pmol|µmol|μmol|mmol|mol|U|IU|I\.E\.|G|T|mmol/mol(?:\s*Hb)?|"
             r"(?:Mio\.?|Tsd\.?)?/(?:nl|nL|pl|pL|ul|µl|μl)|"
             r"ml/min(?:/1[.,]73m2)?|"
             r"(?:AU|m?IU|m?IE|g|mg|ng|pg|µg|μg|ug|pmol|µmol|μmol|mmol|mol|"
@@ -1408,7 +1413,10 @@ LAB_PANEL_HEADING_RE = re.compile(
     r"hämatologie|klinische\s+chemie|enzyme|leberwerte|nierenfunktion|"
     r"gerinnung|immunsystem|immunologie|impftiter|serologie|infektionsserologie|"
     r"sonstiges|stoffwechsel|wasser\s*[-/](?:\s*[-/])?\s*elektrolythaushalt|elektrolyte|"
-    r"lipid(?:e|status)|schilddrüse|entzündung)$",
+    r"lipid(?:e|status)|schilddrüse|entzündung|pankreas|hormone|(?:auto)?antikörper|"
+    r"spurenelemente|"
+    r"(?:herz|nieren|leber|entzündungs|gerinnungs|tumor|eisen|knochen|fett)"
+    r"(?:parameter|werte|marker|stoffwechsel))$",
     re.IGNORECASE,
 )
 
@@ -1507,6 +1515,87 @@ def _lab_reference_from_cells(
     if len(numbers) >= 2:
         return f"{numbers[0]} - {numbers[1]}"
     return None
+
+
+LAB_FOOTNOTE_MARKER_RE = re.compile(r"^\*\d{1,2}$")
+LAB_FOOTNOTE_RESULT_RE = re.compile(
+    r"^(?P<result>(?:<=|>=|<|>)?\s*[+-]?\d+(?:[.,]\d+)?)\s*(?P<unit>[^\d\s].*)?$"
+)
+
+
+def _laboratory_footnotes(page: str) -> dict[str, str]:
+    """Map a lone footnote marker line ('*1') to the text line below it."""
+
+    lines = [line.strip() for line in page.splitlines() if line.strip()]
+    footnotes: dict[str, str] = {}
+    for index, line in enumerate(lines[:-1]):
+        following = lines[index + 1]
+        if (
+            LAB_FOOTNOTE_MARKER_RE.fullmatch(line)
+            and not LAB_FOOTNOTE_MARKER_RE.fullmatch(following)
+            and len(_lab_cells(following)) == 1
+        ):
+            footnotes.setdefault(line, following)
+    return footnotes
+
+
+def _is_lab_reference_cell(value: str) -> bool:
+    return bool(
+        LAB_REFERENCE_RANGE_RE.search(value) or LAB_REFERENCE_LIMIT_RE.search(value)
+    )
+
+
+def _normwert_column_lab_row(
+    cells: list[str],
+    metadata_headers: list[str],
+    footnotes: dict[str, str],
+) -> tuple[str, str, str | None, str | None, tuple[str, ...]] | None:
+    """Parse 'Testbezeichnung | Normwert | <date>' rows by their header order.
+
+    Without a unit a reference such as '<= 0.5' also reads as a result, so the
+    column order decides. A footnote marker in the result cell ('*1') takes
+    the footnote text below the table ('<0.5 Index').
+    """
+
+    header_keys = [_heading_key(header) for header in metadata_headers]
+    if (
+        len(cells) != 3
+        or len(header_keys) != 2
+        or header_keys[1] not in {"norm", "normwert", "normbereich", "referenz", "referenzbereich"}
+    ):
+        return None
+    analyte = cells[0].strip(" -*•")
+    reference_cell = cells[1].strip()
+    result_text = cells[2].strip(" |[]{}")
+    if (
+        not any(character.isalpha() for character in analyte)
+        or not _is_lab_reference_cell(reference_cell)
+    ):
+        return None
+    reasons: tuple[str, ...] = ()
+    unit: str | None = None
+    is_marker = bool(LAB_FOOTNOTE_MARKER_RE.fullmatch(result_text))
+    footnote = footnotes.get(result_text) if is_marker else None
+    if is_marker and footnote is None:
+        reasons = ("laboratory_result_requires_confirmation",)
+    elif footnote is not None:
+        match = LAB_FOOTNOTE_RESULT_RE.fullmatch(footnote)
+        footnote_unit = (match.group("unit") or "").strip() if match else ""
+        if match and (
+            not footnote_unit
+            or footnote_unit.casefold() == "index"
+            or _looks_like_lab_unit(footnote_unit)
+        ):
+            result_text = re.sub(r"\s+", "", match.group("result"))
+            unit = footnote_unit or None
+        else:
+            result_text = footnote
+            reasons = ("laboratory_result_requires_confirmation",)
+    elif not (
+        LAB_RESULT_RE.fullmatch(result_text) or LAB_TEXT_RESULT_RE.fullmatch(result_text)
+    ):
+        return None
+    return analyte, result_text, unit, reference_cell, reasons
 
 
 def _structured_single_date_lab_row(
@@ -2043,6 +2132,36 @@ def _continuation_lab_column_positions(
     return best if len(best) == column_count else []
 
 
+LAB_DOT_GROUPED_RESULT_RE = re.compile(r"^[+-]?[1-9]\d{0,2}\.\d{3}$")
+
+
+def _lab_reference_decimal_separator(reference_text: str | None) -> str | None:
+    """Return the decimal separator the reference cell proves, if any."""
+
+    separators: set[str] = set()
+    for integer, separator, fraction in re.findall(
+        r"(?<![\d.,])(\d+)([.,])(\d+)(?![\d.,])", reference_text or ""
+    ):
+        if len(fraction) != 3 or integer == "0":
+            separators.add(separator)
+    return separators.pop() if len(separators) == 1 else None
+
+
+def _lab_result_number(number: str, reference_text: str | None) -> tuple[float | None, bool]:
+    """Parse a result; '3.360' is 3.36 or 3360 only by the row's reference.
+
+    Returns the value and whether its decimal separator stayed ambiguous.
+    """
+
+    compact = number.strip().replace(" ", "")
+    if not LAB_DOT_GROUPED_RESULT_RE.fullmatch(compact):
+        return _parse_localized_number(number), False
+    separator = _lab_reference_decimal_separator(reference_text)
+    if separator == ".":
+        return float(compact), False
+    return _parse_localized_number(compact), separator is None
+
+
 def _lab_candidate(
     *,
     analyte: str,
@@ -2063,11 +2182,20 @@ def _lab_candidate(
         if reference_match:
             trailing_unit = reference_text[reference_match.end() :].strip("()[] ")
             if trailing_unit and _looks_like_lab_unit(trailing_unit):
-                unit = trailing_unit
+                # OCR reads the litre 'l' as 'I' ('U/I'); keep the canonical unit.
+                unit = _normalized_lab_unit(trailing_unit) or trailing_unit
+                reference_text = reference_text[: reference_match.end()].strip()
+            elif trailing_unit.casefold() in {"keine einheit", "ohne einheit"}:
                 reference_text = reference_text[: reference_match.end()].strip()
 
     result_match = LAB_RESULT_RE.fullmatch(result_text)
-    numeric_result = _parse_localized_number(result_match.group("number")) if result_match else None
+    numeric_result, ambiguous_number = (
+        _lab_result_number(result_match.group("number"), reference_text)
+        if result_match
+        else (None, False)
+    )
+    if ambiguous_number:
+        review_reasons = (*review_reasons, "laboratory_number_format_requires_confirmation")
     comparator = result_match.group("comparator") if result_match else None
     explicit_marker = result_match.group("marker") if result_match else ""
     reference_low, reference_high = _lab_reference(reference_text or "")
@@ -2731,6 +2859,7 @@ def _laboratory_candidates(
         pending_interpretation_notes: list[str] = []
         capturing_interpretation = False
         contextual_unit: str | None = None
+        footnotes = _laboratory_footnotes(page)
         split_header_date, split_header_end_line = _dated_normwert_table_header(page)
         inherited_header_date = (
             document_table_date
@@ -2849,6 +2978,28 @@ def _laboratory_candidates(
                 context_heading = _laboratory_unit_context_heading(cells)
                 if context_heading is not None:
                     current_panel, contextual_unit = context_heading
+                    capturing_interpretation = False
+                    continue
+
+                normwert_row = _normwert_column_lab_row(cells, metadata_headers, footnotes)
+                if normwert_row is not None:
+                    analyte, result_text, unit, reference_text, row_reasons = normwert_row
+                    candidate = _lab_candidate(
+                        analyte=analyte,
+                        result_text=result_text,
+                        unit=unit,
+                        reference_text=reference_text,
+                        measured_on=column_dates[0],
+                        panel=current_panel,
+                        page_number=page_number,
+                        source_text=line,
+                        review_reasons=row_reasons,
+                    )
+                    for note in pending_interpretation_notes:
+                        _append_laboratory_interpretation_note(candidate, note)
+                    pending_interpretation_notes.clear()
+                    candidates.append(candidate)
+                    last_page_candidate = candidate
                     capturing_interpretation = False
                     continue
 

@@ -463,18 +463,97 @@ def _extract_native_page_text(page: object) -> str:
         return legacy_text
     layout_visible = _visible_character_count(layout_text)
     legacy_visible = _visible_character_count(legacy_text)
-    numeric_tokens = r"\d+(?:[.,/]\d+)*"
     if (
         legacy_visible >= layout_visible * 0.98
-        and Counter(re.findall(numeric_tokens, layout_text)) != Counter(re.findall(numeric_tokens, legacy_text))
+        and _numeric_token_counts(layout_text) != _numeric_token_counts(legacy_text)
     ):
         # Layout mode can insert kerning spaces inside dates and measurements
         # (e.g. '1 72.4' instead of '172.4'). Prefer the complete original
         # text stream when layout changes its numbers; never guess a repair.
-        return legacy_text
+        # The stream can be damaged too: table exports draw cells out of
+        # reading order and glue them ('<= 14.9 (%) 13.3Erythrozyten',
+        # '16.10.20261/3Seite'). Layout text is kept only when every numeric
+        # difference is explained without changing a number.
+        reconciled = _layout_text_with_stream_numbers(layout_text, legacy_text)
+        return reconciled if reconciled is not None else legacy_text
     if layout_visible >= legacy_visible * 0.98:
         return layout_text
     return legacy_text
+
+
+_NUMERIC_TOKEN_RE = re.compile(r"\d+(?:[.,/]\d+)*")
+
+
+def _numeric_token_counts(text: str) -> Counter[str]:
+    return Counter(_NUMERIC_TOKEN_RE.findall(text))
+
+
+def _layout_text_with_stream_numbers(layout_text: str, stream_text: str) -> str | None:
+    """Return layout text whose numbers agree with the content stream, or None.
+
+    1. A layout line holding exactly the glyphs of one stream line (spacing
+       aside) takes that stream line: letter-spaced headers such as
+       'Te l . : 0 8 9 / 2 5' and kerning splits inside one line.
+    2. Remaining stream tokens must be stream glue of separate layout cells
+       ('16.10.2026' and '1/3' drawn into '16.10.20261/3'). Two layout
+       numbers split only by spaces whose join occurs in a differing stream
+       token are a kerning split, so the stream text is kept instead.
+    """
+
+    stream_lines: dict[str, str] = {}
+    for line in stream_text.split("\n"):
+        compact = re.sub(r"\s+", "", line)
+        if compact:
+            stream_lines.setdefault(compact, line.strip())
+
+    repaired_lines: list[str] = []
+    for line in layout_text.split("\n"):
+        compact = re.sub(r"\s+", "", line)
+        stream_line = stream_lines.get(compact)
+        if (
+            stream_line is not None
+            and _numeric_token_counts(line) != _numeric_token_counts(stream_line)
+        ):
+            indent = line[: len(line) - len(line.lstrip())]
+            line = indent + stream_line
+        repaired_lines.append(line)
+    repaired = "\n".join(repaired_lines)
+
+    layout_counts = _numeric_token_counts(repaired)
+    stream_counts = _numeric_token_counts(stream_text)
+    if layout_counts == stream_counts:
+        return repaired
+    digit_counts = Counter(character for character in repaired if character.isdigit())
+    if digit_counts != Counter(character for character in stream_text if character.isdigit()):
+        return None
+    stream_only = list((stream_counts - layout_counts).elements())
+    if not stream_only:
+        return None
+    for line in repaired_lines:
+        matches = list(_NUMERIC_TOKEN_RE.finditer(line))
+        for left, right in zip(matches, matches[1:]):
+            if line[left.end() : right.start()].strip():
+                continue
+            joined = left.group() + right.group()
+            if any(joined in token for token in stream_only):
+                return None
+    for token in stream_only:
+        # Every glued stream token must be rebuilt from layout tokens in order.
+        if not _is_concatenation_of(token, layout_counts - stream_counts):
+            return None
+    return repaired
+
+
+def _is_concatenation_of(token: str, parts: Counter[str]) -> bool:
+    if not token:
+        return True
+    for part, count in parts.items():
+        if count > 0 and token.startswith(part):
+            remaining = parts.copy()
+            remaining[part] -= 1
+            if _is_concatenation_of(token[len(part) :], remaining):
+                return True
+    return False
 
 
 def _validate_pdf_page_count(data: bytes) -> int:
@@ -2175,8 +2254,15 @@ def _page_has_scan_like_image(page: object) -> bool:
     return False
 
 
+# Office exports of Calibri map its 'ti' and 'tf' ligature glyphs to these
+# letters in the PDF text layer ('LabordiagnosƟk', 'Noƞallmedizin'). Neither
+# letter occurs in the supported German, English, Russian or Ukrainian text.
+_MISMAPPED_LIGATURES = str.maketrans({"Ɵ": "ti", "ƞ": "tf"})
+
+
 def _normalize_extracted_text(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).replace("\x00", "")
+    text = text.translate(_MISMAPPED_LIGATURES)
     lines = [line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
     return "\n".join(lines).strip()
 

@@ -74,6 +74,16 @@ clauses. The retry is accepted only when the original sentence's numbers and
 supported qualifiers are preserved. `Euthyreose` is recognized alongside
 adjectival German renderings of `euthyroid`.
 
+Native PDF tables keep their layout text when the content stream only glues
+cells together (`13.3Erythrozyten`, `16.10.20261/3`); a letter-spaced line
+takes the stream's spacing, and a kerning split inside a number keeps the
+stream text. Office ligature glyphs mapped to `Ɵ`/`ƞ` are read as `ti`/`tf`.
+In `Testbezeichnung | Normwert | <date>` sheets the column order decides
+result and reference, the unit inside the Normwert cell is kept, and a
+footnote marker (`*1`) takes the footnote result below the table. A result
+such as `3.360` is a decimal only when the row's reference proves dot
+decimals (`0.040` always is); otherwise it needs review.
+
 Wrapped vital measurements keep an immediately following unit on the same
 page and within the same paragraph. English `pulse` / `pulse rate` is extracted
 as heart rate. A report without a measurement date still requires the reviewer
