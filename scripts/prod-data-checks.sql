@@ -1189,6 +1189,13 @@ SELECT 'I16_maintenance_mode' AS check_id, s.key, s.value::text, s.updated_at::d
           AND a.context->>'role' IN ('patient', 'lead', 'payer')) AS last_client_login
 FROM system_settings s WHERE s.key IN ('maintenance_mode', 'maintenance_message');
 
+-- [INFO] Orders with a concierge line (owner storno question 2026-12-10).
+SELECT 'I17_concierge_order_lines' AS check_id, ol.order_id, ol.id, ol.status, ol.quantity, ol.unit_price,
+       ol.vat_rate, left(ol.description, 45) AS description, ol.created_at::date
+FROM order_leistungen ol
+WHERE ol.order_id IN (SELECT order_id FROM order_leistungen WHERE description ILIKE 'Concierge%')
+ORDER BY ol.order_id, ol.created_at;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
