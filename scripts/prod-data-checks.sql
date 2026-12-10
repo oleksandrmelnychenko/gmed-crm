@@ -1150,6 +1150,38 @@ FROM order_leistungen ol
 WHERE ol.order_id = '2a38455a-e0ce-42e2-9c69-4ca9ec64a0f1'
 ORDER BY ol.created_at;
 
+-- [INFO] Interpreter hours per order (basket check, owner 2026-12-10): planned,
+-- delivered/invoiced and cancelled hours of the hourly interpreter lines
+-- against the approved, not reversed report hours; lines still open on a
+-- deactivated catalog service.
+WITH interp AS (
+  SELECT ol.*
+  FROM order_leistungen ol
+  JOIN agency_service_catalog c ON c.id = ol.agency_service_id
+  WHERE c.service_key IN ('interpreter_hours', 'interpreter_hours_added_2026_12_09')
+     OR ol.agency_service_key_snapshot = 'interpreter_hours'
+     OR ol.source_interpreter_report_id IS NOT NULL
+), reports AS (
+  SELECT a.order_id, sum(r.hours) AS report_h, count(*) AS reports
+  FROM interpreter_reports r
+  JOIN appointments a ON a.id = r.appointment_id
+  WHERE r.approval_status = 'approved' AND r.billing_reversed_at IS NULL
+  GROUP BY a.order_id
+)
+SELECT 'I15_interpreter_hours_per_order' AS check_id, o.order_id,
+       sum(o.quantity) FILTER (WHERE o.status = 'planned') AS planned_h,
+       sum(o.quantity) FILTER (WHERE o.status IN ('delivered', 'invoiced')) AS done_h,
+       sum(o.quantity) FILTER (WHERE o.status = 'cancelled') AS cancelled_h,
+       sum(o.quantity) FILTER (WHERE o.status <> 'cancelled' AND o.source_interpreter_report_id IS NOT NULL) AS report_lines_h,
+       max(r.report_h) AS approved_report_h,
+       count(*) FILTER (WHERE o.status <> 'cancelled' AND c.is_active = false) AS open_on_inactive_service,
+       string_agg(DISTINCT o.unit_price::text, '/') AS prices
+FROM interp o
+LEFT JOIN agency_service_catalog c ON c.id = o.agency_service_id
+LEFT JOIN reports r ON r.order_id = o.order_id
+GROUP BY o.order_id
+ORDER BY o.order_id;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
