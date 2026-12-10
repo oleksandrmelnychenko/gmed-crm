@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type SetStateAction } from "react";
+import { Popover } from "@base-ui/react/popover";
 import { Check, ChevronLeft, ChevronRight, ClipboardList, ConciergeBell, EyeOff, LoaderCircle, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
@@ -7,6 +8,8 @@ import { FieldAudienceBadge, fieldAudienceInputClass } from "@/components/ui/fie
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
 import { Banner } from "@/components/ui-shell";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { AllDayToggle } from "@/pages/appointments/ui/shared/all-day-toggle";
 import { ApiRequestError, apiFetch } from "@/lib/api";
 import { addDaysToDateKey, appDateKey } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
@@ -64,6 +67,8 @@ import {
   conflictDetailText,
   dedupeBusySlots,
   draftConflictDetails,
+  allDayDraftDurationForEnd,
+  draftWithAllDay,
   draftDurationForEnd,
   draftDurationForEndTime,
   draftForStartChange,
@@ -118,10 +123,6 @@ const ROW_PX = 28;
 const DEFAULT_SCROLL_MINUTES = 8 * 60;
 /** An edge marker: a visit's part of the day outside the visible hours. */
 const EDGE_MARKER_PX = 16;
-/** Room the popover needs below its slot before it opens higher up. */
-const POPOVER_HEIGHT_PX = 330;
-/** The visit editor: wider, with two-line texts, start/end pickers and long durations. */
-const EDITOR_HEIGHT_PX = 516;
 const INTERPRETER_META_TTL_MS = 120_000;
 const DRY_RUN_DELAY_MS = 500;
 
@@ -326,14 +327,22 @@ export function OrderVisitPlanner({
     () => estimateItems.filter((item) => item.state === "pending").length,
     [estimateItems],
   );
-  // An opened popover scrolls fully into the grid's view (a late-hour slot sits low).
+  // The opened popover: Escape leaves it open while a list inside it is open.
   const popoverElement = useRef<HTMLDivElement | null>(null);
-  const revealPopover = useCallback((element: HTMLDivElement | null) => {
+  const bindPopover = useCallback((element: HTMLDivElement | null) => {
     popoverElement.current = element;
-    if (element && window.getComputedStyle(element).position !== "fixed") {
-      element.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
   }, []);
+  // What the popover hangs from: its slot in the grid, scrolled into the
+  // grid's view (a visit opened from the list may lie outside it).
+  const isMobile = useIsMobile();
+  const [popoverAnchor, setPopoverAnchor] = useState<HTMLElement | null>(null);
+  const bindPopoverAnchor = useCallback((element: HTMLElement | null) => {
+    setPopoverAnchor(element);
+    element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, []);
+  // The popover closes by its own buttons, Escape or another slot only: the
+  // pickers inside it open outside its tree, and a click there is no dismissal.
+  const keepPopoverOpen = useCallback(() => {}, []);
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const el = gridScrollRef.current;
@@ -710,7 +719,7 @@ export function OrderVisitPlanner({
     }
   };
   const changeDraftEnd = (draft: DraftVisit, endDate: string, timeEnd: string) => {
-    const next = draftDurationForEnd(draft, endDate, timeEnd);
+    const next = draft.allDay ? allDayDraftDurationForEnd(draft, endDate) : draftDurationForEnd(draft, endDate, timeEnd);
     if (next.problem === null) {
       setEndTimeError(null);
       updateDraft(draft.key, { duration: next.duration });
@@ -942,6 +951,13 @@ export function OrderVisitPlanner({
   })();
   const popoverDate = popover?.kind === "slot" ? popover.date : activeAnchor?.date ?? null;
   const popoverStart = popover?.kind === "slot" ? popover.start : activeAnchor?.start ?? null;
+  // A stored all-day visit is a chip in the day header: its editor hangs from there.
+  const popoverInHeader = popover?.kind === "visit" && Boolean(editingVisit?.detail.all_day);
+  // A timed visit just marked «Весь день» keeps the editor at its stored time.
+  const popoverAnchorStart =
+    popover?.kind === "visit" && activeDraft?.allDay && editingVisit && !editingVisit.detail.all_day
+      ? draftFromVisit(editingVisit.detail).start
+      : popoverStart;
   const interpreterNameById = useMemo(
     () =>
       new Map([
@@ -961,23 +977,74 @@ export function OrderVisitPlanner({
 
   const renderPopover = (day: string, dayIndex: number) => {
     if (!popover || popoverDate !== day || popoverStart === null) return null;
-    const top = Math.max(0, Math.min(topOf(popoverStart), totalHeight - POPOVER_HEIGHT_PX));
-    const editorTop = Math.max(0, Math.min(topOf(popoverStart), totalHeight - EDITOR_HEIGHT_PX));
-    const side = dayIndex < Math.ceil(days.length / 2) ? "lg:left-full lg:ml-1.5" : "lg:right-full lg:mr-1.5";
-    const mobileAnchoredShell =
-      "fixed inset-x-2 left-[max(0.5rem,var(--safe-area-left))] right-[max(0.5rem,var(--safe-area-right))] bottom-[max(0.75rem,var(--safe-area-bottom))] top-auto z-50 mx-auto max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] pb-[max(0.75rem,var(--safe-area-bottom))] lg:absolute lg:inset-auto lg:bottom-auto lg:top-[var(--planner-popover-top)] lg:z-30 lg:mx-0 lg:max-h-none lg:overflow-visible lg:pb-3";
-    const shell = cn(
-      "w-auto max-w-[min(22rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] space-y-2 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl lg:w-72",
-      mobileAnchoredShell,
-      side,
-    );
-    const mobileBackdrop = (
+    // The slot the popover belongs to; an all-day visit's editor hangs from its chip in the day header.
+    const anchor = popoverInHeader ? null : (
       <div
+        ref={bindPopoverAnchor}
         aria-hidden="true"
-        className="fixed inset-0 z-40 bg-black/30 touch-none lg:hidden"
-        onClick={() => setPopover(null)}
+        className="pointer-events-none absolute inset-x-0"
+        style={{ top: topOf(popoverAnchorStart ?? popoverStart), height: ROW_PX }}
       />
     );
+    const shellBase =
+      "w-auto max-w-[min(22rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] space-y-2 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl";
+    // On top of the page, not inside the grid's scroll box (owner 2026-12-10:
+    // the lower part was cut off): next to its slot, flipped and shifted into
+    // the viewport, scrolling inside when taller than the room there.
+    const frame = (testId: string, className: string, children: ReactNode) =>
+      isMobile ? (
+        <>
+          {anchor}
+          <div
+            aria-hidden="true"
+            className="fixed inset-0 z-40 bg-black/30 touch-none"
+            onClick={() => setPopover(null)}
+          />
+          <div
+            data-testid={testId}
+            ref={bindPopover}
+            className={cn(
+              className,
+              "fixed inset-x-2 left-[max(0.5rem,var(--safe-area-left))] right-[max(0.5rem,var(--safe-area-right))] bottom-[max(0.75rem,var(--safe-area-bottom))] top-auto z-50 mx-auto max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] pb-[max(0.75rem,var(--safe-area-bottom))]",
+            )}
+          >
+            {children}
+          </div>
+        </>
+      ) : (
+        <>
+          {anchor}
+          {popoverAnchor ? (
+            <Popover.Root open modal={false} onOpenChange={keepPopoverOpen}>
+              <Popover.Portal>
+                <Popover.Positioner
+                  data-overlay-interaction-root=""
+                  anchor={popoverAnchor}
+                  side={dayIndex < Math.ceil(days.length / 2) ? "right" : "left"}
+                  align="start"
+                  sideOffset={6}
+                  collisionPadding={12}
+                  className="isolate z-[300]"
+                >
+                  <Popover.Popup
+                    data-overlay-interaction-root=""
+                    data-testid={testId}
+                    ref={bindPopover}
+                    initialFocus={false}
+                    finalFocus={false}
+                    className={cn(
+                      className,
+                      "max-h-[var(--available-height)] overflow-y-auto overscroll-contain outline-none",
+                    )}
+                  >
+                    {children}
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>
+          ) : null}
+        </>
+      );
     if (popover.kind === "slot") {
       const slotDoctors = sortDoctorsForEstimateItem(doctors, selectedEstimateItem);
       const slotPreferredSpecialties = selectedEstimateItem?.specializationCode
@@ -987,15 +1054,10 @@ export function OrderVisitPlanner({
           ]
         : preferredSpecialtyCodes;
       const slotDuration = selectedEstimateItem?.durationMinutes ?? DEFAULT_VISIT_MINUTES;
-      return (
+      return frame(
+        "order-visit-planner-choose",
+        cn(shellBase, "lg:w-72"),
         <>
-          {mobileBackdrop}
-          <div
-            data-testid="order-visit-planner-choose"
-            ref={revealPopover}
-            className={shell}
-            style={{ ["--planner-popover-top" as string]: `${top}px` }}
-          >
           <div className="font-semibold">
             {tx("Какой врач?", "Welcher Arzt?")}{" "}
             <span className="font-normal text-muted-foreground tabular-nums">
@@ -1136,8 +1198,7 @@ export function OrderVisitPlanner({
           >
             {tx("Отмена", "Abbrechen")}
           </Button>
-          </div>
-        </>
+        </>,
       );
     }
     if (!activeDraft || !activeSpan) return null;
@@ -1157,19 +1218,18 @@ export function OrderVisitPlanner({
           endDate: activeEndDate,
           orderPeriod,
         });
-    return (
+    const allDay = Boolean(activeDraft.allDay);
+    // «Весь день» as in the appointment form: an existing visit outside a series
+    // (new grid visits are created with times).
+    const allDayEditable =
+      popover.kind === "visit" && Boolean(editingVisit) && !editingVisit?.detail.recurrence_series_id;
+    return frame(
+      "order-visit-planner-editor",
+      cn(
+        shellBase,
+        "max-w-[min(26rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] lg:w-[26rem] lg:max-w-[calc(100vw-2rem)]",
+      ),
       <>
-        {mobileBackdrop}
-        <div
-          data-testid="order-visit-planner-editor"
-          ref={revealPopover}
-          className={cn(
-            "w-auto max-w-[min(26rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] space-y-2 rounded-xl border border-border bg-card p-3 text-[13px] shadow-xl lg:w-[26rem] lg:max-w-[calc(100vw-2rem)]",
-            mobileAnchoredShell,
-            side,
-          )}
-          style={{ ["--planner-popover-top" as string]: `${editorTop}px` }}
-        >
         <div>
           {popover.kind === "visit" ? (
             <NativeComboboxSelect
@@ -1199,7 +1259,11 @@ export function OrderVisitPlanner({
             <div className="font-semibold">{doctorName(activeDraft.doctor)}</div>
           )}
           <div className="text-xs text-muted-foreground tabular-nums">
-            {activeEndDate ? (
+            {allDay ? (
+              `${tx("Весь день", "Ganztägig")}: ${plannedDayLabel(activeDraft.date, lang)}${
+                activeEndDate ? ` – ${plannedDayLabel(activeEndDate, lang)}` : ""
+              }`
+            ) : activeEndDate ? (
               `${plannedDayLabel(activeDraft.date, lang)}, ${activeSpan.time_start} – ${plannedDayLabel(activeEndDate, lang)}, ${activeSpan.time_end}`
             ) : (
               <>
@@ -1334,8 +1398,24 @@ export function OrderVisitPlanner({
             })}
           </NativeComboboxSelect>
         ) : null}
+        {allDayEditable ? (
+          <AllDayToggle
+            form={{ allDay }}
+            disabled={visitSaving}
+            onChange={(patch) => {
+              const next = draftWithAllDay(
+                activeDraft,
+                Boolean(patch.allDay),
+                editingVisit ? draftFromVisit(editingVisit.detail) : null,
+              );
+              endDateRefusal.reset();
+              setEndTimeError(null);
+              updateDraft(activeDraft.key, next);
+            }}
+          />
+        ) : null}
         {/* The durations are for a visit of one day; an end day sets the length itself. */}
-        {activeEndDate ? null : (
+        {activeEndDate || allDay ? null : (
           <div className="flex flex-wrap gap-1" role="group" aria-label={tx("Длительность", "Dauer")}>
             {VISIT_DURATIONS.map((minutes) => (
               <Button
@@ -1370,6 +1450,7 @@ export function OrderVisitPlanner({
               className="h-9 text-base text-foreground pointer-coarse:text-base lg:h-8 lg:text-[13px]"
             />
           </label>
+          {allDay ? null : (
           <label className="space-y-1 text-xs text-muted-foreground">
             <span className="block">{tx("Время начала", "Startzeit")}</span>
             <Input
@@ -1383,6 +1464,7 @@ export function OrderVisitPlanner({
               className="h-9 text-base text-foreground pointer-coarse:text-base lg:h-8 lg:text-[13px]"
             />
           </label>
+          )}
           <label className="space-y-1 text-xs text-muted-foreground">
             <span className="block">{tx("Дата завершения", "Enddatum")}</span>
             {endDateRefusal.wrap(
@@ -1400,6 +1482,7 @@ export function OrderVisitPlanner({
               />,
             )}
           </label>
+          {allDay ? null : (
           <label className="space-y-1 text-xs text-muted-foreground">
             <span className="block">{tx("Время завершения", "Endzeit")}</span>
             <Input
@@ -1415,6 +1498,7 @@ export function OrderVisitPlanner({
               className="h-9 text-base text-foreground pointer-coarse:text-base lg:h-8 lg:text-[13px]"
             />
           </label>
+          )}
         </div>
         {endDateRefusal.message || endTimeError ? (
           <p role="alert" data-testid="order-visit-planner-end-error" className="text-xs text-rose-700 dark:text-rose-400">
@@ -1562,8 +1646,7 @@ export function OrderVisitPlanner({
           </Button>
         </div>
         )}
-        </div>
-      </>
+      </>,
     );
   };
 
@@ -1823,6 +1906,9 @@ export function OrderVisitPlanner({
                 key={day}
                 className="sticky top-0 z-20 border-b border-l border-border/70 bg-card px-1 py-1.5 text-center text-xs font-semibold"
               >
+                {popoverInHeader && popoverDate === day ? (
+                  <span ref={bindPopoverAnchor} aria-hidden="true" className="pointer-events-none absolute inset-0" />
+                ) : null}
                 {plannedDayLabel(day, lang)}
                 {stays.map((slot, index) => {
                   const text = `${tx("Весь день", "Ganztägig")}: ${slot.title ?? tx("Приём пациента", "Termin des Patienten")}`;
@@ -1833,6 +1919,27 @@ export function OrderVisitPlanner({
                       : null;
                   const chipClass =
                     "mt-1 block truncate rounded border border-sky-200 bg-sky-50 px-1 py-0.5 text-left text-[11px] font-normal text-sky-900 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-100";
+                  // A visit of this order opens in the grid's editor, as a timed one does.
+                  const editId = slot.same_order && slot.id && editableVisitIds?.has(slot.id) ? slot.id : null;
+                  if (editId) {
+                    return (
+                      <button
+                        key={editId}
+                        type="button"
+                        data-testid="order-visit-planner-all-day"
+                        title={[text, who].filter(Boolean).join(" · ")}
+                        disabled={openingVisitId === editId}
+                        onClick={() => openVisit(editId, day)}
+                        className={cn(
+                          chipClass,
+                          "w-full cursor-pointer hover:underline",
+                          popover?.kind === "visit" && popover.id === editId && "ring-2 ring-orange-500",
+                        )}
+                      >
+                        {text}
+                      </button>
+                    );
+                  }
                   return href ? (
                     <StaffLink
                       key={slot.id ?? index}

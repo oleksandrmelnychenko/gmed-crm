@@ -57,6 +57,23 @@ export function normalizeAppointmentTimePair(
   return { timeStart, timeEnd };
 }
 
+/**
+ * The times an update sends: none for an all-day visit, which says so with
+ * `all_day` (client list 2026-12-10); a visit with times sends `false`.
+ */
+export function appointmentUpdateTimes(
+  allDay: boolean | null | undefined,
+  timeStart: string | null | undefined,
+  timeEnd: string | null | undefined,
+) {
+  const times = serializeAppointmentTimes(timeStart, timeEnd);
+  return {
+    time_start: allDay ? null : times.timeStart,
+    time_end: allDay ? null : times.timeEnd,
+    all_day: Boolean(allDay),
+  };
+}
+
 export function serializeAppointmentTimes(
   timeStart: string | null | undefined,
   timeEnd: string | null | undefined,

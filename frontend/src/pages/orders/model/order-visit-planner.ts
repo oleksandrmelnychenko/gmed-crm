@@ -63,6 +63,11 @@ export type DraftVisit = {
   patientPlanText: string;
   /** «Примечание» under the day heading of the patient's plan, e.g. «Bitte nicht frühstücken!». */
   patientPreparationNote: string;
+  /**
+   * «Весь день» (an existing visit only: the batch takes times): the visit
+   * takes its days as a whole, held as 00:00 of the first day to 23:59 of the last.
+   */
+  allDay?: boolean;
 };
 
 /** All doctors participating in a planned visit: primary first, then additional. */
@@ -909,6 +914,44 @@ export function newDraft(
 }
 
 export type DraftEndProblem = "end_before_start" | "span_too_long";
+
+/** An all-day visit's length: 00:00 of its first day to 23:59 of its last. */
+export function allDayDraftDuration(date: string, endDate: string | null | undefined): number {
+  const extraDays = endDate && endDate > date ? daysBetweenDateKeys(date, endDate) : 0;
+  return extraDays * MINUTES_PER_DAY + MINUTES_PER_DAY - 1;
+}
+
+/**
+ * The «Весь день» mark set or cleared in the grid's editor. Marked, the visit
+ * keeps its days and loses its times; cleared, it gets `timed` (its stored
+ * times on the same day) or 09:00 for an hour, still ending on its last day.
+ */
+export function draftWithAllDay(
+  draft: Pick<DraftVisit, "date" | "start" | "duration">,
+  allDay: boolean,
+  timed?: Pick<DraftVisit, "date" | "start" | "duration" | "allDay"> | null,
+): Pick<DraftVisit, "allDay" | "start" | "duration"> {
+  const endDate = draftSpan(draft).end_date;
+  if (allDay) return { allDay: true, start: 0, duration: allDayDraftDuration(draft.date, endDate) };
+  if (timed && !timed.allDay && timed.date === draft.date) {
+    return { allDay: false, start: timed.start, duration: timed.duration };
+  }
+  const start = 9 * 60;
+  const extraDays = endDate && endDate > draft.date ? daysBetweenDateKeys(draft.date, endDate) : 0;
+  return { allDay: false, start, duration: extraDays * MINUTES_PER_DAY + DEFAULT_VISIT_MINUTES };
+}
+
+/** A new last day of an all-day visit; empty or the first day is a stay of one day. */
+export function allDayDraftDurationForEnd(
+  draft: Pick<DraftVisit, "date">,
+  endDate: string,
+): { duration: number; problem: null } | { duration: null; problem: DraftEndProblem } {
+  if (!endDate || endDate === draft.date) return { duration: allDayDraftDuration(draft.date, null), problem: null };
+  if (!parseDateKey(endDate) || !parseDateKey(draft.date)) return { duration: null, problem: "end_before_start" };
+  const problem = appointmentEndDateProblem(draft.date, endDate);
+  if (problem) return { duration: null, problem };
+  return { duration: allDayDraftDuration(draft.date, endDate), problem: null };
+}
 
 /**
  * The duration a planned visit gets from an entered end («Дата окончания»

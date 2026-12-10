@@ -8,6 +8,7 @@ import {
   serializeAdditionalDoctors,
 } from "./create-payload";
 import {
+  appointmentUpdateTimes,
   hasPairedAppointmentTimes,
   serializeAppointmentTimes,
 } from "./date-time";
@@ -153,9 +154,7 @@ export function buildEditAppointmentUpdatePayload({
     date: form.date,
     // Always explicit: without the key the server would keep the old length.
     end_date: normalizeAppointmentEndDate(form.date, form.endDate),
-    time_start: form.allDay ? null : times.timeStart,
-    time_end: form.allDay ? null : times.timeEnd,
-    all_day: Boolean(form.allDay),
+    ...appointmentUpdateTimes(form.allDay, times.timeStart, times.timeEnd),
     location: form.location.trim() || null,
     category: form.category.trim() || null,
     notes: form.notes.trim() || null,

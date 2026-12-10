@@ -1,9 +1,10 @@
 import { apiFetch, clearApiCache } from "@/lib/api";
 import { normalizeAppointmentEndDate } from "@/pages/appointments/model/appointment-span";
-import { serializeAppointmentTimes } from "@/pages/appointments/model/date-time";
+import { appointmentUpdateTimes } from "@/pages/appointments/model/date-time";
 import type { AppointmentDetail, ConflictSummary } from "@/pages/appointments/model/types";
 
 import {
+  allDayDraftDuration,
   DEFAULT_VISIT_MINUTES,
   draftDurationForEnd,
   draftSpan,
@@ -22,11 +23,15 @@ export function visitDraftKey(appointmentId: string) {
  * «клік — я можу едітати цей блок як утворюю так і едітаю»).
  */
 export function draftFromVisit(detail: AppointmentDetail): DraftVisit {
-  const start = timeToMinutes(detail.time_start) ?? 9 * 60;
+  const allDay = Boolean(detail.all_day);
+  // An all-day visit is held as 00:00 of its first day to 23:59 of its last.
+  const start = allDay ? 0 : timeToMinutes(detail.time_start) ?? 9 * 60;
   const end = timeToMinutes(detail.time_end);
   const lastDay = detail.end_date && detail.end_date > detail.date ? detail.end_date : null;
   let duration = DEFAULT_VISIT_MINUTES;
-  if (lastDay) {
+  if (allDay) {
+    duration = allDayDraftDuration(detail.date, lastDay);
+  } else if (lastDay) {
     const span = draftDurationForEnd(
       { date: detail.date, start, duration: DEFAULT_VISIT_MINUTES },
       lastDay,
@@ -65,6 +70,7 @@ export function draftFromVisit(detail: AppointmentDetail): DraftVisit {
     interpreterId,
     patientPlanText: detail.patient_plan_text ?? "",
     patientPreparationNote: detail.patient_preparation_note ?? "",
+    allDay,
   };
 }
 
@@ -76,7 +82,6 @@ export function draftFromVisit(detail: AppointmentDetail): DraftVisit {
  */
 export function visitUpdatePayload(detail: AppointmentDetail, draft: DraftVisit) {
   const span = draftSpan(draft);
-  const times = serializeAppointmentTimes(span.time_start, span.time_end);
   const providerChanged = (draft.doctor.providerId || null) !== (detail.provider_id ?? null);
   const payload: Record<string, unknown> = {
     provider_id: draft.doctor.providerId || null,
@@ -87,8 +92,8 @@ export function visitUpdatePayload(detail: AppointmentDetail, draft: DraftVisit)
     title: draft.title.trim(),
     date: span.date,
     end_date: normalizeAppointmentEndDate(span.date, span.end_date ?? ""),
-    time_start: times.timeStart,
-    time_end: times.timeEnd,
+    // An all-day visit sends no times, as the appointment form does.
+    ...appointmentUpdateTimes(draft.allDay, span.time_start, span.time_end),
     // Another clinic is the new place, as when the visit was created.
     location: providerChanged ? draft.doctor.providerName || null : detail.location ?? null,
     category: detail.category ?? null,
