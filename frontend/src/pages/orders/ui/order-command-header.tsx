@@ -1,30 +1,22 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  ChevronUp,
   ClipboardList,
   FileText,
-  HeartPulse,
   LoaderCircle,
   Pause,
   Play,
-  Receipt,
-  SearchCheck,
-  Stethoscope,
   UserRound,
   X,
-  type LucideIcon,
 } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
 import { Banner, StatusBadge } from "@/components/ui-shell";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
-import { StatusChip } from "@/components/ui/status-chip";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyLabel } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -50,33 +42,8 @@ import type {
 } from "../model/types";
 import type { OrderSectionKey } from "../sections";
 import { OrderExpiringDocuments } from "./order-expiring-documents";
+import { ORDER_LIFECYCLE_PHASES, orderLifecyclePhaseIndex } from "./order-next-steps-card";
 import { OrderOutdatedDocuments } from "./order-outdated-documents";
-
-const LIFECYCLE_PHASES = [
-  "discovery",
-  "intake",
-  "execution",
-  "closure",
-  "followup",
-] as const;
-
-const PHASE_TARGET_SECTION: Record<(typeof LIFECYCLE_PHASES)[number], OrderSectionKey> = {
-  discovery: "overview",
-  intake: "planning",
-  execution: "execution",
-  closure: "commercial",
-  followup: "followup",
-};
-
-const PHASE_ICONS: Record<(typeof LIFECYCLE_PHASES)[number], LucideIcon> = {
-  discovery: SearchCheck,
-  intake: ClipboardList,
-  execution: Stethoscope,
-  closure: Receipt,
-  followup: HeartPulse,
-};
-
-const INLINE_BLOCKER_LIMIT = 3;
 
 type FigureTone = "default" | "muted" | "warning" | "error";
 
@@ -203,9 +170,8 @@ export type OrderCommandHeaderProps = {
   onAdvancePhase: () => void;
   onOrderStatusChange: (status: OrderStatus) => void;
   onOpenSection: (section: OrderSectionKey, sub?: string) => void;
-  /** The open section: its phase tab is the selected one. */
-  activeSection: OrderSectionKey;
-  onOpenBlocker: (reason: string) => void;
+  /** Opens «Что нужно сделать»: the phases and the open items live only there. */
+  onOpenNextSteps: () => void;
   onDocumentsChanged: () => void;
 };
 
@@ -240,11 +206,9 @@ export function OrderCommandHeader({
   onAdvancePhase,
   onOrderStatusChange,
   onOpenSection,
-  activeSection,
-  onOpenBlocker,
+  onOpenNextSteps,
   onDocumentsChanged,
 }: OrderCommandHeaderProps) {
-  const [blockersExpanded, setBlockersExpanded] = useState(false);
   const budget = useOrderBudget(
     readsOnlyOrderPart ? null : orderDetail.id,
     `${reloadNonce}:${orderDetail.updated_at}`,
@@ -252,16 +216,7 @@ export function OrderCommandHeader({
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
 
-  const currentPhaseIndex = LIFECYCLE_PHASES.indexOf(
-    orderDetail.phase as (typeof LIFECYCLE_PHASES)[number],
-  );
-  const visibleBlockers = blockersExpanded
-    ? orderNextStepReasons
-    : orderNextStepReasons.slice(0, INLINE_BLOCKER_LIMIT);
-  const hiddenBlockerCount = Math.max(
-    0,
-    orderNextStepReasons.length - INLINE_BLOCKER_LIMIT,
-  );
+  const currentPhaseIndex = orderLifecyclePhaseIndex(orderDetail.phase);
 
   const completionTransition = orderDetail.lifecycle?.allowed_status_transitions?.find(
     (transition) => transition.status === "completed",
@@ -278,8 +233,6 @@ export function OrderCommandHeader({
   const subjectInitials = initialsOf(detailSubjectName);
   const budgetFigures = readsOnlyOrderPart ? null : orderBudgetFigures(budget, orderDetail.total_estimated, lang);
   const accentStatus = orderDetail.status === "paused" || orderDetail.status === "cancelled";
-  const currentPhaseBlocked =
-    orderNextStepBlocked && orderNextStep?.kind !== "terminal" && orderNextStepReasons.length > 0;
   // Who paused, completed or cancelled the order, when, and the pause reason (QA T2-33).
   const statusChange = currentStatusChange(orderDetail.status, orderDetail.lifecycle?.status_history);
 
@@ -485,80 +438,7 @@ export function OrderCommandHeader({
             {statusError}
           </div>
         ) : null}
-
-        {!readsOnlyOrderPart ? (
-          <nav
-            aria-label={tx("Этапы заказа", "Auftragsphasen")}
-            data-testid="order-lifecycle-stepper"
-            className="-mx-4 mt-3 overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] border-t border-border/70 [scrollbar-width:thin] max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden"
-          >
-            <div className="flex w-max min-w-full justify-center px-3 py-2 max-sm:w-full max-sm:px-2">
-              <div className="t-tabs lead-wizard-step-tabs" role="tablist">
-                {LIFECYCLE_PHASES.map((phase, index) => {
-                  const isCurrent = phase === orderDetail.phase;
-                  const isCompleted =
-                    orderDetail.status === "completed" ||
-                    (currentPhaseIndex >= 0 && index < currentPhaseIndex);
-                  const isDone = isCompleted && !isCurrent;
-                  const blockerCount = isCurrent && currentPhaseBlocked ? orderNextStepReasons.length : 0;
-                  const targetSection = PHASE_TARGET_SECTION[phase];
-                  const isSelected = targetSection === activeSection;
-                  const PhaseIcon = PHASE_ICONS[phase];
-                  const label = phaseLabel(phase);
-                  return (
-                    <button
-                      key={phase}
-                      type="button"
-                      data-phase={phase}
-                      data-phase-status={isDone ? "done" : isCurrent ? "current" : "pending"}
-                      role="tab"
-                      aria-selected={isSelected}
-                      title={label}
-                      onClick={() => onOpenSection(targetSection)}
-                      className="t-tab lead-wizard-step-tab focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <PhaseIcon aria-hidden className="size-4 shrink-0" />
-                      <span className="whitespace-nowrap max-sm:sr-only">{label}</span>
-                      <span
-                        aria-hidden
-                        data-count
-                        className={cn(
-                          "inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none",
-                          isDone
-                            ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
-                            : blockerCount > 0
-                              ? "bg-amber-100 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
-                              : isCurrent
-                                ? "bg-card text-foreground"
-                                : "bg-muted text-muted-foreground",
-                        )}
-                      >
-                        {isDone ? <Check aria-hidden className="size-3" /> : blockerCount > 0 ? blockerCount : index + 1}
-                      </span>
-                      <span className="sr-only">
-                        {isDone
-                          ? ` — ${tx("пройден", "erledigt")}`
-                          : blockerCount > 0
-                            ? ` — ${tx(`открыто: ${blockerCount}`, `offen: ${blockerCount}`)}`
-                            : isCurrent
-                              ? ` — ${tx("текущий этап", "aktuelle Phase")}`
-                              : ""}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <p aria-hidden className="pb-2 text-center text-xs font-medium text-foreground sm:hidden">
-              {phaseLabel(
-                LIFECYCLE_PHASES.find((phase) => PHASE_TARGET_SECTION[phase] === activeSection) ??
-                  orderDetail.phase,
-              )}
-            </p>
-          </nav>
-        ) : (
-          <div className="pb-3" />
-        )}
+        <div className="pb-3" />
       </div>
 
       {!readsOnlyOrderPart ? (
@@ -574,8 +454,15 @@ export function OrderCommandHeader({
               ) : (
                 <>
                   {orderNextStepBlocked ? (
-                    <StatusChip tone="warning">
-                      <AlertTriangle className="size-3.5" />
+                    // The open items themselves are listed once, in «Что нужно
+                    // сделать» (owner 2026-12-10, QA T8-28): this opens it.
+                    <button
+                      type="button"
+                      data-testid="order-next-steps-open"
+                      onClick={onOpenNextSteps}
+                      className="group inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-full border border-amber-300/90 bg-amber-50 px-2.5 py-1 text-left text-xs font-medium text-amber-950 transition-colors hover:border-amber-400 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                    >
+                      <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
                       <span>
                         {orderNextStep?.kind === "completion"
                           ? tx(
@@ -587,7 +474,11 @@ export function OrderCommandHeader({
                               `Jetzt erledigen: ${orderNextStepReasons.length}`,
                             )}
                       </span>
-                    </StatusChip>
+                      <ChevronRight
+                        aria-hidden
+                        className="size-3 shrink-0 text-amber-700 transition-transform group-hover:translate-x-0.5 dark:text-amber-300"
+                      />
+                    </button>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                       <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -602,47 +493,10 @@ export function OrderCommandHeader({
                     </span>
                   )}
 
-                  {orderNextStepBlocked && visibleBlockers.length > 0 ? (
-                    <div
-                      data-testid="order-inline-blockers"
-                      className="flex min-w-0 flex-wrap items-center gap-1.5"
-                    >
-                      {visibleBlockers.map((reason) => (
-                        <button
-                          key={reason}
-                          type="button"
-                          data-testid="order-inline-blocker-chip"
-                          onClick={() => onOpenBlocker(reason)}
-                          className="group inline-flex min-h-8 max-w-full items-center gap-1 rounded-full border border-amber-300/90 bg-amber-50 px-2.5 py-1 text-left text-xs font-medium text-amber-950 transition-colors hover:border-amber-400 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
-                        >
-                          <span className="max-sm:whitespace-normal max-sm:break-words sm:truncate">{localizedBlockingReason(reason)}</span>
-                          <ChevronRight
-                            aria-hidden
-                            className="size-3 shrink-0 text-amber-700 transition-transform group-hover:translate-x-0.5 dark:text-amber-300"
-                          />
-                        </button>
-                      ))}
-                      {hiddenBlockerCount > 0 ? (
-                        <button
-                          type="button"
-                          data-testid="order-inline-blockers-toggle"
-                          onClick={() => setBlockersExpanded((current) => !current)}
-                          className="inline-flex min-h-8 items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
-                        >
-                          {blockersExpanded ? (
-                            <>
-                              {tx("Свернуть", "Weniger")}
-                              <ChevronUp aria-hidden className="size-3" />
-                            </>
-                          ) : (
-                            <>
-                              {tx(`Ещё ${hiddenBlockerCount}`, `+${hiddenBlockerCount} weitere`)}
-                              <ChevronDown aria-hidden className="size-3" />
-                            </>
-                          )}
-                        </button>
-                      ) : null}
-                    </div>
+                  {currentPhaseIndex >= 0 ? (
+                    <span data-testid="order-phase-position" className="text-xs text-muted-foreground">
+                      {tx("Этап", "Phase")} {currentPhaseIndex + 1} {tx("из", "von")} {ORDER_LIFECYCLE_PHASES.length}
+                    </span>
                   ) : null}
                 </>
               )}

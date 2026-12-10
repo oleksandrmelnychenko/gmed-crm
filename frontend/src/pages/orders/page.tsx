@@ -233,6 +233,7 @@ import {
 import { OrderResignAction } from "./ui/order-resign-action";
 import { OrderKeyValueCard, OrderKeyValueRow } from "./ui/order-key-value-card";
 import { OrderCommandHeader } from "./ui/order-command-header";
+import { ORDER_NEXT_STEPS_ANCHOR_ID, OrderNextStepsCard } from "./ui/order-next-steps-card";
 import { OrderReadinessGatesCard } from "./ui/order-readiness-gates-card";
 import { skipPassiveOrderRefresh } from "./model/order-realtime";
 import { billingSourceLabel } from "./model/billing-source";
@@ -4828,36 +4829,13 @@ function useOrdersPageContent() {
                       ),
                     )
                   }
-                  activeSection={activeOrderSection}
-                  onOpenBlocker={(reason) => {
-                    if (
-                      (isOverageDeclineBlockingReason(reason) ||
-                        isPendingOverageBlockingReason(reason)) &&
-                      detailPatientId
-                    ) {
-                      staffGo(`/patients/${detailPatientId}?tab=invoices`);
-                      return;
+                  onOpenNextSteps={() => {
+                    scrollToOrderAnchor(ORDER_NEXT_STEPS_ANCHOR_ID);
+                    if (activeOrderSection !== "overview") {
+                      staffGo(
+                        buildOrderWorkspaceHref(orderDetail.id, "overview", patientContextId),
+                      );
                     }
-                    const targetSection = orderBlockingReasonSection(reason);
-                    const targetSub = orderBlockingReasonSubTab(reason);
-                    const targetStep = orderBlockingReasonPlanningStep(reason);
-                    const targetAnchor =
-                      orderBlockingReasonAnchor(reason) ??
-                      (targetSection === "overview" && reason !== SIGNATURE_RESET_REASON
-                        ? READINESS_GATES_ANCHOR_ID
-                        : null);
-                    if (targetAnchor) {
-                      scrollToOrderAnchor(targetAnchor);
-                    }
-                    staffGo(
-                      buildOrderWorkspaceHref(
-                        orderDetail.id,
-                        targetSection,
-                        patientContextId,
-                        "",
-                        { sub: targetSub, step: targetStep },
-                      ),
-                    );
                   }}
                   onDocumentsChanged={() => {
                     clearApiCache(`/documents?order_id=${orderDetail.id}`);
@@ -4867,6 +4845,53 @@ function useOrdersPageContent() {
                 <div ref={orderSectionAnchorRef} className="absolute h-0 scroll-mt-2" />
                 {shouldRenderOrderSection("overview") ? (
                   <>
+                    {/* The phases and the open items, once (owner 2026-12-10, QA T8-28). */}
+                    {!permissions.readsOnlyOrderPart ? (
+                      <OrderNextStepsCard
+                        orderDetail={orderDetail}
+                        lang={lang}
+                        orderNextStep={orderNextStep}
+                        orderNextStepReasons={orderNextStepReasons}
+                        orderNextStepBlocked={orderNextStepBlocked}
+                        phaseLabel={phaseLabel}
+                        localizedBlockingReason={localizedBlockingReason}
+                        onOpenSection={(section) =>
+                          staffGo(
+                            buildOrderWorkspaceHref(orderDetail.id, section, patientContextId),
+                          )
+                        }
+                        onOpenBlocker={(reason) => {
+                          if (
+                            (isOverageDeclineBlockingReason(reason) ||
+                              isPendingOverageBlockingReason(reason)) &&
+                            detailPatientId
+                          ) {
+                            staffGo(`/patients/${detailPatientId}?tab=invoices`);
+                            return;
+                          }
+                          const targetSection = orderBlockingReasonSection(reason);
+                          const targetSub = orderBlockingReasonSubTab(reason);
+                          const targetStep = orderBlockingReasonPlanningStep(reason);
+                          const targetAnchor =
+                            orderBlockingReasonAnchor(reason) ??
+                            (targetSection === "overview" && reason !== SIGNATURE_RESET_REASON
+                              ? READINESS_GATES_ANCHOR_ID
+                              : null);
+                          if (targetAnchor) {
+                            scrollToOrderAnchor(targetAnchor);
+                          }
+                          staffGo(
+                            buildOrderWorkspaceHref(
+                              orderDetail.id,
+                              targetSection,
+                              patientContextId,
+                              "",
+                              { sub: targetSub, step: targetStep },
+                            ),
+                          );
+                        }}
+                      />
+                    ) : null}
                     <OrderKeyValueCard
                       icon={ClipboardList}
                       title={lang === "de" ? "Auftrag auf einen Blick" : "Главное о заказе"}
