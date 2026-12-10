@@ -1106,3 +1106,361 @@ async fn adding_service_keeping_signature_does_not_mark_accepted_estimate_outdat
         order_after["process_gates"]
     );
 }
+
+/// An approved interpreter report's line of `hours` × 95 € on the order, the
+/// way report approval bills it (synthetic visit and report).
+async fn add_report_line(
+    pool: &PgPool,
+    patient_id: Uuid,
+    order_id: Uuid,
+    by: Uuid,
+    line_id: Uuid,
+    hours: f64,
+) -> Uuid {
+    let appointment_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO appointments (patient_id, order_id, appointment_type, title, date,
+                                     status, created_by, interpreter_id)
+           VALUES ($1, $2, 'internal', 'Visite', CURRENT_DATE - 1, 'completed', $3, $3)
+           RETURNING id"#,
+    )
+    .bind(patient_id)
+    .bind(order_id)
+    .bind(by)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let report_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO interpreter_reports (appointment_id, interpreter_id, hours, report_text,
+                                            approval_status, approved_by, approved_at)
+           VALUES ($1, $2, $3, 'Synthetischer Bericht', 'approved', $2, now())
+           RETURNING id"#,
+    )
+    .bind(appointment_id)
+    .bind(by)
+    .bind(rust_decimal::Decimal::try_from(hours).unwrap())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO order_leistungen (
+               id, order_id, patient_id, description, quantity, unit_price, currency, vat_rate,
+               status, delivered_at, approved_at, service_date, source_interpreter_report_id
+           ) VALUES ($1, $2, $3, 'Dolmetscherbetreuung', $4, 95, 'EUR', 19,
+                     'approved', now(), now(), CURRENT_DATE - 1, $5)"#,
+    )
+    .bind(line_id)
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(rust_decimal::Decimal::try_from(hours).unwrap())
+    .bind(report_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    line_id
+}
+
+/// The Einzelauftrag versions of the order are current for its terms
+/// (`document_terms_current`): none shows «Veraltet».
+async fn documents_current(pool: &PgPool, order_id: Uuid) -> bool {
+    sqlx::query_scalar(
+        r#"SELECT COALESCE(bool_and(document_terms_current(d.id)), true)
+           FROM documents d
+           WHERE d.order_id = $1 AND d.generated_template_id = 'single_order'"#,
+    )
+    .bind(order_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// When the order last recorded a change of its terms.
+async fn terms_changed_at(pool: &PgPool, order_id: Uuid) -> Option<chrono::DateTime<chrono::Utc>> {
+    sqlx::query_scalar("SELECT client_terms_changed_at FROM orders WHERE id = $1")
+        .bind(order_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn audit_count(pool: &PgPool, action: &str, order_id: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = $1 AND entity_id = $2")
+        .bind(action)
+        .bind(order_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// PROD 2026-12-10 (A-20261207-0020): on a signed order whose planned hours
+/// were partly delivered (a split), the storno of a wrongly billed interpreter
+/// report line asked to reset the signature and outdated the order documents.
+/// A billing actual's storno, discount or delivered split keeps both; only a
+/// planned service the client signed still needs the confirmed reset, and its
+/// refusal names the real new total.
+#[tokio::test]
+async fn a_billing_actual_storno_keeps_the_signature_and_a_planned_cancel_still_asks() {
+    let Some((app, pool, admin_id, ceo)) = test_context().await else {
+        return;
+    };
+    let patient_id = seed_patient(&pool, admin_id).await;
+    let order_id = create_order_with_interpreter_hours(&app, &ceo, patient_id).await;
+    let transfer = add_transfer(&app, &ceo, order_id).await;
+    let document = seed_order_document(&pool, patient_id, order_id, admin_id).await;
+    let (status, signed) = sign_on_paper(&app, document, &ceo).await;
+    assert_eq!(status, StatusCode::OK, "{signed}");
+    assert_eq!(order_signatures(&pool, order_id).await, (true, true));
+    assert!(documents_current(&pool, order_id).await);
+    let baseline = terms_changed_at(&pool, order_id).await;
+    let hours: Uuid = sqlx::query_scalar(
+        "SELECT id FROM order_leistungen WHERE order_id = $1 AND client_reference = 'terms-test:interpreter'",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    // 1 h of the 3 planned delivered yesterday: the plan keeps 2 h.
+    let yesterday = gmed_server::app_time::today() - chrono::Duration::days(1);
+    let (status, delivered) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen/{hours}/deliver"),
+        &ceo,
+        Some(json!({ "deliveries": [{ "service_date": yesterday.to_string(), "quantity": "1" }] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{delivered}");
+    let delivered_hour: Uuid =
+        sqlx::query_scalar("SELECT id FROM order_leistungen WHERE split_from_leistung_id = $1")
+            .bind(hours)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(order_signatures(&pool, order_id).await, (true, true));
+    assert!(documents_current(&pool, order_id).await);
+    assert_eq!(terms_changed_at(&pool, order_id).await, baseline);
+
+    // The wrongly billed report line goes without a question.
+    let report_line =
+        add_report_line(&pool, patient_id, order_id, admin_id, Uuid::new_v4(), 3.5).await;
+    let (status, cancelled) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen/{report_line}/cancel"),
+        &ceo,
+        Some(json!({ "reason": "Falscher Stundensatz" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(cancelled["signature_reset"], false);
+    assert_eq!(order_signatures(&pool, order_id).await, (true, true));
+    assert!(documents_current(&pool, order_id).await);
+    assert_eq!(terms_changed_at(&pool, order_id).await, baseline);
+    assert_eq!(
+        audit_count(
+            &pool,
+            "keep_order_client_signature_on_service_cancellation",
+            order_id
+        )
+        .await,
+        1
+    );
+
+    // Billing work on the delivered hour: a discount, then its storno.
+    let (status, discounted) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen/{delivered_hour}/terms"),
+        &ceo,
+        Some(json!({ "discount_percent": 10 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{discounted}");
+    let (status, cancelled) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen/{delivered_hour}/cancel"),
+        &ceo,
+        Some(json!({ "reason": "Doppelt erfasst" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["signature_reset"], false);
+    assert_eq!(order_signatures(&pool, order_id).await, (true, true));
+    assert!(documents_current(&pool, order_id).await);
+    assert_eq!(terms_changed_at(&pool, order_id).await, baseline);
+    assert_eq!(
+        audit_count(&pool, "reset_order_client_signature", order_id).await,
+        0
+    );
+
+    // A planned service the client signed: 409 with the signed and the real
+    // new total (2 h × 95 € + 19 % left).
+    let path = format!("/api/v1/orders/{order_id}/leistungen/{transfer}/cancel");
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        &path,
+        &ceo,
+        Some(json!({ "reason": "Transfer entfällt" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], "order_signed_terms_change");
+    assert_eq!(refused["signed_total_label"], "458,15 €", "{refused}");
+    assert_eq!(refused["new_total_label"], "226,10 €", "{refused}");
+    assert_eq!(order_signatures(&pool, order_id).await, (true, true));
+    let (status, cancelled) = json_request(
+        &app,
+        "POST",
+        &path,
+        &ceo,
+        Some(json!({ "reason": "Transfer entfällt", "confirm_signature_reset": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["signature_reset"], true);
+    assert_eq!(order_signatures(&pool, order_id).await, (false, false));
+    assert!(!documents_current(&pool, order_id).await);
+}
+
+const SIGNATURE_REPAIR: &str = include_str!(
+    "../../../migrations/20261210210000_restore_signature_after_report_line_storno.sql"
+);
+
+/// The 2026-12-10 repair, run against a synthetic order in the state PROD
+/// left: signed, a report line cancelled with the confirmed reset. The file
+/// is scoped to the PROD order, its line and day; the test points it at the
+/// synthetic ones.
+#[tokio::test]
+async fn the_signature_repair_restores_an_order_reset_by_a_report_line_storno() {
+    let Some((app, pool, admin_id, ceo)) = test_context().await else {
+        return;
+    };
+    let patient_id = seed_patient(&pool, admin_id).await;
+    let order_id = create_order_with_interpreter_hours(&app, &ceo, patient_id).await;
+    let document = seed_order_document(&pool, patient_id, order_id, admin_id).await;
+    let (status, signed) = sign_on_paper(&app, document, &ceo).await;
+    assert_eq!(status, StatusCode::OK, "{signed}");
+    let (signed_patient_at, signed_agency_at, signed_terms): (
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+        Value,
+    ) = sqlx::query_as(
+        "SELECT signed_patient_at, signed_agency_at, client_signed_terms FROM orders WHERE id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let line_id = Uuid::new_v4();
+    add_report_line(&pool, patient_id, order_id, admin_id, line_id, 3.5).await;
+
+    // What the old code did: the line cancelled, the signatures reset.
+    let previous_terms: Value = sqlx::query_scalar("SELECT order_client_terms($1)")
+        .bind(order_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE order_leistungen SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'Falscher Satz' WHERE id = $1",
+    )
+    .bind(line_id)
+    .bind(admin_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let new_terms: Value = sqlx::query_scalar("SELECT order_client_terms($1)")
+        .bind(order_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"UPDATE orders
+           SET signed_patient = false, signed_agency = false, signed_patient_at = NULL,
+               signed_agency_at = NULL, signed_at = NULL, client_terms_changed_at = now()
+           WHERE id = $1"#,
+    )
+    .bind(order_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO audit_log (user_id, action, entity_type, entity_id, context)
+           VALUES ($1, 'reset_order_client_signature', 'order', $2,
+                   jsonb_build_object('source', 'order_service_cancellation',
+                                      'reason', 'terms_changed',
+                                      'signed_terms', $3::jsonb,
+                                      'previous_terms', $4::jsonb,
+                                      'new_terms', $5::jsonb))"#,
+    )
+    .bind(admin_id)
+    .bind(order_id)
+    .bind(&signed_terms)
+    .bind(&previous_terms)
+    .bind(&new_terms)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(!documents_current(&pool, order_id).await);
+
+    let today_berlin: chrono::NaiveDate =
+        sqlx::query_scalar("SELECT (now() AT TIME ZONE 'Europe/Berlin')::date")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let repair = SIGNATURE_REPAIR
+        .replace(
+            "2a38455a-e0ce-42e2-9c69-4ca9ec64a0f1",
+            &order_id.to_string(),
+        )
+        .replace("'2b80c68f'", &format!("'{}'", &line_id.to_string()[..8]))
+        .replace("DATE '2026-12-10'", &format!("DATE '{today_berlin}'"));
+    assert_ne!(repair, SIGNATURE_REPAIR);
+    sqlx::raw_sql(sqlx::AssertSqlSafe(repair.clone()))
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Idempotent: a second run changes nothing.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(repair))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    type Time = Option<chrono::DateTime<chrono::Utc>>;
+    let (patient, agency, patient_at, agency_at, changed_at): (bool, bool, Time, Time, Time) =
+        sqlx::query_as(
+            r#"SELECT signed_patient, signed_agency, signed_patient_at, signed_agency_at,
+                  client_terms_changed_at
+           FROM orders WHERE id = $1"#,
+        )
+        .bind(order_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(patient && agency);
+    let micros = |value: chrono::DateTime<chrono::Utc>| value.timestamp_micros();
+    assert_eq!(patient_at.map(micros), Some(micros(signed_patient_at)));
+    let agency_at = agency_at.unwrap();
+    assert!(
+        agency_at >= signed_agency_at - chrono::Duration::seconds(5)
+            && agency_at <= signed_agency_at + chrono::Duration::seconds(5),
+        "{agency_at} vs {signed_agency_at}"
+    );
+    assert!(changed_at.is_some());
+    let current: bool = sqlx::query_scalar(
+        r#"SELECT bool_and(document_terms_current(d.id))
+           FROM documents d
+           WHERE d.order_id = $1 AND d.generated_template_id = 'single_order'"#,
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(current);
+    assert_eq!(
+        audit_count(&pool, "restore_order_client_signature", order_id).await,
+        1
+    );
+}

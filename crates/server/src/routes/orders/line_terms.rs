@@ -102,10 +102,10 @@ pub(super) async fn update_leistung_terms(
             return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
         }
     };
-    let line = match sqlx::query(
+    let line_sql = format!(
         r#"SELECT line.status, line.is_cost_passthrough, line.discount_percent,
                   line.tax_profile_id, line.vat_rate,
-                  line.basket_added_at IS NOT NULL AS basket_item,
+                  {billing_actual} AS billing_actual,
                   catalog.tax_profile_id AS catalog_profile_id,
                   EXISTS (
                       SELECT 1 FROM invoice_order_line_allocations allocation
@@ -123,11 +123,13 @@ pub(super) async fn update_leistung_terms(
            LEFT JOIN agency_service_catalog catalog ON catalog.id = line.agency_service_id
            WHERE line.id = $1 AND line.order_id = $2
            FOR UPDATE OF line"#,
-    )
-    .bind(leistung_id)
-    .bind(order_id)
-    .fetch_optional(&mut *tx)
-    .await
+        billing_actual = client_terms::BILLING_ACTUAL_LINE_SQL,
+    );
+    let line = match sqlx::query(sqlx::AssertSqlSafe::<&str>(&line_sql))
+        .bind(leistung_id)
+        .bind(order_id)
+        .fetch_optional(&mut *tx)
+        .await
     {
         Ok(Some(row)) => row,
         Ok(None) => return err(StatusCode::NOT_FOUND, "Order service not found"),
@@ -227,9 +229,11 @@ pub(super) async fn update_leistung_terms(
         return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
     }
     // A basket item is a delivered fact, no term the client signed: its
-    // discount keeps the signature (client requirement 2026-12-01).
-    let basket_item = line.try_get::<bool, _>("basket_item").unwrap_or(false);
-    let change = if basket_item {
+    // discount keeps the signature (client requirement 2026-12-01); so does
+    // the discount or VAT of any billing actual — a delivered, approved or
+    // invoiced line, an interpreter report's line (PROD 2026-12-10).
+    let billing_actual = line.try_get::<bool, _>("billing_actual").unwrap_or(false);
+    let change = if billing_actual {
         if let Err(error) = client_terms::keep_signature_for_actual(
             &mut tx,
             order_id,

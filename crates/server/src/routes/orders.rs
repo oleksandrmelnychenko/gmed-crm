@@ -14724,7 +14724,9 @@ async fn leistung_cancellation_preview(
 /// or the order completion gate. On an order the client signed the line
 /// leaves the signed terms: it needs `confirm_signature_reset`, which resets
 /// the order signatures (QA 2026-10-31, `client_terms.rs`). Cancellations that
-/// follow an appointment or a concierge service keep the signature.
+/// follow an appointment or a concierge service keep the signature, and so
+/// does the storno of a billing actual (delivered, approved or invoiced, an
+/// interpreter report's or amendment's line, a basket item: PROD 2026-12-10).
 async fn cancel_leistung(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -14768,14 +14770,17 @@ async fn cancel_leistung(
             );
         }
     };
-    let leistung_row = match sqlx::query(
-        "SELECT order_id, status,
-                (basket_added_at IS NOT NULL AND is_cost_passthrough) AS basket_outlay
-         FROM order_leistungen WHERE id = $1",
-    )
-    .bind(leistung_id)
-    .fetch_optional(&mut *transaction)
-    .await
+    let leistung_sql = format!(
+        "SELECT line.order_id, line.status,
+                (line.basket_added_at IS NOT NULL AND line.is_cost_passthrough) AS basket_outlay,
+                {billing_actual} AS billing_actual
+         FROM order_leistungen line WHERE line.id = $1",
+        billing_actual = client_terms::BILLING_ACTUAL_LINE_SQL,
+    );
+    let leistung_row = match sqlx::query(sqlx::AssertSqlSafe::<&str>(&leistung_sql))
+        .bind(leistung_id)
+        .fetch_optional(&mut *transaction)
+        .await
     {
         Ok(Some(row)) if row.try_get::<Uuid, _>("order_id").ok() == Some(order_id) => row,
         Ok(_) => return err(StatusCode::NOT_FOUND, "Order service not found"),
@@ -14836,16 +14841,37 @@ async fn cancel_leistung(
             "Failed to cancel order service",
         );
     }
-    let terms_change = match client_terms::settle(
-        &mut transaction,
-        order_id,
-        &terms_before,
-        body.confirm_signature_reset,
-        Some(auth.user_id),
-        "order_service_cancellation",
-    )
-    .await
+    // The storno of a billing actual (a delivered, approved or invoiced line,
+    // an interpreter report's or amendment's line, a basket item) corrects
+    // the billing, not the terms the client signed: the signature and the
+    // order documents stay (PROD 2026-12-10, `client_terms.rs`).
+    let terms_result = if leistung_row
+        .try_get::<bool, _>("billing_actual")
+        .unwrap_or(false)
     {
+        client_terms::keep_signature_for_actual(
+            &mut transaction,
+            order_id,
+            &terms_before,
+            Some(auth.user_id),
+            leistung_id,
+            "keep_order_client_signature_on_service_cancellation",
+        )
+        .await
+        .map(|()| client_terms::TermsChange::Unchanged)
+        .map_err(client_terms::TermsError::Database)
+    } else {
+        client_terms::settle(
+            &mut transaction,
+            order_id,
+            &terms_before,
+            body.confirm_signature_reset,
+            Some(auth.user_id),
+            "order_service_cancellation",
+        )
+        .await
+    };
+    let terms_change = match terms_result {
         Ok(change) => change,
         // The refused cancellation rolls back, with any credit note it issued.
         Err(client_terms::TermsError::Refused(response)) => {

@@ -3262,3 +3262,107 @@ async fn a_service_added_during_the_order_bills_its_discount_and_profile() {
     assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
     assert_eq!(refused["error"], "order_line_already_invoiced");
 }
+
+/// Owner 2026-12-10: Billing splits delivered services and prepares draft
+/// invoices on a signed order. None of that changes what the client signed:
+/// the order keeps both signatures and its Einzelauftrag stays current.
+#[tokio::test]
+async fn a_split_delivery_and_a_draft_invoice_keep_the_order_signature_and_documents() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let ceo = bearer(ctx.admin_id, "ceo");
+    let (patient_id, order_id, service_id, quote_id) =
+        seed_quoted_order(&ctx.app, &ctx.pool, ctx.admin_id, &ceo).await;
+    // An Einzelauftrag generated for the terms, signed by both sides.
+    let document_id = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO documents (
+               id, patient_id, order_id, auto_name, original_filename, art, category, status,
+               visibility, is_medical, mime_type, generated_template_id, ursprung,
+               version_root_document_id, version_number, uploaded_by
+           ) VALUES (
+               $1, $2, $3, 'Einzelauftrag', 'einzelauftrag.pdf', 'single_order',
+               'administrative_single_order', 'active', 'patient_visible', false,
+               'application/pdf', 'single_order', 'template:single_order', $1, 1, $4
+           )"#,
+    )
+    .bind(document_id)
+    .bind(patient_id)
+    .bind(order_id)
+    .bind(ctx.admin_id)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"UPDATE orders
+           SET signed_patient = true, signed_agency = true, signed_patient_at = now(),
+               signed_agency_at = now(), signed_at = now(),
+               client_signed_terms = order_client_terms(id)
+                   || jsonb_build_object('signed_at', now(), 'document_id', $2::uuid)
+           WHERE id = $1"#,
+    )
+    .bind(order_id)
+    .bind(document_id)
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    let signature_kept = |pool: PgPool| async move {
+        sqlx::query_scalar::<_, bool>(
+            r#"SELECT o.signed_patient AND o.signed_agency
+                      AND o.client_terms_changed_at IS NULL
+                      AND document_terms_current($2)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM audit_log a
+                          WHERE a.action = 'reset_order_client_signature' AND a.entity_id = o.id)
+               FROM orders o WHERE o.id = $1"#,
+        )
+        .bind(order_id)
+        .bind(document_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert!(signature_kept(ctx.pool.clone()).await);
+
+    // 4 h delivered on two days: a split.
+    let today = gmed_server::app_time::today();
+    let (status, delivered) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen/{service_id}/deliver"),
+        &ceo,
+        Some(json!({
+            "deliveries": [
+                { "service_date": (today - chrono::Duration::days(2)).to_string(), "quantity": "3" },
+                { "service_date": (today - chrono::Duration::days(1)).to_string(), "quantity": "1" },
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{delivered:?}");
+    assert!(signature_kept(ctx.pool.clone()).await);
+    let second_day: Uuid =
+        sqlx::query_scalar("SELECT id FROM order_leistungen WHERE split_from_leistung_id = $1")
+            .bind(service_id)
+            .fetch_one(&ctx.pool)
+            .await
+            .unwrap();
+
+    // A draft final invoice of both days.
+    let (status, invoice) = call(
+        &ctx.app,
+        "POST",
+        &format!("/api/v1/quotes/{quote_id}/invoices"),
+        &ceo,
+        Some(json!({
+            "invoice_type": "final",
+            "line_items": [{ "line_index": 0, "quantity": 3 }],
+            "order_services": [{ "order_leistung_id": second_day, "quantity": 1 }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    assert_eq!(invoice["status"], "draft", "{invoice:?}");
+    assert!(signature_kept(ctx.pool.clone()).await);
+}

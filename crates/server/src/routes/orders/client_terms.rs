@@ -24,7 +24,13 @@
 //! Billing actuals — hours of an approved interpreter report, a completed
 //! appointment, an approved amendment — do not pass through here: they keep
 //! the signature, and the order shows the signed total next to the current
-//! one.
+//! one. So does billing work on such a line or on a delivered, approved or
+//! invoiced one ([`BILLING_ACTUAL_LINE_SQL`]): its storno (with or without a
+//! credit note), its discount or VAT, a split of a delivered quantity — a
+//! billing correction, not a change of what the client signed (PROD
+//! 2026-12-10: the storno of a wrongly billed interpreter report line reset a
+//! signed order). Such a change neither resets the signature nor outdates the
+//! order documents (`client_terms_changed_at`).
 
 use std::collections::HashMap;
 
@@ -38,6 +44,21 @@ use crate::audit;
 
 /// Error code of a refused change of signed terms.
 pub(crate) const SIGNED_TERMS_CHANGE: &str = "order_signed_terms_change";
+
+/// SQL condition on an `order_leistungen` row aliased `line`, read before the
+/// change: the line is a billing actual, not a planned service of the signed
+/// terms — delivered, approved or invoiced, billed from an interpreter report
+/// or an amendment, a basket item, or added keeping the signature. Cancelling
+/// it or changing its discount keeps the order signatures and documents
+/// ([`keep_signature_for_actual`] instead of [`settle`]).
+pub(crate) const BILLING_ACTUAL_LINE_SQL: &str = r#"(
+    line.status IN ('delivered', 'approved', 'invoiced')
+    OR line.delivered_at IS NOT NULL
+    OR line.source_interpreter_report_id IS NOT NULL
+    OR line.source_order_amendment_id IS NOT NULL
+    OR line.basket_added_at IS NOT NULL
+    OR line.added_keeping_signature_at IS NOT NULL
+)"#;
 
 /// Error code of a refused `keep_signature` before execution (QA 2026-12-08,
 /// T1-06): only a service added in execution or closure keeps the signature.
