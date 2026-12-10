@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import "../../../src/index.css";
-import { useLang } from "../../../src/lib/i18n";
+import { ensureLangLoaded, getLang, useLang } from "../../../src/lib/i18n";
 import { MemoizedPatientDetailSheet } from "../../../src/pages/patients/ui/sheets/patient-list-detail-sheet";
 import type { PatientDetail, PatientsDictionary } from "../../../src/pages/patients/model/list-model";
 
@@ -35,6 +35,8 @@ function PatientEditorFixture() {
   </>;
 }
 
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 // Vite can re-evaluate this standalone entry while optimizing its imports.
 const fixtureWindow = window as Window & { patientEditorRoot?: Root };
 fixtureWindow.patientEditorRoot ??= createRoot(document.getElementById("root")!);

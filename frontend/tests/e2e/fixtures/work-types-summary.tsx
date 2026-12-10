@@ -2,6 +2,10 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import "../../../src/index.css";
 import { SelectedWorkTypesSummary } from "../../../src/pages/leads/ui/lead-wizard";
+import { ensureLangLoaded, getLang } from "../../../src/lib/i18n";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 const params = new URLSearchParams(window.location.search);
 const lang = params.get("lang") === "de" ? "de" : "ru";

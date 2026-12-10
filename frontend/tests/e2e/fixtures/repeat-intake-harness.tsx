@@ -9,6 +9,10 @@ import { AuthProvider } from "../../../src/lib/auth";
 import { LeadWizard } from "../../../src/pages/leads/ui/lead-wizard";
 import type { PatientDetail } from "../../../src/pages/patients/model/list-model";
 import "../../../src/index.css";
+import { ensureLangLoaded, getLang } from "../../../src/lib/i18n";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 const patient = {
   id: "00000000-0000-0000-0000-000000000111", patient_id: "P-REPEAT-001",

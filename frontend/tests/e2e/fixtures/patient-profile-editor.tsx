@@ -6,9 +6,12 @@ import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import "dayjs/locale/de";
 import "dayjs/locale/ru";
 import "../../../src/index.css";
-import { useLang } from "../../../src/lib/i18n";
+import { ensureLangLoaded, getLang, useLang } from "../../../src/lib/i18n";
 import { MemoizedPatientProfileEditorSheet } from "../../../src/pages/patients/ui/sheets/patient-profile-editor-sheet";
 import type { PatientDetail } from "../../../src/pages/patients/model/list-model";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 const patient: PatientDetail = {
   id: "patient-profile-qa", patient_id: "P-TEST-2", first_name: "Alex", last_name: "Beispiel",

@@ -6,6 +6,10 @@ import { PatientMedicationSection } from "../../../src/pages/patients/ui/section
 import { type ClinicalMedication, savePatientMedications } from "../../../src/pages/patients/data/patient-clinical";
 import { Toaster } from "../../../src/components/ui/toast";
 import "../../../src/index.css";
+import { ensureLangLoaded, getLang } from "../../../src/lib/i18n";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 function Harness() {
   const lang = localStorage.getItem("gmed_lang") === "ru" ? "ru" : "de";

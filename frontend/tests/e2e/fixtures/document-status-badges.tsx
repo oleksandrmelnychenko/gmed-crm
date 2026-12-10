@@ -4,8 +4,11 @@ import { MemoryRouter } from "react-router-dom";
 import "../../../src/index.css";
 import { DataTable } from "../../../src/components/data-table/data-table";
 import { AuthProvider } from "../../../src/lib/auth";
-import { useLang } from "../../../src/lib/i18n";
+import { ensureLangLoaded, getLang, useLang } from "../../../src/lib/i18n";
 import { DocumentStatusBadges } from "../../../src/pages/documents/ui/document-demo-signature-badge";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 function DocumentStatusFixture() {
   const { lang } = useLang();

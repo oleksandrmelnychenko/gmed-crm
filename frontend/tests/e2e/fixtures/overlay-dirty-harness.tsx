@@ -12,6 +12,10 @@ import { Sheet, SheetContent, SheetTitle } from "../../../src/components/ui/shee
 import { useSheetDismissalGuard } from "../../../src/components/ui/sheet";
 import { useOpenedFormDirty } from "../../../src/hooks/use-opened-form-dirty";
 import "../../../src/index.css";
+import { ensureLangLoaded, getLang } from "../../../src/lib/i18n";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 function Cancel({ onClose }: { onClose: () => void }) {
   const close = useSheetDismissalGuard(onClose);

@@ -7,10 +7,13 @@ import "../../../src/index.css";
 import { Tabs } from "../../../src/components/ui/tabs";
 import { textareaClass } from "../../../src/components/ui-shell";
 import { AppAdapterDayjs } from "../../../src/lib/app-date-adapter";
-import { useLang } from "../../../src/lib/i18n";
+import { ensureLangLoaded, getLang, useLang } from "../../../src/lib/i18n";
 import type { RelationItem } from "../../../src/pages/patients/model/detail-tab-types";
 import { PatientRelationsTab } from "../../../src/pages/patients/ui/sections/patient-relations-tab";
 import { MemoizedPatientRelationEditorSheet } from "../../../src/pages/patients/ui/sheets/patient-relation-editor-sheet";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 const relation: RelationItem = {
   id: "relation-qa",

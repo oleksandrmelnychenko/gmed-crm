@@ -7,6 +7,10 @@ import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "../../../src/lib/auth";
 import "../../../src/index.css";
 import type { PatientIdentityReference } from "../../../src/pages/patients/data/clinical-document-subject";
+import { ensureLangLoaded, getLang } from "../../../src/lib/i18n";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 declare global { interface Window { __clinicalTestIdentity?: PatientIdentityReference; __clinicalTestLang?: "de" | "ru"; __clinicalTestRoot?: Root } }
 

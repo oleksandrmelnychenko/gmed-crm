@@ -4,6 +4,10 @@ import { MemoryRouter } from "react-router-dom";
 import "../../../src/index.css";
 import { AuthProvider } from "../../../src/lib/auth";
 import { PatientPayerSummaryCard } from "../../../src/pages/patients/ui/sections/patient-payer-summary";
+import { ensureLangLoaded, getLang } from "../../../src/lib/i18n";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 // The card alone, as the profile tab mounts it: the signed-in user comes from
 // the mocked `/me` (the lead link needs `leads.view`), the summary from the

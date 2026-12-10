@@ -7,9 +7,12 @@ import "dayjs/locale/de";
 import "dayjs/locale/ru";
 import "../../../src/index.css";
 import { AuthProvider } from "../../../src/lib/auth";
-import { useLang } from "../../../src/lib/i18n";
+import { ensureLangLoaded, getLang, useLang } from "../../../src/lib/i18n";
 import { OrderWizard } from "../../../src/pages/orders/ui/order-wizard";
 import type { PatientDetail } from "../../../src/pages/patients/model/list-model";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 const patient: PatientDetail = { id: "patient-intake-qa", patient_id: "P-TEST-1", first_name: "Alex", last_name: "Beispiel",
   birth_date: "1980-01-01", gender: "male", is_active: true, created_at: "2026-09-10T10:00:00Z" };

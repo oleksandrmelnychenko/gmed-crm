@@ -12,6 +12,10 @@ import {
   PatientConsentChangeHost,
   PatientConsentChangeRowButton,
 } from "../../../src/pages/patients/ui/sections/patient-consent-choices";
+import { ensureLangLoaded, getLang } from "../../../src/lib/i18n";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 // The document table of fix-98: an Einverständniserklärung whose new version
 // waits for the signature, its earlier versions, and «Изменить согласия».

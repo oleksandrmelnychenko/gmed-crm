@@ -4,6 +4,10 @@ import { MemoryRouter } from "react-router-dom";
 import "../../../src/index.css";
 import { AuthProvider } from "../../../src/lib/auth";
 import { TemplateImportDialog } from "../../../src/pages/documents/ui/template-import-dialog";
+import { ensureLangLoaded, getLang } from "../../../src/lib/i18n";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 function TemplateImportFixture() {
   const [catalogChanges, setCatalogChanges] = useState(0);

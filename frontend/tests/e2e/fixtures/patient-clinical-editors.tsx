@@ -8,6 +8,10 @@ import "../../../src/components/ui/gmed-controls.css";
 import "../../../src/components/app-shell/staff-portal-theme.css";
 import { PatientSymptomsPainSections } from "../../../src/pages/patients/ui/sections/patient-symptoms-pain-sections";
 import { PatientVitalsSheet } from "../../../src/pages/patients/ui/sheets/patient-vitals-sheet";
+import { ensureLangLoaded, getLang } from "../../../src/lib/i18n";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 localStorage.setItem("gmed_lang", "ru");
 document.body.classList.add("gmed-theme", "staff-portal-theme");

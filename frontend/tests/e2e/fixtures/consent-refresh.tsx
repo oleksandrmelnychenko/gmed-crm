@@ -5,6 +5,10 @@ import { ConsentFormChoicesSection } from "../../../src/pages/patient-lead/lead-
 import { NO_CONSENT_FORM_CHOICES, type LeadRequest } from "../../../src/pages/patient-lead/lead-request-api";
 
 import { useRequestQueue } from "../../../src/pages/patient-lead/lead-request-parts";
+import { ensureLangLoaded, getLang } from "../../../src/lib/i18n";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 const choices = { ...NO_CONSENT_FORM_CHOICES, agency_processing: true, doctors_to_agency: true, data_system: true, named_recipients: true };
 function Fixture() {

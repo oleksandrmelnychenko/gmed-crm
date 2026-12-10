@@ -64,3 +64,36 @@ export async function chooseComboboxOption(
   await expect(option).toBeVisible();
   await option.click();
 }
+
+/**
+ * `GET /patients/{id}/consent-choices`: a patient without a recorded consent choice.
+ * The patient card reads it on its overview (since 2026-11-16); a mock that answers
+ * the generic `[]` instead breaks the whole card.
+ */
+export function emptyPatientConsentState(patientId: string) {
+  return {
+    patient_id: patientId,
+    version: "2026-11-16",
+    max_recipients: 5,
+    minor: false,
+    can_edit: false,
+    requested: null,
+    effective: {
+      choices: {
+        agency_processing: true,
+        doctors_to_agency: true,
+        data_system: true,
+        named_recipients: false,
+        channel_email: false,
+        channel_threema: false,
+        channel_whatsapp: false,
+        channel_telegram: false,
+      },
+      recipients: [],
+    },
+    pending: { options: [], recipients: [] },
+    history: [],
+    documents: [],
+    disclosure_text: "",
+  };
+}

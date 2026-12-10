@@ -5,9 +5,12 @@ import { PatientClinicalTab } from "../../../src/pages/patients/ui/sections/pati
 import { PatientOverviewCard } from "../../../src/pages/patients/ui/sections/patient-overview-card";
 import { MedicationPlanPdfAction } from "../../../src/pages/patients/ui/sections/medication-plan-pdf-action";
 import { LabResultsPdfAction } from "../../../src/pages/patients/ui/sections/lab-results-pdf-action";
-import { getLang } from "../../../src/lib/i18n";
+import { ensureLangLoaded, getLang } from "../../../src/lib/i18n";
 import { Toaster } from "../../../src/components/ui/toast";
 import "../../../src/index.css";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 const clinical = new URLSearchParams(location.search).get("view") === "clinical";
 const laboratoryHeader = new URLSearchParams(location.search).get("view") === "lab-header";

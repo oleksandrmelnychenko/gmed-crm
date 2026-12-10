@@ -9,7 +9,7 @@ import "../../../src/index.css";
 import { apiFetch } from "../../../src/lib/api";
 import { formatAppDate } from "../../../src/lib/app-time-zone";
 import { AuthProvider } from "../../../src/lib/auth";
-import { useLang } from "../../../src/lib/i18n";
+import { ensureLangLoaded, getLang, useLang } from "../../../src/lib/i18n";
 import {
   getPatientLegalStatusChecklist,
   getPatientLegalStatusCompletion,
@@ -17,6 +17,9 @@ import {
 } from "../../../src/pages/patients/model/legal-status";
 import type { PatientDetail } from "../../../src/pages/patients/model/list-model";
 import { PatientProfileTab } from "../../../src/pages/patients/ui/sections/patient-profile-section";
+
+// The app loads the UI language before it mounts (main.tsx); so does this entry.
+await ensureLangLoaded(getLang());
 
 // The profile tab of the patient card as the workspace mounts it, for a CEO
 // who may edit the card and manage its documents. The patient comes from the
