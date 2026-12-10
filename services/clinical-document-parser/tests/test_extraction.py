@@ -477,7 +477,7 @@ class ExtractionLimitsTest(unittest.TestCase):
         self.assertFalse(options["enable_mkldnn"])
         self.assertTrue(options["use_doc_orientation_classify"])
         self.assertTrue(options["use_doc_unwarping"])
-        self.assertTrue(options["use_textline_orientation"])
+        self.assertFalse(options["use_textline_orientation"])
 
     def test_paddle_result_preserves_confidence_bboxes_and_offsets(self) -> None:
         rendered_page = FakeRenderedPage()

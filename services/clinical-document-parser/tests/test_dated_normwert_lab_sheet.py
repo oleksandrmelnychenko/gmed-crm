@@ -228,3 +228,17 @@ def test_split_header_with_the_date_before_normwert_keeps_value_first_rows() -> 
     row = next(c.normalized for c in draft.candidates if c.target == "lab_result")
 
     assert (row["result_text"], row["reference_text"]) == ("<0,5", "< 0,8")
+
+
+def test_ocr_table_rule_and_missing_comparator_space_in_the_normwert_cell() -> None:
+    draft = parse_clinical_text(
+        "Testbezeichnung\tNormwert\t03.02.26\n"
+        "Lipide\n"
+        "Cholesterin, Gesamt\t<=210 (mg/dl)\t176\n"
+        "Eiweiß-Elektrophorese\n"
+        "alpha-1-Globulin\t|2.9 - 4.9 (%)\t3.4\n"
+    )
+    rows = {c.normalized["analyte_name"]: c.normalized for c in draft.candidates if c.target == "lab_result"}
+
+    assert (rows["Cholesterin, Gesamt"]["reference_text"], rows["Cholesterin, Gesamt"]["unit"]) == ("<= 210", "mg/dl")
+    assert (rows["alpha-1-Globulin"]["reference_text"], rows["alpha-1-Globulin"]["unit"]) == ("2.9 - 4.9", "%")

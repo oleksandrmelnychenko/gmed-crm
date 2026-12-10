@@ -1593,7 +1593,8 @@ def _normwert_column_lab_row(
     ):
         return None
     analyte = cells[0].strip(" -*•")
-    reference_cell = cells[1].strip()
+    # OCR reads a table rule as '|' and drops the comparator space ('<=200').
+    reference_cell = re.sub(r"^(<=|>=|<|>)\s*", r"\1 ", cells[1].strip(" |[]{}"))
     result_text = cells[2].strip(" |[]{}")
     if (
         not any(character.isalpha() for character in analyte)

@@ -82,7 +82,9 @@ In `Testbezeichnung | Normwert | <date>` sheets the column order decides
 result and reference, the unit inside the Normwert cell is kept, and a
 footnote marker (`*1`) takes the footnote result below the table. A result
 such as `3.360` is a decimal only when the row's reference proves dot
-decimals (`0.040` always is); otherwise it needs review.
+decimals (`0.040` always is); otherwise it needs review. PaddleOCR runs
+without its text-line orientation classifier: it turned runs of table rows
+upside down. Page rotation is still detected before recognition.
 
 Wrapped vital measurements keep an immediately following unit on the same
 page and within the same paragraph. English `pulse` / `pulse rate` is extracted

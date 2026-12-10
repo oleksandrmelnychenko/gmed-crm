@@ -1194,7 +1194,10 @@ def _get_paddle_ocr() -> object:
                 text_recognition_model_name=PADDLE_RECOGNITION_MODEL,
                 use_doc_orientation_classify=True,
                 use_doc_unwarping=True,
-                use_textline_orientation=True,
+                # The line classifier turns runs of table rows upside down
+                # ('31.8 (-)' read as "(-) 8'ε"). Page rotation is handled by
+                # the document classifier and Tesseract OSD before this.
+                use_textline_orientation=False,
                 text_det_limit_side_len=PADDLE_DETECTION_SIDE_LENGTH,
                 text_det_limit_type="max",
                 device="cpu",

@@ -155,7 +155,8 @@ def _worker(connection: Connection, options: PaddleRuntimeOptions) -> None:
             text_recognition_model_name=options.recognition_model,
             use_doc_orientation_classify=True,
             use_doc_unwarping=True,
-            use_textline_orientation=True,
+            # Same as app.extraction: the line classifier flips table rows.
+            use_textline_orientation=False,
             text_det_limit_side_len=options.detection_side_length,
             text_det_limit_type="max",
             device="cpu",
