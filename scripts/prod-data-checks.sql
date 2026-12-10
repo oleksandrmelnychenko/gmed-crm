@@ -1106,6 +1106,22 @@ WHERE l.portal_submitted_at IS NOT NULL
         AND (field.entry ->> 'at')::timestamptz > GREATEST(l.portal_submitted_at, a.follow_up_answered_at))
 LIMIT 20;
 
+-- [INFO] The finance catalog: services and packages with their price versions
+-- (owner 2026-12-10: «на продакшені немає цін» on «Финансовый каталог»).
+SELECT I11_finance_catalog_prices AS check_id,
+       (SELECT count(*) FROM agency_service_catalog) AS services,
+       (SELECT count(*) FROM agency_service_catalog WHERE is_active) AS services_active,
+       (SELECT count(*) FROM agency_service_catalog WHERE COALESCE(unit_price, 0) = 0) AS services_zero_price,
+       (SELECT count(*) FROM agency_service_price_versions) AS service_price_versions,
+       (SELECT count(*) FROM agency_service_catalog c
+         WHERE NOT EXISTS (SELECT 1 FROM agency_service_price_versions v WHERE v.agency_service_id = c.id)) AS services_without_versions,
+       (SELECT count(*) FROM agency_service_catalog c
+         WHERE NOT EXISTS (SELECT 1 FROM agency_service_price_versions v
+                           WHERE v.agency_service_id = c.id AND v.valid_from <= CURRENT_DATE
+                             AND (v.valid_to IS NULL OR v.valid_to >= CURRENT_DATE))) AS services_without_current_version,
+       (SELECT count(*) FROM service_packages) AS packages,
+       (SELECT count(*) FROM service_package_price_versions) AS package_price_versions;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
