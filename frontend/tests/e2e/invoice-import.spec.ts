@@ -35,10 +35,12 @@ const vatRateLabel = /^(Ставка НДС|Umsatzsteuersatz)$/;
 const invoice = { schema_version: "1.0", requires_review: true, extraction_complete: true, warnings: [], text: "Synthetic invoice R-42",
   fields: { supplier_name: "Testklinik", external_invoice_number: "R-42", invoice_date: "2026-09-01", due_date: "2026-09-15", amount_net: "100.00", amount_vat: "19.00", amount_gross: "119.00", currency: "EUR" } };
 
-async function prepare(page: Page, options: { pdf?: string; scope?: "company" | "patient_order"; xml?: string; parserFails?: boolean; saveFailsOnce?: boolean; delayedParse?: Promise<void>; parserTexts?: string[]; preview?: Partial<InvoiceImportPreview>; orderServices?: Array<Record<string, unknown>> } = {}) {
+async function prepare(page: Page, options: { pdf?: string; scope?: "company" | "patient_order"; xml?: string; parserFails?: boolean; saveFailsOnce?: boolean; discardFailsOnce?: boolean; delayedParse?: Promise<void>; parserTexts?: string[]; preview?: Partial<InvoiceImportPreview>; orderServices?: Array<Record<string, unknown>> } = {}) {
   const writes: Array<Record<string, unknown>> = [];
   const uploads: string[] = [];
   const discards: string[] = [];
+  // Upload, delete and save requests in the order they reach the server.
+  const events: Array<"upload" | "discard" | "save"> = [];
   let parseCount = 0;
   await page.addInitScript(() => {
     localStorage.setItem("gmed_access_token", "invoice-test-token");
@@ -67,9 +69,16 @@ async function prepare(page: Page, options: { pdf?: string; scope?: "company" | 
       body = options.parserFails ? { message: "invoice_parser_unavailable" } : { ...invoice, ...options.preview, text: options.parserTexts?.[parseCount] ?? options.preview?.text ?? invoice.text };
       parseCount += 1;
     }
-    if (path === "/invoices/import-document") { uploads.push(route.request().postData() ?? ""); body = { id: documentId }; }
-    if (path === `/documents/${documentId}/delete`) { discards.push(path); body = { ok: true }; }
+    if (path === "/invoices/import-document") { uploads.push(route.request().postData() ?? ""); events.push("upload"); body = { id: documentId }; }
+    if (path === `/documents/${documentId}/delete`) {
+      discards.push(path);
+      events.push("discard");
+      const failed = options.discardFailsOnce && discards.length === 1;
+      status = failed ? 503 : 200;
+      body = failed ? { message: "Document storage unavailable" } : { ok: true };
+    }
     if ((path.endsWith("/external-invoices") || path === "/external-invoices/company") && route.request().method() === "POST") {
+      events.push("save");
       writes.push(route.request().postDataJSON());
       status = options.saveFailsOnce && writes.length === 1 ? 503 : 201;
       body = { id: "00000000-0000-0000-0000-000000000401" };
@@ -98,7 +107,7 @@ async function prepare(page: Page, options: { pdf?: string; scope?: "company" | 
   await dialog.getByLabel(/Файл инвойса|Rechnungsdatei/).setInputFiles(options.pdf ?? (options.xml
     ? { name: "invoice.xml", mimeType: "text/xml", buffer: Buffer.from(options.xml) }
     : { name: "invoice.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") }));
-  return { dialog, uploads, writes, discards };
+  return { dialog, uploads, writes, discards, events };
 }
 
 if (process.env.PARSER_CORPUS_DIR) {
@@ -184,6 +193,22 @@ test("replace discards an unfinished uploaded original and recognizes the new fi
   await expect(dialog.getByLabel(/Номер инвойса|Rechnungsnummer/)).toHaveValue("R-42");
   await expect(dialog.getByRole("checkbox", { name: /Я сверил|Ich habe/ })).not.toBeChecked();
   expect(discards).toEqual([`/documents/${documentId}/delete`]);
+});
+
+test("an original whose delete failed after a failed save is deleted before the retry uploads again", async ({ page }) => {
+  const { dialog, events } = await prepare(page, { scope: "company", saveFailsOnce: true, discardFailsOnce: true });
+  await expect(dialog.getByLabel(/Номер инвойса|Rechnungsnummer/)).toHaveValue("R-42");
+  await dialog.getByRole("checkbox", { name: /Я сверил|Ich habe/ }).check();
+  const save = dialog.getByRole("button", { name: /Подтвердить и сохранить|Bestätigen und speichern/ });
+  await save.click();
+  await expect(dialog.getByText(/Не удалось сохранить счёт компании|Unternehmensrechnung konnte nicht gespeichert/)).toBeVisible();
+  await expect.poll(() => events).toEqual(["upload", "save", "discard"]);
+  // The form stays editable while the kept original waits for the next try.
+  await expect(dialog.getByRole("button", { name: /Расход клиента|Patientenbezogene Ausgabe/ })).toBeEnabled();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  // The kept original goes before the new upload, so no second copy stays behind.
+  expect(events).toEqual(["upload", "save", "discard", "discard", "upload", "save"]);
 });
 
 async function selectClient(page: Page, name: string, order: string) {

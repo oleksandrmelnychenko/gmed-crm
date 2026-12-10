@@ -40,6 +40,7 @@ type Props = {
 export function InvoiceImportSheet({ patients, orders, initialPatientId = "", initialOrderId = "", optionsError, onClose, onCreated }: Props) {
   const { lang } = useLang();
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
+  const replaceOriginalFailed = tx("Не удалось заменить оригинал. Обновите список счетов и повторите.", "Das Original konnte nicht ersetzt werden. Rechnungsliste aktualisieren und erneut versuchen.");
   const [scope, setScope] = useState<InvoiceImportScope>(
     initialPatientId || initialOrderId ? "patient_order" : "company",
   );
@@ -180,17 +181,16 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       setError(tx("Выберите PDF, PNG или JPG до 25 МБ либо XML UBL/CII до 5 МБ.", "PDF, PNG oder JPG bis 25 MB oder UBL/CII-XML bis 5 MB auswählen."));
       return;
     }
-    if (documentId) {
+    const pendingOriginal = uncommittedDocumentId.current;
+    if (pendingOriginal) {
       saveInProgress.current = true;
       setSaving(true);
       setError("");
       try {
-        await discardInvoiceImportSource(documentId);
-        if (uncommittedDocumentId.current === documentId) uncommittedDocumentId.current = "";
-        setDocumentId("");
-      } catch {
-        setError(tx("Не удалось заменить оригинал. Обновите список счетов и повторите.", "Das Original konnte nicht ersetzt werden. Rechnungsliste aktualisieren und erneut versuchen."));
-        return;
+        if (!(await discardUncommittedSource(pendingOriginal))) {
+          setError(replaceOriginalFailed);
+          return;
+        }
       } finally {
         saveInProgress.current = false;
         setSaving(false);
@@ -211,24 +211,36 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     void recognize(nextFile);
   }
 
-  async function discardUncommittedSource(sourceId: string) {
-    if (!sourceId) return;
-    if (uncommittedDocumentId.current === sourceId) uncommittedDocumentId.current = "";
+  /**
+   * Deletes an uploaded original that no invoice uses. Nothing on the server
+   * removes such an original later, so a failed delete keeps its id in
+   * `uncommittedDocumentId`: the next save, file change or close tries again
+   * instead of leaving it behind. The form itself is editable again either way.
+   */
+  async function discardUncommittedSource(sourceId: string): Promise<boolean> {
+    if (!sourceId) return true;
     if (mounted.current) {
       setDocumentId((current) => (current === sourceId ? "" : current));
     }
     try {
       await discardInvoiceImportSource(sourceId);
-    } catch {
-      // Best-effort cleanup so a discard error never masks the save error or blocks closing.
+    } catch (failure) {
+      // 404: gone; 409: already deleted, used by an invoice or kept as evidence.
+      // A retry cannot delete it either.
+      const settled = failure instanceof ApiRequestError && (failure.status === 404 || failure.status === 409);
+      if (!settled) return false;
     }
+    if (uncommittedDocumentId.current === sourceId) uncommittedDocumentId.current = "";
+    return true;
   }
 
   function handleDialogClose() {
     if (saveInProgress.current) return;
     const orphan = uncommittedDocumentId.current || documentId;
+    uncommittedDocumentId.current = "";
     if (orphan) {
-      void discardUncommittedSource(orphan);
+      // Best effort: the dialog closes whatever the delete answers.
+      void discardInvoiceImportSource(orphan).catch(() => {});
     }
     onClose();
   }
@@ -242,18 +254,22 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     setError("");
     let uploadedSourceId = "";
     try {
-      let sourceId = documentId;
-      if (!sourceId) {
-        const uploaded = await uploadInvoiceSource(file, scope, patientId, orderId, fields);
-        sourceId = uploaded.id;
-        uploadedSourceId = sourceId;
-        if (!mounted.current) {
-          void discardInvoiceImportSource(sourceId).catch(() => {});
-          return;
-        }
-        uncommittedDocumentId.current = sourceId;
-        setDocumentId(sourceId);
+      // An original left by an earlier failed save goes first; the new upload
+      // carries the current client, order and invoice fields.
+      const pendingOriginal = uncommittedDocumentId.current;
+      if (pendingOriginal && !(await discardUncommittedSource(pendingOriginal))) {
+        setError(replaceOriginalFailed);
+        return;
       }
+      const uploaded = await uploadInvoiceSource(file, scope, patientId, orderId, fields);
+      const sourceId = uploaded.id;
+      uploadedSourceId = sourceId;
+      if (!mounted.current) {
+        void discardInvoiceImportSource(sourceId).catch(() => {});
+        return;
+      }
+      uncommittedDocumentId.current = sourceId;
+      setDocumentId(sourceId);
       const created = scope === "company"
         ? await confirmCompanyInvoiceImport(sourceId, fields, notes, systemSupplier ? supplierProvider?.id : undefined)
         : await confirmInvoiceImport(sourceId, patientId, orderId, fields, notes, systemSupplier ? supplierProvider?.id : undefined, linkedOrderServiceId);
@@ -261,7 +277,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       if (mounted.current) setDocumentId("");
       onCreated({ id: created.id, scope, orderId: scope === "patient_order" ? orderId || undefined : undefined });
     } catch (failure) {
-      const orphanedId = uploadedSourceId || uncommittedDocumentId.current || documentId;
+      const orphanedId = uploadedSourceId || uncommittedDocumentId.current;
       if (orphanedId) {
         await discardUncommittedSource(orphanedId);
       }
