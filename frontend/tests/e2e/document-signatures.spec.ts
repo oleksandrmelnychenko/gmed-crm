@@ -1427,10 +1427,16 @@ for (const lang of ["ru", "de"] as const) {
     await expect(dialog.getByRole("img", { name: tx("PDF, страница 1", "PDF, Seite 1"), exact: true })).toBeVisible();
     await dialog.screenshot({ path: `test-results/design-qa/signature-result-${lang}-desktop.png` });
     await page.keyboard.press("Escape");
+    // Closing after a completed signature refreshes the list: reopen once the dialog is
+    // gone and that refresh has landed, as a person would (CI reopened mid-refresh).
+    await expect(dialog).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
     await expect(action).toHaveAttribute("data-signature-status", "completed");
     await expect(action).toHaveAttribute("title", `TEST · ${tx("Подписано", "Unterzeichnet")}`);
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(action).toBeVisible();
     await action.click();
+    await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("img", { name: tx("PDF, страница 1", "PDF, Seite 1"), exact: true })).toBeVisible();
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
     await dialog.screenshot({ path: `test-results/design-qa/signature-result-${lang}-mobile.png` });

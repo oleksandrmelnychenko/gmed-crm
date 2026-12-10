@@ -77,7 +77,11 @@ for (const lang of ["ru", "de"] as const) {
       const popup = page.waitForEvent("popup");
       await option.click();
       const tab = await popup;
-      await expect.poll(() => tab.url()).toMatch(/^blob:/);
+      // The tab opens before the request and then shows the PDF at a blob: URL. The
+      // headless shell CI runs has no PDF viewer: there the same tab saves the PDF instead.
+      let saved = "";
+      tab.on("download", (download) => { saved = download.suggestedFilename(); });
+      await expect.poll(() => (tab.url().startsWith("blob:") ? "shown" : saved ? "saved" : "")).not.toBe("");
       await tab.close();
       await expect.poll(() => requests.at(-1)).toBe(format);
     }

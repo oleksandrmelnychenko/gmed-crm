@@ -62,8 +62,13 @@ test("connection stays disconnected and demo never writes or contacts DATEV", as
   await panel.getByRole("button", { name: "Обновить демо" }).click();
   // The table also keeps a hidden mobile card list (19ede1ad5): read the visible row.
   await expect(panel.getByRole("row").filter({ hasText: "DEMO-2026-001" }).getByText("Привязан в демо", { exact: true })).toBeVisible();
+  // Each source switch lands before the next one (in CI a switch 0.3 s after the
+  // previous one was lost while the outgoing list was still mounting).
   await page.getByRole("button", { name: "Исходящие", exact: true }).click();
+  await expect(panel).toBeHidden();
   await page.getByRole("button", { name: "Из DATEV", exact: true }).click();
+  await expect(page).toHaveURL(/source=datev/);
+  await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "Демо", exact: true }).click();
   await panel.getByRole("button", { name: "DEMO-2026-001", exact: true }).click();
   await expect(invoice.getByRole("combobox", { name: "Демо-заказ", exact: true })).toContainText("DEMO-O-1001");
