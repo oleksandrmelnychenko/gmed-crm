@@ -23,7 +23,6 @@ import {
   createPatientVaccination,
   deletePatientVaccination,
   fetchPatientVaccinations,
-  setPatientVaccinationStatus,
   updatePatientVaccination,
   uploadVaccinationProof,
   type PatientVaccination,
@@ -38,7 +37,6 @@ import {
   VACCINATION_DISEASES,
   VACCINATION_DOSE_TYPES,
   VACCINATION_SOURCES,
-  VACCINATION_STATUSES,
   cleanVaccinationInput,
   emptyVaccinationInput,
   sameVaccinationInput,
@@ -115,7 +113,6 @@ export function PatientVaccinationsSection({
   const [discardOpen, setDiscardOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PatientVaccination | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [statusBusy, setStatusBusy] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -177,34 +174,20 @@ export function PatientVaccinationsSection({
     }
   }
 
-  async function changeStatus(row: VaccinationOverviewRow, value: string) {
-    const key = `${row.disease}:${row.disease_other ?? ""}`;
-    setStatusBusy(key);
-    try {
-      await setPatientVaccinationStatus(
-        patientId,
-        row.disease,
-        row.disease_other,
-        value ? (value as VaccinationStatus) : null,
-      );
-      reload();
-    } catch (cause: unknown) {
-      toast.error(cause instanceof Error && cause.message ? cause.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
-    } finally {
-      setStatusBusy(null);
-    }
-  }
-
   const items = data.items;
+  const entriesOf = (row: VaccinationOverviewRow) =>
+    items.filter((item) =>
+      item.disease === row.disease &&
+      (item.disease_other ?? "").trim().toLowerCase() === (row.disease_other ?? "").trim().toLowerCase());
 
   return (
-    <section data-testid="patient-vaccinations" className="rounded-xl border border-border/70 bg-card">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <h3 className="text-sm font-semibold text-foreground">
+    <section data-testid="patient-vaccinations" className="overflow-hidden rounded-xl border border-border/70 bg-card">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h3 className="min-w-0 break-words text-sm font-semibold tracking-tight text-foreground">
             <SectionHeading icon={Syringe}>{tx("Прививки", "Impfungen")}</SectionHeading>
           </h3>
-          <Badge variant="outline" className="rounded-full border-border/60 bg-muted/25 text-foreground">{items.length}</Badge>
+          <Badge variant="outline" className="rounded-full bg-background text-[11px] tabular-nums">{items.length}</Badge>
           {data.updated_at ? (
             <span data-testid="vaccinations-updated-at" className="text-[11px] text-muted-foreground">
               {tx("Обновлено", "Aktualisiert")} {formatAppDate(data.updated_at)}
@@ -219,154 +202,122 @@ export function PatientVaccinationsSection({
             onClick={() => setEditor({ id: null, initial: emptyVaccinationInput(), draft: emptyVaccinationInput(), proofName: null })}
           >
             <Plus aria-hidden="true" className="size-3.5" />
-            {tx("Добавить прививку", "Impfung hinzufügen")}
+            {tx("Добавить", "Hinzufügen")}
           </Button>
         ) : null}
       </header>
 
-      <div className="space-y-4 p-4">
+      <div className="space-y-2 p-3">
         {loadError ? <p role="alert" className="text-xs text-destructive">{loadError}</p> : null}
-
-        <div data-testid="vaccination-overview" className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-[13px]">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-                <th className="py-1.5 pr-3 font-medium">{tx("Заболевание", "Erkrankung")}</th>
-                <th className="py-1.5 pr-3 font-medium">{tx("Статус", "Status")}</th>
-                <th className="py-1.5 pr-3 font-medium">{tx("Дозы", "Dosen")}</th>
-                <th className="py-1.5 pr-3 font-medium">{tx("Последняя прививка", "Letzte Impfung")}</th>
-                <th className="py-1.5 font-medium">{tx("Следующая ревакцинация", "Nächste Auffrischung")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.overview.map((row) => {
-                const key = `${row.disease}:${row.disease_other ?? ""}`;
-                const name = vaccinationDiseaseLabel(row.disease, row.disease_other, lang);
-                return (
-                  <tr key={key} data-disease={row.disease} className="border-t border-border/50">
-                    <td className="py-1.5 pr-3 font-medium text-foreground">{name}</td>
-                    <td className="py-1.5 pr-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <StatusChip tone={STATUS_TONES[row.status] ?? "neutral"} data-testid="vaccination-status">
-                          {vaccinationStatusLabel(row.status, lang)}
-                        </StatusChip>
-                        {canManage ? (
-                          <NativeComboboxSelect
-                            aria-label={`${tx("Статус", "Status")}: ${name}`}
-                            className="h-7 w-auto min-w-[10rem] text-[12px]"
-                            value={row.manual_status ?? ""}
-                            disabled={statusBusy === key}
-                            onChange={(event) => void changeStatus(row, event.target.value)}
-                          >
-                            <option value="">
-                              {tx("По записям", "Aus den Einträgen")}: {vaccinationStatusLabel(row.computed_status, lang)}
-                            </option>
-                            {VACCINATION_STATUSES.map((status) => (
-                              <option key={status.value} value={status.value}>{lang === "de" ? status.de : status.ru}</option>
-                            ))}
-                          </NativeComboboxSelect>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="py-1.5 pr-3 tabular-nums" data-testid="vaccination-dose-progress">{vaccinationDoseProgress(row, lang)}</td>
-                    <td className="py-1.5 pr-3 tabular-nums">{row.last_vaccinated_on ? formatAppDate(row.last_vaccinated_on) : "—"}</td>
-                    <td className="py-1.5 tabular-nums">{row.next_booster_due ? formatAppDate(row.next_booster_due) : "—"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        {items.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table data-testid="vaccination-entries" className="w-full min-w-[860px] text-[13px]">
-              <thead>
-                <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-                  <th className="py-1.5 pr-3 font-medium">{tx("Дата", "Datum")}</th>
-                  <th className="py-1.5 pr-3 font-medium">{tx("Заболевание", "Erkrankung")}</th>
-                  <th className="py-1.5 pr-3 font-medium">{tx("Препарат", "Impfstoff")}</th>
-                  <th className="py-1.5 pr-3 font-medium">{tx("Доза", "Dosis")}</th>
-                  <th className="py-1.5 pr-3 font-medium">{tx("Партия", "Charge")}</th>
-                  <th className="py-1.5 pr-3 font-medium">{tx("Где", "Impfstelle")}</th>
-                  <th className="py-1.5 pr-3 font-medium">{tx("Источник", "Quelle")}</th>
-                  <th className="py-1.5 pr-3 font-medium">{tx("Ревакцинация", "Auffrischung")}</th>
-                  <th className="py-1.5 pr-3 font-medium">{tx("Примечание", "Bemerkung")}</th>
-                  {canManage ? <th className="py-1.5 font-medium"><span className="sr-only">{tx("Действия", "Aktionen")}</span></th> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => {
-                  const place = [
-                    item.administered_by,
-                    item.administered_country ? countryLabel(item.administered_country, lang) : null,
-                  ].filter(Boolean).join(", ");
-                  return (
-                    <tr key={item.id} data-testid="vaccination-entry" className="border-t border-border/50 align-top">
-                      <td className="py-1.5 pr-3 tabular-nums">{formatAppDate(item.vaccinated_on)}</td>
-                      <td className="py-1.5 pr-3 font-medium text-foreground">{vaccinationDiseaseLabel(item.disease, item.disease_other, lang)}</td>
-                      <td className="py-1.5 pr-3">{item.vaccine_name ?? "—"}</td>
-                      <td className="py-1.5 pr-3">{vaccinationDoseLabel(item.dose_type, lang)}</td>
-                      <td className="py-1.5 pr-3 font-mono text-[12px]">{item.lot_number ?? "—"}</td>
-                      <td className="py-1.5 pr-3">{place || "—"}</td>
-                      <td className="py-1.5 pr-3">
-                        <div className="flex flex-col gap-1">
-                          <span>{vaccinationSourceLabel(item.source, lang) ?? "—"}</span>
-                          {item.proof_document_id ? (
-                            <button
-                              type="button"
-                              className="inline-flex max-w-[14rem] items-center gap-1 text-left text-[12px] text-primary hover:underline disabled:text-muted-foreground disabled:no-underline"
-                              disabled={!onOpenDocument}
-                              onClick={() => item.proof_document_id && onOpenDocument?.(item.proof_document_id)}
-                            >
-                              <FileText aria-hidden="true" className="size-3.5 shrink-0" />
-                              <span className="truncate">{item.proof_document_name ?? tx("Документ", "Dokument")}</span>
-                            </button>
-                          ) : null}
-                        </div>
-                      </td>
-                      <td className="py-1.5 pr-3 tabular-nums">{item.next_booster_due ? formatAppDate(item.next_booster_due) : "—"}</td>
-                      <td className="max-w-[16rem] whitespace-pre-wrap break-words py-1.5 pr-3">{item.note ?? "—"}</td>
-                      {canManage ? (
-                        <td className="py-1 text-right">
-                          <div className="flex justify-end gap-1">
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="ghost"
-                              className="size-7"
-                              aria-label={tx("Редактировать", "Bearbeiten")}
-                              onClick={() => setEditor({
-                                id: item.id,
-                                initial: vaccinationInputOf(item),
-                                draft: vaccinationInputOf(item),
-                                proofName: item.proof_document_name,
-                              })}
-                            >
-                              <Pencil aria-hidden="true" className="size-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="ghost"
-                              className="size-7 text-destructive"
-                              aria-label={tx("Удалить", "Löschen")}
-                              onClick={() => setDeleteTarget(item)}
-                            >
-                              <Trash2 aria-hidden="true" className="size-3.5" />
-                            </Button>
+        {items.length === 0 ? (
+          loaded && !loadError ? (
+            <p className="px-1 py-4 text-center text-xs text-muted-foreground">{tx("Пока нет записей", "Noch keine Einträge")}</p>
+          ) : null
+        ) : (
+          <div data-testid="vaccination-overview" className="space-y-2">
+            {data.overview.map((row) => {
+              const key = `${row.disease}:${row.disease_other ?? ""}`;
+              const name = vaccinationDiseaseLabel(row.disease, row.disease_other, lang);
+              return (
+                <div
+                  key={key}
+                  data-testid="vaccination-disease"
+                  data-disease={row.disease}
+                  className="min-w-0 space-y-1.5 rounded-lg border border-border/60 bg-background px-3 py-2"
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="min-w-0 max-w-full break-words text-sm font-medium text-foreground">{name}</span>
+                    <StatusChip tone={STATUS_TONES[row.status] ?? "neutral"} data-testid="vaccination-status">
+                      {vaccinationStatusLabel(row.status, lang)}
+                    </StatusChip>
+                    <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                      {tx("Дозы", "Dosen")} <span data-testid="vaccination-dose-progress">{vaccinationDoseProgress(row, lang)}</span>
+                    </span>
+                    {row.next_booster_due ? (
+                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                        {tx("Следующая прививка", "Nächste Impfung")} {formatAppDate(row.next_booster_due)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <ul className="space-y-1">
+                    {entriesOf(row).map((item) => {
+                      const place = [
+                        item.administered_by,
+                        item.administered_country ? countryLabel(item.administered_country, lang) : null,
+                      ].filter(Boolean).join(", ");
+                      const facts = [
+                        vaccinationDoseLabel(item.dose_type, lang),
+                        item.vaccine_name,
+                        item.lot_number ? `${tx("Партия", "Charge")} ${item.lot_number}` : null,
+                        place || null,
+                        vaccinationSourceLabel(item.source, lang),
+                      ].filter(Boolean);
+                      return (
+                        <li
+                          key={item.id}
+                          data-testid="vaccination-entry"
+                          className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-t border-border/40 pt-1.5"
+                        >
+                          <div className="min-w-0 space-y-0.5 text-xs">
+                            <p className="min-w-0 break-words text-foreground/90">
+                              <span className="font-medium tabular-nums text-foreground">{formatAppDate(item.vaccinated_on)}</span>
+                              {facts.length > 0 ? ` · ${facts.join(" · ")}` : null}
+                            </p>
+                            {item.proof_document_id ? (
+                              <button
+                                type="button"
+                                className="inline-flex max-w-full items-center gap-1 text-left text-[11px] text-primary hover:underline disabled:text-muted-foreground disabled:no-underline"
+                                disabled={!onOpenDocument}
+                                onClick={() => item.proof_document_id && onOpenDocument?.(item.proof_document_id)}
+                              >
+                                <FileText aria-hidden="true" className="size-3.5 shrink-0" />
+                                <span className="truncate">{item.proof_document_name ?? tx("Документ", "Dokument")}</span>
+                              </button>
+                            ) : null}
+                            {item.note ? (
+                              <p className="min-w-0 whitespace-pre-wrap break-words text-[11px] text-muted-foreground">{item.note}</p>
+                            ) : null}
                           </div>
-                        </td>
-                      ) : null}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                          {canManage ? (
+                            <div className="flex shrink-0 gap-1">
+                              <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                className="size-7 rounded-md p-0"
+                                aria-label={tx("Редактировать", "Bearbeiten")}
+                                title={tx("Редактировать", "Bearbeiten")}
+                                onClick={() => setEditor({
+                                  id: item.id,
+                                  initial: vaccinationInputOf(item),
+                                  draft: vaccinationInputOf(item),
+                                  proofName: item.proof_document_name,
+                                })}
+                              >
+                                <Pencil aria-hidden="true" className="size-3.5" />
+                              </Button>
+                              <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                className="size-7 rounded-md p-0 text-destructive"
+                                aria-label={tx("Удалить", "Löschen")}
+                                title={tx("Удалить", "Löschen")}
+                                onClick={() => setDeleteTarget(item)}
+                              >
+                                <Trash2 aria-hidden="true" className="size-3.5" />
+                              </Button>
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })}
           </div>
-        ) : loaded && !loadError ? (
-          <p className="text-[13px] text-muted-foreground">{tx("Прививок нет", "Keine Impfungen")}</p>
-        ) : null}
+        )}
       </div>
 
       <VaccinationDialog

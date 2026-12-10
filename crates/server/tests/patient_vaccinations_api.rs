@@ -129,14 +129,11 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     let manager = bearer(manager_id, "patient_manager");
     let base = format!("/api/v1/patients/{patient_id}/vaccinations");
 
-    // Empty record: the core diseases are listed as unknown.
+    // Empty record: no default diseases, no preset status (owner 2026-12-10).
     let (status, body) = json_request(&app, "GET", &base, &manager, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["items"], json!([]));
-    assert_eq!(
-        overview_status(&body, "tetanus").as_deref(),
-        Some("unknown")
-    );
+    assert_eq!(body["overview"], json!([]));
     assert_eq!(body["updated_at"], Value::Null);
 
     // Validation.
@@ -314,36 +311,6 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Manual status: measles «nicht geimpft», then back to computed.
-    let (status, body) = json_request(
-        &app,
-        "POST",
-        &format!("{base}/status"),
-        &manager,
-        Some(json!({"disease": "measles", "status": "not_vaccinated"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let (_, body) = json_request(&app, "GET", &base, &manager, None).await;
-    assert_eq!(
-        overview_status(&body, "measles").as_deref(),
-        Some("not_vaccinated")
-    );
-    let (status, _) = json_request(
-        &app,
-        "POST",
-        &format!("{base}/status"),
-        &manager,
-        Some(json!({"disease": "measles", "status": null})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let (_, body) = json_request(&app, "GET", &base, &manager, None).await;
-    assert_eq!(
-        overview_status(&body, "measles").as_deref(),
-        Some("unknown")
-    );
-
     // Delete is a soft delete; the last update date moves forward with it.
     let (_, before_delete) = json_request(&app, "GET", &base, &manager, None).await;
     let updated_before =
@@ -366,10 +333,7 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
         updated_after > updated_before,
         "{updated_before} -> {updated_after}"
     );
-    assert_eq!(
-        overview_status(&body, "tetanus").as_deref(),
-        Some("unknown")
-    );
+    assert_eq!(overview_status(&body, "tetanus"), None);
     let deleted: bool = sqlx::query_scalar(
         "SELECT deleted_at IS NOT NULL AND deleted_by = $2 FROM patient_vaccinations WHERE id = $1",
     )
@@ -389,7 +353,7 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // 3 creates + 1 update + 2 status changes + 1 delete = 7 versions and audit rows.
+    // 3 creates + 1 update + 1 delete = 5 versions and audit rows.
     let versions: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM patient_clinical_versions WHERE patient_id = $1 AND section = 'vaccinations'",
     )
@@ -397,7 +361,7 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(versions, 7);
+    assert_eq!(versions, 5);
     let audits: Vec<(String, Value)> = sqlx::query_as(
         r#"SELECT action, COALESCE(new_value, old_value, '{}'::jsonb)
            FROM audit_log
@@ -419,8 +383,6 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
             "create_patient_vaccination",
             "create_patient_vaccination",
             "update_patient_vaccination",
-            "set_patient_vaccination_status",
-            "set_patient_vaccination_status",
             "delete_patient_vaccination",
         ]
     );
@@ -488,10 +450,6 @@ async fn vaccinations_follow_the_clinical_record_access_rules() {
         (base.clone(), entry.clone()),
         (format!("{base}/{id}/update"), entry.clone()),
         (format!("{base}/{id}/delete"), json!({})),
-        (
-            format!("{base}/status"),
-            json!({"disease": "influenza", "status": "vaccinated"}),
-        ),
     ] {
         let (status, body) = json_request(&app, "POST", &path, &billing, Some(payload)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "billing POST {path}: {body}");

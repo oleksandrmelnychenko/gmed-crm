@@ -206,7 +206,7 @@ pub(crate) async fn portal_clinical_view(
         // («Für den Patienten»): statuses and dates only, never the lot,
         // the vaccinating site, the note or the proof document.
         let (overview, vaccinations_updated_at) =
-            super::patient_vaccinations::load_overview(&state.db, patient_id, true).await?;
+            super::patient_vaccinations::load_overview(&state.db, patient_id).await?;
         let vaccination_overview = overview
             .iter()
             .map(|row| pick(row, VACCINATION_OVERVIEW_FIELDS))

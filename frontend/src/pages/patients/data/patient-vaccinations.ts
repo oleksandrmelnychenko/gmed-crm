@@ -28,8 +28,6 @@ export type VaccinationOverviewRow = {
   disease: string;
   disease_other: string | null;
   status: VaccinationStatus;
-  computed_status: VaccinationStatus;
-  manual_status: VaccinationStatus | null;
   dose_count: number;
   primary_done: number;
   required_doses: number;
@@ -91,19 +89,6 @@ export function updatePatientVaccination(patientId: string, id: string, input: V
 
 export function deletePatientVaccination(patientId: string, id: string) {
   return post<{ ok: boolean }>(`${base(patientId)}/${encodeURIComponent(id)}/delete`, {});
-}
-
-export function setPatientVaccinationStatus(
-  patientId: string,
-  disease: string,
-  diseaseOther: string | null,
-  status: VaccinationStatus | null,
-) {
-  return post<{ ok: boolean }>(`${base(patientId)}/status`, {
-    disease,
-    disease_other: diseaseOther,
-    status,
-  });
 }
 
 /** Stores a proof (photo of the Impfpass, certificate) as an internal medical document of the patient. */

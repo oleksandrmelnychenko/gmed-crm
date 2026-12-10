@@ -14,23 +14,21 @@ async function fillDate(scope: Locator, name: string, day: string, month: string
 // Vaccinations («Impfungen») of the clinical record against a mocked API.
 // The mock keeps the entries in memory and computes the overview like the
 // server's scheme rule for the diseases used here (basic immunisation
-// complete or a booster = vaccinated, fewer doses = incomplete, none =
-// unknown, manual status wins). Synthetic data only.
+// complete or a booster = vaccinated, fewer doses = incomplete); only
+// diseases with a dose are listed. Synthetic data only.
 
 type Entry = Record<string, unknown> & { id: string; disease: string; dose_type: string; vaccinated_on: string };
 type Mock = {
   entries: Entry[];
-  manual: Record<string, string>;
   posts: { path: string; body: Record<string, unknown> }[];
   uploads: number;
 };
 
 const patientId = "patient-vaccination-test";
-const CORE = ["tetanus", "diphtheria", "polio", "measles", "hepatitis_b", "covid19"];
 const REQUIRED: Record<string, number> = { measles: 2 };
 
 function overview(mock: Mock) {
-  const diseases = [...new Set([...CORE, ...mock.entries.map((entry) => entry.disease), ...Object.keys(mock.manual)])];
+  const diseases = [...new Set(mock.entries.map((entry) => entry.disease))];
   return diseases.map((disease) => {
     const doses = mock.entries.filter((entry) => entry.disease === disease);
     const required = REQUIRED[disease] ?? 3;
@@ -38,14 +36,12 @@ function overview(mock: Mock) {
     const primaryDone = doses.some((dose) => dose.dose_type === "booster")
       ? required
       : Math.min(required, Math.max(highest, doses.length));
-    const computed = doses.length === 0 ? "unknown" : primaryDone >= required ? "vaccinated" : "incomplete";
+    const computed = primaryDone >= required ? "vaccinated" : "incomplete";
     const latest = [...doses].sort((a, b) => b.vaccinated_on.localeCompare(a.vaccinated_on))[0];
     return {
       disease,
       disease_other: null,
-      status: mock.manual[disease] ?? computed,
-      computed_status: computed,
-      manual_status: mock.manual[disease] ?? null,
+      status: computed,
       dose_count: doses.length,
       primary_done: primaryDone,
       required_doses: required,
@@ -57,7 +53,7 @@ function overview(mock: Mock) {
 }
 
 async function mount(page: Page, lang: "ru" | "de", options: { edit?: boolean; entries?: Entry[] } = {}) {
-  const mock: Mock = { entries: options.entries ?? [], manual: {}, posts: [], uploads: 0 };
+  const mock: Mock = { entries: options.entries ?? [], posts: [], uploads: 0 };
   await page.addInitScript((value) => {
     localStorage.setItem("gmed_lang", value);
     localStorage.setItem("gmed_access_token", "vaccinations-test-token");
@@ -88,10 +84,7 @@ async function mount(page: Page, lang: "ru" | "de", options: { edit?: boolean; e
       mock.posts.push({ path: path.slice(base.length) || "/", body });
       const updateMatch = path.match(/\/vaccinations\/([^/]+)\/update$/);
       const deleteMatch = path.match(/\/vaccinations\/([^/]+)\/delete$/);
-      if (path === `${base}/status`) {
-        if (body.status) mock.manual[String(body.disease)] = String(body.status);
-        else delete mock.manual[String(body.disease)];
-      } else if (updateMatch) {
+      if (updateMatch) {
         mock.entries = mock.entries.map((entry) => entry.id === updateMatch[1] ? { ...entry, ...body } as Entry : entry);
       } else if (deleteMatch) {
         mock.entries = mock.entries.filter((entry) => entry.id !== deleteMatch[1]);
@@ -144,11 +137,12 @@ const existing: Entry = {
 test("German: adds a vaccination with its proof and the overview turns to Geimpft", async ({ page }) => {
   const mock = await mount(page, "de");
   const section = page.getByTestId("patient-vaccinations");
-  const tetanusRow = section.getByTestId("vaccination-overview").locator('tr[data-disease="tetanus"]');
-  await expect(tetanusRow.getByTestId("vaccination-status")).toHaveText("Unbekannt");
-  await expect(section.getByText("Keine Impfungen")).toBeVisible();
+  // No default diseases and no preset status: an empty list until staff add an entry.
+  await expect(section.getByText("Noch keine Einträge")).toBeVisible();
+  await expect(section.getByTestId("vaccination-disease")).toHaveCount(0);
+  await expect(section.getByRole("combobox")).toHaveCount(0);
 
-  await section.getByRole("button", { name: "Impfung hinzufügen" }).click();
+  await section.getByRole("button", { name: "Hinzufügen" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Neue Impfung")).toBeVisible();
 
@@ -190,7 +184,9 @@ test("German: adds a vaccination with its proof and the overview turns to Geimpf
       note: "Keine Impfreaktion",
     },
   });
+  const tetanusRow = section.locator('[data-testid="vaccination-disease"][data-disease="tetanus"]');
   await expect(tetanusRow.getByTestId("vaccination-status")).toHaveText("Geimpft");
+  await expect(section.getByTestId("vaccination-disease")).toHaveCount(1);
   const entry = section.getByTestId("vaccination-entry");
   await expect(entry).toHaveCount(1);
   await expect(entry).toContainText("02.05.2024");
@@ -199,10 +195,10 @@ test("German: adds a vaccination with its proof and the overview turns to Geimpf
   await expect(section.getByTestId("vaccinations-updated-at")).toContainText("09.12.2026");
 });
 
-test("Russian: edits, sets a manual status, opens the proof and deletes", async ({ page }) => {
+test("Russian: edits, opens the proof and deletes", async ({ page }) => {
   const mock = await mount(page, "ru", { entries: [existing] });
   const section = page.getByTestId("patient-vaccinations");
-  const hepRow = section.getByTestId("vaccination-overview").locator('tr[data-disease="hepatitis_b"]');
+  const hepRow = section.locator('[data-testid="vaccination-disease"][data-disease="hepatitis_b"]');
   await expect(hepRow.getByTestId("vaccination-status")).toHaveText("Неполная");
   await expect(hepRow.getByTestId("vaccination-dose-progress")).toHaveText("2/3");
 
@@ -221,25 +217,19 @@ test("Russian: edits, sets a manual status, opens the proof and deletes", async 
   await expect(hepRow.getByTestId("vaccination-status")).toHaveText("Привит");
   await expect(hepRow.getByTestId("vaccination-dose-progress")).toHaveText("3/3");
 
-  const measlesRow = section.getByTestId("vaccination-overview").locator('tr[data-disease="measles"]');
-  await chooseComboboxOption(page, measlesRow.getByRole("combobox", { name: "Статус: Корь" }), "Не привит");
-  await expect(measlesRow.getByTestId("vaccination-status")).toHaveText("Не привит");
-  expect(mock.posts.at(-1)).toEqual({
-    path: "/status",
-    body: { disease: "measles", disease_other: null, status: "not_vaccinated" },
-  });
-
   await section.getByRole("button", { name: "Удалить" }).click();
   const confirm = page.getByRole("alertdialog").or(page.getByRole("dialog")).last();
   await expect(confirm).toContainText("Удалить прививку?");
   await confirm.getByRole("button", { name: "Удалить", exact: true }).click();
   await expect(section.getByTestId("vaccination-entry")).toHaveCount(0);
+  await expect(section.getByTestId("vaccination-disease")).toHaveCount(0);
+  await expect(section.getByText("Пока нет записей")).toBeVisible();
   expect(mock.posts.at(-1)?.path).toBe("/vacc-existing/delete");
 });
 
 test("closing a changed dialog asks before the input is lost", async ({ page }) => {
   const mock = await mount(page, "de");
-  await page.getByRole("button", { name: "Impfung hinzufügen" }).click();
+  await page.getByRole("button", { name: "Hinzufügen" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Chargennummer").fill("X1");
   await dialog.getByRole("button", { name: "Abbrechen", exact: true }).click();
@@ -257,8 +247,8 @@ test("read-only staff see the record without edit controls", async ({ page }) =>
   await mount(page, "de", { edit: false, entries: [existing] });
   const section = page.getByTestId("patient-vaccinations");
   await expect(section.getByTestId("vaccination-entry")).toHaveCount(1);
-  await expect(section.getByRole("button", { name: "Impfung hinzufügen" })).toHaveCount(0);
+  await expect(section.getByRole("button", { name: "Hinzufügen" })).toHaveCount(0);
   await expect(section.getByRole("button", { name: "Bearbeiten" })).toHaveCount(0);
   await expect(section.getByRole("combobox")).toHaveCount(0);
-  await expect(section.locator('tr[data-disease="hepatitis_b"]').getByTestId("vaccination-status")).toHaveText("Unvollständig");
+  await expect(section.locator('[data-disease="hepatitis_b"]').getByTestId("vaccination-status")).toHaveText("Unvollständig");
 });

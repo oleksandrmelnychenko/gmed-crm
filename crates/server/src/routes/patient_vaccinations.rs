@@ -2,9 +2,10 @@
 //!
 //! One row per dose in `patient_vaccinations`; the per-disease status
 //! overview is computed from those rows and the disease's dose scheme on
-//! read ([`dose_scheme`], [`computed_status`]) unless
-//! staff set the status of a disease by hand
-//! (`patient_vaccination_status_overrides`). Access follows the other clinical
+//! read ([`dose_scheme`], [`computed_status`]); it lists only diseases with
+//! a recorded dose (owner 2026-12-10: no default rows, no preset statuses).
+//! The former manual statuses (`patient_vaccination_status_overrides`) are
+//! no longer read or written. Access follows the other clinical
 //! sections: reading needs the clinical record (never interpreters) and the
 //! patient; writing needs `PatientsMedicalEdit` and edit access to the
 //! patient. Every write logs a `vaccinations` version and an audit row inside
@@ -41,10 +42,6 @@ pub fn router() -> Router<AppState> {
         .route(
             "/patients/{patient_id}/vaccinations",
             get(list_vaccinations).post(create_vaccination),
-        )
-        .route(
-            "/patients/{patient_id}/vaccinations/status",
-            post(set_vaccination_status),
         )
         .route(
             "/patients/{patient_id}/vaccinations/{vaccination_id}/update",
@@ -93,23 +90,12 @@ pub(crate) const DISEASES: &[&str] = &[
     "other",
 ];
 
-/// Diseases the overview always lists, as «unbekannt» while nothing is recorded.
-pub(crate) const CORE_DISEASES: &[&str] = &[
-    "tetanus",
-    "diphtheria",
-    "polio",
-    "measles",
-    "hepatitis_b",
-    "covid19",
-];
-
 const DOSE_TYPES: &[&str] = &["primary_1", "primary_2", "primary_3", "booster"];
 const SOURCES: &[&str] = &[
     "vaccination_card",
     "medical_certificate",
     "patient_statement",
 ];
-const STATUSES: &[&str] = &["vaccinated", "incomplete", "not_vaccinated", "unknown"];
 
 fn err(status: StatusCode, message: &str) -> Response {
     (
@@ -484,27 +470,17 @@ struct OverviewGroup {
     doses: Vec<DoseFact>,
 }
 
-/// The per-disease overview and the date of the section's last change.
-/// `recorded_only` leaves out the diseases without any dose or status (the
-/// portal lists only what is on record).
+/// The per-disease overview of the diseases with a recorded dose and the
+/// date of the section's last change.
 pub(crate) async fn load_overview(
     db: &sqlx::PgPool,
     patient_id: Uuid,
-    recorded_only: bool,
 ) -> Result<(Vec<Value>, Option<chrono::DateTime<chrono::Utc>>), sqlx::Error> {
     let doses = sqlx::query(
         r#"SELECT disease, disease_other, dose_type, vaccinated_on, next_booster_due
            FROM patient_vaccinations
            WHERE patient_id = $1 AND deleted_at IS NULL
            ORDER BY vaccinated_on, created_at, id"#,
-    )
-    .bind(patient_id)
-    .fetch_all(db)
-    .await?;
-    let overrides = sqlx::query(
-        r#"SELECT disease, disease_other, status
-           FROM patient_vaccination_status_overrides
-           WHERE patient_id = $1"#,
     )
     .bind(patient_id)
     .fetch_all(db)
@@ -526,17 +502,6 @@ pub(crate) async fn load_overview(
 
     let today = crate::app_time::today();
     let mut groups: BTreeMap<(String, String), OverviewGroup> = BTreeMap::new();
-    if !recorded_only {
-        for disease in CORE_DISEASES {
-            groups.insert(
-                ((*disease).to_string(), String::new()),
-                OverviewGroup {
-                    label_other: None,
-                    doses: Vec::new(),
-                },
-            );
-        }
-    }
     for row in &doses {
         let disease = row.get::<String, _>("disease");
         let disease_other = row.get::<Option<String>, _>("disease_other");
@@ -555,18 +520,6 @@ pub(crate) async fn load_overview(
             next_booster_due: row.get("next_booster_due"),
         });
     }
-    let mut manual: BTreeMap<(String, String), String> = BTreeMap::new();
-    for row in &overrides {
-        let disease = row.get::<String, _>("disease");
-        let disease_other = row.get::<String, _>("disease_other");
-        let key = (disease, disease_other.clone());
-        groups.entry(key.clone()).or_insert_with(|| OverviewGroup {
-            label_other: (!disease_other.is_empty()).then_some(disease_other),
-            doses: Vec::new(),
-        });
-        manual.insert(key, row.get("status"));
-    }
-
     let order = |disease: &str| {
         DISEASES
             .iter()
@@ -580,18 +533,15 @@ pub(crate) async fn load_overview(
     let day = |date: NaiveDate| date.format("%Y-%m-%d").to_string();
     let overview = overview
         .into_iter()
-        .map(|((disease, other_key), group)| {
+        .map(|((disease, _), group)| {
             let first = group.doses.iter().map(|dose| dose.vaccinated_on).min();
             let scheme = dose_scheme(&disease, birth_date, first, today);
             let computed = computed_status(&group.doses, scheme, today);
-            let manual_status = manual.get(&(disease.clone(), other_key)).cloned();
             let latest = group.doses.iter().map(|dose| dose.vaccinated_on).max();
             json!({
                 "disease": disease,
                 "disease_other": group.label_other,
-                "status": manual_status.clone().unwrap_or_else(|| computed.to_string()),
-                "computed_status": computed,
-                "manual_status": manual_status,
+                "status": computed,
                 "dose_count": group.doses.len(),
                 "primary_done": primary_done(&group.doses, scheme),
                 "required_doses": scheme.primary_doses,
@@ -623,7 +573,7 @@ async fn load_payload(state: &AppState, patient_id: Uuid) -> Result<Value, sqlx:
     .bind(patient_id)
     .fetch_all(&state.db)
     .await?;
-    let (overview, last_updated) = load_overview(&state.db, patient_id, false).await?;
+    let (overview, last_updated) = load_overview(&state.db, patient_id).await?;
     let items = rows.iter().map(vaccination_json).collect::<Vec<_>>();
     Ok(json!({
         "items": items,
@@ -957,95 +907,6 @@ async fn delete_vaccination(
         event.old_value = Some(old_facts);
         finish_versioned(&state, &auth, patient_id, tx, old_value, event).await?;
         Ok::<_, Response>(Json(json!({ "ok": true, "id": vaccination_id })).into_response())
-    };
-    run.await.unwrap_or_else(|response| response)
-}
-
-#[derive(Deserialize)]
-struct StatusInput {
-    disease: Option<String>,
-    disease_other: Option<String>,
-    /// `null` returns the disease to the computed status.
-    status: Option<String>,
-}
-
-async fn set_vaccination_status(
-    State(state): State<AppState>,
-    Extension(auth): Extension<AuthUser>,
-    Path(patient_id): Path<Uuid>,
-    Json(body): Json<StatusInput>,
-) -> Response {
-    let run = async {
-        require_write(&state, &auth, patient_id).await?;
-        let Some(disease) = one_of(body.disease, DISEASES, "disease")? else {
-            return Err(unprocessable("disease is required"));
-        };
-        let disease_other = opt_text(body.disease_other, 120, "disease_other")?;
-        if disease == "other" && disease_other.is_none() {
-            return Err(unprocessable("disease_other is required for other"));
-        }
-        let (_, other_key) = disease_key(&disease, disease_other.as_deref());
-        let status = one_of(body.status, STATUSES, "status")?;
-        let (mut tx, old_value) = begin_versioned(&state, patient_id).await?;
-        let previous = sqlx::query_scalar::<_, String>(
-            r#"SELECT status FROM patient_vaccination_status_overrides
-               WHERE patient_id = $1 AND disease = $2 AND disease_other = $3
-               FOR UPDATE"#,
-        )
-        .bind(patient_id)
-        .bind(&disease)
-        .bind(&other_key)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, %patient_id, "lock vaccination status");
-            internal()
-        })?;
-        let saved = match status.as_deref() {
-            Some(status) => {
-                sqlx::query(
-                    r#"INSERT INTO patient_vaccination_status_overrides
-                           (patient_id, disease, disease_other, status, updated_by, updated_at)
-                       VALUES ($1, $2, $3, $4, $5, now())
-                       ON CONFLICT (patient_id, disease, disease_other)
-                       DO UPDATE SET status = EXCLUDED.status, updated_by = EXCLUDED.updated_by,
-                                     updated_at = now()"#,
-                )
-                .bind(patient_id)
-                .bind(&disease)
-                .bind(&other_key)
-                .bind(status)
-                .bind(auth.user_id)
-                .execute(&mut *tx)
-                .await
-            }
-            None => {
-                sqlx::query(
-                    r#"DELETE FROM patient_vaccination_status_overrides
-                       WHERE patient_id = $1 AND disease = $2 AND disease_other = $3"#,
-                )
-                .bind(patient_id)
-                .bind(&disease)
-                .bind(&other_key)
-                .execute(&mut *tx)
-                .await
-            }
-        };
-        saved.map_err(|error| {
-            tracing::error!(%error, %patient_id, "save vaccination status");
-            internal()
-        })?;
-        let mut event = audit::domain_event(
-            "set_patient_vaccination_status",
-            Some(auth.user_id),
-            "patient",
-            Some(patient_id),
-            json!({ "disease": disease }),
-        );
-        event.old_value = Some(json!({ "manual_status": previous }));
-        event.new_value = Some(json!({ "manual_status": status }));
-        finish_versioned(&state, &auth, patient_id, tx, old_value, event).await?;
-        Ok::<_, Response>(Json(json!({ "ok": true })).into_response())
     };
     run.await.unwrap_or_else(|response| response)
 }
