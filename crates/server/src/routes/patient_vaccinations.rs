@@ -381,6 +381,14 @@ async fn load_payload(state: &AppState, patient_id: Uuid) -> Result<Value, sqlx:
     .bind(patient_id)
     .fetch_all(&state.db)
     .await?;
+    // The last change of the section, deletions and status resets included.
+    let last_updated = sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+        r#"SELECT max(created_at) FROM patient_clinical_versions
+           WHERE patient_id = $1 AND section = 'vaccinations'"#,
+    )
+    .bind(patient_id)
+    .fetch_one(&state.db)
+    .await?;
 
     let today = crate::app_time::today();
     let mut groups: BTreeMap<(String, String), OverviewGroup> = BTreeMap::new();
@@ -393,7 +401,6 @@ async fn load_payload(state: &AppState, patient_id: Uuid) -> Result<Value, sqlx:
             },
         );
     }
-    let mut last_updated: Option<chrono::DateTime<chrono::Utc>> = None;
     for row in &rows {
         let disease = row.get::<String, _>("disease");
         let disease_other = row.get::<Option<String>, _>("disease_other");
@@ -411,8 +418,6 @@ async fn load_payload(state: &AppState, patient_id: Uuid) -> Result<Value, sqlx:
             vaccinated_on: row.get("vaccinated_on"),
             next_booster_due: row.get("next_booster_due"),
         });
-        let updated = row.get::<chrono::DateTime<chrono::Utc>, _>("updated_at");
-        last_updated = last_updated.max(Some(updated));
     }
     let mut manual: BTreeMap<(String, String), String> = BTreeMap::new();
     for row in &overrides {
@@ -424,8 +429,6 @@ async fn load_payload(state: &AppState, patient_id: Uuid) -> Result<Value, sqlx:
             doses: Vec::new(),
         });
         manual.insert(key, row.get("status"));
-        let updated = row.get::<chrono::DateTime<chrono::Utc>, _>("updated_at");
-        last_updated = last_updated.max(Some(updated));
     }
 
     let order = |disease: &str| {

@@ -301,7 +301,11 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
         Some("unknown")
     );
 
-    // Delete is a soft delete.
+    // Delete is a soft delete; the last update date moves forward with it.
+    let (_, before_delete) = json_request(&app, "GET", &base, &manager, None).await;
+    let updated_before =
+        chrono::DateTime::parse_from_rfc3339(before_delete["updated_at"].as_str().unwrap())
+            .unwrap();
     let (status, body) = json_request(
         &app,
         "POST",
@@ -313,6 +317,12 @@ async fn vaccinations_round_trip_with_overview_versions_and_audit() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, body) = json_request(&app, "GET", &base, &manager, None).await;
     assert_eq!(body["items"].as_array().unwrap().len(), 2);
+    let updated_after =
+        chrono::DateTime::parse_from_rfc3339(body["updated_at"].as_str().unwrap()).unwrap();
+    assert!(
+        updated_after > updated_before,
+        "{updated_before} -> {updated_after}"
+    );
     assert_eq!(
         overview_status(&body, "tetanus").as_deref(),
         Some("unknown")
@@ -452,4 +462,100 @@ async fn vaccinations_follow_the_clinical_record_access_rules() {
     .await
     .unwrap();
     assert_eq!(rows, 1);
+}
+
+/// The proof goes through the real `/documents/upload` with the form the card
+/// sends: stored as an internal medical document of the patient, accepted as
+/// the entry's proof, closed to the assigned interpreter.
+#[tokio::test]
+async fn vaccination_proof_upload_is_an_internal_medical_document() {
+    let Some(ctx) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let (app, pool, admin_id) = (ctx.app, ctx.pool, ctx.admin_id);
+    let tag = format!("vacc-proof-{}", Uuid::new_v4().simple());
+    let manager_id = seed_user(&pool, &tag, "patient_manager").await;
+    let interpreter_id = seed_user(&pool, &tag, "interpreter").await;
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    assign(&pool, patient_id, manager_id, admin_id).await;
+    assign(&pool, patient_id, interpreter_id, admin_id).await;
+    let manager = bearer(manager_id, "patient_manager");
+
+    let boundary = format!("----gmed-boundary-{}", Uuid::new_v4().simple());
+    let mut body = Vec::new();
+    for (name, value) in [
+        ("patient_id", patient_id.to_string()),
+        ("auto_name", "Impfnachweis · impfpass.pdf".to_string()),
+        ("art", "medical_report".to_string()),
+        ("category", "medical_vaccination_record".to_string()),
+        ("status", "active".to_string()),
+        ("visibility", "internal".to_string()),
+        ("document_direction", "incoming".to_string()),
+    ] {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"impfpass.pdf\"\r\nContent-Type: application/pdf\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(b"%PDF-1.4 synthetic vaccination record");
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/documents/upload")
+        .header("Authorization", &manager)
+        .header(
+            "Content-Type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    let uploaded: Value = serde_json::from_slice(&bytes).unwrap_or(json!(null));
+    assert_eq!(status, StatusCode::OK, "{uploaded}");
+    let document_id = Uuid::parse_str(uploaded["id"].as_str().unwrap()).unwrap();
+
+    let (is_medical, visibility, category, owner): (bool, String, Option<String>, Option<Uuid>) =
+        sqlx::query_as(
+            "SELECT is_medical, visibility, category, patient_id FROM documents WHERE id = $1",
+        )
+        .bind(document_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(is_medical);
+    assert_eq!(visibility, "internal");
+    assert_eq!(category.as_deref(), Some("medical_vaccination_record"));
+    assert_eq!(owner, Some(patient_id));
+
+    let (status, created) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/vaccinations"),
+        &manager,
+        Some(json!({"disease": "yellow_fever", "vaccinated_on": "2019-03-01", "dose_type": "primary_1", "source": "medical_certificate", "proof_document_id": document_id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+
+    let (status, body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents/{document_id}"),
+        &bearer(interpreter_id, "interpreter"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }

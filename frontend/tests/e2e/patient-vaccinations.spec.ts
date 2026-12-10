@@ -3,6 +3,8 @@ import { chooseComboboxOption, pickerSection } from "./helpers";
 
 async function fillDate(scope: Locator, name: string, day: string, month: string, year: string) {
   const group = scope.getByRole("group", { name });
+  // The picker chunk loads lazily; its placeholder is read-only until then.
+  await expect(group.getByRole("spinbutton", { name: pickerSection.day })).toBeEditable();
   await group.getByRole("spinbutton", { name: pickerSection.day }).fill(day);
   await group.getByRole("spinbutton", { name: pickerSection.month }).fill(month);
   await group.getByRole("spinbutton", { name: pickerSection.year }).fill(year);

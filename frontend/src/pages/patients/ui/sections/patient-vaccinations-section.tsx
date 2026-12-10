@@ -618,7 +618,7 @@ function VaccinationDialog({
                       id={fileInputId}
                       type="file"
                       className="peer sr-only"
-                      accept=".pdf,.jpg,.jpeg,.png,.heic"
+                      accept=".pdf,.jpg,.jpeg,.png"
                       disabled={uploading || saving}
                       onChange={(event) => {
                         const file = event.currentTarget.files?.[0];
