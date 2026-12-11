@@ -40,14 +40,23 @@ class ParserDbRoleTests(unittest.TestCase):
         self.assertIn(r"\getenv parser_password GMED_PARSER_ROLE_PASSWORD", script)
         self.assertIn('"$POSTGRES_PARSER_USER" == "$POSTGRES_USER"', script)
 
-    def test_prod_compose_and_deploy_wire_parser_database_url_with_safe_fallback(self) -> None:
+    def test_prod_parser_never_falls_back_to_the_main_role(self) -> None:
         compose = PROD_COMPOSE.read_text(encoding="utf-8")
         self.assertIn(
-            'DATABASE_URL: "${GMED_PARSER_DATABASE_URL:-${GMED_DATABASE_URL:-postgres://gmed:gmed@postgres:5432/gmed}}"',
+            'DATABASE_URL: "${GMED_PARSER_DATABASE_URL:?Set GMED_PARSER_DATABASE_URL in release.env}"',
             compose,
         )
+        self.assertNotIn("${GMED_PARSER_DATABASE_URL:-", compose)
         deploy = DEPLOY_PROD.read_text(encoding="utf-8")
-        self.assertIn('ensure-prod-parser-user.sh', deploy)
+        self.assertIn("ensure-prod-parser-user.sh\" --required", deploy)
+        for key in ("GMED_PARSER_DATABASE_URL", "POSTGRES_PARSER_USER", "POSTGRES_PARSER_PASSWORD"):
+            self.assertRegex(deploy, rf"required_keys=\([^)]*\b{key}\b")
+
+    def test_grants_cover_the_external_invoice_trigger_columns(self) -> None:
+        # protect_external_invoice_document_context() reads this column on
+        # every documents UPDATE; without it auto-naming fails.
+        sql = GRANTS_SQL.read_text(encoding="utf-8")
+        self.assertRegex(sql, r"GRANT SELECT \([^)]*source_concierge_expense_id[^)]*\) ON external_invoices")
 
 
 if __name__ == "__main__":

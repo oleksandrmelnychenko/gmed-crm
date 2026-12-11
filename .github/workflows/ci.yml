@@ -554,6 +554,7 @@ jobs:
         if: matrix.image == 'compose'
         env:
           GMED_DATABASE_URL: postgres://gmed:ci-password@postgres:5432/gmed
+          GMED_PARSER_DATABASE_URL: postgres://gmed_parser:ci-parser-password@postgres:5432/gmed
           GMED_JWT_SECRET: ci-secret-at-least-32-characters-long!!
           GMED_MESSAGE_ENCRYPTION_KEYS: v1:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=
           GMED_MESSAGE_ENCRYPTION_KEY_ACTIVE: v1

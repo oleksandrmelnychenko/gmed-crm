@@ -48,7 +48,7 @@ GRANT SELECT (id, first_name, last_name, patient_id) ON patients TO :"parser_use
 GRANT SELECT (receipt_document_id) ON concierge_expense_submissions TO :"parser_user";
 GRANT SELECT (id, result_document_id, test_mode) ON document_signature_requests TO :"parser_user";
 GRANT SELECT (request_id, result_document_id) ON document_signature_members TO :"parser_user";
-GRANT SELECT (source_document_id, patient_id, order_id, invoice_scope) ON external_invoices TO :"parser_user";
+GRANT SELECT (source_document_id, source_concierge_expense_id, patient_id, order_id, invoice_scope) ON external_invoices TO :"parser_user";
 
 -- The column grants above let the parser write `access_category` and
 -- `is_medical`, which also decide who may read a document. The worker only

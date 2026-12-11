@@ -302,6 +302,9 @@ required_keys=(
   GMED_BACKEND_IMAGE
   GMED_FRONTEND_IMAGE
   GMED_PARSER_IMAGE
+  GMED_PARSER_DATABASE_URL
+  POSTGRES_PARSER_USER
+  POSTGRES_PARSER_PASSWORD
   POSTGRES_METRICS_USER
   POSTGRES_METRICS_PASSWORD
   LOKI_URL
@@ -855,10 +858,10 @@ if [[ -x "$REPO_DIR/scripts/ensure-prod-metrics-user.sh" ]]; then
 fi
 
 if [[ -x "$REPO_DIR/scripts/ensure-prod-parser-user.sh" ]]; then
-  "$REPO_DIR/scripts/ensure-prod-parser-user.sh"
-  if grep -q '^POSTGRES_PARSER_USER=' "$RELEASE_ENV" 2>/dev/null; then
-    docker compose "${COMPOSE_FILES[@]}" restart clinical-document-parser >/dev/null 2>&1 || true
-  fi
+  # The parser connects only as its own role: create it, then restart the
+  # parser so it reconnects (its first start may predate the role).
+  "$REPO_DIR/scripts/ensure-prod-parser-user.sh" --required
+  docker compose "${COMPOSE_FILES[@]}" restart clinical-document-parser >/dev/null 2>&1 || true
 fi
 
 # Capture a recoverable encrypted baseline immediately after the first

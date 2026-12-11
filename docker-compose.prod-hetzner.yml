@@ -86,10 +86,10 @@ services:
   clinical-document-parser:
     environment:
       GMED_ENV: "production"
-      # Uses dedicated least-privilege Postgres role when GMED_PARSER_DATABASE_URL is
-      # set in release.env (provisioned by scripts/ensure-prod-parser-user.sh), falling
-      # back to GMED_DATABASE_URL until SOPS secrets are rotated.
-      DATABASE_URL: "${GMED_PARSER_DATABASE_URL:-${GMED_DATABASE_URL:-postgres://gmed:gmed@postgres:5432/gmed}}"
+      # The parser reads untrusted files: it connects only as its own
+      # least-privilege role (scripts/ensure-prod-parser-user.sh), never as the
+      # main role (security review NEW-1).
+      DATABASE_URL: "${GMED_PARSER_DATABASE_URL:?Set GMED_PARSER_DATABASE_URL in release.env}"
       REQUIRE_ENCRYPTED_BLOBS: "${GMED_REQUIRE_ENCRYPTED_BLOBS:-true}"
     logging:
       driver: json-file
