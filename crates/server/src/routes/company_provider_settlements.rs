@@ -390,7 +390,15 @@ async fn get_provider_statement(
         }
     };
 
-    let movement_rows = match sqlx::query(
+    // Explicit patient deny rules (security review F-215): every movement
+    // and sum stays on the provider statement, the denied patient's
+    // identity is blanked.
+    let patient_shown =
+        match crate::routes::patients::patient_not_denied_sql(&state, &auth, "patient.id").await {
+            Ok(sql) => sql,
+            Err(response) => return response,
+        };
+    let movement_rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"WITH statement_movements AS (
                SELECT external.id AS movement_id,
                       COALESCE(external.invoice_date, external.created_at::date) AS movement_date,
@@ -400,8 +408,11 @@ async fn get_provider_statement(
                       external.amount_gross AS amount_charged,
                       0::numeric AS amount_paid,
                       orders.id AS order_id, orders.order_number,
-                      patient.id AS patient_id, patient.patient_id AS patient_pid,
-                      concat_ws(' ', patient.first_name, patient.last_name) AS patient_name,
+                      CASE WHEN {patient_shown} THEN patient.id END AS patient_id,
+                      CASE WHEN {patient_shown} THEN patient.patient_id END AS patient_pid,
+                      CASE WHEN {patient_shown}
+                           THEN concat_ws(' ', patient.first_name, patient.last_name)
+                      END AS patient_name,
                       NULL::text AS financial_account_name,
                       NULL::text AS reference
                FROM external_invoices external
@@ -428,8 +439,11 @@ async fn get_provider_statement(
                       CASE WHEN payment_tx.transaction_type = 'payment'
                            THEN payment_tx.amount_gross ELSE 0 END AS amount_paid,
                       orders.id AS order_id, orders.order_number,
-                      patient.id AS patient_id, patient.patient_id AS patient_pid,
-                      concat_ws(' ', patient.first_name, patient.last_name) AS patient_name,
+                      CASE WHEN {patient_shown} THEN patient.id END AS patient_id,
+                      CASE WHEN {patient_shown} THEN patient.patient_id END AS patient_pid,
+                      CASE WHEN {patient_shown}
+                           THEN concat_ws(' ', patient.first_name, patient.last_name)
+                      END AS patient_name,
                       account.name AS financial_account_name,
                       payment_tx.reference
                FROM external_invoice_provider_payment_transactions payment_tx
@@ -472,8 +486,11 @@ async fn get_provider_statement(
                       0::numeric AS amount_charged,
                       external.amount_gross AS amount_paid,
                       orders.id AS order_id, orders.order_number,
-                      patient.id AS patient_id, patient.patient_id AS patient_pid,
-                      concat_ws(' ', patient.first_name, patient.last_name) AS patient_name,
+                      CASE WHEN {patient_shown} THEN patient.id END AS patient_id,
+                      CASE WHEN {patient_shown} THEN patient.patient_id END AS patient_pid,
+                      CASE WHEN {patient_shown}
+                           THEN concat_ws(' ', patient.first_name, patient.last_name)
+                      END AS patient_name,
                       NULL::text AS financial_account_name,
                       NULL::text AS reference
                FROM external_invoices external
@@ -502,8 +519,8 @@ async fn get_provider_statement(
                         WHEN 'payment' THEN 1
                         ELSE 2
                     END,
-                    movement_id"#,
-    )
+                    movement_id"#
+    )))
     .bind(provider_id)
     .bind(&currency)
     .bind(to)

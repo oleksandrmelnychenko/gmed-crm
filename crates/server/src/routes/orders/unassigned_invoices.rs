@@ -17,6 +17,32 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
+/// Whether the invoice's patient is closed to the caller: an explicit deny
+/// rule, or no active assignment for an assignment-scoped role.
+async fn patient_hidden(
+    state: &AppState,
+    auth: &AuthUser,
+    current: &sqlx::postgres::PgRow,
+) -> Result<bool, sqlx::Error> {
+    let Some(patient_id) = current
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default()
+    else {
+        return Ok(false);
+    };
+    if crate::access::requires_patient_assignment(auth.role) {
+        return Ok(!crate::access::staff_user_can_view_patient(
+            &state.db,
+            auth.user_id,
+            auth.role,
+            patient_id,
+        )
+        .await?);
+    }
+    crate::access::staff_user_denied_patient_view(&state.db, auth.user_id, auth.role, patient_id)
+        .await
+}
+
 pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/external-invoices/{invoice_id}/update", post(update))
@@ -204,6 +230,14 @@ async fn update(
         Ok(None) => return super::err(StatusCode::NOT_FOUND, "Invoice not found"),
         Err(error) => return failed(error, "lock"),
     };
+    // The invoice's patient under the same view rules as the card, inside
+    // the lock (security review F-199): a denied patient's invoice is not
+    // there for this caller.
+    match patient_hidden(&state, &auth, &current).await {
+        Ok(false) => {}
+        Ok(true) => return super::err(StatusCode::NOT_FOUND, "Invoice not found"),
+        Err(error) => return failed(error, "patient access"),
+    }
     if current
         .try_get::<Option<Uuid>, _>("order_id")
         .unwrap_or_default()
@@ -376,6 +410,14 @@ async fn cancel(
         Ok(None) => return super::err(StatusCode::NOT_FOUND, "Invoice not found"),
         Err(error) => return failed(error, "lock"),
     };
+    // The invoice's patient under the same view rules as the card, inside
+    // the lock (security review F-199): a denied patient's invoice is not
+    // there for this caller.
+    match patient_hidden(&state, &auth, &current).await {
+        Ok(false) => {}
+        Ok(true) => return super::err(StatusCode::NOT_FOUND, "Invoice not found"),
+        Err(error) => return failed(error, "patient access"),
+    }
     if current
         .try_get::<Option<Uuid>, _>("order_id")
         .unwrap_or_default()

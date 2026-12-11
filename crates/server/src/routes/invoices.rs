@@ -9542,19 +9542,30 @@ async fn get_accounting_ledger(
     {
         return resp;
     }
-    let rows = match sqlx::query(
+    // Explicit patient deny rules (security review F-191): the ledger and its
+    // export keep every entry and total, the denied patient's identity is
+    // blanked in both.
+    let patient_shown =
+        match crate::routes::patients::patient_not_denied_sql(&state, &auth, "ae.patient_id").await
+        {
+            Ok(sql) => sql,
+            Err(response) => return response,
+        };
+    let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT ae.id, ae.entry_date, ae.direction, ae.category, ae.description,
                   ae.entry_kind, ae.metadata,
                   ae.amount_net, ae.amount_vat, ae.amount_gross, ae.currency,
                   ae.source_invoice_id, ae.source_external_invoice_id,
-                  ae.order_id, ae.patient_id,
+                  ae.order_id, CASE WHEN {patient_shown} THEN ae.patient_id END AS patient_id,
                   i.invoice_number, ei.external_invoice_number, o.order_number,
                   source_document.id AS source_document_id,
                   COALESCE(
                       NULLIF(BTRIM(source_document.original_filename), ''),
                       source_document.auto_name
                   ) AS source_document_name,
-                  p.patient_id AS patient_pid, p.first_name, p.last_name
+                  CASE WHEN {patient_shown} THEN p.patient_id END AS patient_pid,
+                  CASE WHEN {patient_shown} THEN p.first_name END AS first_name,
+                  CASE WHEN {patient_shown} THEN p.last_name END AS last_name
            FROM accounting_entries ae
            LEFT JOIN invoices i ON i.id = ae.source_invoice_id
            LEFT JOIN external_invoices ei ON ei.id = ae.source_external_invoice_id
@@ -9566,8 +9577,8 @@ async fn get_accounting_ledger(
            WHERE EXTRACT(YEAR FROM ae.entry_date) = $1
              AND ($2::uuid IS NULL OR ae.patient_id = $2)
              AND ae.currency = $3
-           ORDER BY ae.entry_date DESC, ae.created_at DESC"#,
-    )
+           ORDER BY ae.entry_date DESC, ae.created_at DESC"#
+    )))
     .bind(year)
     .bind(query.patient_id)
     .bind(&currency)
@@ -9743,13 +9754,21 @@ async fn export_accounting_ledger(
     {
         return resp;
     }
-    let rows = match sqlx::query(
+    let patient_shown =
+        match crate::routes::patients::patient_not_denied_sql(&state, &auth, "ae.patient_id").await
+        {
+            Ok(sql) => sql,
+            Err(response) => return response,
+        };
+    let rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT ae.entry_date, ae.direction, ae.category, ae.description,
                   ae.entry_kind, ae.metadata,
                   ae.amount_net, ae.amount_vat, ae.amount_gross, ae.currency,
                   i.invoice_number, ei.external_invoice_number, o.order_number,
-                  p.patient_id AS patient_pid, p.first_name, p.last_name,
-                  rcpt.value ->> 'name' AS recipient_name
+                  CASE WHEN {patient_shown} THEN p.patient_id END AS patient_pid,
+                  CASE WHEN {patient_shown} THEN p.first_name END AS first_name,
+                  CASE WHEN {patient_shown} THEN p.last_name END AS last_name,
+                  CASE WHEN {patient_shown} THEN rcpt.value ->> 'name' END AS recipient_name
            FROM accounting_entries ae
            LEFT JOIN invoices i ON i.id = ae.source_invoice_id
            LEFT JOIN LATERAL (
@@ -9769,8 +9788,8 @@ async fn export_accounting_ledger(
            WHERE EXTRACT(YEAR FROM ae.entry_date) = $1
              AND ($2::uuid IS NULL OR ae.patient_id = $2)
              AND ae.currency = $3
-           ORDER BY ae.entry_date DESC, ae.created_at DESC"#,
-    )
+           ORDER BY ae.entry_date DESC, ae.created_at DESC"#
+    )))
     .bind(year)
     .bind(query.patient_id)
     .bind(&currency)

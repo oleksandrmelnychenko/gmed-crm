@@ -683,13 +683,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     markApiSessionEnded(true);
 
     try {
-      await fetchWithApiTimeout(buildApiUrl("/auth/logout"), {
+      const response = await fetchWithApiTimeout(buildApiUrl("/auth/logout"), {
         method: "POST",
         credentials: usesCookieRefreshTransport() ? "include" : "same-origin",
         headers: accessToken
           ? { Authorization: `Bearer ${accessToken}` }
           : undefined,
       });
+      // An expired access token is refused: the refresh cookie still names
+      // the session, so it is ended by that.
+      if (!response.ok && usesCookieRefreshTransport()) {
+        await fetchWithApiTimeout(buildApiUrl("/auth/logout-session"), {
+          method: "POST",
+          credentials: "include",
+        });
+      }
     } catch {
       // Ignore network errors on logout and clear local session anyway.
     } finally {

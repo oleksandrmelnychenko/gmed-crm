@@ -1000,7 +1000,12 @@ async fn risk_analysis(
         } else {
             None
         };
-        match load_patient_manager_risks(&state, manager_scope).await {
+        let not_denied =
+            match crate::routes::patients::patient_not_denied_sql(&state, &auth, "p.id").await {
+                Ok(sql) => sql,
+                Err(response) => return response,
+            };
+        match load_patient_manager_risks(&state, manager_scope, &not_denied).await {
             Ok(value) => Some(value),
             Err(e) => {
                 tracing::error!(error = %e, user_id = %auth.user_id, "load patient-manager risk analysis");
@@ -1015,7 +1020,14 @@ async fn risk_analysis(
     };
 
     let billing = if include_billing {
-        match load_billing_risks(&state).await {
+        let not_denied =
+            match crate::routes::patients::patient_not_denied_sql(&state, &auth, "o.patient_id")
+                .await
+            {
+                Ok(sql) => sql,
+                Err(response) => return response,
+            };
+        match load_billing_risks(&state, &not_denied).await {
             Ok(value) => Some(value),
             Err(e) => {
                 tracing::error!(error = %e, user_id = %auth.user_id, "load billing risk analysis");
@@ -1229,6 +1241,17 @@ async fn upcoming_appointments(
     // the visits of its own patients and the interpreter team lead only its
     // team context (QA final-C S1-C1 2026-11-13).
     let scope = crate::access::AppointmentScope::for_role(auth.role);
+    // Explicit patient deny rules apply before the LIMIT, as on the card.
+    let not_denied = match crate::routes::patients::patient_not_denied_sql(
+        &state,
+        &auth,
+        "a.patient_id",
+    )
+    .await
+    {
+        Ok(sql) => sql,
+        Err(response) => return response,
+    };
     let sql = format!(
         r#"SELECT a.id, a.title, a.date, a.time_start, a.appointment_type,
                   a.status, a.location,
@@ -1256,6 +1279,7 @@ async fn upcoming_appointments(
                     OR {awaits_first_interpreter}
                 ))
              )
+             AND {not_denied}
            ORDER BY a.date, a.time_start LIMIT 10"#,
         awaits_first_interpreter = crate::access::APPOINTMENT_AWAITS_FIRST_INTERPRETER_SQL,
     );
@@ -5383,8 +5407,9 @@ fn risk_severity_rank(value: &str) -> i32 {
 async fn load_patient_manager_risks(
     state: &AppState,
     manager_scope: Option<uuid::Uuid>,
+    not_denied: &str,
 ) -> Result<PatientManagerRiskPayload, sqlx::Error> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"WITH scoped_patients AS (
                 SELECT DISTINCT
                     p.id,
@@ -5398,6 +5423,7 @@ async fn load_patient_manager_risks(
                  AND pa.revoked_at IS NULL
                 WHERE p.is_active = true
                   AND ($1::uuid IS NULL OR pa.user_id = $1)
+                  AND {not_denied}
             ),
             case_stats AS (
                 SELECT
@@ -5476,8 +5502,8 @@ async fn load_patient_manager_risks(
                 COALESCE(cs.open_case_count, 0) DESC,
                 sp.last_name,
                 sp.first_name
-            LIMIT 25"#,
-    )
+            LIMIT 25"#
+    )))
     .bind(manager_scope)
     .fetch_all(&state.db)
     .await?;
@@ -5648,8 +5674,11 @@ async fn load_patient_manager_risks(
     })
 }
 
-async fn load_billing_risks(state: &AppState) -> Result<BillingRiskPayload, sqlx::Error> {
-    let rows = sqlx::query(
+async fn load_billing_risks(
+    state: &AppState,
+    not_denied: &str,
+) -> Result<BillingRiskPayload, sqlx::Error> {
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"WITH service_stats AS (
                 SELECT
                     ol.order_id,
@@ -5714,6 +5743,7 @@ async fn load_billing_risks(state: &AppState) -> Result<BillingRiskPayload, sqlx
             LEFT JOIN invoice_stats inv ON inv.order_id = o.id
             WHERE o.status = 'active'
               AND o.intake_state <> 'draft'
+              AND {not_denied}
               AND (
                     COALESCE(inv.overdue_invoice_count, 0) > 0
                  OR COALESCE(inv.outstanding_balance, 0) > 0
@@ -5727,8 +5757,8 @@ async fn load_billing_risks(state: &AppState) -> Result<BillingRiskPayload, sqlx
                 COALESCE(inv.overdue_invoice_count, 0) DESC,
                 COALESCE(inv.outstanding_balance, 0) DESC,
                 COALESCE(ss.service_gross, 0) DESC,
-                o.order_number"#,
-    )
+                o.order_number"#
+    )))
     .fetch_all(&state.db)
     .await?;
 
@@ -5894,6 +5924,23 @@ fn dashboard_period_clause(period: &Option<String>, col: &str) -> String {
     }
 }
 
+/// The period clause plus the caller's explicit patient deny rules over
+/// `patient_col`, so every dashboard count leaves a denied patient out.
+async fn dashboard_clause(
+    state: &AppState,
+    auth: &AuthUser,
+    period: &Option<String>,
+    date_col: &str,
+    patient_col: &str,
+) -> Result<String, axum::response::Response> {
+    let not_denied =
+        crate::routes::patients::patient_not_denied_sql(state, auth, patient_col).await?;
+    Ok(format!(
+        "{} AND {not_denied}",
+        dashboard_period_clause(period, date_col)
+    ))
+}
+
 fn dashboard_roles() -> [Role; 6] {
     [
         Role::Ceo,
@@ -5927,7 +5974,11 @@ async fn dashboard_demographics(
         return e;
     }
 
-    let clause = dashboard_period_clause(&q.period, "created_at");
+    let clause = match dashboard_clause(&state, &auth, &q.period, "created_at", "patients.id").await
+    {
+        Ok(clause) => clause,
+        Err(response) => return response,
+    };
 
     let by_country = load_patients_by_country(&state, &clause)
         .await
@@ -5967,7 +6018,11 @@ async fn dashboard_clinical(
         return e;
     }
 
-    let clause = dashboard_period_clause(&q.period, "created_at");
+    let clause =
+        match dashboard_clause(&state, &auth, &q.period, "created_at", "cases.patient_id").await {
+            Ok(clause) => clause,
+            Err(response) => return response,
+        };
 
     // The main request reason is free text from the case anamnesis, part of
     // the clinical record: the other dashboard roles get no reasons.
@@ -6012,8 +6067,18 @@ async fn dashboard_operations(
     }
 
     // Appointments use `date` (DATE); orders use `created_at`.
-    let apt_clause = dashboard_period_clause(&q.period, "date");
-    let order_clause = dashboard_period_clause(&q.period, "created_at");
+    let clauses = async {
+        Ok::<_, axum::response::Response>((
+            dashboard_clause(&state, &auth, &q.period, "date", "appointments.patient_id").await?,
+            dashboard_clause(&state, &auth, &q.period, "created_at", "orders.patient_id").await?,
+            dashboard_clause(&state, &auth, &q.period, "a.date", "a.patient_id").await?,
+        ))
+    }
+    .await;
+    let (apt_clause, order_clause, provider_clause) = match clauses {
+        Ok(clauses) => clauses,
+        Err(response) => return response,
+    };
 
     let appointments_by_status = load_appointments_by_status(&state, &apt_clause)
         .await
@@ -6028,7 +6093,7 @@ async fn dashboard_operations(
     if !auth.role.can_see_financial_data() {
         blank_money_field(&mut orders_by_phase_valued, "value_eur");
     }
-    let top_providers = load_top_providers(&state, &apt_clause)
+    let top_providers = load_top_providers(&state, &provider_clause)
         .await
         .unwrap_or_default();
 

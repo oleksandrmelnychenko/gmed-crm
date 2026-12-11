@@ -542,6 +542,16 @@ async fn get_company_financial_position(
         Ok(value) => value,
         Err(message) => return err(StatusCode::UNPROCESSABLE_ENTITY, &message),
     };
+    // Explicit patient deny rules (security review F-177): the company
+    // totals stay whole (accounting truth), but a denied patient's row leaves
+    // the patient list and the patient's identity is blanked on the
+    // liabilities and cash movements, before their search and LIMIT.
+    let view_rules =
+        match crate::routes::patients::load_patient_view_rule_scope(&state, &auth).await {
+            Ok(rules) => rules,
+            Err(response) => return response,
+        };
+    let patient_shown = view_rules.not_denied_sql("patient.id");
 
     let mut available_currencies = match sqlx::query_scalar::<_, String>(
         r#"SELECT DISTINCT currency
@@ -639,6 +649,12 @@ async fn get_company_financial_position(
             && payer_due == Decimal::ZERO
             && row_payer_credits == Decimal::ZERO
             && !reconciliation_required
+        {
+            continue;
+        }
+        if row
+            .try_get::<Uuid, _>("id")
+            .is_ok_and(|patient_id| view_rules.decision(patient_id) == Some(false))
         {
             continue;
         }
@@ -771,19 +787,23 @@ async fn get_company_financial_position(
         right_value.cmp(&left_value)
     });
 
-    let provider_rows = match sqlx::query(
+    let provider_rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT external.id, external.external_invoice_number,
-                  source_document.id AS source_document_id,
-                  COALESCE(NULLIF(BTRIM(source_document.original_filename), ''), source_document.auto_name) AS source_document_name,
+                  CASE WHEN {patient_shown} THEN source_document.id END AS source_document_id,
+                  CASE WHEN {patient_shown}
+                       THEN COALESCE(NULLIF(BTRIM(source_document.original_filename), ''), source_document.auto_name)
+                  END AS source_document_name,
                   external.invoice_date, external.due_date, external.status,
                   external.paid_by, external.amount_gross, external.updated_at,
                   settlement.company_paid_gross,
                   settlement.remaining_provider_liability_gross,
                   settlement.settlement_status, settlement.latest_payment_on,
                   settlement.payment_count, external.order_id,
-                  orders.order_number, external.patient_id,
-                  patient.patient_id AS patient_pid,
-                  patient.first_name, patient.last_name,
+                  orders.order_number,
+                  CASE WHEN {patient_shown} THEN external.patient_id END AS patient_id,
+                  CASE WHEN {patient_shown} THEN patient.patient_id END AS patient_pid,
+                  CASE WHEN {patient_shown} THEN patient.first_name END AS first_name,
+                  CASE WHEN {patient_shown} THEN patient.last_name END AS last_name,
                   provider.id AS provider_id,
                   COALESCE(NULLIF(BTRIM(provider.name), ''), NULLIF(BTRIM(external.supplier_name), '')) AS provider_name
            FROM external_invoices external
@@ -799,8 +819,8 @@ async fn get_company_financial_position(
              AND external.paid_by <> 'patient'
              AND external.amount_gross > 0
              AND UPPER(external.currency) = $1
-           ORDER BY external.due_date NULLS LAST, external.created_at DESC"#,
-    )
+           ORDER BY external.due_date NULLS LAST, external.created_at DESC"#
+    )))
     .bind(&currency)
     .fetch_all(&state.db)
     .await
@@ -1015,7 +1035,7 @@ async fn get_company_financial_position(
         .try_get::<Decimal, _>("non_cash_offsets")
         .unwrap_or(Decimal::ZERO);
 
-    let cash_rows = match sqlx::query(
+    let cash_rows = match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"WITH movements AS (
                SELECT entry.id, entry.entry_date, entry.category, entry.description,
                       entry.amount_net, entry.amount_vat, entry.amount_gross,
@@ -1029,8 +1049,10 @@ async fn get_company_financial_position(
                        external.id AS external_invoice_id,
                        external.external_invoice_number,
                        orders.id AS order_id, orders.order_number,
-                       patient.id AS patient_id, patient.patient_id AS patient_pid,
-                       patient.first_name, patient.last_name,
+                       CASE WHEN {patient_shown} THEN patient.id END AS patient_id,
+                       CASE WHEN {patient_shown} THEN patient.patient_id END AS patient_pid,
+                       CASE WHEN {patient_shown} THEN patient.first_name END AS first_name,
+                       CASE WHEN {patient_shown} THEN patient.last_name END AS last_name,
                        financial_account.id AS financial_account_id,
                        financial_account.name AS financial_account_name
                FROM accounting_entries entry
@@ -1063,8 +1085,8 @@ async fn get_company_financial_position(
            SELECT *
            FROM filtered
            ORDER BY entry_date DESC, id DESC
-           LIMIT 500"#,
-    )
+           LIMIT 500"#
+    )))
     .bind(from)
     .bind(to)
     .bind(&currency)

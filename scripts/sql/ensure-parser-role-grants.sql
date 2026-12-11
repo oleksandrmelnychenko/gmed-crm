@@ -49,3 +49,40 @@ GRANT SELECT (receipt_document_id) ON concierge_expense_submissions TO :"parser_
 GRANT SELECT (id, result_document_id, test_mode) ON document_signature_requests TO :"parser_user";
 GRANT SELECT (request_id, result_document_id) ON document_signature_members TO :"parser_user";
 GRANT SELECT (source_document_id, patient_id, order_id, invoice_scope) ON external_invoices TO :"parser_user";
+
+-- The column grants above let the parser write `access_category` and
+-- `is_medical`, which also decide who may read a document. The worker only
+-- ever tightens them (`access_category = 'medical'`, `is_medical = is_medical
+-- OR …`); this trigger holds the parser role to that, so a compromised parser
+-- cannot open a document to more readers (security review F-077/F-123).
+-- The role name is a psql variable, so the function is created through
+-- format() with it as a literal.
+SELECT set_config('gmed.parser_role_name', :'parser_user', false);
+DO $do$
+BEGIN
+  EXECUTE format($fn$
+    CREATE OR REPLACE FUNCTION parser_documents_only_tighten() RETURNS trigger
+    LANGUAGE plpgsql AS $body$
+    BEGIN
+      IF current_user = %L THEN
+        IF NEW.access_category IS DISTINCT FROM OLD.access_category
+           AND NEW.access_category IS DISTINCT FROM 'medical' THEN
+          RAISE EXCEPTION 'the parser may only tighten access_category'
+            USING ERRCODE = '42501';
+        END IF;
+        IF COALESCE(OLD.is_medical, false) AND NOT COALESCE(NEW.is_medical, false) THEN
+          RAISE EXCEPTION 'the parser may not clear is_medical'
+            USING ERRCODE = '42501';
+        END IF;
+      END IF;
+      RETURN NEW;
+    END
+    $body$
+  $fn$, current_setting('gmed.parser_role_name'));
+END
+$do$;
+REVOKE ALL ON FUNCTION parser_documents_only_tighten() FROM PUBLIC;
+DROP TRIGGER IF EXISTS parser_documents_only_tighten ON documents;
+CREATE TRIGGER parser_documents_only_tighten
+  BEFORE UPDATE OF access_category, is_medical ON documents
+  FOR EACH ROW EXECUTE FUNCTION parser_documents_only_tighten();

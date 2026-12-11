@@ -2834,15 +2834,21 @@ async fn patient_lookup(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(|value| format!("%{}%", value.replace('%', "\\%").replace('_', "\\_")));
-    match sqlx::query(
+    // Explicit patient deny rules before the search and LIMIT (F-015).
+    let not_denied = match super::patients::patient_not_denied_sql(&state, &auth, "p.id").await {
+        Ok(sql) => sql,
+        Err(response) => return response,
+    };
+    match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT p.id, p.patient_id, p.first_name, p.last_name
            FROM patients p
-           WHERE $1::text IS NULL
+           WHERE ($1::text IS NULL
               OR p.patient_id ILIKE $1
-              OR concat_ws(' ', p.first_name, p.last_name) ILIKE $1
+              OR concat_ws(' ', p.first_name, p.last_name) ILIKE $1)
+             AND {not_denied}
            ORDER BY p.patient_id
-           LIMIT 500"#,
-    )
+           LIMIT 500"#
+    )))
     .bind(search)
     .fetch_all(&state.db)
     .await
@@ -2876,6 +2882,12 @@ async fn list_privacy_requests(
     }
 
     let requires_assignment = access::requires_patient_assignment(auth.role);
+    // Explicit patient deny rules before the LIMIT (security review F-015).
+    let not_denied =
+        match super::patients::patient_not_denied_sql(&state, &auth, "pr.patient_id").await {
+            Ok(sql) => sql,
+            Err(response) => return response,
+        };
     let rows = if requires_assignment {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"SELECT {PRIVACY_REQUEST_COLUMNS}
@@ -2891,6 +2903,7 @@ async fn list_privacy_requests(
                        AND pa.user_id = $1
                        AND pa.revoked_at IS NULL
                )
+               AND {not_denied}
                ORDER BY pr.created_at DESC
                LIMIT 100"#
         )))
@@ -2905,6 +2918,7 @@ async fn list_privacy_requests(
                JOIN users rq ON rq.id = pr.requested_by
                LEFT JOIN users rv ON rv.id = pr.reviewed_by
                LEFT JOIN users ex ON ex.id = pr.executed_by
+               WHERE {not_denied}
                ORDER BY pr.created_at DESC
                LIMIT 100"#
         )))
@@ -3714,8 +3728,14 @@ async fn expired_consents(
     }
 
     let requires_assignment = access::requires_patient_assignment(auth.role);
+    // Explicit patient deny rules before the LIMIT (security review F-015).
+    let not_denied =
+        match super::patients::patient_not_denied_sql(&state, &auth, "cr.patient_id").await {
+            Ok(sql) => sql,
+            Err(response) => return response,
+        };
     let rows = if requires_assignment {
-        sqlx::query(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"SELECT cr.id, cr.patient_id, p.patient_id AS patient_pid,
                       concat_ws(' ', p.first_name, p.last_name) AS patient_name,
                       u.name AS user_name, cr.consent_type, cr.granted_at, cr.expires_at
@@ -3734,14 +3754,15 @@ async fn expired_consents(
                        AND pa.user_id = $1
                        AND pa.revoked_at IS NULL
                )
+                 AND {not_denied}
                ORDER BY cr.expires_at ASC
-               LIMIT 100"#,
-        )
+               LIMIT 100"#
+        )))
         .bind(auth.user_id)
         .fetch_all(&state.db)
         .await
     } else {
-        sqlx::query(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"SELECT cr.id, cr.patient_id, p.patient_id AS patient_pid,
                       concat_ws(' ', p.first_name, p.last_name) AS patient_name,
                       u.name AS user_name, cr.consent_type, cr.granted_at, cr.expires_at
@@ -3753,9 +3774,10 @@ async fn expired_consents(
                  AND cr.revoked_at IS NULL
                  AND cr.expires_at IS NOT NULL
                  AND cr.expires_at < now()
+                 AND {not_denied}
                ORDER BY cr.expires_at ASC
-               LIMIT 100"#,
-        )
+               LIMIT 100"#
+        )))
         .fetch_all(&state.db)
         .await
     };
@@ -3808,21 +3830,47 @@ async fn ensure_patient_visible(
         return Err(err(StatusCode::NOT_FOUND, "Patient not found"));
     }
 
-    if auth.role == Role::Ceo || !access::requires_patient_assignment(auth.role) {
+    if auth.role == Role::Ceo {
         return Ok(());
     }
 
-    let assigned = access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, patient_id = %patient_id, "check patient assignment");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to validate patient access",
+    // The card's rule (security review F-007/F-015): an explicit deny closes
+    // the patient for every role; an assignment-scoped role needs its
+    // assignment or an explicit allow.
+    let failed = |e: sqlx::Error| {
+        tracing::error!(error = %e, patient_id = %patient_id, "check patient access");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate patient access",
+        )
+    };
+    let visible = if access::requires_patient_assignment(auth.role) {
+        access::staff_user_can_view_patient(&state.db, auth.user_id, auth.role, patient_id)
+            .await
+            .map_err(failed)?
+    } else {
+        // Only an explicit rule closes the patient here: the IT admin reviews
+        // privacy requests across the system boundary that keeps him off the
+        // patient card.
+        !matches!(
+            access::resolve_explicit_resource_access(
+                &state.db,
+                auth.user_id,
+                auth.role,
+                gmed_domain::access::resource_access::ResourceAccessRequest {
+                    resource_type: gmed_domain::access::resource_access::ResourceType::Patient,
+                    resource_id: patient_id,
+                    capability: gmed_domain::access::resource_access::AccessCapability::View,
+                    is_medical: false,
+                },
             )
-        })?;
+            .await
+            .map_err(failed)?,
+            gmed_domain::access::resource_access::ResourceAccessDecision::Deny(_)
+        )
+    };
 
-    if assigned {
+    if visible {
         Ok(())
     } else {
         Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))

@@ -15386,7 +15386,7 @@ pub(crate) async fn caller_can_view_document(
     state: &AppState,
     auth: &AuthUser,
     document_id: Uuid,
-    assignments: &HashSet<Uuid>,
+    assignments: &DocumentPatientScope,
 ) -> Result<bool, axum::response::Response> {
     let Some(row) = fetch_document_row(state, document_id, auth.user_id).await? else {
         return Ok(false);
@@ -15638,7 +15638,11 @@ async fn store_document_text_extraction_result(
                text_extraction_method = $4,
                text_extracted_at = now(),
                text_extracted_by = $5
-           WHERE id = $1"#,
+           WHERE id = $1
+             -- A file deleted while the extraction ran gets no text back
+             -- (security review F-068).
+             AND file_deleted_at IS NULL
+             AND storage_key IS NOT NULL"#,
     )
     .bind(document_id)
     .bind(extracted_text)
@@ -15661,7 +15665,12 @@ async fn store_document_text_extraction_result(
                SET source_text = $2
                WHERE document_id = $1
                  AND status IN ('pending', 'in_progress')
-                 AND COALESCE(trim(source_text), '') = ''"#,
+                 AND COALESCE(trim(source_text), '') = ''
+                 AND EXISTS (
+                     SELECT 1 FROM documents d
+                     WHERE d.id = $1 AND d.file_deleted_at IS NULL
+                       AND d.storage_key IS NOT NULL
+                 )"#,
         )
         .bind(document_id)
         .bind(extracted_text)
@@ -15992,6 +16001,54 @@ async fn load_upload_replacement(
 /// The version a new one replaced is history: archived, and its portal
 /// release (taken over by the new version, if any) closed — as for a new
 /// generated version.
+/// A new version is a new document id; the per-document allow and deny
+/// rules of the replaced version move with it, so a user denied the old
+/// version does not read the new one (security review F-221).
+async fn carry_record_rules_to_new_version(
+    state: &AppState,
+    replaced: Uuid,
+    new_version: Uuid,
+) -> Result<(), axum::response::Response> {
+    let failed = |error: sqlx::Error| {
+        tracing::error!(%error, replaced_document_id = %replaced, "carry document rules to the new version");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to carry document access rules",
+        )
+    };
+    sqlx::query(
+        r#"INSERT INTO staff_user_access_rules (
+               user_id, granted_for_role, resource_type, scope_type, resource_id,
+               capability, effect, reason, granted_by, valid_from, valid_until)
+           SELECT user_id, granted_for_role, resource_type, scope_type, $2,
+                  capability, effect, reason, granted_by, valid_from, valid_until
+           FROM staff_user_access_rules
+           WHERE resource_type = 'document' AND scope_type = 'record'
+             AND resource_id = $1 AND revoked_at IS NULL
+             AND (valid_until IS NULL OR valid_until > now())
+           ON CONFLICT DO NOTHING"#,
+    )
+    .bind(replaced)
+    .bind(new_version)
+    .execute(&state.db)
+    .await
+    .map_err(failed)?;
+    sqlx::query(
+        r#"INSERT INTO staff_access_profile_rules (
+               profile_id, resource_type, scope_type, resource_id, capability, effect, created_by)
+           SELECT profile_id, resource_type, scope_type, $2, capability, effect, created_by
+           FROM staff_access_profile_rules
+           WHERE resource_type = 'document' AND scope_type = 'record' AND resource_id = $1
+           ON CONFLICT DO NOTHING"#,
+    )
+    .bind(replaced)
+    .bind(new_version)
+    .execute(&state.db)
+    .await
+    .map_err(failed)?;
+    Ok(())
+}
+
 async fn supersede_replaced_document(
     state: &AppState,
     replaced: Uuid,
@@ -16087,12 +16144,49 @@ async fn replacement_changes_nothing(
     .map(|value| value.unwrap_or(false))
 }
 
+/// The caller's patient scope for documents: the assigned patients (for the
+/// assignment-scoped roles) and the explicit patient view rules. Reads as the
+/// assignment set; [`can_view_document_row`] also closes the documents of a
+/// patient an explicit rule denies (security review F-018).
+#[derive(Default)]
+pub(crate) struct DocumentPatientScope {
+    assigned: HashSet<Uuid>,
+    view_rules: super::patients::PatientViewRuleScope,
+}
+
+impl std::ops::Deref for DocumentPatientScope {
+    type Target = HashSet<Uuid>;
+
+    fn deref(&self) -> &HashSet<Uuid> {
+        &self.assigned
+    }
+}
+
+impl From<HashSet<Uuid>> for DocumentPatientScope {
+    fn from(assigned: HashSet<Uuid>) -> Self {
+        Self {
+            assigned,
+            view_rules: Default::default(),
+        }
+    }
+}
+
+impl DocumentPatientScope {
+    pub(crate) fn patient_denied(&self, patient_id: Uuid) -> bool {
+        self.view_rules.decision(patient_id) == Some(false)
+    }
+}
+
 pub(crate) async fn load_assignment_set(
     state: &AppState,
     auth: &AuthUser,
-) -> Result<HashSet<Uuid>, axum::response::Response> {
+) -> Result<DocumentPatientScope, axum::response::Response> {
+    let view_rules = super::patients::load_patient_view_rule_scope(state, auth).await?;
     if !access::requires_patient_assignment(auth.role) {
-        return Ok(HashSet::new());
+        return Ok(DocumentPatientScope {
+            assigned: HashSet::new(),
+            view_rules,
+        });
     }
 
     let rows = sqlx::query(
@@ -16128,7 +16222,10 @@ pub(crate) async fn load_assignment_set(
         );
     }
 
-    Ok(patient_ids)
+    Ok(DocumentPatientScope {
+        assigned: patient_ids,
+        view_rules,
+    })
 }
 
 async fn require_generated_document_patient_access(
@@ -16611,9 +16708,18 @@ async fn document_row_capability_allowed(
 pub(crate) fn can_view_document_row(
     auth: &AuthUser,
     row: &sqlx::postgres::PgRow,
-    assignment_set: &HashSet<Uuid>,
+    assignment_set: &DocumentPatientScope,
 ) -> bool {
     if consent_document_closed_to_role(auth.role, row) {
+        return false;
+    }
+    // An explicit deny on the document's patient closes it before any share,
+    // translation or ownership exception, as on the patient card.
+    if row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default()
+        .is_some_and(|patient_id| assignment_set.patient_denied(patient_id))
+    {
         return false;
     }
     let is_concierge_expense_receipt = row
@@ -17209,7 +17315,7 @@ mod hotel_access_tests {
 fn can_review_document_intake_row(
     auth: &AuthUser,
     row: &sqlx::postgres::PgRow,
-    assignment_set: &HashSet<Uuid>,
+    assignment_set: &DocumentPatientScope,
 ) -> bool {
     if auth.role == Role::TeamleadInterpreter {
         let uploaded_by_role = row
@@ -35001,7 +35107,7 @@ const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.patient_id,
 async fn attach_previous_versions(
     state: &AppState,
     auth: &AuthUser,
-    assignment_set: &HashSet<Uuid>,
+    assignment_set: &DocumentPatientScope,
     view_acl: &DocumentAclCandidates,
     items: &mut [serde_json::Value],
 ) -> Result<(), axum::response::Response> {
@@ -38924,7 +39030,7 @@ struct ConciergeReceiptAccessContext {
 fn concierge_receipt_access_allowed(
     auth: &AuthUser,
     context: ConciergeReceiptAccessContext,
-    assignment_set: &HashSet<Uuid>,
+    assignment_set: &DocumentPatientScope,
 ) -> bool {
     if matches!(auth.role, Role::Ceo | Role::Billing | Role::CeoAssistant) {
         return true;
@@ -38948,7 +39054,7 @@ async fn concierge_expense_receipt_access(
     state: &AppState,
     auth: &AuthUser,
     document_id: Uuid,
-    assignment_set: &HashSet<Uuid>,
+    assignment_set: &DocumentPatientScope,
 ) -> Result<Option<bool>, axum::response::Response> {
     let row = sqlx::query(
         r#"SELECT submission.patient_id,
@@ -40619,6 +40725,12 @@ async fn upload_document_with_mode(
     if let Some(previous) = replacement.as_ref() {
         if let Err(response) =
             supersede_replaced_document(&state, previous.version.document_id).await
+        {
+            return response;
+        }
+        if let Err(response) =
+            carry_record_rules_to_new_version(&state, previous.version.document_id, document_id)
+                .await
         {
             return response;
         }
@@ -51551,8 +51663,8 @@ mod tests {
         let task_assigner = Uuid::new_v4();
         let manager = Uuid::new_v4();
         let unassigned_manager = Uuid::new_v4();
-        let assigned = HashSet::from([patient_id]);
-        let empty = HashSet::new();
+        let assigned = super::DocumentPatientScope::from(HashSet::from([patient_id]));
+        let empty = super::DocumentPatientScope::default();
 
         let pending = super::ConciergeReceiptAccessContext {
             patient_id,

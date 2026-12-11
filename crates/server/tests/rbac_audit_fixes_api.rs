@@ -393,3 +393,81 @@ async fn web_cookie_transport_rotates_and_clears_httponly_refresh_cookie() {
     assert!(cleared_cookie.contains("gmed_refresh_token=;"));
     assert!(cleared_cookie.contains("Max-Age=0"));
 }
+
+/// Security review F-013: with the access token gone, the refresh cookie
+/// alone ends the server session; the cookie no longer refreshes afterwards.
+#[tokio::test]
+async fn refresh_cookie_alone_ends_the_session() {
+    let Some((app, pool, _admin_id)) = test_context().await else {
+        return;
+    };
+    let email = format!("cookie-logout-{}@example.com", Uuid::new_v4().simple());
+    let password = "CookieLogout-Password-123!";
+    let password_hash = gmed_server::auth::password::hash_password(password).unwrap();
+    sqlx::query(
+        r#"INSERT INTO users (email, password_hash, name, role, password_changed_at)
+           VALUES ($1, $2, 'Cookie Logout User', 'billing', now())"#,
+    )
+    .bind(&email)
+    .bind(&password_hash)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let login_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .header("X-Auth-Transport", "cookie")
+        .header("X-Forwarded-Proto", "https")
+        .body(Body::from(
+            serde_json::to_vec(&json!({ "email": email, "password": password })).unwrap(),
+        ))
+        .unwrap();
+    let login_resp = app.clone().oneshot(login_req).await.unwrap();
+    assert_eq!(login_resp.status(), StatusCode::OK);
+    let cookie_pair = login_resp
+        .headers()
+        .get(axum::http::header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .expect("login must emit Set-Cookie")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let cross_origin = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/logout-session")
+        .header("Origin", "https://evil.example.invalid")
+        .header("Cookie", &cookie_pair)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(cross_origin).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let logout = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/logout-session")
+        .header("Cookie", &cookie_pair)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(logout).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let cleared = response
+        .headers()
+        .get(axum::http::header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .expect("cookie logout must clear Set-Cookie");
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
+
+    let refresh = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/refresh")
+        .header("Content-Type", "application/json")
+        .header("X-Auth-Transport", "cookie")
+        .header("Cookie", &cookie_pair)
+        .body(Body::from("{}"))
+        .unwrap();
+    let response = app.clone().oneshot(refresh).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}

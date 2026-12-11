@@ -1054,8 +1054,19 @@ async fn list_debt_management_queue(
         None
     };
     let open_only = query.open_only.unwrap_or(true);
+    // Explicit patient deny rules apply before the LIMIT (security review F-121).
+    let not_denied = match crate::routes::patients::patient_not_denied_sql(
+        &state,
+        &auth,
+        "o.patient_id",
+    )
+    .await
+    {
+        Ok(sql) => sql,
+        Err(response) => return response,
+    };
 
-    match sqlx::query(
+    match sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT o.id AS order_id,
                   o.order_number,
                   UPPER(o.currency) AS order_currency,
@@ -1141,12 +1152,13 @@ async fn list_debt_management_queue(
                         WHERE ol.order_id = o.id
                     )
                  )
+             AND {not_denied}
            ORDER BY overdue_invoice_count DESC,
                     dm.next_review_at NULLS LAST,
                     dm.updated_at DESC,
                     o.created_at DESC
-           LIMIT 200"#,
-    )
+           LIMIT 200"#
+    )))
     .bind(status_filter)
     .bind(query.owner_user_id)
     .bind(open_only)

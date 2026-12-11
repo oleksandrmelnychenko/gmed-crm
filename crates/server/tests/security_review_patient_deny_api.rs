@@ -1,0 +1,736 @@
+//! Security review 2026-12-11 (Codex report, priority 2): an explicit
+//! patient deny rule applies to dashboards, compliance lists and finance
+//! lists BEFORE counting, sorting and LIMIT, as on the patient card. Each
+//! test gives one staff user a record deny on patient B and checks that B
+//! is gone (or anonymous) where A still shows.
+
+use crate::support;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use gmed_server::auth::jwt;
+
+const TEST_SECRET: &str = "test-secret-at-least-32-characters-long!!";
+
+async fn test_context() -> Option<(axum::Router, PgPool, Uuid)> {
+    let ctx = support::suite_context(TEST_SECRET).await?;
+    Some((ctx.app, ctx.pool, ctx.admin_id))
+}
+
+fn bearer(user_id: Uuid, role: &str) -> String {
+    let token = jwt::issue_access_token(TEST_SECRET, user_id, role, Uuid::new_v4()).unwrap();
+    format!("Bearer {token}")
+}
+
+async fn call(
+    app: &axum::Router,
+    method: &str,
+    path: &str,
+    auth: &str,
+    body: Option<Value>,
+) -> (StatusCode, String) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("Authorization", auth)
+        .header("Content-Type", "application/json")
+        .body(match body {
+            Some(value) => Body::from(serde_json::to_vec(&value).unwrap()),
+            None => Body::empty(),
+        })
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 16 * 1024 * 1024)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn tag() -> String {
+    Uuid::new_v4().simple().to_string()[..10].to_string()
+}
+
+async fn seed_user(pool: &PgPool, tag: &str, role: &str) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO users (email, password_hash, name, role)
+           VALUES ($1, 'test-password-hash', $2, $3)
+           RETURNING id"#,
+    )
+    .bind(format!(
+        "deny-{tag}-{}@example.test",
+        Uuid::new_v4().simple()
+    ))
+    .bind(format!("Deny {role} {tag}"))
+    .bind(role)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// A patient whose last name is `Lastname{suffix}{tag}`: unique in the body.
+async fn seed_patient(pool: &PgPool, admin: Uuid, tag: &str, suffix: &str) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO patients (
+               patient_id, first_name, last_name, birth_date, gender, created_by,
+               functional_labels
+           ) VALUES ($1, 'Deny', $2, '1990-01-01', 'diverse', $3, ARRAY['high_risk'])
+           RETURNING id"#,
+    )
+    .bind(format!("DN-{tag}-{suffix}"))
+    .bind(format!("Lastname{suffix}{tag}"))
+    .bind(admin)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+fn last_name(tag: &str, suffix: &str) -> String {
+    format!("Lastname{suffix}{tag}")
+}
+
+async fn assign(pool: &PgPool, patient: Uuid, user: Uuid, admin: Uuid) {
+    sqlx::query(
+        "INSERT INTO patient_assignments (patient_id, user_id, assigned_by) VALUES ($1, $2, $3)",
+    )
+    .bind(patient)
+    .bind(user)
+    .bind(admin)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn deny(pool: &PgPool, user: Uuid, role: &str, patient: Uuid, admin: Uuid) {
+    sqlx::query(
+        r#"INSERT INTO staff_user_access_rules (
+               user_id, granted_for_role, resource_type, scope_type,
+               resource_id, capability, effect, granted_by
+           ) VALUES ($1, $2, 'patient', 'record', $3, 'view', 'deny', $4)"#,
+    )
+    .bind(user)
+    .bind(role)
+    .bind(patient)
+    .bind(admin)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn seed_provider(pool: &PgPool, tag: &str, suffix: &str) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO providers (name, provider_type, address_city, fachbereich, address_country)
+           VALUES ($1, 'medical', 'Berlin', 'Clinic', 'Germany')
+           RETURNING id"#,
+    )
+    .bind(format!("Deny clinic {tag} {suffix}"))
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn seed_order(pool: &PgPool, patient: Uuid, admin: Uuid, tag: &str, suffix: &str) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, patient_id, phase, status, currency, created_by)
+           VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("DN-{tag}-{suffix}"))
+    .bind(patient)
+    .bind(admin)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn seed_external_invoice(
+    pool: &PgPool,
+    admin: Uuid,
+    patient: Uuid,
+    order: Option<Uuid>,
+    provider: Uuid,
+    number: &str,
+) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO external_invoices (
+               order_id, patient_id, provider_id, external_invoice_number,
+               invoice_date, due_date, amount_net, amount_vat, amount_gross,
+               currency, status, paid_by, created_by
+           ) VALUES (
+               $1, $2, $3, $4, CURRENT_DATE, CURRENT_DATE,
+               84.03, 15.97, 100, 'EUR', 'approved', 'unpaid', $5
+           ) RETURNING id"#,
+    )
+    .bind(order)
+    .bind(patient)
+    .bind(provider)
+    .bind(number)
+    .bind(admin)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn dashboard_lists_and_counts_leave_a_denied_patient_out() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let manager = seed_user(&pool, &tag, "patient_manager").await;
+    let a = seed_patient(&pool, admin, &tag, "A").await;
+    let b = seed_patient(&pool, admin, &tag, "B").await;
+    let provider = seed_provider(&pool, &tag, "visit").await;
+    for patient in [a, b] {
+        assign(&pool, patient, manager, admin).await;
+        sqlx::query(
+            r#"INSERT INTO appointments (
+                   patient_id, provider_id, owner_user_id, appointment_type, title,
+                   date, time_start, time_end, status, created_by
+               ) VALUES ($1, $2, $3, 'medical', 'Deny visit', CURRENT_DATE + 1,
+                         '09:00', '10:00', 'planned', $4)"#,
+        )
+        .bind(patient)
+        .bind(provider)
+        .bind(manager)
+        .bind(admin)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let token = bearer(manager, "patient_manager");
+
+    // Before the rule the manager sees both patients.
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/api/v1/stats/appointments/upcoming",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&last_name(&tag, "B")), "{body}");
+
+    deny(&pool, manager, "patient_manager", b, admin).await;
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/api/v1/stats/appointments/upcoming",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&last_name(&tag, "A")), "{body}");
+    assert!(!body.contains(&last_name(&tag, "B")), "{body}");
+
+    let (status, body) = call(&app, "GET", "/api/v1/stats/risk-analysis", &token, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&last_name(&tag, "A")), "{body}");
+    assert!(!body.contains(&last_name(&tag, "B")), "{body}");
+
+    // Company-wide counts: an assistant with the deny counts one patient
+    // less than an assistant without it.
+    let assistant = seed_user(&pool, &tag, "ceo_assistant").await;
+    let other_assistant = seed_user(&pool, &tag, "ceo_assistant").await;
+    deny(&pool, assistant, "ceo_assistant", b, admin).await;
+    let total = |body: &str| -> i64 {
+        serde_json::from_str::<Value>(body).unwrap()["total"]
+            .as_i64()
+            .unwrap()
+    };
+    let path = "/api/v1/stats/dashboard/demographics?period=all";
+    let (status, with_deny) =
+        call(&app, "GET", path, &bearer(assistant, "ceo_assistant"), None).await;
+    assert_eq!(status, StatusCode::OK, "{with_deny}");
+    let (status, without) = call(
+        &app,
+        "GET",
+        path,
+        &bearer(other_assistant, "ceo_assistant"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{without}");
+    assert_eq!(total(&with_deny) + 1, total(&without));
+}
+
+#[tokio::test]
+async fn finance_lists_drop_or_blank_a_denied_patient() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let billing = seed_user(&pool, &tag, "billing").await;
+    let a = seed_patient(&pool, admin, &tag, "A").await;
+    let b = seed_patient(&pool, admin, &tag, "B").await;
+    let provider = seed_provider(&pool, &tag, "fin").await;
+    let order_a = seed_order(&pool, a, admin, &tag, "A").await;
+    let order_b = seed_order(&pool, b, admin, &tag, "B").await;
+    let number_a = format!("EXT-A-{tag}");
+    let number_b = format!("EXT-B-{tag}");
+    seed_external_invoice(&pool, admin, a, Some(order_a), provider, &number_a).await;
+    seed_external_invoice(&pool, admin, b, Some(order_b), provider, &number_b).await;
+    // A supplier invoice without an order needs its invoice document.
+    let source_document = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO documents (
+               id, patient_id, auto_name, original_filename, art, category,
+               status, visibility, is_medical, mime_type, file_size,
+               version_root_document_id, version_number, uploaded_by
+           ) VALUES (
+               $1, $2, 'Deny invoice scan', 'deny-invoice.pdf', 'invoice', 'invoice',
+               'active', 'internal', false, 'application/pdf', 128, $1, 1, $3
+           )"#,
+    )
+    .bind(source_document)
+    .bind(b)
+    .bind(admin)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let unassigned_b: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO external_invoices (
+               patient_id, provider_id, external_invoice_number, source_document_id,
+               invoice_date, due_date, amount_net, amount_vat, amount_gross,
+               currency, status, paid_by, created_by
+           ) VALUES (
+               $1, $2, $3, $4, CURRENT_DATE, CURRENT_DATE,
+               84.03, 15.97, 100, 'EUR', 'approved', 'unpaid', $5
+           ) RETURNING id"#,
+    )
+    .bind(b)
+    .bind(provider)
+    .bind(format!("EXT-U-{tag}"))
+    .bind(source_document)
+    .bind(admin)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for order in [order_a, order_b] {
+        sqlx::query(
+            "INSERT INTO order_debt_management (order_id, status) VALUES ($1, 'review_required')",
+        )
+        .bind(order)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (patient, order) in [(a, order_a), (b, order_b)] {
+        sqlx::query(
+            r#"INSERT INTO accounting_entries (
+                   entry_kind, direction, category, order_id, patient_id, entry_date,
+                   description, amount_net, amount_gross, currency, created_by
+               ) VALUES ('invoice_payment', 'income', 'service_revenue', $1, $2,
+                         CURRENT_DATE, 'Deny ledger entry', 100, 100, 'EUR', $3)"#,
+        )
+        .bind(order)
+        .bind(patient)
+        .bind(admin)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    deny(&pool, billing, "billing", b, admin).await;
+    let token = bearer(billing, "billing");
+    let a_name = last_name(&tag, "A");
+    let b_name = last_name(&tag, "B");
+
+    // F-042: incoming invoices — B's invoice is not listed, the total too.
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/external-invoices?search={tag}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&number_a), "{body}");
+    assert!(!body.contains(&number_b), "{body}");
+    assert!(!body.contains(&b_name), "{body}");
+    let payload: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(payload["total"], json!(1), "{body}");
+
+    // F-121: the debt queue.
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/api/v1/orders/debt-management?open_only=false",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!("DN-{tag}-A")), "{body}");
+    assert!(!body.contains(&format!("DN-{tag}-B")), "{body}");
+
+    // F-177: company position — totals stay, B's identity is blanked.
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/api/v1/company-financial-position?currency=EUR",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&number_b), "{body}");
+    assert!(body.contains(&a_name), "{body}");
+    assert!(!body.contains(&b_name), "{body}");
+    // The search does not find B by name either.
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/company-financial-position?currency=EUR&search={b_name}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains(&b_name), "{body}");
+
+    // F-215: the provider statement keeps B's movement without B.
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/company-provider-statements/{provider}?currency=EUR"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&number_b), "{body}");
+    assert!(!body.contains(&b_name), "{body}");
+
+    // F-191: ledger and its export.
+    let year = chrono::Utc::now().format("%Y").to_string();
+    for path in [
+        format!("/api/v1/invoices/accounting-ledger?year={year}&currency=EUR"),
+        format!("/api/v1/invoices/accounting-ledger/export?year={year}&currency=EUR"),
+    ] {
+        let (status, body) = call(&app, "GET", &path, &token, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert!(body.contains(&a_name), "{path}: {body}");
+        assert!(!body.contains(&b_name), "{path}: {body}");
+    }
+
+    // F-199: B's supplier invoice without an order is not there for this
+    // caller.
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/external-invoices/{unassigned_b}/update"),
+        &token,
+        Some(json!({ "supplier_name": "Changed" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test]
+async fn basket_queue_leaves_a_denied_patient_out() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let billing = seed_user(&pool, &tag, "billing").await;
+    let a = seed_patient(&pool, admin, &tag, "A").await;
+    let b = seed_patient(&pool, admin, &tag, "B").await;
+    for (patient, suffix) in [(a, "A"), (b, "B")] {
+        let order = seed_order(&pool, patient, admin, &tag, suffix).await;
+        let line: Uuid = sqlx::query_scalar(
+            r#"INSERT INTO order_leistungen (
+                   order_id, patient_id, description, quantity, unit_price, currency, vat_rate
+               ) VALUES ($1, $2, 'Deny basket line', 1, 100, 'EUR', 19)
+               RETURNING id"#,
+        )
+        .bind(order)
+        .bind(patient)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE order_leistungen SET status = 'delivered', delivered_at = now() WHERE id = $1",
+        )
+        .bind(line)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    deny(&pool, billing, "billing", b, admin).await;
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/api/v1/basket-billing-queue",
+        &bearer(billing, "billing"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!("DN-{tag}-A")), "{body}");
+    assert!(!body.contains(&format!("DN-{tag}-B")), "{body}");
+}
+
+#[tokio::test]
+async fn compliance_export_consents_and_lookup_honour_a_deny() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let assistant = seed_user(&pool, &tag, "ceo_assistant").await;
+    let a = seed_patient(&pool, admin, &tag, "A").await;
+    let b = seed_patient(&pool, admin, &tag, "B").await;
+    deny(&pool, assistant, "ceo_assistant", b, admin).await;
+    let token = bearer(assistant, "ceo_assistant");
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/admin/compliance/patient-lookup?search={tag}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&last_name(&tag, "A")), "{body}");
+    assert!(!body.contains(&last_name(&tag, "B")), "{body}");
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/admin/compliance/patient/{a}/consents"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/admin/compliance/patient/{b}/consents"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // The export needs `patients.edit`: a patient manager assigned to B with
+    // a deny on B gets no export.
+    let manager = seed_user(&pool, &tag, "patient_manager").await;
+    assign(&pool, b, manager, admin).await;
+    deny(&pool, manager, "patient_manager", b, admin).await;
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/admin/compliance/patient/{b}/export"),
+        &bearer(manager, "patient_manager"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+/// F-129: a parent's access to one converted child is revoked on that
+/// child's record; the same login keeps the other child.
+#[tokio::test]
+async fn guardian_access_is_revoked_for_one_child_only() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let parent = seed_user(&pool, &tag, "patient").await;
+    let first = seed_patient(&pool, admin, &tag, "C1").await;
+    let second = seed_patient(&pool, admin, &tag, "C2").await;
+    for child in [first, second] {
+        sqlx::query(
+            r#"INSERT INTO patient_assignments (patient_id, user_id, assigned_by, source)
+               VALUES ($1, $2, $3, 'lead_guardian')"#,
+        )
+        .bind(child)
+        .bind(parent)
+        .bind(admin)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{first}/revoke"),
+        &bearer(admin, "ceo"),
+        Some(json!({ "user_id": parent })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let active = |child: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS(SELECT 1 FROM patient_assignments
+                   WHERE patient_id = $1 AND user_id = $2 AND revoked_at IS NULL)"#,
+            )
+            .bind(child)
+            .bind(parent)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert!(!active(first).await);
+    assert!(active(second).await);
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'revoke_guardian_child_access' AND entity_id = $1",
+    )
+    .bind(first)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
+
+    // A role that does not issue portal access cannot take it away.
+    let billing = seed_user(&pool, &tag, "billing").await;
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{second}/revoke"),
+        &bearer(billing, "billing"),
+        Some(json!({ "user_id": parent })),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK);
+    assert!(active(second).await);
+}
+
+/// F-034/F-044/F-056: the assignee of a task on a denied patient no longer
+/// lists or opens it; the task of an allowed patient stays.
+#[tokio::test]
+async fn task_shortcuts_yield_to_a_patient_deny() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let manager = seed_user(&pool, &tag, "patient_manager").await;
+    let a = seed_patient(&pool, admin, &tag, "A").await;
+    let b = seed_patient(&pool, admin, &tag, "B").await;
+    let mut tasks = Vec::new();
+    for (patient, suffix) in [(a, "A"), (b, "B")] {
+        assign(&pool, patient, manager, admin).await;
+        let task: Uuid = sqlx::query_scalar(
+            r#"INSERT INTO tasks (title, assigned_to, assigned_by, patient_id)
+               VALUES ($1, $2, $3, $4) RETURNING id"#,
+        )
+        .bind(format!("Deny task {suffix} {tag}"))
+        .bind(manager)
+        .bind(admin)
+        .bind(patient)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        tasks.push(task);
+    }
+    deny(&pool, manager, "patient_manager", b, admin).await;
+    let token = bearer(manager, "patient_manager");
+
+    let (status, body) = call(&app, "GET", "/api/v1/tasks", &token, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!("Deny task A {tag}")), "{body}");
+    assert!(!body.contains(&format!("Deny task B {tag}")), "{body}");
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/tasks/{}", tasks[1]),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+/// F-018: a patient deny closes that patient's documents in the list and on
+/// open, for an assigned manager and for a role without assignments.
+#[tokio::test]
+async fn documents_of_a_denied_patient_are_closed() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let manager = seed_user(&pool, &tag, "patient_manager").await;
+    let assistant = seed_user(&pool, &tag, "ceo_assistant").await;
+    let a = seed_patient(&pool, admin, &tag, "A").await;
+    let b = seed_patient(&pool, admin, &tag, "B").await;
+    let mut documents = Vec::new();
+    for (patient, suffix) in [(a, "A"), (b, "B")] {
+        assign(&pool, patient, manager, admin).await;
+        let id = Uuid::new_v4();
+        sqlx::query(
+            r#"INSERT INTO documents (
+                   id, patient_id, auto_name, original_filename, art, category,
+                   status, visibility, is_medical, mime_type, file_size,
+                   version_root_document_id, version_number, uploaded_by
+               ) VALUES (
+                   $1, $2, $3, $4, 'other', 'general',
+                   'active', 'released_internal', false, 'application/pdf', 128,
+                   $1, 1, $5
+               )"#,
+        )
+        .bind(id)
+        .bind(patient)
+        .bind(format!("Deny document {suffix} {tag}"))
+        .bind(format!("deny-{suffix}-{tag}.pdf"))
+        .bind(admin)
+        .execute(&pool)
+        .await
+        .unwrap();
+        documents.push(id);
+    }
+    deny(&pool, manager, "patient_manager", b, admin).await;
+    deny(&pool, assistant, "ceo_assistant", b, admin).await;
+
+    for (user, role) in [(manager, "patient_manager"), (assistant, "ceo_assistant")] {
+        let token = bearer(user, role);
+        let (status, body) = call(
+            &app,
+            "GET",
+            &format!("/api/v1/documents/{}", documents[0]),
+            &token,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{role}: {body}");
+        let (status, body) = call(
+            &app,
+            "GET",
+            &format!("/api/v1/documents/{}", documents[1]),
+            &token,
+            None,
+        )
+        .await;
+        assert!(
+            matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+            "{role}: {status} {body}"
+        );
+        let (status, body) = call(
+            &app,
+            "GET",
+            &format!("/api/v1/documents?patient_id={b}"),
+            &token,
+            None,
+        )
+        .await;
+        assert!(
+            !body.contains(&format!("deny-B-{tag}")),
+            "{role}: {status} {body}"
+        );
+    }
+}

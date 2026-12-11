@@ -45,7 +45,16 @@ async fn list(
     // Managers see assigned patients and their own company imports only.
     let manager_id = (auth.role == Role::PatientManager).then_some(auth.user_id);
     let search = query.search.unwrap_or_default();
-    let result = sqlx::query_scalar::<_, Value>(r#"
+    // Explicit patient deny rules apply before the search, the total and the
+    // page, as on the patient card (security review F-042).
+    let not_denied =
+        match crate::routes::patients::patient_not_denied_sql(&state, &auth, "external.patient_id")
+            .await
+        {
+            Ok(sql) => sql,
+            Err(response) => return response,
+        };
+    let result = sqlx::query_scalar::<_, Value>(sqlx::AssertSqlSafe(format!(r#"
         WITH visible AS (
             SELECT external.*, orders.order_number, patient.patient_id AS patient_pid,
                    CONCAT_WS(' ', patient.first_name, patient.last_name) AS patient_name,
@@ -72,6 +81,7 @@ async fn list(
               ) OR (external.invoice_scope = 'company' AND external.created_by = $3))
               AND ($4 = '' OR CONCAT_WS(' ', external.external_invoice_number, provider.name, external.supplier_name,
                     patient.first_name, patient.last_name, patient.patient_id, orders.order_number) ILIKE '%' || $4 || '%')
+              AND {not_denied}
         ), paged AS (
             SELECT * FROM visible ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6
         )
@@ -94,7 +104,7 @@ async fn list(
                 'patient_name', patient_name, 'provider_id', provider_id, 'provider_name', provider_name
             ) ORDER BY created_at DESC, id DESC) FROM paged
         ), '[]'::jsonb))
-    "#)
+    "#)))
         .bind(query.patient_id).bind(query.order_id).bind(manager_id).bind(search.trim())
         .bind(per_page).bind((page - 1) * per_page).fetch_one(&state.db).await;
     match result {

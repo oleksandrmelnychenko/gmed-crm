@@ -29,6 +29,7 @@ pub fn public_router() -> Router<AppState> {
     Router::new()
         .route("/auth/login", post(login))
         .route("/auth/refresh", post(refresh))
+        .route("/auth/logout-session", post(logout_by_refresh_cookie))
         .route("/auth/pending/{pending_id}", get(check_pending))
 }
 
@@ -573,11 +574,15 @@ async fn login(
     // successful password verification without altering password_changed_at.
     if is_legacy_hash
         && let Ok(upgraded_hash) = password::hash_password_async(body.password.clone()).await
-        && let Err(e) = sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
-            .bind(user.id)
-            .bind(upgraded_hash)
-            .execute(&state.db)
-            .await
+        // Only over the hash just verified: a password change or reset that
+        // landed meanwhile is kept (security review F-040).
+        && let Err(e) =
+            sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash = $3")
+                .bind(user.id)
+                .bind(upgraded_hash)
+                .bind(&user.password_hash)
+                .execute(&state.db)
+                .await
     {
         tracing::warn!(user_id = %user.id, error = %e, "Failed to upgrade legacy password hash to Argon2id");
     }
@@ -949,6 +954,44 @@ async fn logout(
     }
     tokens::revoke_family(&state.db, auth.family_id, "user_logout").await;
     tracing::info!(user_id = %auth.user_id, family_id = %auth.family_id, "User logged out");
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    attach_clear_refresh_cookie(&mut response, &headers, &state);
+    response
+}
+
+/// Ends the session named by the refresh cookie when the access token is
+/// gone or expired: `/auth/logout` then answers 401 and the server session
+/// and the cookie would outlive the sign-out (security review F-013). Always
+/// clears the cookie.
+async fn logout_by_refresh_cookie(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    if !check_cookie_refresh_origin(&headers, &state) {
+        return err(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Cross-origin cookie logout is not permitted",
+        );
+    }
+    if let Some(raw) = extract_refresh_cookie(&headers) {
+        let family = sqlx::query_scalar::<_, Uuid>(
+            "SELECT family_id FROM refresh_tokens WHERE token_hash = $1",
+        )
+        .bind(tokens::hash_token(&raw))
+        .fetch_optional(&state.db)
+        .await;
+        match family {
+            Ok(Some(family_id)) => {
+                tokens::revoke_family(&state.db, family_id, "user_logout").await;
+                tracing::info!(family_id = %family_id, "Session ended by refresh cookie");
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::error!(%error, "Failed to look up the session of a refresh cookie");
+            }
+        }
+    }
     let mut response = StatusCode::NO_CONTENT.into_response();
     attach_clear_refresh_cookie(&mut response, &headers, &state);
     response

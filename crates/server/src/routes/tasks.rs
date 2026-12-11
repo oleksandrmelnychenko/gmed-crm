@@ -125,13 +125,17 @@ async fn list_tasks(
     .await
     {
         Ok(rows) => {
+            let rules = match super::patients::load_patient_view_rule_scope(&state, &auth).await {
+                Ok(rules) => rules,
+                Err(response) => return response,
+            };
             let mut items = Vec::with_capacity(rows.len());
             for row in rows {
                 let task_id: Uuid = match row.try_get("id") {
                     Ok(value) => value,
                     Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed"),
                 };
-                if !can_view_task(&state, &auth, &row).await {
+                if !can_view_task(&state, &auth, &rules, &row).await {
                     continue;
                 }
                 items.push(build_task_json(task_id, &row));
@@ -173,7 +177,11 @@ async fn get_task(
     .await
     {
         Ok(Some(row)) => {
-            if !can_view_task(&state, &auth, &row).await {
+            let rules = match super::patients::load_patient_view_rule_scope(&state, &auth).await {
+                Ok(rules) => rules,
+                Err(response) => return response,
+            };
+            if !can_view_task(&state, &auth, &rules, &row).await {
                 return err(StatusCode::FORBIDDEN, "Insufficient permissions");
             }
             Json(build_task_json(task_id, &row)).into_response()
@@ -605,12 +613,27 @@ fn may_read_recommendation_tasks(role: Role) -> bool {
     matches!(role, Role::Ceo | Role::CeoAssistant | Role::PatientManager)
 }
 
-async fn can_view_task(state: &AppState, auth: &AuthUser, row: &sqlx::postgres::PgRow) -> bool {
+async fn can_view_task(
+    state: &AppState,
+    auth: &AuthUser,
+    rules: &super::patients::PatientViewRuleScope,
+    row: &sqlx::postgres::PgRow,
+) -> bool {
     let from_recommendation = row
         .try_get::<Option<Uuid>, _>("source_recommendation_id")
         .unwrap_or_default()
         .is_some();
     if from_recommendation && !may_read_recommendation_tasks(auth.role) {
+        return false;
+    }
+
+    // An explicit deny on the task's patient wins over every role and
+    // ownership shortcut below (security review F-034/F-044/F-056).
+    if let Some(patient_id) = row
+        .try_get::<Option<Uuid>, _>("patient_id")
+        .unwrap_or_default()
+        && rules.decision(patient_id) == Some(false)
+    {
         return false;
     }
 

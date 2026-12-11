@@ -102,6 +102,18 @@ async fn list_open_baskets(
     // delivered or approved, not waived, billed to the patient and on no
     // active invoice (draft included), or the rest of an estimate line an
     // interim billed in part.
+    // Explicit patient deny rules apply before grouping and the limit
+    // (security review F-148).
+    let not_denied = match crate::routes::patients::patient_not_denied_sql(
+        &state,
+        &auth,
+        "linked_order.patient_id",
+    )
+    .await
+    {
+        Ok(sql) => sql,
+        Err(response) => return response,
+    };
     let sql = format!(
         r#"SELECT line.order_id, linked_order.order_number, linked_order.status AS order_status,
                   linked_order.patient_id, patient.patient_id AS patient_pid,
@@ -131,6 +143,7 @@ async fn list_open_baskets(
                    AND assignment.user_id = $3
                    AND assignment.revoked_at IS NULL
              ))
+             AND {not_denied}
            ORDER BY line.order_id"#,
         billed = LINE_BILLED_SQL,
         billed_quantity = LINE_BILLED_QUANTITY_SQL,

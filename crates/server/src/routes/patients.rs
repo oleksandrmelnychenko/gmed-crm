@@ -257,6 +257,59 @@ impl PatientViewRuleScope {
     pub(crate) fn record_rule_ids(&self) -> impl Iterator<Item = Uuid> + '_ {
         self.records.keys().copied()
     }
+
+    /// SQL condition over the patient column `patient_col`: the caller's
+    /// explicit rules do not deny the patient (a row without a patient
+    /// passes). Aggregates, dashboards and finance lists add it to their own
+    /// role scope BEFORE counting, sorting and LIMIT, so an explicit deny
+    /// hides the patient there as on the card. Explicit allows do not widen
+    /// such a scope. The ids are inlined as typed `Uuid`s (no user text).
+    pub(crate) fn not_denied_sql(&self, patient_col: &str) -> String {
+        let uuid_array = |ids: Vec<Uuid>| {
+            if ids.is_empty() {
+                "ARRAY[]::uuid[]".to_string()
+            } else {
+                format!(
+                    "ARRAY[{}]::uuid[]",
+                    ids.iter()
+                        .map(|id| format!("'{id}'"))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            }
+        };
+        let denied: Vec<Uuid> = self
+            .record_rule_ids()
+            .filter(|id| self.decision(*id) == Some(false))
+            .collect();
+        if self.all_decision() == Some(false) {
+            // Everyone is denied except the patients a record rule decides.
+            let ruled_allowed: Vec<Uuid> = self.allowed_record_ids().collect();
+            return format!(
+                "({patient_col} IS NULL OR {patient_col} = ANY({}))",
+                uuid_array(ruled_allowed)
+            );
+        }
+        if denied.is_empty() {
+            return "TRUE".to_string();
+        }
+        format!(
+            "({patient_col} IS NULL OR NOT ({patient_col} = ANY({})))",
+            uuid_array(denied)
+        )
+    }
+}
+
+/// [`PatientViewRuleScope::not_denied_sql`] for the caller (`TRUE` for the
+/// CEO and for roles without staff access rules).
+pub(crate) async fn patient_not_denied_sql(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_col: &str,
+) -> Result<String, axum::response::Response> {
+    Ok(load_patient_view_rule_scope(state, auth)
+        .await?
+        .not_denied_sql(patient_col))
 }
 
 /// Whether the caller sees patients' birth dates: the birthday count and
@@ -15223,6 +15276,100 @@ struct RevokeRequest {
     user_id: Uuid,
 }
 
+/// Ends a parent's or guardian's portal access to one converted child: the
+/// child's `lead_guardian` assignment and the guardian access on the child's
+/// converted request, in one transaction with the audit row. The login and
+/// its access to other children stay. Only the roles that issue portal
+/// access (CEO, patient manager).
+async fn revoke_guardian_child_access(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Uuid,
+    user_id: Uuid,
+) -> axum::response::Response {
+    if !super::lead_portal_account::may_issue_portal_password(auth.role) {
+        return err(
+            StatusCode::FORBIDDEN,
+            "Only the CEO or a patient manager can manage portal access",
+        );
+    }
+    let failed = |error: sqlx::Error| {
+        tracing::error!(%error, %patient_id, %user_id, "revoke a guardian's access to one child");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to revoke assignment",
+        )
+    };
+    let result = async {
+        let mut tx = state.db.begin().await?;
+        let revoked = sqlx::query(
+            r#"UPDATE patient_assignments
+               SET revoked_at = now(), manually_revoked_at = now(), revoked_by = $3
+               WHERE patient_id = $1 AND user_id = $2 AND source = 'lead_guardian'
+                 AND revoked_at IS NULL"#,
+        )
+        .bind(patient_id)
+        .bind(user_id)
+        .bind(auth.user_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if revoked == 0 {
+            return Ok::<_, sqlx::Error>(false);
+        }
+        let accesses: Vec<Uuid> = sqlx::query_scalar(
+            r#"UPDATE lead_portal_access a
+               SET revoked_at = now(), revoked_by = $3, revoked_reason = 'revoked_by_staff'
+               FROM leads l
+               WHERE l.id = a.lead_id AND l.converted_patient_id = $1
+                 AND a.user_id = $2 AND a.kind = 'guardian' AND a.revoked_at IS NULL
+               RETURNING a.id"#,
+        )
+        .bind(patient_id)
+        .bind(user_id)
+        .bind(auth.user_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        audit::write_in_transaction(
+            &mut tx,
+            &audit::domain_event(
+                "revoke_guardian_child_access",
+                Some(auth.user_id),
+                "patient",
+                Some(patient_id),
+                json!({
+                    "revoked_user_id": user_id,
+                    "source": "lead_guardian",
+                    "lead_portal_access_ids": accesses,
+                }),
+            ),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+    .await;
+    match result {
+        Ok(true) => {
+            crate::realtime::publish_patient_event_with_targets(
+                state,
+                Some(auth.user_id),
+                "patient.assignment_revoked",
+                patient_id,
+                vec![user_id],
+                json!({ "revoked_user_id": user_id }),
+            )
+            .await;
+            Json(json!({"ok": true})).into_response()
+        }
+        Ok(false) => err(
+            StatusCode::NOT_FOUND,
+            "Assignment not found or already revoked",
+        ),
+        Err(error) => failed(error),
+    }
+}
+
 async fn revoke_assignment(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -15274,6 +15421,11 @@ async fn revoke_assignment(
     };
     let target_role = target.try_get::<String, _>("role").unwrap_or_default();
     let target_source = target.try_get::<String, _>("source").unwrap_or_default();
+    if target_role == "patient" && target_source == "lead_guardian" {
+        // A parent's access to ONE child (security review F-129): the other
+        // children of the same login keep theirs.
+        return revoke_guardian_child_access(&state, &auth, patient_id, body.user_id).await;
+    }
     if target_role == "patient" || target_source == "lead_guardian" {
         return err(
             StatusCode::UNPROCESSABLE_ENTITY,

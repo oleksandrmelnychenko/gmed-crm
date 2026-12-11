@@ -94,7 +94,17 @@
 					replace state REDACTED
 					replace token REDACTED
 					replace access_token REDACTED
+					# Patient names and e-mail addresses typed into searches.
+					replace search REDACTED
+					replace q REDACTED
+					replace email REDACTED
 				}
+				# Caddy already masks Authorization and Cookie; the payer
+				# link's credentials and the website intake secret travel in
+				# these headers.
+				request>headers>X-Payer-Link delete
+				request>headers>X-Payer-Session delete
+				request>headers>X-Intake-Token delete
 			}
 		}
 	}
