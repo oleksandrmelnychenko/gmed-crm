@@ -1122,3 +1122,347 @@ async fn hotel_report_honours_patient_denies_for_listing_and_details() {
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
 }
+
+async fn seed_patient_document(pool: &PgPool, patient: Uuid, admin: Uuid, name: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO documents (
+               id, patient_id, auto_name, original_filename, art, category,
+               status, visibility, is_medical, mime_type, file_size,
+               version_root_document_id, version_number, uploaded_by
+           ) VALUES (
+               $1, $2, $3, $4, 'other', 'general',
+               'active', 'released_internal', false, 'application/pdf', 128,
+               $1, 1, $5
+           )"#,
+    )
+    .bind(id)
+    .bind(patient)
+    .bind(name)
+    .bind(format!("{name}.pdf"))
+    .bind(admin)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// F-197: the patient timeline lists exactly the documents the document list
+/// opens to the reader: a record deny on one document hides it for the patient
+/// manager and the CEO assistant; the CEO still sees both.
+#[tokio::test]
+async fn timeline_documents_follow_the_document_rules() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let manager = seed_user(&pool, &tag, "patient_manager").await;
+    let assistant = seed_user(&pool, &tag, "ceo_assistant").await;
+    let patient = seed_patient(&pool, admin, &tag, "A").await;
+    assign(&pool, patient, manager, admin).await;
+    let open_name = format!("Timeline open {tag}");
+    let closed_name = format!("Timeline closed {tag}");
+    seed_patient_document(&pool, patient, admin, &open_name).await;
+    let closed = seed_patient_document(&pool, patient, admin, &closed_name).await;
+    for (user, role) in [(manager, "patient_manager"), (assistant, "ceo_assistant")] {
+        sqlx::query(
+            r#"INSERT INTO staff_user_access_rules (
+                   user_id, granted_for_role, resource_type, scope_type,
+                   resource_id, capability, effect, granted_by
+               ) VALUES ($1, $2, 'document', 'record', $3, 'view', 'deny', $4)"#,
+        )
+        .bind(user)
+        .bind(role)
+        .bind(closed)
+        .bind(admin)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let path = format!("/api/v1/patients/{patient}/timeline?limit=200");
+    for (user, role) in [(manager, "patient_manager"), (assistant, "ceo_assistant")] {
+        let (status, body) = call(&app, "GET", &path, &bearer(user, role), None).await;
+        assert_eq!(status, StatusCode::OK, "{role}: {body}");
+        assert!(body.contains(&open_name), "{role}: {body}");
+        assert!(!body.contains(&closed_name), "{role}: {body}");
+    }
+    let (status, body) = call(&app, "GET", &path, &bearer(admin, "ceo"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&open_name), "{body}");
+    assert!(body.contains(&closed_name), "{body}");
+}
+
+/// F-099/F-218: the clinical record and its PDFs follow the reader's patient
+/// field policy: hidden sections are blanked or left out, a PDF made only of
+/// hidden sections is refused. The CEO is unaffected.
+#[tokio::test]
+async fn clinical_record_and_pdfs_follow_the_field_policy() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let manager = seed_user(&pool, &tag, "patient_manager").await;
+    let patient = seed_patient(&pool, admin, &tag, "A").await;
+    assign(&pool, patient, manager, admin).await;
+    let diagnosis = format!("Policy diagnosis {tag}");
+    let allergy = format!("Policy allergy {tag}");
+    let medication = format!("Policy medication {tag}");
+    sqlx::query("INSERT INTO patient_diagnoses (patient_id, label) VALUES ($1, $2)")
+        .bind(patient)
+        .bind(&diagnosis)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO patient_clinical_warnings (patient_id, kind, label) VALUES ($1, 'allergie', $2)",
+    )
+    .bind(patient)
+    .bind(&allergy)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO patient_medications (
+               patient_id, handelsname, wirkstoff, hinweis, medication_series_id
+           ) VALUES ($1, $2, 'Ibuprofen', 'nach dem Essen', gen_random_uuid())"#,
+    )
+    .bind(patient)
+    .bind(&medication)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Each test runs on its own database: the role policy change stays here.
+    sqlx::query(
+        r#"UPDATE field_access_policies SET access_level = 'hidden', condition_type = NULL
+           WHERE role = 'patient_manager' AND entity_type = 'patient'
+             AND field_name IN ('diagnosis', 'medications')"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let manager_token = bearer(manager, "patient_manager");
+
+    let clinical = format!("/api/v1/patients/{patient}/clinical");
+    let (status, body) = call(&app, "GET", &clinical, &manager_token, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains(&diagnosis), "{body}");
+    assert!(!body.contains(&medication), "{body}");
+    assert!(body.contains(&allergy), "{body}");
+    let value: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(value["diagnoses"], json!([]), "{body}");
+    assert_eq!(value["medications"], json!([]), "{body}");
+    let (status, body) = call(&app, "GET", &clinical, &bearer(admin, "ceo"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&diagnosis), "{body}");
+    assert!(body.contains(&allergy), "{body}");
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient}/clinical.pdf?sections=diagnoses,medications"),
+        &manager_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient}/medikationsplan.pdf"),
+        &manager_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, _) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient}/clinical.pdf?sections=warnings"),
+        &manager_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    sqlx::query(
+        r#"UPDATE field_access_policies SET access_level = 'hidden', condition_type = NULL
+           WHERE role = 'patient_manager' AND entity_type = 'patient'
+             AND field_name = 'vitals'"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient}/lab-results.pdf"),
+        &manager_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+/// F-042: approving a supplier invoice and marking it paid by the patient
+/// refuse a caller with an explicit deny on the invoice's patient; the CEO
+/// and an allowed patient are unaffected.
+#[tokio::test]
+async fn external_invoice_writes_honour_a_patient_deny() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let billing = seed_user(&pool, &tag, "billing").await;
+    let a = seed_patient(&pool, admin, &tag, "A").await;
+    let b = seed_patient(&pool, admin, &tag, "B").await;
+    let provider = seed_provider(&pool, &tag, "ext").await;
+    let order_a = seed_order(&pool, a, admin, &tag, "A").await;
+    let order_b = seed_order(&pool, b, admin, &tag, "B").await;
+    let invoice_a = seed_external_invoice(
+        &pool,
+        admin,
+        a,
+        Some(order_a),
+        provider,
+        &format!("EA-{tag}"),
+    )
+    .await;
+    let invoice_b = seed_external_invoice(
+        &pool,
+        admin,
+        b,
+        Some(order_b),
+        provider,
+        &format!("EB-{tag}"),
+    )
+    .await;
+    let paid_b = seed_external_invoice(
+        &pool,
+        admin,
+        b,
+        Some(order_b),
+        provider,
+        &format!("EP-{tag}"),
+    )
+    .await;
+    sqlx::query("UPDATE external_invoices SET status = 'received' WHERE id = ANY($1)")
+        .bind(vec![invoice_a, invoice_b])
+        .execute(&pool)
+        .await
+        .unwrap();
+    deny(&pool, billing, "billing", b, admin).await;
+    let billing_token = bearer(billing, "billing");
+    let today = chrono::Utc::now()
+        .with_timezone(&chrono_tz::Europe::Berlin)
+        .format("%Y-%m-%d")
+        .to_string();
+
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/external-invoices/{invoice_b}/approve"),
+        &billing_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/external-invoices/{paid_b}/patient-payment"),
+        &billing_token,
+        Some(json!({ "request_id": Uuid::new_v4(), "paid": true, "paid_on": today })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let unchanged: String =
+        sqlx::query_scalar("SELECT status FROM external_invoices WHERE id = $1")
+            .bind(invoice_b)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(unchanged, "received");
+
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/external-invoices/{invoice_a}/approve"),
+        &billing_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/external-invoices/{invoice_b}/approve"),
+        &bearer(admin, "ceo"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/external-invoices/{paid_b}/patient-payment"),
+        &bearer(admin, "ceo"),
+        Some(json!({ "request_id": Uuid::new_v4(), "paid": true, "paid_on": today })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// The consent overview counts leave a denied patient out, as its lists do.
+#[tokio::test]
+async fn consent_overview_counts_leave_a_denied_patient_out() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let manager = seed_user(&pool, &tag, "patient_manager").await;
+    let a = seed_patient(&pool, admin, &tag, "A").await;
+    let b = seed_patient(&pool, admin, &tag, "B").await;
+    for patient in [a, b] {
+        assign(&pool, patient, manager, admin).await;
+        sqlx::query(
+            r#"INSERT INTO consent_records (
+                   patient_id, user_id, consent_type, granted, granted_at, context
+               ) VALUES ($1, $2, 'dsgvo_data_transfer', true, now(), '{}'::jsonb)"#,
+        )
+        .bind(patient)
+        .bind(admin)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    deny(&pool, manager, "patient_manager", b, admin).await;
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/api/v1/admin/compliance/consents",
+        &bearer(manager, "patient_manager"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let value: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(value["total"], 1, "{body}");
+    assert_eq!(value["granted_active"], 1, "{body}");
+    assert_eq!(value["by_type"][0]["total"], 1, "{body}");
+    assert!(!body.contains(&b.to_string()), "{body}");
+    assert!(body.contains(&a.to_string()), "{body}");
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/api/v1/admin/compliance/consents",
+        &bearer(admin, "ceo"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let value: Value = serde_json::from_str(&body).unwrap();
+    assert!(value["total"].as_i64().unwrap() >= 2, "{body}");
+}

@@ -9996,6 +9996,7 @@ async fn load_staff_visible_patient_document_ids(
                      FROM appointments linked_appointment
                     WHERE linked_appointment.id = d.appointment_id) AS appointment_owner_id,
                   d.is_medical,
+                  d.access_category,
                   d.art,
                   d.category,
                   d.generated_template_id,
@@ -12313,16 +12314,14 @@ async fn get_patient_timeline(
         Role::Ceo | Role::CeoAssistant | Role::PatientManager
     );
     let can_view_compliance = reads_every_patient_document;
-    let visible_document_ids: Option<Vec<Uuid>> = if reads_every_patient_document {
-        None
-    } else {
-        Some(
-            load_staff_visible_patient_document_ids(&state, &auth, patient_uuid, true)
-                .await?
-                .into_iter()
-                .collect(),
-        )
-    };
+    // Every role gets the documents the document list opens to it, record
+    // rules on single documents included (security review F-197).
+    let visible_document_ids: Option<Vec<Uuid>> = Some(
+        load_staff_visible_patient_document_ids(&state, &auth, patient_uuid, true)
+            .await?
+            .into_iter()
+            .collect(),
+    );
     // The team lead reads the interpreters' part of the patient, as in
     // `/orders/{id}`: no tasks, relations or service groups, the orders by
     // number and of the services only the interpreter hours.
@@ -16212,6 +16211,88 @@ async fn clinical_resolve_treating_doctor(
     Ok(Some(did))
 }
 
+/// The clinical fields of the patient field policy (`field_access_policies`)
+/// the reader may see in full (security review F-099/F-218). A structured
+/// section cannot be masked, so a masked or hidden field hides its sections
+/// in the clinical record and in the clinical, laboratory and medication
+/// PDFs. `vitals` also governs the free-text CAVE warning, as on the card.
+#[derive(Debug, Clone, Copy)]
+struct ClinicalFieldVisibility {
+    diagnosis: bool,
+    medications: bool,
+    allergies: bool,
+    vitals: bool,
+}
+
+impl ClinicalFieldVisibility {
+    /// Whether a section of the clinical PDF (`CLINICAL_PDF_SECTIONS`) is open.
+    fn pdf_section_visible(self, section: &str) -> bool {
+        match section {
+            "warnings" => self.allergies,
+            "diagnoses" | "procedures" | "anamnesis" | "examinations" | "follow_up"
+            | "assessment" => self.diagnosis,
+            "medications" => self.medications,
+            "vitals" | "vaccination" => self.vitals,
+            _ => true,
+        }
+    }
+
+    /// Blanks the record sections the reader may not see, in the record
+    /// (`GET /clinical`) and in the clinical PDF snapshot alike.
+    fn redact(self, data: &mut Map<String, Value>) -> Vec<&'static str> {
+        let mut hidden = Vec::new();
+        let mut blank = |data: &mut Map<String, Value>, key: &'static str, empty: Value| {
+            if let Some(slot) = data.get_mut(key) {
+                *slot = empty;
+                hidden.push(key);
+            }
+        };
+        if !self.diagnosis {
+            for key in ["diagnoses", "examinations", "procedures", "verlauf"] {
+                blank(data, key, json!([]));
+            }
+            blank(data, "narrative", Value::Null);
+        }
+        if !self.medications {
+            blank(data, "medications", json!([]));
+        }
+        if !self.allergies {
+            for key in ["allergien", "cave", "warnings"] {
+                blank(data, key, json!([]));
+            }
+        }
+        if !self.vitals {
+            blank(data, "vitals", json!([]));
+            blank(data, "impfstatus", Value::Null);
+            blank(data, "cave_note", Value::Null);
+            if let Some(patient) = data.get_mut("patient").and_then(Value::as_object_mut) {
+                patient.remove("clinical_warnings");
+            }
+        }
+        hidden
+    }
+}
+
+async fn load_clinical_field_visibility(
+    state: &AppState,
+    auth: &AuthUser,
+) -> Result<ClinicalFieldVisibility, axum::response::Response> {
+    let policies = load_patient_field_policies(state, auth).await?;
+    let full_access = auth.role.has_full_access();
+    let visible = |field: &str| {
+        matches!(
+            field_access(&policies, field, full_access),
+            Some(FieldAccess::Visible)
+        )
+    };
+    Ok(ClinicalFieldVisibility {
+        diagnosis: visible("diagnosis"),
+        medications: visible("medications"),
+        allergies: visible("allergies"),
+        vitals: visible("vitals"),
+    })
+}
+
 async fn get_patient_clinical(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -16222,6 +16303,7 @@ async fn get_patient_clinical(
     if !has_patient_access(&state, &auth, patient_uuid).await? {
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
     }
+    let field_visibility = load_clinical_field_visibility(&state, &auth).await?;
 
     let load_fail = || {
         err(
@@ -16688,7 +16770,7 @@ async fn get_patient_clinical(
         })
     });
 
-    Ok(Json(json!({
+    let Value::Object(mut record) = json!({
         "revision": revision,
         "diagnoses": diagnoses,
         "medications": medications,
@@ -16700,7 +16782,12 @@ async fn get_patient_clinical(
         "verlauf": verlauf,
         "narrative": narrative,
         "impfstatus": impfstatus,
-    })))
+    }) else {
+        return Err(load_fail());
+    };
+    let hidden_sections = field_visibility.redact(&mut record);
+    record.insert("hidden_sections".to_string(), json!(hidden_sections));
+    Ok(Json(Value::Object(record)))
 }
 
 /// All doctors at active medical providers. Powers the diagnosis-tree attribution
@@ -19837,6 +19924,26 @@ async fn get_patient_clinical_pdf(
             Some(sections)
         }
     };
+    // The reader's field policy closes whole sections (F-099): they are left
+    // out of the PDF and blanked in its data.
+    let field_visibility = match load_clinical_field_visibility(&state, &auth).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let included_sections = match included_sections {
+        Some(sections) => sections,
+        None => CLINICAL_PDF_SECTIONS
+            .iter()
+            .map(|section| (*section).to_owned())
+            .collect(),
+    }
+    .into_iter()
+    .filter(|section| field_visibility.pdf_section_visible(section))
+    .collect::<Vec<_>>();
+    if included_sections.is_empty() {
+        return err(StatusCode::FORBIDDEN, "Insufficient permissions");
+    }
+    let included_sections = Some(included_sections);
     let now = chrono::Utc::now().with_timezone(&chrono_tz::Europe::Berlin);
     let data = match load_clinical_report_data(
         &state,
@@ -19854,6 +19961,13 @@ async fn get_patient_clinical_pdf(
                 "Failed to build clinical PDF",
             );
         }
+    };
+    let data = match data {
+        Value::Object(mut map) => {
+            field_visibility.redact(&mut map);
+            Value::Object(map)
+        }
+        other => other,
     };
     let printed_by =
         match sqlx::query_scalar::<_, Option<String>>("SELECT name FROM users WHERE id = $1")
@@ -19977,6 +20091,13 @@ async fn get_patient_lab_results_pdf(
     match has_patient_access(&state, &auth, patient_uuid).await {
         Ok(true) => {}
         Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Err(response) => return response,
+    }
+    // Laboratory values are health indicators: the reader's `vitals` field
+    // policy closes the whole PDF (F-099).
+    match load_clinical_field_visibility(&state, &auth).await {
+        Ok(visibility) if visibility.vitals => {}
+        Ok(_) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
         Err(response) => return response,
     }
     let russian = match query.lang.as_deref().unwrap_or("de") {
@@ -20219,6 +20340,12 @@ async fn get_patient_medikationsplan_pdf(
         Ok(true) => {}
         Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
         Err(resp) => return resp,
+    }
+    // The reader's `medications` field policy closes the plan (F-099).
+    match load_clinical_field_visibility(&state, &auth).await {
+        Ok(visibility) if visibility.medications => {}
+        Ok(_) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Err(response) => return response,
     }
 
     if query

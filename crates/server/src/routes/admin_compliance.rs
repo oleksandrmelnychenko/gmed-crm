@@ -3520,99 +3520,64 @@ async fn consent_dashboard(
     }
 
     let requires_assignment = access::requires_patient_assignment(auth.role);
-
-    let total_query = if requires_assignment {
-        sqlx::query_scalar::<_, i64>(
-            r#"SELECT count(*)
-               FROM consent_records cr
-               WHERE cr.patient_id IS NOT NULL
-                 AND EXISTS (
+    // The role's patient scope plus the caller's explicit patient deny rules,
+    // before every count and the LIMIT (security review: consent overview).
+    let not_denied =
+        match super::patients::patient_not_denied_sql(&state, &auth, "cr.patient_id").await {
+            Ok(sql) => sql,
+            Err(response) => return response,
+        };
+    let scope = format!(
+        r#"cr.patient_id IS NOT NULL
+                 AND (NOT $2::boolean OR EXISTS (
                      SELECT 1
                      FROM patient_assignments pa
                      WHERE pa.patient_id = cr.patient_id
                        AND pa.user_id = $1
                        AND pa.revoked_at IS NULL
-               )"#,
-        )
-        .bind(auth.user_id)
-        .fetch_one(&state.db)
-        .await
-    } else {
-        sqlx::query_scalar::<_, i64>(
-            r#"SELECT count(*)
-               FROM consent_records
-               WHERE patient_id IS NOT NULL"#,
-        )
-        .fetch_one(&state.db)
-        .await
-    };
-    let total = total_query.unwrap_or(0);
+                 ))
+                 AND {not_denied}"#
+    );
 
-    let granted_query = if requires_assignment {
-        sqlx::query_scalar::<_, i64>(
-            r#"SELECT count(*)
+    let total = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+        r#"SELECT count(*)
                FROM consent_records cr
-               WHERE cr.patient_id IS NOT NULL
+               WHERE {scope}"#
+    )))
+    .bind(auth.user_id)
+    .bind(requires_assignment)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(0);
+
+    let granted = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+        r#"SELECT count(*)
+               FROM consent_records cr
+               WHERE {scope}
                  AND cr.granted = true
                  AND cr.revoked_at IS NULL
-                 AND (cr.expires_at IS NULL OR cr.expires_at > now())
-                 AND EXISTS (
-                     SELECT 1
-                     FROM patient_assignments pa
-                     WHERE pa.patient_id = cr.patient_id
-                       AND pa.user_id = $1
-                       AND pa.revoked_at IS NULL
-               )"#,
-        )
-        .bind(auth.user_id)
-        .fetch_one(&state.db)
-        .await
-    } else {
-        sqlx::query_scalar::<_, i64>(
-            r#"SELECT count(*)
-               FROM consent_records
-               WHERE patient_id IS NOT NULL
-                 AND granted = true
-                 AND (expires_at IS NULL OR expires_at > now())
-                 AND revoked_at IS NULL"#,
-        )
-        .fetch_one(&state.db)
-        .await
-    };
-    let granted = granted_query.unwrap_or(0);
+                 AND (cr.expires_at IS NULL OR cr.expires_at > now())"#
+    )))
+    .bind(auth.user_id)
+    .bind(requires_assignment)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(0);
 
-    let revoked_query = if requires_assignment {
-        sqlx::query_scalar::<_, i64>(
-            r#"SELECT count(*)
+    let revoked = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+        r#"SELECT count(*)
                FROM consent_records cr
-               WHERE cr.patient_id IS NOT NULL
-                 AND cr.revoked_at IS NOT NULL
-                 AND EXISTS (
-                     SELECT 1
-                     FROM patient_assignments pa
-                     WHERE pa.patient_id = cr.patient_id
-                       AND pa.user_id = $1
-                       AND pa.revoked_at IS NULL
-               )"#,
-        )
-        .bind(auth.user_id)
-        .fetch_one(&state.db)
-        .await
-    } else {
-        sqlx::query_scalar::<_, i64>(
-            r#"SELECT count(*)
-               FROM consent_records
-               WHERE patient_id IS NOT NULL
-                 AND revoked_at IS NOT NULL"#,
-        )
-        .fetch_one(&state.db)
-        .await
-    };
-    let revoked = revoked_query.unwrap_or(0);
+               WHERE {scope}
+                 AND cr.revoked_at IS NOT NULL"#
+    )))
+    .bind(auth.user_id)
+    .bind(requires_assignment)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or(0);
 
-    let by_type = if requires_assignment {
-        sqlx::query(
-            r#"SELECT cr.consent_type,
+    let by_type = sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"SELECT cr.consent_type,
                       count(*) AS total_count,
                       count(*) FILTER (
                           WHERE cr.granted = true
@@ -3620,79 +3585,32 @@ async fn consent_dashboard(
                             AND (cr.expires_at IS NULL OR cr.expires_at > now())
                       ) AS active_count
                FROM consent_records cr
-               WHERE cr.patient_id IS NOT NULL
-                 AND EXISTS (
-                     SELECT 1
-                     FROM patient_assignments pa
-                     WHERE pa.patient_id = cr.patient_id
-                       AND pa.user_id = $1
-                       AND pa.revoked_at IS NULL
-               )
+               WHERE {scope}
                GROUP BY cr.consent_type
-               ORDER BY cr.consent_type"#,
-        )
-        .bind(auth.user_id)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default()
-    } else {
-        sqlx::query(
-            r#"SELECT cr.consent_type,
-                      count(*) AS total_count,
-                      count(*) FILTER (
-                          WHERE cr.granted = true
-                            AND cr.revoked_at IS NULL
-                            AND (cr.expires_at IS NULL OR cr.expires_at > now())
-                      ) AS active_count
-               FROM consent_records cr
-               WHERE cr.patient_id IS NOT NULL
-               GROUP BY cr.consent_type
-               ORDER BY cr.consent_type"#,
-        )
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default()
-    };
+               ORDER BY cr.consent_type"#
+    )))
+    .bind(auth.user_id)
+    .bind(requires_assignment)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
 
-    let recent_changes = if requires_assignment {
-        sqlx::query(
-            r#"SELECT cr.id, cr.patient_id, p.patient_id AS patient_pid,
+    let recent_changes = sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"SELECT cr.id, cr.patient_id, p.patient_id AS patient_pid,
                       concat_ws(' ', p.first_name, p.last_name) AS patient_name,
                       u.name AS user_name, cr.consent_type, cr.granted, cr.granted_at, cr.expires_at, cr.revoked_at
                FROM consent_records cr
                JOIN users u ON u.id = cr.user_id
                JOIN patients p ON p.id = cr.patient_id
-               WHERE cr.patient_id IS NOT NULL
-                 AND EXISTS (
-                     SELECT 1
-                     FROM patient_assignments pa
-                     WHERE pa.patient_id = cr.patient_id
-                       AND pa.user_id = $1
-                       AND pa.revoked_at IS NULL
-               )
+               WHERE {scope}
                ORDER BY cr.created_at DESC
-               LIMIT 20"#,
-        )
-        .bind(auth.user_id)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default()
-    } else {
-        sqlx::query(
-            r#"SELECT cr.id, cr.patient_id, p.patient_id AS patient_pid,
-                      concat_ws(' ', p.first_name, p.last_name) AS patient_name,
-                      u.name AS user_name, cr.consent_type, cr.granted, cr.granted_at, cr.expires_at, cr.revoked_at
-               FROM consent_records cr
-               JOIN users u ON u.id = cr.user_id
-               JOIN patients p ON p.id = cr.patient_id
-               WHERE cr.patient_id IS NOT NULL
-               ORDER BY cr.created_at DESC
-               LIMIT 20"#,
-        )
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default()
-    };
+               LIMIT 20"#
+    )))
+    .bind(auth.user_id)
+    .bind(requires_assignment)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
 
     Json(serde_json::json!({
         "total": total,

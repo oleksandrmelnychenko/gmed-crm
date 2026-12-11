@@ -123,6 +123,25 @@ async fn list(
     }
 }
 
+/// Whether the caller's explicit rules deny the invoice's patient (security
+/// review F-042): the writes then answer as for a closed patient card. The
+/// CEO has no rules; a company invoice has no patient.
+async fn invoice_patient_denied(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Option<Uuid>,
+) -> Result<bool, axum::response::Response> {
+    let Some(patient_id) = patient_id else {
+        return Ok(false);
+    };
+    Ok(
+        crate::routes::patients::load_patient_view_rule_scope(state, auth)
+            .await?
+            .decision(patient_id)
+            == Some(false),
+    )
+}
+
 #[derive(Deserialize)]
 struct PatientPaymentRequest {
     request_id: Uuid,
@@ -242,6 +261,11 @@ async fn update_patient_payment(
     let company_paid = row
         .try_get::<rust_decimal::Decimal, _>("company_paid_gross")
         .unwrap_or_default();
+    match invoice_patient_denied(&state, &auth, patient_id).await {
+        Ok(false) => {}
+        Ok(true) => return super::err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Err(response) => return response,
+    }
 
     if invoice_scope != "patient_order" || patient_id.is_none() {
         return super::err(
@@ -388,6 +412,24 @@ async fn approve(
         Ok(value) => value,
         Err(error) => return failed(error),
     };
+    // The invoice's patient is locked with the row, so the deny check and the
+    // approval see the same patient.
+    let patient_id = match sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT patient_id FROM external_invoices WHERE id = $1 FOR UPDATE",
+    )
+    .bind(invoice_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    {
+        Ok(Some(patient_id)) => patient_id,
+        Ok(None) => return super::err(StatusCode::NOT_FOUND, "Invoice not found"),
+        Err(error) => return failed(error),
+    };
+    match invoice_patient_denied(&state, &auth, patient_id).await {
+        Ok(false) => {}
+        Ok(true) => return super::err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Err(response) => return response,
+    }
     let approved = sqlx::query_scalar::<_, Uuid>(
         r#"
         UPDATE external_invoices SET status = 'approved', updated_at = now()
