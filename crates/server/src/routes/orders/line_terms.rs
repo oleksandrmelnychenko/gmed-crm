@@ -34,7 +34,10 @@ where
     Ok(Some(Option::<Uuid>::deserialize(deserializer)?))
 }
 
+/// Only the discount and the tax profile change here: any other field (a
+/// `quantity`, say) is refused with 422 instead of being silently ignored.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct UpdateLeistungTermsRequest {
     /// Discount in percent (0–100, two decimals); left out keeps it.
     #[serde(default)]
@@ -201,6 +204,19 @@ pub(super) async fn update_leistung_terms(
         None if explicit_reset => (None, vat_rate),
         None => (current_profile, vat_rate),
     };
+    // Saving the terms as they stand changes nothing: no update, no
+    // signature check, no audit row, no event (QA 2026-12-11).
+    if discount == current_discount && profile_id == current_profile && new_rate == vat_rate {
+        drop(tx);
+        return Json(serde_json::json!({
+            "id": leistung_id,
+            "discount_percent": money::money_string(discount),
+            "tax_profile_id": profile_id,
+            "vat_rate": money::money_string(new_rate),
+            "signature_reset": false,
+        }))
+        .into_response();
+    }
     if let Err(error) = sqlx::query(
         r#"UPDATE order_leistungen
            SET discount_percent = $2,

@@ -3125,6 +3125,169 @@ async fn basket_actuals_do_not_inflate_estimate_total_and_are_flagged_on_order()
     );
 }
 
+/// QA 2026-12-11: a released final invoice settles the plan, so the order
+/// sum counts the basket items it and the interims billed; its Storno brings
+/// the estimate rule back. The stored estimate follows both.
+#[tokio::test]
+async fn a_released_final_invoice_counts_the_billed_basket_in_the_order_sum() {
+    let Some(case) = case().await else {
+        return;
+    };
+    sqlx::query(
+        r#"UPDATE order_leistungen
+           SET status = 'approved', delivered_at = now(), approved_at = now()
+           WHERE id = $1"#,
+    )
+    .bind(case.planned_id)
+    .execute(&case.ctx.pool)
+    .await
+    .unwrap();
+    let (pool, order_id) = (&case.ctx.pool, case.order_id);
+    let total = || async move {
+        sqlx::query_as::<_, (Decimal, Decimal)>(
+            "SELECT order_service_total_gross(id), total_estimated FROM orders WHERE id = $1",
+        )
+        .bind(order_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+    let (planned_total, _) = total().await;
+    let organisation = case
+        .add_ok(
+            &case.manager,
+            json!({
+                "kind": "service",
+                "agency_service_id": case.treatment_organization,
+                "quantity": 1,
+                "service_date": days_ago(1),
+            }),
+        )
+        .await;
+    let organisation_gross = money(&item(&case.basket(&case.billing).await, organisation)["gross"]);
+    assert!(organisation_gross > Decimal::ZERO);
+    assert_eq!(total().await.0, planned_total);
+
+    let (status, invoice) = call(
+        &case.ctx.app,
+        "POST",
+        &format!("/api/v1/patients/{}/billing-invoices", case.patient_id),
+        &case.billing,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "final",
+            "line_items": [{ "line_index": 0, "quantity": 4 }],
+            "external_invoice_ids": [],
+            "order_services": [{ "order_leistung_id": organisation, "quantity": 1 }],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{invoice:?}");
+    let invoice_id = invoice["id"].as_str().unwrap().to_string();
+    // A draft settles nothing yet.
+    assert_eq!(total().await.0, planned_total);
+    let status_path = format!("/api/v1/invoices/{invoice_id}/status");
+    let (status, released) = call(
+        &case.ctx.app,
+        "POST",
+        &status_path,
+        &case.ceo,
+        Some(json!({ "status": "sent" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{released:?}");
+    let settled = planned_total + organisation_gross;
+    assert_eq!(total().await, (settled, settled));
+    let (status, order) = call(
+        &case.ctx.app,
+        "GET",
+        &format!("/api/v1/orders/{}", case.order_id),
+        &case.ceo,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{order:?}");
+    assert_eq!(money(&order["total_estimated"]), settled, "{order:?}");
+
+    let (status, cancelled) = call(
+        &case.ctx.app,
+        "POST",
+        &status_path,
+        &case.ceo,
+        Some(json!({ "status": "cancelled", "reason": "Neu ausstellen" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled:?}");
+    assert_eq!(total().await, (planned_total, planned_total));
+}
+
+/// QA 2026-12-11: the terms of a position take the discount and the tax
+/// profile only; a quantity is refused, and saving unchanged terms writes
+/// no audit row.
+#[tokio::test]
+async fn line_terms_refuse_a_quantity_and_skip_an_unchanged_save() {
+    let Some(case) = case().await else {
+        return;
+    };
+    let (pool, order_id) = (&case.ctx.pool, case.order_id);
+    let audits = || async move {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM audit_log WHERE entity_id = $1")
+            .bind(order_id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    let terms = format!(
+        "/api/v1/orders/{}/leistungen/{}/terms",
+        case.order_id, case.planned_id
+    );
+    let before = audits().await;
+    let (status, refused) = call(
+        &case.ctx.app,
+        "POST",
+        &terms,
+        &case.ceo,
+        Some(json!({ "discount_percent": 0, "quantity": 2 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+    let quantity: Decimal =
+        sqlx::query_scalar("SELECT quantity FROM order_leistungen WHERE id = $1")
+            .bind(case.planned_id)
+            .fetch_one(&case.ctx.pool)
+            .await
+            .unwrap();
+    assert_eq!(quantity, dec("4"));
+    assert_eq!(audits().await, before);
+
+    case.sign().await;
+    let (status, same) = call(
+        &case.ctx.app,
+        "POST",
+        &terms,
+        &case.ceo,
+        Some(json!({ "discount_percent": 0, "confirm_signature_reset": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{same:?}");
+    assert_eq!(same["signature_reset"], false);
+    assert_eq!(audits().await, before);
+    assert!(case.signed().await);
+
+    let (status, changed) = call(
+        &case.ctx.app,
+        "POST",
+        &terms,
+        &case.ceo,
+        Some(json!({ "discount_percent": 10, "confirm_signature_reset": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{changed:?}");
+    assert!(audits().await > before);
+}
+
 /// Task C: Staff close/complete an order even while delivered services are still
 /// unbilled, add a late lab `Kostenübernahme` outlay to that completed order,
 /// combine open services + outlays + concierge services across two orders onto

@@ -20753,6 +20753,40 @@ async fn update_invoice_status(
                     );
                 }
             }
+            // The release or Storno of a final invoice changes which services
+            // the order sum counts (settled leftovers, basket items): keep the
+            // stored estimate in step (QA 2026-12-11).
+            if locked_invoice_type == "final" && (releasing || requested_status == "cancelled") {
+                let order_id = match sqlx::query_scalar::<_, Option<Uuid>>(
+                    "SELECT order_id FROM invoices WHERE id = $1",
+                )
+                .bind(invoice_id)
+                .fetch_one(&mut *transaction)
+                .await
+                {
+                    Ok(value) => value,
+                    Err(e) => {
+                        tracing::error!(error = %e, invoice_id = %invoice_id, "load final invoice order");
+                        return err(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Failed to update invoice",
+                        );
+                    }
+                };
+                if let Some(order_id) = order_id
+                    && let Err(e) = crate::routes::orders::sync_order_total_estimated(
+                        &mut transaction,
+                        order_id,
+                    )
+                    .await
+                {
+                    tracing::error!(error = %e, invoice_id = %invoice_id, "sync order total after a final invoice");
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to update invoice",
+                    );
+                }
+            }
             // Concierge services move to `billed` with the release and back
             // to `ready` when a released invoice is cancelled (F-C8).
             if releasing
