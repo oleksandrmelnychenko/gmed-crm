@@ -1223,6 +1223,13 @@ WHERE a.entity_id = '2a38455a-e0ce-42e2-9c69-4ca9ec64a0f1'
   AND a.action IN ('reset_order_client_signature', 'restore_order_client_signature')
 ORDER BY a.created_at;
 
+-- I20 (INFO): orders with a released final invoice (scope of migration order_total_basket_after_final_invoice)
+SELECT 'I20_orders_with_final_invoice' AS check_name, o.order_number, o.total_estimated,
+       (SELECT COUNT(*) FROM order_leistungen l WHERE l.order_id = o.id AND l.basket_added_at IS NOT NULL AND l.status <> 'cancelled') AS basket_lines
+FROM orders o
+WHERE EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.invoice_type = 'final' AND i.status NOT IN ('draft','cancelled'))
+ORDER BY o.created_at;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
