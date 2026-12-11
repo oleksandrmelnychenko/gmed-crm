@@ -390,6 +390,15 @@ fn project_event_for_role(
         }
         return std::borrow::Cow::Owned(cloned);
     }
+    // A portal login reads an order event only in the portal's view (F-029),
+    // also for a copy persisted before that view existed.
+    if event.entity_type == "order" && role == Role::Patient {
+        let mut cloned = event.clone();
+        cloned.payload =
+            crate::realtime::portal_order_event_payload(&event.event_type, &event.payload)
+                .unwrap_or_else(|| serde_json::json!({}));
+        return std::borrow::Cow::Owned(cloned);
+    }
     std::borrow::Cow::Borrowed(event)
 }
 
@@ -751,8 +760,18 @@ fn portal_event_rule(event: &RealtimeEvent) -> PortalEventRule {
             PortalEventRule::OwnPatient
         }
         // Only the copy `publish_order_event` addresses to the patient's
-        // logins, never the staff copy with the notes.
-        "order" => PortalEventRule::AddressedOwnPatient,
+        // logins, never the staff copy, and only of an order event the portal
+        // has a view of (F-029): supplier invoices, costs and settlements stay
+        // with staff.
+        "order"
+            if crate::realtime::portal_order_event_payload(
+                event_type,
+                &serde_json::Value::Null,
+            )
+            .is_some() =>
+        {
+            PortalEventRule::AddressedOwnPatient
+        }
         "invoice" => PortalEventRule::Invoice,
         "document" => PortalEventRule::Document,
         // Cases, quotes, framework contracts, tasks, checklists and reminders
@@ -1434,7 +1453,7 @@ mod tests {
     use super::{
         PortalEventRule, appointment_event_role_decision, is_order_checklist_event,
         is_portal_document_upload, is_portal_document_withdrawal, portal_event_rule,
-        requires_current_entity_authorization,
+        project_event_for_role, requires_current_entity_authorization,
     };
     use crate::realtime::RealtimeEvent;
     use gmed_domain::access::capabilities::Capability;
@@ -1504,9 +1523,38 @@ mod tests {
             portal_rule("order.phase_changed", "order"),
             PortalEventRule::AddressedOwnPatient
         );
+        // Staff-only order events have no portal view at all (F-029).
+        for event_type in [
+            "order.debt_management_updated",
+            "order.external_invoice_created",
+            "order.external_invoice_allocation_created",
+            "order.leistung_planned_cost_updated",
+            "order.termination_settlement_settled",
+        ] {
+            assert_eq!(
+                portal_rule(event_type, "order"),
+                PortalEventRule::Never,
+                "{event_type}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_portal_login_reads_an_order_event_only_in_the_portal_view() {
+        let mut event = RealtimeEvent::new("order.status_changed", "order", Uuid::new_v4());
+        event.payload = serde_json::json!({
+            "from_status": "active",
+            "status": "cancelled",
+            "note": "intern",
+            "accrued_gross": "4711.00",
+        });
         assert_eq!(
-            portal_rule("order.debt_management_updated", "order"),
-            PortalEventRule::AddressedOwnPatient
+            project_event_for_role(&event, Role::Patient).payload,
+            serde_json::json!({ "from_status": "active", "status": "cancelled" })
+        );
+        assert_eq!(
+            project_event_for_role(&event, Role::PatientManager).payload["accrued_gross"],
+            "4711.00"
         );
     }
 

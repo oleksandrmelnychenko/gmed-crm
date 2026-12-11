@@ -1019,6 +1019,105 @@ async fn an_order_event_reaches_the_patient_without_the_staff_note() {
     assert!(!staff.0.contains(&login), "{events:?}");
 }
 
+/// F-029: supplier invoice amounts and settlement figures of an order stay
+/// with the staff; the patient's login gets only the portal's order fields.
+#[tokio::test]
+async fn a_portal_login_gets_no_supplier_amounts_of_an_order() {
+    let Some(suite) = support::suite_context(TEST_SECRET).await else {
+        return;
+    };
+    let tag = unique_tag("order-f029");
+    let patient_id = seed_patient(&suite.pool, suite.admin_id, &tag).await;
+    let login = seed_user(&suite.pool, &tag, "patient").await;
+    let manager = seed_user(&suite.pool, &tag, "patient_manager").await;
+    seed_patient_assignment(&suite.pool, patient_id, login, suite.admin_id).await;
+    seed_patient_assignment(&suite.pool, patient_id, manager, suite.admin_id).await;
+    let order_id = seed_order(&suite.pool, patient_id, suite.admin_id, &tag).await;
+
+    gmed_server::realtime::publish_order_event(
+        &suite.state,
+        Some(suite.admin_id),
+        "order.external_invoice_created",
+        order_id,
+        json!({
+            "external_invoice_id": Uuid::new_v4(),
+            "external_invoice_number": "LR-F029",
+            "status": "approved",
+            "paid_by": "gmed",
+            "service_delivered": true,
+            "amount_gross": "4711.00",
+        }),
+    )
+    .await;
+    gmed_server::realtime::publish_order_event(
+        &suite.state,
+        Some(suite.admin_id),
+        "order.status_changed",
+        order_id,
+        json!({
+            "from_status": "active",
+            "status": "cancelled",
+            "order_number": format!("ORD-{tag}"),
+            "accrued_gross": "4711.00",
+            "paid_gross": "1000.00",
+            "balance_gross": "3711.00",
+            "cancellation_reason": "contract_terminated",
+        }),
+    )
+    .await;
+    // An overdue supplier invoice that is no receivable of the patient (here:
+    // none at all) is GMED's own cost and stays with the staff.
+    gmed_server::realtime::publish_order_event(
+        &suite.state,
+        None,
+        "order.external_invoice_overdue",
+        order_id,
+        json!({
+            "external_invoice_id": Uuid::new_v4(),
+            "external_invoice_number": "LR-F029",
+            "due_date": "2026-12-01",
+        }),
+    )
+    .await;
+
+    let events: Vec<(String, Vec<Uuid>, Value)> = sqlx::query_as(
+        "SELECT event_type, target_user_ids, payload FROM realtime_events
+         WHERE entity_id = $1 ORDER BY seq",
+    )
+    .bind(order_id)
+    .fetch_all(&suite.pool)
+    .await
+    .unwrap();
+    let portal: Vec<_> = events
+        .iter()
+        .filter(|(_, users, _)| users.contains(&login))
+        .collect();
+    assert_eq!(portal.len(), 1, "{events:?}");
+    let (event_type, users, payload) = portal[0];
+    assert_eq!(event_type, "order.status_changed", "{events:?}");
+    assert_eq!(users, &vec![login], "{events:?}");
+    assert_eq!(
+        payload,
+        &json!({ "from_status": "active", "status": "cancelled" }),
+        "{events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .filter(|(_, users, _)| users.contains(&login))
+            .any(|(_, _, payload)| payload.to_string().contains("4711")),
+        "{events:?}"
+    );
+
+    let staff_supplier = events
+        .iter()
+        .find(|(event_type, users, _)| {
+            event_type == "order.external_invoice_created" && users.contains(&manager)
+        })
+        .unwrap();
+    assert_eq!(staff_supplier.2["amount_gross"], "4711.00", "{events:?}");
+}
+
 #[tokio::test]
 async fn patient_cannot_open_duplicate_privacy_request() {
     let Some((app, pool, admin_id)) = test_context().await else {

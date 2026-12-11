@@ -559,11 +559,60 @@ pub async fn publish_feedback_event(
     .await;
 }
 
-fn without_staff_note(mut payload: Value) -> Value {
-    if let Some(object) = payload.as_object_mut() {
-        object.remove("note");
+/// The portal's view of an order event (F-029). An allow-list: the portal
+/// shows an order's number, status, phase and follow-up milestones, and its
+/// pages only reload on these events, so only they reach the patient's logins
+/// and only with these fields. Every other order event (services, planned
+/// costs, supplier invoices and their allocations, settlements, gates, debt
+/// management) is the staff's; `None` keeps it from the portal.
+pub fn portal_order_event_payload(event_type: &str, payload: &Value) -> Option<Value> {
+    let fields: &[&str] = match event_type {
+        "order.created" => &["order_number", "phase"],
+        "order.status_changed" => &["from_status", "status", "phase"],
+        "order.phase_changed" => &["from_phase", "phase"],
+        // Reload signals: the portal reads the milestones, its account
+        // statement and its invoices from `/me/...`.
+        "order.followup_flow_updated"
+        | "order.payment_status_changed"
+        | "order.external_invoice_overdue" => &[],
+        _ => return None,
+    };
+    let mut view = serde_json::Map::new();
+    if let Some(object) = payload.as_object() {
+        for field in fields {
+            if let Some(value) = object.get(*field) {
+                view.insert((*field).to_string(), value.clone());
+            }
+        }
     }
-    payload
+    Some(Value::Object(view))
+}
+
+/// Whether an overdue supplier invoice is part of the patient's account (a
+/// receivable the portal's account statement shows). One that is GMED's own
+/// cost stays with staff.
+async fn external_invoice_is_patient_receivable(state: &AppState, payload: &Value) -> bool {
+    let Some(external_invoice_id) = payload
+        .get("external_invoice_id")
+        .and_then(Value::as_str)
+        .and_then(|value| Uuid::parse_str(value).ok())
+    else {
+        return false;
+    };
+    sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM external_invoice_receivable_balances
+               WHERE external_invoice_id = $1
+                 AND patient_receivable_gross + waived_receivable_gross > 0
+           )"#,
+    )
+    .bind(external_invoice_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap_or_else(|error| {
+        tracing::warn!(%error, %external_invoice_id, "check supplier invoice receivable");
+        false
+    })
 }
 
 pub async fn publish_order_event(
@@ -601,21 +650,31 @@ pub async fn publish_order_event(
     .unwrap_or_default();
     target_user_ids.extend([actor_user_id, created_by].into_iter().flatten());
 
-    // The staff's note (a cancellation reason, a phase or debt note) stays with
-    // the staff (QA 2026-10-31): the patient's logins get the event without it.
+    // The patient's logins never get the staff copy. They get their own copy
+    // of the portal's order events only, with the fields the portal shows:
+    // no staff note (QA 2026-10-31), no supplier amounts or margins (F-029).
     let patient_logins =
         load_active_patient_assignment_user_ids_for_roles(state, patient_id, &["patient"])
             .await
             .unwrap_or_default();
-    if !patient_logins.is_empty() {
-        target_user_ids.retain(|user_id| !patient_logins.contains(user_id));
+    target_user_ids.retain(|user_id| !patient_logins.contains(user_id));
+    let mut portal_payload = portal_order_event_payload(event_type, &payload);
+    if portal_payload.is_some()
+        && event_type == "order.external_invoice_overdue"
+        && !external_invoice_is_patient_receivable(state, &payload).await
+    {
+        portal_payload = None;
+    }
+    if let Some(portal_payload) = portal_payload
+        && !patient_logins.is_empty()
+    {
         publish_event(
             state,
             RealtimeEvent::new(event_type, "order", order_id)
                 .patient_id(patient_id)
                 .actor(actor_user_id)
                 .target_users(patient_logins)
-                .payload(without_staff_note(payload.clone())),
+                .payload(portal_payload),
         )
         .await;
     }
@@ -1568,5 +1627,55 @@ async fn publish_portal_request_changed_for_task(
     }
     if let Ok(Some(lead_id)) = row.try_get::<Option<Uuid>, _>("lead_id") {
         publish_lead_portal_request_changed(state, actor_user_id, lead_id).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_portal_view_of_an_order_event_keeps_only_the_portal_fields() {
+        let payload = json!({
+            "from_status": "active",
+            "status": "cancelled",
+            "phase": "execution",
+            "note": "Zahlung erst nach Rueckruf",
+            "accrued_gross": "1200.00",
+            "balance_gross": "300.00",
+        });
+        assert_eq!(
+            portal_order_event_payload("order.status_changed", &payload),
+            Some(json!({ "from_status": "active", "status": "cancelled", "phase": "execution" }))
+        );
+        assert_eq!(
+            portal_order_event_payload(
+                "order.external_invoice_overdue",
+                &json!({ "external_invoice_number": "LR-1", "due_date": "2026-12-01" }),
+            ),
+            Some(json!({}))
+        );
+    }
+
+    #[test]
+    fn staff_only_order_events_have_no_portal_view() {
+        for event_type in [
+            "order.external_invoice_created",
+            "order.external_invoice_updated",
+            "order.external_invoice_allocation_created",
+            "order.external_invoice_allocation_reversed",
+            "order.leistung_added",
+            "order.leistung_planned_cost_updated",
+            "order.termination_settlement_settled",
+            "order.contract_detached",
+            "order.debt_management_updated",
+            "order.updated",
+        ] {
+            assert_eq!(
+                portal_order_event_payload(event_type, &json!({ "amount_gross": "100.00" })),
+                None,
+                "{event_type}"
+            );
+        }
     }
 }
