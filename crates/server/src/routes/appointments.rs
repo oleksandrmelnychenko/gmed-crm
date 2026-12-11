@@ -13315,6 +13315,7 @@ const APPOINTMENT_REMINDER_DELIVERY_INTERVAL_SECS: u64 = 60;
 pub async fn run_appointment_reminder_delivery_once(state: &AppState) -> i64 {
     let candidates = match sqlx::query(
         r#"SELECT r.id, r.appointment_id, r.user_id, recipient.role AS recipient_role,
+                  a.patient_id,
                   a.status, a.interpreter_id, a.interpreter_response, a.owner_user_id,
                   EXISTS (
                       SELECT 1 FROM patient_assignments assignment
@@ -13359,6 +13360,26 @@ pub async fn run_appointment_reminder_delivery_once(state: &AppState) -> i64 {
         let assigned_to_patient: bool = row.try_get("assigned_to_patient").unwrap_or(false);
         if reminder_recipient_refusal(&role, user_id, &appointment, assigned_to_patient).is_some() {
             continue;
+        }
+        // The reminder names the visit and its patient: an explicit deny on
+        // the patient holds it back (security review 2026-12-11, F-035).
+        let patient_id: Option<Uuid> = row.try_get("patient_id").unwrap_or_default();
+        if let Some(patient_id) = patient_id {
+            match crate::access::retain_notification_recipients(
+                &state.db,
+                &[user_id],
+                patient_id,
+                None,
+            )
+            .await
+            {
+                Ok(allowed) if !allowed.is_empty() => {}
+                Ok(_) => continue,
+                Err(error) => {
+                    tracing::error!(error = %error, %reminder_id, "check reminder recipient access");
+                    continue;
+                }
+            }
         }
         match deliver_appointment_reminder(state, reminder_id).await {
             Ok(Some(notification)) => {

@@ -82,6 +82,25 @@ async fn effective_notification_patient_filter(
     Ok((true, active_patient_ids))
 }
 
+/// The notification's patient: stamped on the row, from the source chat
+/// message, or from the entity it points at.
+const NOTIFICATION_PATIENT_SQL: &str = "COALESCE(n.patient_id, (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id), user_notification_patient(n.entity_type, n.entity_id))";
+
+/// Staff readers: a notice whose patient the reader's explicit rules now deny
+/// is hidden from the list, the unread count and both read marks — it names
+/// the patient and what happened to them (security review 2026-12-11, F-035,
+/// F-067, F-089, F-118). `TRUE` for portal logins (the portal filter covers
+/// them) and for the CEO.
+async fn staff_patient_not_denied_sql(
+    state: &AppState,
+    auth: &AuthUser,
+) -> Result<String, axum::response::Response> {
+    if auth.role == Role::Patient {
+        return Ok("TRUE".to_string());
+    }
+    crate::routes::patients::patient_not_denied_sql(state, auth, NOTIFICATION_PATIENT_SQL).await
+}
+
 /// `kind` is the stable code of a notification and `params` its facts; the
 /// staff and patient UI word it in the viewer's language from both
 /// (`frontend/src/lib/notification-copy.ts`). `title`/`body` are the English
@@ -102,9 +121,11 @@ async fn list_notifications(
         };
     let can_view_lead_names =
         auth.role.can(Capability::LeadsView) || auth.role.can(Capability::RiskReview);
-
-    match sqlx::query(
-        r#"SELECT n.id, n.kind, n.title, n.body,
+    let not_denied = match staff_patient_not_denied_sql(&state, &auth).await {
+        Ok(sql) => sql,
+        Err(resp) => return resp,
+    };
+    let list_sql = r#"SELECT n.id, n.kind, n.title, n.body,
                   CASE
                       WHEN $4::bool AND n.kind = 'risk_review_required' AND n.entity_type = 'lead' THEN
                           COALESCE(n.params, '{}'::jsonb) || jsonb_build_object(
@@ -141,14 +162,16 @@ async fn list_notifications(
                       dm.patient_id,
                       user_notification_patient(n.entity_type, n.entity_id)
                   ) = ANY($3::uuid[]))
-           ORDER BY n.created_at DESC LIMIT 50"#,
-    )
-    .bind(auth.user_id)
-    .bind(enforce_patient_filter)
-    .bind(&allowed_patient_ids)
-    .bind(can_view_lead_names)
-    .fetch_all(&state.db)
-    .await
+             AND /*staff_patient_not_denied*/TRUE
+           ORDER BY n.created_at DESC LIMIT 50"#
+        .replace("/*staff_patient_not_denied*/TRUE", &not_denied);
+    match sqlx::query(sqlx::AssertSqlSafe::<&str>(&list_sql))
+        .bind(auth.user_id)
+        .bind(enforce_patient_filter)
+        .bind(&allowed_patient_ids)
+        .bind(can_view_lead_names)
+        .fetch_all(&state.db)
+        .await
     {
         Ok(rows) => {
             let data: Vec<serde_json::Value> = rows
@@ -191,8 +214,11 @@ async fn unread_count(
             Ok(filter) => filter,
             Err(resp) => return resp,
         };
-    let count = match sqlx::query_scalar::<_, i64>(
-        r#"SELECT count(*)
+    let not_denied = match staff_patient_not_denied_sql(&state, &auth).await {
+        Ok(sql) => sql,
+        Err(resp) => return resp,
+    };
+    let count_sql = r#"SELECT count(*)
            FROM user_notifications n
            LEFT JOIN direct_messages dm ON dm.id = n.source_message_id
            WHERE n.user_id = $1 AND NOT n.is_read
@@ -214,13 +240,15 @@ async fn unread_count(
                       n.patient_id,
                       dm.patient_id,
                       user_notification_patient(n.entity_type, n.entity_id)
-                  ) = ANY($3::uuid[]))"#,
-    )
-    .bind(auth.user_id)
-    .bind(enforce_patient_filter)
-    .bind(&allowed_patient_ids)
-    .fetch_one(&state.db)
-    .await
+                  ) = ANY($3::uuid[]))
+             AND /*staff_patient_not_denied*/TRUE"#
+        .replace("/*staff_patient_not_denied*/TRUE", &not_denied);
+    let count = match sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe::<&str>(&count_sql))
+        .bind(auth.user_id)
+        .bind(enforce_patient_filter)
+        .bind(&allowed_patient_ids)
+        .fetch_one(&state.db)
+        .await
     {
         Ok(count) => count,
         Err(error) => {
@@ -245,8 +273,11 @@ async fn mark_read(
             Ok(filter) => filter,
             Err(resp) => return resp,
         };
-    let result = sqlx::query(
-        r#"UPDATE user_notifications n
+    let not_denied = match staff_patient_not_denied_sql(&state, &auth).await {
+        Ok(sql) => sql,
+        Err(resp) => return resp,
+    };
+    let mark_sql = r#"UPDATE user_notifications n
            SET is_read = true
            WHERE n.id = $1
              AND n.user_id = $2
@@ -268,14 +299,16 @@ async fn mark_read(
                       n.patient_id,
                       (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),
                       user_notification_patient(n.entity_type, n.entity_id)
-                  ) = ANY($4::uuid[]))"#,
-    )
-    .bind(id)
-    .bind(auth.user_id)
-    .bind(enforce_patient_filter)
-    .bind(&allowed_patient_ids)
-    .execute(&state.db)
-    .await;
+                  ) = ANY($4::uuid[]))
+             AND /*staff_patient_not_denied*/TRUE"#
+        .replace("/*staff_patient_not_denied*/TRUE", &not_denied);
+    let result = sqlx::query(sqlx::AssertSqlSafe::<&str>(&mark_sql))
+        .bind(id)
+        .bind(auth.user_id)
+        .bind(enforce_patient_filter)
+        .bind(&allowed_patient_ids)
+        .execute(&state.db)
+        .await;
     let outcome = match result {
         Ok(outcome) => outcome,
         Err(error) => {
@@ -311,8 +344,11 @@ async fn mark_all_read(
         };
     // Only what the portal shows for the selected child (or active non-expired
     // children when none is selected): other/expired children's notices stay untouched.
-    if let Err(error) = sqlx::query(
-        r#"UPDATE user_notifications n
+    let not_denied = match staff_patient_not_denied_sql(&state, &auth).await {
+        Ok(sql) => sql,
+        Err(resp) => return resp,
+    };
+    let mark_all_sql = r#"UPDATE user_notifications n
            SET is_read = true
            WHERE n.user_id = $1 AND NOT n.is_read
              AND (NOT $2::bool
@@ -333,13 +369,15 @@ async fn mark_all_read(
                       n.patient_id,
                       (SELECT dm.patient_id FROM direct_messages dm WHERE dm.id = n.source_message_id),
                       user_notification_patient(n.entity_type, n.entity_id)
-                  ) = ANY($3::uuid[]))"#,
-    )
-    .bind(auth.user_id)
-    .bind(enforce_patient_filter)
-    .bind(&allowed_patient_ids)
-    .execute(&state.db)
-    .await
+                  ) = ANY($3::uuid[]))
+             AND /*staff_patient_not_denied*/TRUE"#
+        .replace("/*staff_patient_not_denied*/TRUE", &not_denied);
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe::<&str>(&mark_all_sql))
+        .bind(auth.user_id)
+        .bind(enforce_patient_filter)
+        .bind(&allowed_patient_ids)
+        .execute(&state.db)
+        .await
     {
         tracing::error!(%error, user_id = %auth.user_id, "mark all notifications read");
         return err(

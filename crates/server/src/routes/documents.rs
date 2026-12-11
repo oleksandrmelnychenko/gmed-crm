@@ -39987,15 +39987,17 @@ async fn upload_my_document(
         "document_name": auto_name.trim(),
         "payment_proof": preset.kind == "payment_proof",
     });
-    let notification_rows = if preset.kind == "payment_proof" {
-        sqlx::query(
-            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
-               SELECT DISTINCT target.user_id, 'patient_upload', $2, $3, 'document', $1, $5
+    // The notice names the patient and the document (an identity scan among
+    // them): a recipient whose explicit rules deny the patient or the
+    // document is not told (security review 2026-12-11, F-118).
+    let candidate_recipients: Result<Vec<Uuid>, sqlx::Error> = if preset.kind == "payment_proof" {
+        sqlx::query_scalar(
+            r#"SELECT DISTINCT target.user_id
                FROM (
                     SELECT pa.user_id
                     FROM patient_assignments pa
                     JOIN users u ON u.id = pa.user_id
-                    WHERE pa.patient_id = $4
+                    WHERE pa.patient_id = $1
                       AND pa.revoked_at IS NULL
                       AND u.is_active = true
                       AND u.role IN ('patient_manager', 'ceo')
@@ -40004,35 +40006,63 @@ async fn upload_my_document(
                     FROM users u
                     WHERE u.is_active = true
                       AND u.role = 'billing'
-               ) AS target
-               RETURNING id, user_id"#,
+               ) AS target"#,
         )
-        .bind(document_id)
-        .bind("Patient payment proof uploaded")
-        .bind(notification_body)
         .bind(patient_id)
-        .bind(notification_params)
         .fetch_all(&state.db)
         .await
     } else {
-        sqlx::query(
-            r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
-               SELECT pa.user_id, 'patient_upload', $2, $3, 'document', $1, $5
+        sqlx::query_scalar(
+            r#"SELECT DISTINCT pa.user_id
                FROM patient_assignments pa
                JOIN users u ON u.id = pa.user_id
-               WHERE pa.patient_id = $4
+               WHERE pa.patient_id = $1
                  AND pa.revoked_at IS NULL
                  AND u.is_active = true
-                 AND u.role IN ('patient_manager', 'ceo')
-               RETURNING id, user_id"#,
+                 AND u.role IN ('patient_manager', 'ceo')"#,
         )
-        .bind(document_id)
-        .bind("Patient portal upload received")
-        .bind(notification_body)
         .bind(patient_id)
-        .bind(notification_params)
         .fetch_all(&state.db)
         .await
+    };
+    let notification_rows = match candidate_recipients {
+        Ok(candidates) => {
+            let retained = match patient_id {
+                Some(patient_id) => {
+                    access::retain_notification_recipients(
+                        &state.db,
+                        &candidates,
+                        patient_id,
+                        Some(document_id),
+                    )
+                    .await
+                }
+                None => Ok(candidates),
+            };
+            match retained {
+                Ok(recipients) => {
+                    sqlx::query(
+                        r#"INSERT INTO user_notifications (user_id, kind, title, body, entity_type, entity_id, params)
+                           SELECT recipient_id, 'patient_upload', $2, $3, 'document', $1, $4
+                           FROM unnest($5::uuid[]) AS recipient_id
+                           RETURNING id, user_id"#,
+                    )
+                    .bind(document_id)
+                    .bind(if preset.kind == "payment_proof" {
+                        "Patient payment proof uploaded"
+                    } else {
+                        "Patient portal upload received"
+                    })
+                    .bind(notification_body)
+                    .bind(notification_params)
+                    .bind(&recipients)
+                    .fetch_all(&state.db)
+                    .await
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Err(error) => Err(error),
     };
 
     if let Ok(notification_rows) = notification_rows {

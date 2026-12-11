@@ -493,6 +493,78 @@ pub async fn staff_user_denied_patient_view(
     ))
 }
 
+/// The recipients of a staff notification that names `patient_id` (and, when
+/// given, `document_id`) whose explicit rules still let them view it, in the
+/// given order without duplicates (security review 2026-12-11, F-035, F-067,
+/// F-089, F-118). An explicit `Deny` on the patient or on the document drops
+/// the recipient; the role baseline (and the IT admin's system boundary) is
+/// left to the caller's own recipient query. Portal logins pass unchanged:
+/// their isolation is the portal filter's. A recipient whose rules cannot be
+/// resolved is dropped (fail closed).
+pub async fn retain_notification_recipients(
+    pool: &DbPool,
+    recipients: &[Uuid],
+    patient_id: Uuid,
+    document_id: Option<Uuid>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    if recipients.is_empty() {
+        return Ok(Vec::new());
+    }
+    let roles: std::collections::HashMap<Uuid, String> =
+        sqlx::query_as::<_, (Uuid, String)>("SELECT id, role FROM users WHERE id = ANY($1)")
+            .bind(recipients)
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .collect();
+    let mut seen = HashSet::new();
+    let mut allowed = Vec::with_capacity(recipients.len());
+    for &user_id in recipients {
+        if !seen.insert(user_id) {
+            continue;
+        }
+        let Some(role) = roles.get(&user_id).and_then(|role| Role::parse(role)) else {
+            continue;
+        };
+        if matches!(role, Role::Ceo | Role::Patient) {
+            allowed.push(user_id);
+            continue;
+        }
+        let mut requests = vec![ResourceAccessRequest {
+            resource_type: ResourceType::Patient,
+            resource_id: patient_id,
+            capability: AccessCapability::View,
+            is_medical: false,
+        }];
+        if let Some(document_id) = document_id {
+            requests.push(ResourceAccessRequest {
+                resource_type: ResourceType::Document,
+                resource_id: document_id,
+                capability: AccessCapability::View,
+                is_medical: false,
+            });
+        }
+        let mut denied = false;
+        for request in requests {
+            match resolve_explicit_resource_access(pool, user_id, role, request).await {
+                Ok(ResourceAccessDecision::Deny(_)) => denied = true,
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, %user_id, %patient_id, "resolve notification recipient access");
+                    denied = true;
+                }
+            }
+            if denied {
+                break;
+            }
+        }
+        if !denied {
+            allowed.push(user_id);
+        }
+    }
+    Ok(allowed)
+}
+
 /// Checks whether a staff user (identified by `user_id` and `role`) currently
 /// holds read access to `patient_id`, honoring both direct user and profile
 /// access rules as well as active `patient_assignments`.

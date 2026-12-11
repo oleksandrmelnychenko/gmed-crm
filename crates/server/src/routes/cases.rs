@@ -3202,7 +3202,7 @@ async fn resolve_medication_expiry_notification_recipients(
     state: &AppState,
     patient_id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    let assigned = sqlx::query_scalar(
+    let assigned: Vec<Uuid> = sqlx::query_scalar(
         r#"SELECT pa.user_id
            FROM patient_assignments pa
            JOIN users u ON u.id = pa.user_id
@@ -3215,12 +3215,18 @@ async fn resolve_medication_expiry_notification_recipients(
     .bind(patient_id)
     .fetch_all(&state.db)
     .await?;
+    // The notice names the patient and the medication: a manager whose
+    // explicit rules deny the patient is not told, and the fallback steps in
+    // when none is left (security review 2026-12-11, F-089).
+    let assigned: Vec<Uuid> =
+        crate::access::retain_notification_recipients(&state.db, &assigned, patient_id, None)
+            .await?;
 
     if !assigned.is_empty() {
         return Ok(assigned);
     }
 
-    let fallback = sqlx::query_scalar(
+    let fallback: Vec<Uuid> = sqlx::query_scalar(
         r#"SELECT id
            FROM users
            WHERE is_active = true
@@ -3229,13 +3235,15 @@ async fn resolve_medication_expiry_notification_recipients(
                WHEN 'ceo' THEN 0
                ELSE 1
            END,
-           created_at
-           LIMIT 1"#,
+           created_at"#,
     )
-    .fetch_optional(&state.db)
+    .fetch_all(&state.db)
     .await?;
+    let fallback =
+        crate::access::retain_notification_recipients(&state.db, &fallback, patient_id, None)
+            .await?;
 
-    Ok(fallback.into_iter().collect())
+    Ok(fallback.into_iter().take(1).collect())
 }
 
 async fn load_patient_medication_expiry_candidates(

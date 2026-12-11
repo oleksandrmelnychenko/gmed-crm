@@ -21,5 +21,6 @@ mod patient_resource_access_api;
 mod patient_vaccinations_api;
 mod portal_access_request_api;
 mod portal_subscription_gate_api;
+mod security_review_notification_deny_api;
 mod security_review_patient_deny_api;
 mod support;

@@ -97,26 +97,48 @@ pub struct ValidityNoticeReport {
 
 /// Staff told about a document of a patient: the patient managers assigned
 /// to the patient, else every patient manager, else the CEO (the recipients
-/// of the other patient notices, [`crate::services::coming_of_age`]).
-const RECIPIENTS_SQL: &str = r#"
-    WITH assigned AS (
-        SELECT u.id FROM patient_assignments pa
-        JOIN users u ON u.id = pa.user_id
-        WHERE pa.patient_id = $1 AND pa.revoked_at IS NULL
-          AND u.is_active AND u.role = 'patient_manager'
-    ), managers AS (
-        SELECT id FROM users
-        WHERE is_active AND role = 'patient_manager'
-          AND NOT EXISTS (SELECT 1 FROM assigned)
-    ), fallback AS (
-        SELECT id FROM users
-        WHERE is_active AND role = 'ceo'
-          AND NOT EXISTS (SELECT 1 FROM assigned)
-          AND NOT EXISTS (SELECT 1 FROM managers)
-    )
-    SELECT id FROM assigned
-    UNION SELECT id FROM managers
-    UNION SELECT id FROM fallback"#;
+/// of the other patient notices, [`crate::services::coming_of_age`]). Tried
+/// tier by tier; a recipient whose explicit rules deny the patient or the
+/// document is not a candidate, so the next tier is told instead
+/// (security review 2026-12-11, F-067).
+const RECIPIENT_TIERS_SQL: [&str; 3] = [
+    r#"SELECT u.id FROM patient_assignments pa
+       JOIN users u ON u.id = pa.user_id
+       WHERE pa.patient_id = $1 AND pa.revoked_at IS NULL
+         AND u.is_active AND u.role = 'patient_manager'
+       ORDER BY pa.assigned_at, u.id"#,
+    r#"SELECT id FROM users
+       WHERE is_active AND role = 'patient_manager' AND $1::uuid IS NOT NULL
+       ORDER BY created_at, id"#,
+    r#"SELECT id FROM users
+       WHERE is_active AND role = 'ceo' AND $1::uuid IS NOT NULL
+       ORDER BY created_at, id"#,
+];
+
+async fn resolve_recipients(
+    state: &AppState,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    patient_id: Uuid,
+    document_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    for sql in RECIPIENT_TIERS_SQL {
+        let candidates: Vec<Uuid> = sqlx::query_scalar(sql)
+            .bind(patient_id)
+            .fetch_all(&mut **tx)
+            .await?;
+        let allowed = crate::access::retain_notification_recipients(
+            &state.db,
+            &candidates,
+            patient_id,
+            Some(document_id),
+        )
+        .await?;
+        if !allowed.is_empty() {
+            return Ok(allowed);
+        }
+    }
+    Ok(Vec::new())
+}
 
 /// Documents of patients whose date is within the window or passed and
 /// that were not told at the stage due. Only the newest version of an active
@@ -240,10 +262,7 @@ async fn notify_document(
     };
     let document_name: String = row.try_get("auto_name")?;
     let days_left = (valid_until - today).num_days();
-    let recipients: Vec<Uuid> = sqlx::query_scalar(RECIPIENTS_SQL)
-        .bind(patient_id)
-        .fetch_all(&mut *tx)
-        .await?;
+    let recipients = resolve_recipients(state, &mut tx, patient_id, document_id).await?;
     let (title, body) = if stage == STATUS_EXPIRED {
         (
             format!("Document of {label} expires"),
