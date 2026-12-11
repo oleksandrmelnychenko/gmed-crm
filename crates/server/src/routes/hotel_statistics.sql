@@ -40,6 +40,7 @@ WITH bookings AS (
         WHERE assignment.patient_id = booking.patient_id
           AND assignment.user_id = $4 AND assignment.revoked_at IS NULL
     ))
+      AND __PATIENT_NOT_DENIED__
       AND starts_at IS NOT NULL
       AND (starts_at AT TIME ZONE 'Europe/Berlin')::date BETWEEN $1 AND $2
 )

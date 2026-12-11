@@ -3438,7 +3438,7 @@ async fn get_provider(
         load_doctors_json(&state, &auth, &linked_patient_scope, provider_id),
         load_services_json(&state, provider_id),
         load_provider_patients_json(&state, &linked_patient_scope, provider_id, None),
-        load_provider_interactions_json(&state, &linked_patient_scope, provider_id, None),
+        load_provider_interactions_json(&state, &auth, &linked_patient_scope, provider_id, None),
         load_provider_templates_json(&state, provider_id),
         load_provider_specializations_json(&state, provider_id),
         load_provider_insurances_json(&state, provider_id),
@@ -4783,6 +4783,7 @@ async fn get_doctor(
                 linked.restricted || linked_patients.len() != original_patient_count;
             let interactions = match load_provider_interactions_json(
                 &state,
+                &auth,
                 &linked_patient_scope,
                 provider_id,
                 Some(doctor_id),
@@ -10497,16 +10498,28 @@ async fn load_provider_patients_json(
 
 async fn load_provider_interactions_json(
     state: &AppState,
+    auth: &AuthUser,
     scope: &LinkedPatientScope,
     provider_id: Uuid,
     doctor_id: Option<Uuid>,
 ) -> Result<Vec<serde_json::Value>, axum::response::Response> {
-    if scope.none {
+    // The interpreter roles get no interaction rows (other interpreters'
+    // visits, notes and order-line prices).
+    if scope.none || provider_prices_hidden(auth.role) {
         return Ok(Vec::new());
     }
+    // Security review F-085: an appointment row is admitted by the same
+    // row scope as the appointment API (`access::AppointmentScope`: all,
+    // own interpreter visit, owned visit, team context, patient assignment;
+    // a Concierge task on the patient does not open its visits), in SQL and
+    // before the LIMIT. A medical visit is a blocked slot for the Concierge
+    // (`appointments::is_blocked_slot`, provider hidden), so it is not listed
+    // under the provider at all.
+    let appointment_scope = crate::access::AppointmentScope::for_role(auth.role);
+    let awaits_first_interpreter = crate::access::APPOINTMENT_AWAITS_FIRST_INTERPRETER_SQL;
     // `$8` (finance only) keeps order lines alone: appointment title, type,
     // location and notes and concierge service notes are not finance data.
-    let rows = sqlx::query(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"SELECT kind, interaction_id, patient_uuid, patient_id, patient_name, doctor_id, doctor_name,
                   order_id, order_number, status, title, appointment_type, location, notes,
                   occurred_at, quantity, unit_price, currency
@@ -10535,6 +10548,23 @@ async fn load_provider_interactions_json(
                 LEFT JOIN orders o ON o.id = a.order_id
                 WHERE a.provider_id = $1
                   AND ($2::uuid IS NULL OR a.doctor_id = $2)
+                  AND NOT ($15::boolean AND a.appointment_type = 'medical')
+                  AND (
+                      $9::boolean
+                      OR ($13::boolean AND a.interpreter_id = $10)
+                      OR ($11::boolean AND a.owner_user_id = $10)
+                      OR ($14::boolean AND (
+                          a.interpreter_id IS NOT NULL
+                          OR EXISTS (SELECT 1 FROM interpreter_reports report WHERE report.appointment_id = a.id)
+                          OR {awaits_first_interpreter}
+                      ))
+                      OR ($12::boolean AND EXISTS (
+                          SELECT 1 FROM patient_assignments assignment
+                          WHERE assignment.patient_id = a.patient_id
+                            AND assignment.user_id = $10
+                            AND assignment.revoked_at IS NULL
+                      ))
+                  )
 
                 UNION ALL
 
@@ -10605,8 +10635,8 @@ async fn load_provider_interactions_json(
                )
              )
            ORDER BY occurred_at DESC, patient_name, title
-           LIMIT 200"#,
-    )
+           LIMIT 200"#
+    )))
     .bind(provider_id)
     .bind(doctor_id)
     .bind(scope.requires_assignment)
@@ -10615,6 +10645,13 @@ async fn load_provider_interactions_json(
     .bind(&scope.record_rule_ids)
     .bind(scope.all_decision)
     .bind(scope.finance_only)
+    .bind(appointment_scope.all)
+    .bind(auth.user_id)
+    .bind(appointment_scope.as_owner)
+    .bind(appointment_scope.via_patient_assignment)
+    .bind(appointment_scope.as_interpreter)
+    .bind(appointment_scope.interpreter_team)
+    .bind(crate::routes::appointments::is_blocked_slot(auth, "medical"))
     .fetch_all(&state.db)
     .await
     .map_err(|e| {

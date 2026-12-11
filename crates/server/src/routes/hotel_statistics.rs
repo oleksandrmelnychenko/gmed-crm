@@ -52,6 +52,54 @@ fn allowed_to_write(auth: &AuthUser) -> Result<(), Response> {
     auth.require_capability(Capability::HotelsEdit)
 }
 
+/// Whether an explicit rule denies the caller viewing or editing the patient
+/// of a hotel booking (security review F-036). The patient is resolved as in
+/// the report: the linked operational task of a concierge service decides.
+/// An unknown booking is not denied here; the write itself answers 404/409.
+async fn booking_patient_denied(
+    state: &AppState,
+    auth: &AuthUser,
+    source: &str,
+    id: Uuid,
+) -> Result<bool, Response> {
+    let patient_id = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT CASE WHEN linked.service_kind IS NULL THEN cs.patient_id ELSE linked.patient_id END
+           FROM concierge_services cs
+           LEFT JOIN LATERAL (
+               SELECT task.* FROM tasks task
+               WHERE task.concierge_service_id = cs.id AND task.deleted_at IS NULL
+               ORDER BY (task.service_kind IS NOT NULL) DESC,
+                        (task.task_scope = 'concierge_operational') DESC, task.created_at, task.id LIMIT 1
+           ) linked ON true
+           WHERE $1 = 'service' AND cs.id = $2
+             AND (CASE WHEN linked.service_kind IS NULL THEN cs.patient_id ELSE linked.patient_id END) IS NOT NULL
+           UNION ALL
+           SELECT patient_id FROM tasks
+           WHERE $1 = 'task' AND id = $2 AND patient_id IS NOT NULL
+           LIMIT 1"#,
+    )
+    .bind(source)
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|cause| {
+        tracing::error!(error = %cause, "resolve hotel booking patient");
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate patient access",
+        )
+    })?;
+    match patient_id {
+        Some(patient_id) => {
+            crate::routes::appointments::patient_denied_by_explicit_rule(
+                state, auth, patient_id, true,
+            )
+            .await
+        }
+        None => Ok(false),
+    }
+}
+
 fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
@@ -182,7 +230,18 @@ async fn workspace(
         Ok(scope) => scope,
         Err(response) => return response,
     };
-    let result = sqlx::query_scalar::<_, Value>(include_str!("hotel_statistics.sql"))
+    // Explicit patient deny rules (security review F-036) apply before the
+    // rows leave the database. Only typed ids are inlined.
+    let patient_not_denied =
+        match crate::routes::patients::patient_not_denied_sql(&state, &auth, "booking.patient_id")
+            .await
+        {
+            Ok(sql) => sql,
+            Err(response) => return response,
+        };
+    let sql =
+        include_str!("hotel_statistics.sql").replace("__PATIENT_NOT_DENIED__", &patient_not_denied);
+    let result = sqlx::query_scalar::<_, Value>(sqlx::AssertSqlSafe::<&str>(&sql))
         .bind(period.from)
         .bind(period.to)
         .bind(auth.role != Role::PatientManager)
@@ -300,6 +359,16 @@ async fn update_breakfast(
             "Invalid breakfast details",
         );
     }
+    match booking_patient_denied(&state, &auth, &source, id).await {
+        Ok(false) => {}
+        Ok(true) => {
+            return error(
+                StatusCode::CONFLICT,
+                "Booking unavailable or currency changed; refresh the report",
+            );
+        }
+        Err(response) => return response,
+    }
     // Only a fixed identifier is substituted; all request values are bound parameters.
     let key = if source == "service" {
         "concierge_service_id"
@@ -398,6 +467,11 @@ async fn update_rooms(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Room count must be between 1 and 1000, or null",
         );
+    }
+    match booking_patient_denied(&state, &auth, &source, id).await {
+        Ok(false) => {}
+        Ok(true) => return error(StatusCode::NOT_FOUND, "Hotel booking not found"),
+        Err(response) => return response,
     }
     // Scope and source identity are checked in the mutation itself, including task-only bookings.
     let result = sqlx::query_scalar::<_, Uuid>(

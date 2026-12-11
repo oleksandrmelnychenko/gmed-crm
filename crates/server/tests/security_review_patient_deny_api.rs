@@ -865,3 +865,260 @@ async fn package_assignment_honours_a_deny_and_a_closed_order() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
 }
+
+async fn seed_appointment(
+    pool: &PgPool,
+    patient: Uuid,
+    provider: Uuid,
+    appointment_type: &str,
+    title: &str,
+    notes: &str,
+    days_ago: i32,
+) {
+    sqlx::query(
+        r#"INSERT INTO appointments (
+               patient_id, provider_id, appointment_type, title, location, notes,
+               date, status, created_by
+           ) VALUES ($1, $2, $3, $4, 'Hidden room', $5, CURRENT_DATE - $6, 'planned',
+                     (SELECT created_by FROM patients WHERE id = $1))"#,
+    )
+    .bind(patient)
+    .bind(provider)
+    .bind(appointment_type)
+    .bind(title)
+    .bind(notes)
+    .bind(days_ago)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// F-085: the provider's interaction history admits each visit by the
+/// appointment row scope in SQL, before the LIMIT. A Concierge task on a
+/// patient does not open that patient's visits, and a medical visit (a
+/// blocked slot for the Concierge) is not listed under the provider.
+#[tokio::test]
+async fn provider_interactions_follow_the_visit_scope_of_the_caller() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let concierge = seed_user(&pool, &tag, "concierge").await;
+    let task_only = seed_patient(&pool, admin, &tag, "T").await;
+    let assigned = seed_patient(&pool, admin, &tag, "S").await;
+    assign(&pool, assigned, concierge, admin).await;
+    sqlx::query(
+        r#"INSERT INTO tasks (title, assigned_to, assigned_by, patient_id)
+           VALUES ('Deny concierge task', $1, $2, $3)"#,
+    )
+    .bind(concierge)
+    .bind(admin)
+    .bind(task_only)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let provider: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO providers (name, provider_type, address_city, fachbereich, address_country)
+           VALUES ($1, 'non_medical', 'Berlin', 'Transfer', 'Germany')
+           RETURNING id"#,
+    )
+    .bind(format!("Deny transfer {tag}"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let task_note = format!("TaskOnlyNote{tag}");
+    let open_title = format!("AssignedVisit{tag}");
+    let medical_note = format!("MedicalNote{tag}");
+    let medical_title = format!("MedicalTitle{tag}");
+    seed_appointment(
+        &pool,
+        task_only,
+        provider,
+        "non_medical",
+        "Task visit",
+        &task_note,
+        1,
+    )
+    .await;
+    seed_appointment(
+        &pool,
+        assigned,
+        provider,
+        "non_medical",
+        &open_title,
+        "open note",
+        2,
+    )
+    .await;
+    seed_appointment(
+        &pool,
+        assigned,
+        provider,
+        "medical",
+        &medical_title,
+        &medical_note,
+        3,
+    )
+    .await;
+
+    let token = bearer(concierge, "concierge");
+    let (status, text) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/providers/{provider}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let body: Value = serde_json::from_str(&text).unwrap();
+    let interactions = body["interactions"].as_array().unwrap();
+    assert_eq!(interactions.len(), 1, "{text}");
+    assert_eq!(interactions[0]["title"], open_title);
+    for hidden in [&task_note, &medical_note, &medical_title] {
+        assert!(!text.contains(hidden.as_str()), "{hidden} leaked: {text}");
+    }
+
+    // The CEO keeps the whole history.
+    let (status, text) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/providers/{provider}"),
+        &bearer(admin, "ceo"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let body: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(body["interactions"].as_array().unwrap().len(), 3, "{text}");
+}
+
+async fn seed_hotel_task(
+    pool: &PgPool,
+    admin: Uuid,
+    patient: Uuid,
+    tag: &str,
+    suffix: &str,
+) -> Uuid {
+    sqlx::query_scalar(
+        r#"INSERT INTO tasks (
+               title, assigned_to, assigned_by, patient_id, task_kind, task_scope,
+               service_kind, vendor_name, starts_at, ends_at, currency
+           ) VALUES ($1, $2, $2, $3, 'event', 'concierge_operational',
+                     'hotel', $4, now(), now() + INTERVAL '2 days', 'EUR')
+           RETURNING id"#,
+    )
+    .bind(format!("Deny hotel {tag} {suffix}"))
+    .bind(admin)
+    .bind(patient)
+    .bind(format!("Hotel {suffix}{tag}"))
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// F-036: the hotel report leaves out a patient the caller is denied, and
+/// its room and breakfast details are not changed for a patient whose view
+/// or edit is denied.
+#[tokio::test]
+async fn hotel_report_honours_patient_denies_for_listing_and_details() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let concierge = seed_user(&pool, &tag, "concierge").await;
+    let open = seed_patient(&pool, admin, &tag, "A").await;
+    let denied = seed_patient(&pool, admin, &tag, "B").await;
+    let edit_denied = seed_patient(&pool, admin, &tag, "C").await;
+    let open_task = seed_hotel_task(&pool, admin, open, &tag, "A").await;
+    let denied_task = seed_hotel_task(&pool, admin, denied, &tag, "B").await;
+    let edit_denied_task = seed_hotel_task(&pool, admin, edit_denied, &tag, "C").await;
+    deny(&pool, concierge, "concierge", denied, admin).await;
+    sqlx::query(
+        r#"INSERT INTO staff_user_access_rules (
+               user_id, granted_for_role, resource_type, scope_type,
+               resource_id, capability, effect, granted_by
+           ) VALUES ($1, 'concierge', 'patient', 'record', $2, 'edit', 'deny', $3)"#,
+    )
+    .bind(concierge)
+    .bind(edit_denied)
+    .bind(admin)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let token = bearer(concierge, "concierge");
+    let today = chrono::Utc::now().date_naive();
+    let period = format!(
+        "from={}&to={}",
+        today - chrono::Duration::days(2),
+        today + chrono::Duration::days(2)
+    );
+    let (status, text) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/stats/reports/hotels?{period}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains(&last_name(&tag, "A")), "{text}");
+    assert!(text.contains(&last_name(&tag, "C")), "{text}");
+    assert!(!text.contains(&last_name(&tag, "B")), "{text}");
+    assert!(!text.contains(&denied_task.to_string()), "{text}");
+
+    let breakfast = json!({
+        "breakfast_mode": "included",
+        "breakfast_count": 2,
+        "breakfast_payer": "unknown"
+    });
+    for task in [denied_task, edit_denied_task] {
+        let (status, text) = call(
+            &app,
+            "PUT",
+            &format!("/api/v1/stats/reports/hotels/task/{task}/rooms"),
+            &token,
+            Some(json!({ "room_count": 2 })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+        let (status, text) = call(
+            &app,
+            "PUT",
+            &format!("/api/v1/stats/reports/hotels/task/{task}/breakfast"),
+            &token,
+            Some(breakfast.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{text}");
+        let details: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM hotel_stay_statistics_details WHERE task_id = $1",
+        )
+        .bind(task)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(details, 0, "no details written for {task}");
+    }
+
+    let (status, text) = call(
+        &app,
+        "PUT",
+        &format!("/api/v1/stats/reports/hotels/task/{open_task}/rooms"),
+        &token,
+        Some(json!({ "room_count": 2 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let (status, text) = call(
+        &app,
+        "PUT",
+        &format!("/api/v1/stats/reports/hotels/task/{open_task}/breakfast"),
+        &token,
+        Some(breakfast),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+}
