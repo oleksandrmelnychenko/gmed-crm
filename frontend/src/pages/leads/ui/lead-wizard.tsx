@@ -9980,7 +9980,9 @@ ${serviceCommentLines.join("\n")}`
               <Section
                 icon={draftIsMinor ? Baby : SquareUserRound}
                 title={draftIsMinor ? tx("Личные данные ребёнка", "Persönliche Daten des Kindes") : tx("Личные данные", "Persönliche Daten")}
-                accessory={isRepeatIntake ? null : (
+                // A repeat order of a known patient offers the same choice:
+                // the patient fills the request in the cabinet (owner 2026-12-11).
+                accessory={(
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     {leadId && !leadConverted ? (
                       <Button
@@ -10014,7 +10016,7 @@ ${serviceCommentLines.join("\n")}`
                   </div>
                 )}
               >
-              {step1Portal.modeFailed && !isRepeatIntake ? (
+              {step1Portal.modeFailed ? (
                 <p role="alert" className="mb-3 text-xs font-medium text-destructive" data-testid="step1-fill-mode-error">
                   {tx("Выбор «кто заполняет» не сохранён. Попробуйте ещё раз.", "Die Auswahl, wer ausfüllt, wurde nicht gespeichert. Bitte erneut versuchen.")}
                 </p>
@@ -10022,7 +10024,7 @@ ${serviceCommentLines.join("\n")}`
               {step1Portal.patientUpdatedAt ? (
                 <PatientUpdatedBanner at={step1Portal.patientUpdatedAt} onClose={step1Portal.dismissPatientUpdate} tx={tx} />
               ) : null}
-              {isRepeatIntake ? null : <Step1PortalSummary intake={step1Portal.intake} tx={tx} />}
+              <Step1PortalSummary intake={step1Portal.intake} tx={tx} />
               {masterOpenIssues.length > 0 && validationContext?.kind !== "master" && !masterValidationAttempted ? (
                 // The fields the stepper counts as open, named here (A-4); "Показать
                 // поля" marks each of them and leads to the first.
