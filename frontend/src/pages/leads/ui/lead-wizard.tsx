@@ -129,6 +129,7 @@ import {
 } from "lucide-react";
 import { ZoomableImage } from "@/pages/documents/ui/floating-viewer/zoomable-image";
 import { DetachDocumentButton } from "@/pages/documents/ui/floating-viewer/detach-document-button";
+import { trackSessionWindow } from "@/lib/session-bound-resources";
 import { rememberPreviewList, takePreviewList } from "./wizard/document-preview-list";
 
 import { AdminSectionTitle, AdminSheetScaffold, SheetFormFooter } from "@/components/admin-page-patterns";
@@ -14635,6 +14636,7 @@ ${serviceCommentLines.join("\n")}`
                         const previewWindow = window.open(documentPreview.url, "_blank");
                         if (previewWindow) {
                           previewWindow.opener = null;
+                          trackSessionWindow(previewWindow);
                           return;
                         }
                         setDocumentPreviewError(tx(

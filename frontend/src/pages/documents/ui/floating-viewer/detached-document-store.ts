@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { onSessionEnd } from "@/lib/session-bound-resources";
+
 export type DetachedDocumentRef = { id: string; title: string };
 
 export type DetachedDocument = {
@@ -39,6 +41,9 @@ export function closeDetachedDocument() {
   current = null;
   emit();
 }
+
+// The window belongs to the signed-in account: a sign-out or another account closes it.
+onSessionEnd(closeDetachedDocument);
 
 function subscribe(listener: () => void) {
   listeners.add(listener);

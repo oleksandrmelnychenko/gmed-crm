@@ -15,6 +15,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * dialog asks whether the user is still there.
  */
 const ACTIVITY_KEY = "gmed_last_activity";
+/**
+ * The last limit this browser was given by the server, so that a session
+ * restored after a browser restart is checked before `/me` names it again.
+ */
+const LIMIT_KEY = "gmed_idle_logout_minutes";
 const CHECK_INTERVAL_MS = 30_000;
 const WARNING_CHECK_INTERVAL_MS = 1_000;
 const MIN_CHECK_DELAY_MS = 250;
@@ -106,10 +111,39 @@ export function createIdleTracker(options: IdleTrackerOptions): IdleTracker {
 
   write(lastSeen);
 
+  const check = () => {
+    if (ended) return CHECK_INTERVAL_MS;
+    const at = now();
+    const phase = idlePhase(Math.max(lastSeen, options.readStamp() ?? 0), at, options.limitMinutes);
+    if (phase.kind === "expired") {
+      ended = true;
+      setWarning(null);
+      options.onIdle();
+      return CHECK_INTERVAL_MS;
+    }
+    if (phase.kind === "warning") {
+      setWarning(phase.deadline);
+      return WARNING_CHECK_INTERVAL_MS;
+    }
+    setWarning(null);
+    // Wake up when the warning is due, so it opens a full two minutes early.
+    return phase.warningAt === null
+      ? CHECK_INTERVAL_MS
+      : Math.min(CHECK_INTERVAL_MS, Math.max(MIN_CHECK_DELAY_MS, phase.warningAt - at));
+  };
+
   return {
     activity() {
       if (ended || warningDeadline !== null) return;
-      lastSeen = now();
+      // The first input after a sleep past the limit (or into the warning)
+      // must not revive the session: the phase is checked before it counts.
+      const at = now();
+      const phase = idlePhase(Math.max(lastSeen, options.readStamp() ?? 0), at, options.limitMinutes);
+      if (phase.kind !== "active") {
+        check();
+        return;
+      }
+      lastSeen = at;
       if (lastSeen - lastWritten >= WRITE_THROTTLE_MS) write(lastSeen);
     },
     stayActive() {
@@ -118,26 +152,7 @@ export function createIdleTracker(options: IdleTrackerOptions): IdleTracker {
       write(lastSeen);
       setWarning(null);
     },
-    check() {
-      if (ended) return CHECK_INTERVAL_MS;
-      const at = now();
-      const phase = idlePhase(Math.max(lastSeen, options.readStamp() ?? 0), at, options.limitMinutes);
-      if (phase.kind === "expired") {
-        ended = true;
-        setWarning(null);
-        options.onIdle();
-        return CHECK_INTERVAL_MS;
-      }
-      if (phase.kind === "warning") {
-        setWarning(phase.deadline);
-        return WARNING_CHECK_INTERVAL_MS;
-      }
-      setWarning(null);
-      // Wake up when the warning is due, so it opens a full two minutes early.
-      return phase.warningAt === null
-        ? CHECK_INTERVAL_MS
-        : Math.min(CHECK_INTERVAL_MS, Math.max(MIN_CHECK_DELAY_MS, phase.warningAt - at));
-    },
+    check,
   };
 }
 
@@ -159,6 +174,42 @@ function writeLastActivity(value: number) {
   }
 }
 
+function rememberIdleLimit(minutes: number) {
+  try {
+    window.localStorage.setItem(LIMIT_KEY, String(minutes));
+  } catch {
+    /* Storage unavailable: the build-time limit is used at the next start. */
+  }
+}
+
+/** The limit the server last gave this browser (`idle_logout_minutes`), if any. */
+export function rememberedIdleLogoutMinutes(): number | null {
+  try {
+    return asMinutes(window.localStorage.getItem(LIMIT_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/** A session ended on purpose: the next sign-in starts a fresh idle period. */
+export function forgetLastActivity() {
+  try {
+    window.localStorage.removeItem(ACTIVITY_KEY);
+  } catch {
+    /* Storage unavailable. */
+  }
+}
+
+/**
+ * Whether the stored session has been idle past the limit: checked before a
+ * stored session is restored or its token refreshed (a browser restart, a
+ * laptop waking up), so that neither extends a session that already ended.
+ * No stamp counts as not expired.
+ */
+export function isStoredSessionIdleExpired(limitMinutes: number, now = Date.now()): boolean {
+  return isIdleExpired(readLastActivity(), now, limitMinutes);
+}
+
 export interface IdleLogoutState {
   /** When the session ends unless the user continues; null while no warning is due. */
   warningDeadline: number | null;
@@ -174,6 +225,7 @@ export function useIdleLogout(active: boolean, onIdle: () => void, limitMinutes:
   }, [onIdle]);
 
   useEffect(() => {
+    if (active) rememberIdleLimit(limitMinutes);
     if (!active || limitMinutes <= 0) return undefined;
 
     let timer = 0;

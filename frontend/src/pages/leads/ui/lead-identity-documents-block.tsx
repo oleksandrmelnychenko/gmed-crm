@@ -1,11 +1,18 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Download, Eye, LoaderCircle, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { StatusChip } from "@/components/ui/status-chip";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
-import { downloadDocumentFile, openDocumentPreview } from "@/pages/documents/data/document-api";
+import {
+  createDocumentPreviewObjectUrl,
+  downloadDocumentFile,
+  revokeDocumentPreviewObjectUrl,
+  type DocumentPreviewObjectUrl,
+} from "@/pages/documents/data/document-api";
+import { DocumentPreviewSurface } from "@/pages/documents/ui/document-preview-surface";
 
 import { fetchLeadPayerLink, type StaffPayerQuestionnaire } from "../data/lead-payer-link-api";
 import { fetchLeadPortalIntake, type LeadPortalIntake, type LeadRepresentative } from "../data/lead-portal-intake-api";
@@ -104,6 +111,18 @@ export function LeadIdentityDocumentsBlock({
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
+  // Identity scans open in this page, not in a tab of their own: the view and
+  // its blob URL end with the page, i.e. with the session (F-116).
+  const [preview, setPreview] = useState<(DocumentPreviewObjectUrl & { id: string; title: string }) | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+  const closePreview = useCallback(() => {
+    if (previewUrlRef.current) {
+      revokeDocumentPreviewObjectUrl(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreview(null);
+  }, []);
+  useEffect(() => closePreview, [closePreview]);
 
   const load = useCallback(async () => {
     setState({ kind: "loading" });
@@ -131,21 +150,14 @@ export function LeadIdentityDocumentsBlock({
   const count = identityDocumentCount(groups);
 
   const open = async (file: IdentityDocumentFile) => {
-    // The tab is opened with the click, before the file arrives, so the
-    // browser does not block it as a popup. With "noopener" `window.open`
-    // returns null even when the tab opened, so it is detached afterwards.
-    const previewWindow = window.open("", "_blank");
-    if (previewWindow) previewWindow.opener = null;
     setBusy(`open-${file.id}`);
     setActionError("");
     try {
-      await openDocumentPreview(
-        file.id,
-        tx("Браузер заблокировал окно просмотра — разрешите всплывающие окна или скачайте файл", "Der Browser hat das Vorschaufenster blockiert – Pop-ups erlauben oder die Datei herunterladen"),
-        previewWindow,
-      );
+      const next = await createDocumentPreviewObjectUrl(file.id);
+      closePreview();
+      previewUrlRef.current = next.url;
+      setPreview({ ...next, id: file.id, title: file.file_name || "—" });
     } catch (error) {
-      previewWindow?.close();
       setActionError(leadErrorMessage(error, tx, tx("Не удалось открыть файл", "Datei konnte nicht geöffnet werden")));
     } finally {
       setBusy(null);
@@ -240,6 +252,22 @@ export function LeadIdentityDocumentsBlock({
           <p role="alert" className={cn("text-xs font-medium text-destructive")}>{actionError}</p>
         ) : null}
       </div>
+      <Dialog open={Boolean(preview)} onOpenChange={(nextOpen) => !nextOpen && closePreview()}>
+        <DialogContent
+          className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-auto max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:w-[min(94vw,1200px)] sm:max-w-[1200px]"
+          data-testid="lead-identity-preview"
+        >
+          <DialogHeader className="shrink-0 border-b border-border/70 px-4 py-3 pr-14 sm:px-5">
+            <DialogTitle className="truncate text-base">{preview?.title ?? ""}</DialogTitle>
+            <DialogDescription className="sr-only">{tx("Просмотр документа", "Dokumentvorschau")}</DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-muted p-3">
+            {preview ? (
+              <DocumentPreviewSurface preview={preview} title={preview.title} className="h-full min-h-[260px] w-full" />
+            ) : null}
+          </div>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

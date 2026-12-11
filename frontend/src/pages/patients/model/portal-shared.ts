@@ -20,6 +20,7 @@ import {
   type PortalLang,
 } from "@/lib/portal-i18n";
 import { knownDocumentCodeLabel } from "@/lib/required-document-labels";
+import { trackSessionWindow } from "@/lib/session-bound-resources";
 import {
   createPreviewObjectUrlFromFile,
   type DocumentPreviewObjectUrl,
@@ -1933,6 +1934,8 @@ function openBlobPreview(blob: Blob, previewWindow?: Window | null) {
   } catch {
     // Detached or sandboxed handles may reject mutating opener.
   }
+  // The tab ends with the session (sign-out, idle, another account).
+  trackSessionWindow(targetWindow);
   const url = URL.createObjectURL(pdfBlob);
   targetWindow.location.href = url;
   window.setTimeout(() => URL.revokeObjectURL(url), BLOB_REVOKE_DELAY_MS);

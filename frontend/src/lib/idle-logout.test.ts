@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { formatIdleCountdown, idleWarningText } from "@/components/idle-warning-dialog";
 
@@ -7,8 +7,11 @@ import {
   DEFAULT_IDLE_LOGOUT_MINUTES,
   IDLE_WARNING_MS,
   createIdleTracker,
+  forgetLastActivity,
   idlePhase,
   isIdleExpired,
+  isStoredSessionIdleExpired,
+  rememberedIdleLogoutMinutes,
   resolveIdleLogoutMinutes,
 } from "./idle-logout";
 
@@ -151,5 +154,69 @@ describe("idle logout", () => {
     expect(formatIdleCountdown(IDLE_WARNING_MS)).toBe("2:00");
     expect(formatIdleCountdown(61_500)).toBe("1:02");
     expect(formatIdleCountdown(-5)).toBe("0:00");
+  });
+
+  it("the first input after a sleep past the limit signs out instead of reviving the session (F-124)", () => {
+    const { clock, storage, onIdle, tracker } = harness(15);
+    const stampBefore = storage.stamp;
+    clock.now += 16 * MINUTE; // the computer slept, no check ran
+    tracker.activity();
+    expect(onIdle).toHaveBeenCalledTimes(1);
+    expect(storage.stamp).toBe(stampBefore);
+  });
+
+  it("input after a sleep into the warning window opens the warning, not a fresh period", () => {
+    const { clock, onIdle, warnings, tracker } = harness(15);
+    const start = clock.now;
+    clock.now = start + 14 * MINUTE;
+    tracker.activity();
+    expect(warnings).toEqual([start + 15 * MINUTE]);
+    clock.now = start + 15 * MINUTE;
+    tracker.check();
+    expect(onIdle).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("idle limit across a browser restart (F-124)", () => {
+  function stubStorage(entries: Record<string, string> = {}) {
+    const values = new Map(Object.entries(entries));
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+        removeItem: (key: string) => values.delete(key),
+      },
+    });
+    return values;
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("a stored session idle past the limit is not restored", () => {
+    const now = 10_000_000;
+    stubStorage({ gmed_last_activity: String(now - 121 * MINUTE) });
+    expect(isStoredSessionIdleExpired(120, now)).toBe(true);
+    expect(isStoredSessionIdleExpired(180, now)).toBe(false);
+    // 0 = the timer is off.
+    expect(isStoredSessionIdleExpired(0, now)).toBe(false);
+  });
+
+  it("no stamp or a cleared stamp does not count as idle", () => {
+    const values = stubStorage({ gmed_last_activity: "1" });
+    expect(isStoredSessionIdleExpired(120, 10_000_000)).toBe(true);
+    forgetLastActivity();
+    expect(values.has("gmed_last_activity")).toBe(false);
+    expect(isStoredSessionIdleExpired(120, 10_000_000)).toBe(false);
+  });
+
+  it("remembers the last server limit for the next start", () => {
+    stubStorage({ gmed_idle_logout_minutes: "45" });
+    expect(rememberedIdleLogoutMinutes()).toBe(45);
+    stubStorage({ gmed_idle_logout_minutes: "junk" });
+    expect(rememberedIdleLogoutMinutes()).toBeNull();
+    stubStorage();
+    expect(rememberedIdleLogoutMinutes()).toBeNull();
   });
 });

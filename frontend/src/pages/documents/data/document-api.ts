@@ -1,4 +1,5 @@
 import { apiFetch, apiFetchFile } from "@/lib/api";
+import { trackSessionObjectUrl, trackSessionWindow, untrackSessionObjectUrl } from "@/lib/session-bound-resources";
 
 import type {
   AppointmentOption,
@@ -192,10 +193,13 @@ function openBlobPreviewWindow(previewWindow: Window | null, blob: Blob) {
   const openedWindow = previewWindow ?? window.open("", "_blank");
   if (!openedWindow) return false;
   openedWindow.opener = null;
+  // The tab and its URL end with the session (sign-out, idle, another account).
+  trackSessionWindow(openedWindow);
   const objectUrl = URL.createObjectURL(blob);
+  trackSessionObjectUrl(objectUrl);
   openedWindow.location.href = objectUrl;
   window.setTimeout(
-    () => URL.revokeObjectURL(objectUrl),
+    () => revokeDocumentPreviewObjectUrl(objectUrl),
     OBJECT_URL_REVOCATION_DELAY_MS,
   );
   return true;
@@ -270,10 +274,12 @@ export async function createPreviewObjectUrlFromFile(file: {
     file.filename ?? undefined,
   );
   const previewType = previewBlob.type || "application/octet-stream";
+  const url = URL.createObjectURL(previewBlob);
+  trackSessionObjectUrl(url);
 
   return {
     contentType: previewType,
-    url: URL.createObjectURL(previewBlob),
+    url,
     ...(previewType === "application/pdf"
       ? { pdfData: await previewBlob.arrayBuffer() }
       : {}),
@@ -287,6 +293,7 @@ export async function createDocumentPreviewObjectUrl(
 }
 
 export function revokeDocumentPreviewObjectUrl(url: string) {
+  untrackSessionObjectUrl(url);
   URL.revokeObjectURL(url);
 }
 

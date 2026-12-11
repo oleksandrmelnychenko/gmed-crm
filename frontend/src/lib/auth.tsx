@@ -22,9 +22,17 @@ import {
   usesCookieRefreshTransport,
 } from "@/lib/auth-storage";
 import { SessionIdleWarning } from "@/components/idle-warning-dialog";
-import { resolveIdleLogoutMinutes, useIdleLogout } from "@/lib/idle-logout";
+import { subscribeCrossTabSession } from "@/lib/cross-tab-session";
+import {
+  forgetLastActivity,
+  isStoredSessionIdleExpired,
+  rememberedIdleLogoutMinutes,
+  resolveIdleLogoutMinutes,
+  useIdleLogout,
+} from "@/lib/idle-logout";
 import { getLang, uiText, useLang, type Lang } from "@/lib/i18n";
 import { clearSecurePersistedState } from "@/lib/secure-persist";
+import { releaseSessionResources } from "@/lib/session-bound-resources";
 import { reconcilePortalPatientSelection, selectPortalPatient, type PortalPatient } from "@/lib/portal-patient-context";
 
 export interface User {
@@ -195,13 +203,26 @@ async function saveTokens(tokens: AuthTokens) {
   clearApiCache();
 }
 
-async function clearTokens() {
+/**
+ * Drops what this tab holds of the signed-in account: cached reads, the
+ * portal's patient choice, pending sign-ins, and the document tabs, blob URLs
+ * and viewers opened in the session. Shared storage is left alone.
+ */
+function clearTabSessionState() {
   markApiSessionEnded(true);
   pendingPollSecrets.clear();
   selectPortalPatient("", null);
+  clearApiCache();
+  releaseSessionResources();
+}
+
+async function clearTokens() {
+  clearTabSessionState();
   await clearPersistedAuthTokens();
   clearApiCache();
   clearSecurePersistedState();
+  // The next sign-in starts a fresh idle period.
+  forgetLastActivity();
   // Scrub any residual chat/E2E, realtime replay cursor, or portal cache keys on sign-out.
   try {
     for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
@@ -226,6 +247,34 @@ async function clearTokens() {
     }
   } catch {
     /* IndexedDB unavailable */
+  }
+}
+
+/** The idle limit of a session restored before `/me` has named it again. */
+function restoredSessionIdleLimit() {
+  return rememberedIdleLogoutMinutes() ?? resolveIdleLogoutMinutes(import.meta.env.VITE_IDLE_LOGOUT_MINUTES);
+}
+
+/** Ends the session on the server (the access token, else the refresh cookie). */
+async function revokeServerSession(accessToken: string | null) {
+  try {
+    const response = await fetchWithApiTimeout(buildApiUrl("/auth/logout"), {
+      method: "POST",
+      credentials: usesCookieRefreshTransport() ? "include" : "same-origin",
+      headers: accessToken
+        ? { Authorization: `Bearer ${accessToken}` }
+        : undefined,
+    });
+    // An expired access token is refused: the refresh cookie still names
+    // the session, so it is ended by that.
+    if (!response.ok && usesCookieRefreshTransport()) {
+      await fetchWithApiTimeout(buildApiUrl("/auth/logout-session"), {
+        method: "POST",
+        credentials: "include",
+      });
+    }
+  } catch {
+    // Ignore network errors on logout and clear local session anyway.
   }
 }
 
@@ -357,6 +406,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       let nextUser: User | null = null;
       const storedUserId = getAccessTokenSubject(accessToken);
 
+      // A session left idle past the limit (the browser was closed, the
+      // computer slept) is not restored or refreshed: it ended (F-124).
+      if (isStoredSessionIdleExpired(restoredSessionIdleLimit())) {
+        await revokeServerSession(accessToken);
+        await clearTokens();
+        if (!cancelled) {
+          dispatchAuthState({
+            user: null,
+            loading: false,
+            signOut: { reason: "idle", userId: storedUserId },
+          });
+        }
+        return;
+      }
+
       try {
         nextUser = await fetchMe(accessToken);
       } catch {
@@ -443,6 +507,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     let refreshing = false;
     let refreshTimer: number | null = null;
+    const idleLimit = resolveIdleLogoutMinutes(import.meta.env.VITE_IDLE_LOGOUT_MINUTES, user.idle_logout_minutes);
 
     const clearRefreshTimer = () => {
       if (refreshTimer !== null) {
@@ -487,6 +552,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     async function refreshAndReschedule() {
       if (refreshing || cancelled) return;
+      // Waking up past the idle limit: the idle sign-out follows, a refresh
+      // would only extend the ended session.
+      if (isStoredSessionIdleExpired(idleLimit)) return;
       refreshing = true;
       const nextAccessToken = await refreshAuthSession();
       refreshing = false;
@@ -532,6 +600,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     };
   }, [user]);
+
+  // A sign-out or another account's sign-in in another tab: this tab drops
+  // the shown account's data at once and the shell goes to the sign-in (F-038).
+  const currentUserId = user?.id ?? null;
+  useEffect(() => {
+    if (!currentUserId) return undefined;
+    return subscribeCrossTabSession(currentUserId, getAccessToken, () => {
+      clearTabSessionState();
+      dispatchAuthState({
+        user: null,
+        loading: false,
+        signOut: { reason: "explicit", userId: currentUserId },
+      });
+    });
+  }, [currentUserId]);
 
   const authRequestInit = (): RequestInit =>
     usesCookieRefreshTransport()
@@ -683,23 +766,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     markApiSessionEnded(true);
 
     try {
-      const response = await fetchWithApiTimeout(buildApiUrl("/auth/logout"), {
-        method: "POST",
-        credentials: usesCookieRefreshTransport() ? "include" : "same-origin",
-        headers: accessToken
-          ? { Authorization: `Bearer ${accessToken}` }
-          : undefined,
-      });
-      // An expired access token is refused: the refresh cookie still names
-      // the session, so it is ended by that.
-      if (!response.ok && usesCookieRefreshTransport()) {
-        await fetchWithApiTimeout(buildApiUrl("/auth/logout-session"), {
-          method: "POST",
-          credentials: "include",
-        });
-      }
-    } catch {
-      // Ignore network errors on logout and clear local session anyway.
+      await revokeServerSession(accessToken);
     } finally {
       try {
         await clearTokens();

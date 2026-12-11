@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { apiFetch, apiFetchFile } from "@/lib/api";
+import { releaseSessionResources } from "@/lib/session-bound-resources";
 
 import {
   createDocumentPreviewObjectUrl,
@@ -124,6 +125,34 @@ describe("document preview API", () => {
     expect(openSpy).toHaveBeenCalledWith("", "_blank");
     expect(opened.opener).toBeNull();
     expect(opened.location.href).toBe("blob:inline-preview");
+  });
+
+  it("closes the preview tab and revokes its URL when the session ends (F-116)", async () => {
+    releaseSessionResources();
+    const opened = { opener: {} as unknown, closed: false, location: { href: "" }, close: vi.fn() };
+    vi.stubGlobal("window", { open: vi.fn(() => opened), setTimeout: vi.fn() });
+    apiFetchFileMock.mockResolvedValue({
+      blob: new Blob(["%PDF-1.7"], { type: "application/pdf" }),
+      contentType: "application/pdf",
+    });
+
+    await openDocumentPreview("id-scan", "blocked");
+    expect(opened.close).not.toHaveBeenCalled();
+
+    releaseSessionResources();
+    expect(opened.close).toHaveBeenCalledTimes(1);
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:inline-preview");
+  });
+
+  it("revokes an in-app preview URL still open when the session ends", async () => {
+    releaseSessionResources();
+    apiFetchFileMock.mockResolvedValue({
+      blob: new Blob(["image"], { type: "image/png" }),
+      contentType: "image/png",
+    });
+    const preview = await createDocumentPreviewObjectUrl("id-scan-image");
+    releaseSessionResources();
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith(preview.url);
   });
 
   it("reports a blocked popup", async () => {
