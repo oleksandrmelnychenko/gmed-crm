@@ -540,6 +540,7 @@ async fn patient_text_messages_can_use_e2e_envelopes() {
     .execute(&pool)
     .await
     .unwrap();
+    support::backfill_legacy_chat_patients(&pool).await;
 
     let (status, conversation) = json_request(
         &app,
@@ -652,6 +653,7 @@ async fn patient_attachments_can_use_e2e_envelopes() {
     .execute(&pool)
     .await
     .unwrap();
+    support::backfill_legacy_chat_patients(&pool).await;
 
     let (status, downloaded) = bytes_request(
         &app,
@@ -1266,6 +1268,7 @@ async fn old_e2e_text_is_converted_once_by_a_participant() {
     .fetch_one(pool)
     .await
     .unwrap();
+    support::backfill_legacy_chat_patients(pool).await;
     let message_id = row.try_get::<Uuid, _>("id").unwrap().to_string();
     let created_at = row
         .try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")
@@ -1535,6 +1538,7 @@ async fn old_e2e_attachment_is_converted_after_its_caption() {
     .await
     .unwrap()
     .to_string();
+    support::backfill_legacy_chat_patients(pool).await;
 
     let attachment_path = format!("/api/v1/messages/{message_id}/convert-attachment-from-e2e");
     let upload_plaintext = |auth: &str, bytes: &[u8], key: Option<&str>| {
@@ -2413,6 +2417,7 @@ async fn legacy_plaintext_attachment_is_migrated_before_download() {
     .fetch_one(&pool)
     .await
     .unwrap();
+    support::backfill_legacy_chat_patients(&pool).await;
 
     let (migrated, _) =
         gmed_server::routes::messages::migrate_legacy_chat_attachments_batch(&ctx.state).await;

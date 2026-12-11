@@ -893,3 +893,16 @@ impl Drop for TestDatabaseBackend {
         .join();
     }
 }
+
+/// Tags legacy chat messages (inserted without `patient_id`) with their
+/// patient where it follows unambiguously: the same backfill the release
+/// migration runs (security review F-017/F-020). Idempotent.
+#[allow(dead_code)]
+pub async fn backfill_legacy_chat_patients(pool: &PgPool) {
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/20261211143000_direct_messages_patient_backfill.sql"
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+}

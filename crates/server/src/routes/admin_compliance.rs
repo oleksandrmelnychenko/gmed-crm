@@ -944,11 +944,12 @@ async fn load_patient_export_chat_logins(
         sqlx::query(
             r#"SELECT u.id, u.name,
                       pa.revoked_at IS NULL
+                      -- Ever another record, an ended one too (F-017): an
+                      -- untagged message may be about that other child.
                       AND NOT EXISTS (
                           SELECT 1 FROM patient_assignments other
                           WHERE other.user_id = u.id
                             AND other.patient_id <> $1
-                            AND other.revoked_at IS NULL
                       )
                       AND NOT EXISTS (
                           SELECT 1 FROM leads l
@@ -1234,6 +1235,8 @@ pub(crate) async fn build_patient_export_payload(
     let messages = if portal_login.is_some() {
         // Portal Art. 15 export: only this login's own thread scoped to this
         // child (never another child's messages on a multi-child guardian).
+        // Untagged legacy messages the backfill could not attribute stay out
+        // (security review F-017): the verified patient id binds the export.
         require_patient_export_section(
             sqlx::query(
                 r#"SELECT dm.id, dm.from_user, dm.to_user, dm.message, dm.message_ciphertext,
@@ -1246,7 +1249,7 @@ pub(crate) async fn build_patient_export_payload(
                LEFT JOIN users fu ON fu.id = dm.from_user
                LEFT JOIN users tu ON tu.id = dm.to_user
                WHERE (dm.from_user = ANY($1::uuid[]) OR dm.to_user = ANY($1::uuid[]))
-                 AND (dm.patient_id IS NULL OR dm.patient_id = $2)
+                 AND dm.patient_id = $2
                ORDER BY dm.created_at DESC"#,
             )
             .bind(&patient_user_ids)

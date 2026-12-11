@@ -11967,6 +11967,11 @@ async fn update_relation(
     if birth_date != birth_before {
         identity_changed.push("birth_date");
     }
+    // The parents' logins this relation names before the change: a change of
+    // the type or the link may end their representation of the child (F-129).
+    let named_logins = logins_named_by_relation_in_tx(&mut transaction, patient_uuid, relation_id)
+        .await
+        .map_err(|error| relation_write_failed(error, FAILED))?;
     if citizenships != citizenships_before {
         identity_changed.push("citizenships");
     }
@@ -12030,10 +12035,20 @@ async fn update_relation(
         FAILED,
     )
     .await?;
+    let access_ended = end_access_of_former_representatives_in_tx(
+        &mut transaction,
+        patient_uuid,
+        &named_logins,
+        auth.user_id,
+        json!({ "relation_id": relation_id, "change": "relation_updated" }),
+    )
+    .await
+    .map_err(|error| relation_write_failed(error, FAILED))?;
     transaction
         .commit()
         .await
         .map_err(|error| relation_write_failed(error, FAILED))?;
+    publish_guardian_access_ended(&state, auth.user_id, patient_uuid, &access_ended).await;
 
     // Field names only for the identity data (append-only audit log).
     state.audit_sender.try_send(audit::domain_event(
@@ -12232,6 +12247,9 @@ async fn delete_relation(
     if count > 0 {
         return Err(relation_in_use_response(count));
     }
+    let named_logins = logins_named_by_relation_in_tx(&mut transaction, patient_uuid, relation_id)
+        .await
+        .map_err(|error| relation_write_failed(error, FAILED))?;
     sqlx::query("DELETE FROM patient_relations WHERE patient_id = $1 AND id = $2")
         .bind(patient_uuid)
         .bind(relation_id)
@@ -12250,10 +12268,22 @@ async fn delete_relation(
         FAILED,
     )
     .await?;
+    // A parent or guardian removed from the child's record keeps no portal
+    // access to the child (security review F-129).
+    let access_ended = end_access_of_former_representatives_in_tx(
+        &mut transaction,
+        patient_uuid,
+        &named_logins,
+        auth.user_id,
+        json!({ "relation_id": relation_id, "change": "relation_deleted" }),
+    )
+    .await
+    .map_err(|error| relation_write_failed(error, FAILED))?;
     transaction
         .commit()
         .await
         .map_err(|error| relation_write_failed(error, FAILED))?;
+    publish_guardian_access_ended(&state, auth.user_id, patient_uuid, &access_ended).await;
 
     state.audit_sender.try_send(audit::domain_event(
         "delete_patient_relation",
@@ -15275,10 +15305,173 @@ struct RevokeRequest {
     user_id: Uuid,
 }
 
-/// Ends a parent's or guardian's portal access to one converted child: the
-/// child's `lead_guardian` assignment and the guardian access on the child's
-/// converted request, in one transaction with the audit row. The login and
-/// its access to other children stay. Only the roles that issue portal
+/// `patient_assignments.revoked_reason` / `lead_portal_access.revoked_reason`
+/// of a parent's access to one child that staff ended by hand.
+pub(crate) const GUARDIAN_ACCESS_REVOKED_BY_STAFF: &str = "revoked_by_staff";
+
+/// Ends a parent's or guardian's portal access to one converted child inside
+/// the caller's transaction: the child's `lead_guardian` assignment and the
+/// guardian access on the child's converted and repeat requests, with the
+/// audit row. The login and its access to other children stay. A staff
+/// revocation and a custody / representation change (security review F-129)
+/// both end it here, so the access never outlives the change. The
+/// assignment is marked as revoked by a person, so a later conversion does
+/// not bring it back by itself; staff issue it again explicitly.
+/// Returns `None` when the login held no active access to the child.
+pub(crate) async fn end_guardian_child_access_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    patient_id: Uuid,
+    user_id: Uuid,
+    actor: Uuid,
+    reason: &str,
+    cause: Value,
+) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
+    let revoked = sqlx::query(
+        r#"UPDATE patient_assignments
+           SET revoked_at = now(), manually_revoked_at = now(), revoked_by = $3,
+               revoked_reason = $4
+           WHERE patient_id = $1 AND user_id = $2 AND source = 'lead_guardian'
+             AND revoked_at IS NULL"#,
+    )
+    .bind(patient_id)
+    .bind(user_id)
+    .bind(actor)
+    .bind(reason)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if revoked == 0 {
+        return Ok(None);
+    }
+    let accesses: Vec<Uuid> = sqlx::query_scalar(
+        r#"UPDATE lead_portal_access a
+           SET revoked_at = now(), revoked_by = $3, revoked_reason = $4
+           FROM leads l
+           WHERE l.id = a.lead_id
+             AND (l.converted_patient_id = $1 OR l.repeat_patient_id = $1)
+             AND a.user_id = $2 AND a.kind = 'guardian' AND a.revoked_at IS NULL
+           RETURNING a.id"#,
+    )
+    .bind(patient_id)
+    .bind(user_id)
+    .bind(actor)
+    .bind(reason)
+    .fetch_all(&mut **tx)
+    .await?;
+    audit::write_in_transaction(
+        tx,
+        &audit::domain_event(
+            "revoke_guardian_child_access",
+            Some(actor),
+            "patient",
+            Some(patient_id),
+            json!({
+                "revoked_user_id": user_id,
+                "source": "lead_guardian",
+                "reason": reason,
+                "cause": cause,
+                "lead_portal_access_ids": accesses,
+            }),
+        ),
+    )
+    .await?;
+    Ok(Some(accesses))
+}
+
+/// After a change of the patient's relations: the parents' and guardians'
+/// logins in `candidates` that no relation of type parent / mother / father /
+/// guardian of the patient names any more lose their access to this child
+/// ([`end_guardian_child_access_in_tx`], reason `custody_changed`). A
+/// relation names a login through the request contact it was converted
+/// from (`source_contact_id` = the access's `trusted_contact_id`) or through
+/// the person's own patient record the login holds (`related_patient_id`).
+/// Returns the logins whose access ended.
+pub(crate) async fn end_access_of_former_representatives_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    patient_id: Uuid,
+    candidates: &[Uuid],
+    actor: Uuid,
+    cause: Value,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let unrepresented: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        r#"SELECT DISTINCT pa.user_id
+           FROM patient_assignments pa
+           WHERE pa.patient_id = $1 AND pa.user_id = ANY($2)
+             AND pa.source = 'lead_guardian' AND pa.revoked_at IS NULL
+             AND NOT EXISTS (
+                 SELECT 1 FROM patient_relations pr
+                 WHERE pr.patient_id = $1
+                   AND pr.relation_type IN ('parent', 'mother', 'father', 'guardian')
+                   AND {RELATION_NAMES_LOGIN_SQL}
+             )"#
+    )))
+    .bind(patient_id)
+    .bind(candidates)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut ended = Vec::new();
+    for user_id in unrepresented {
+        if end_guardian_child_access_in_tx(
+            tx,
+            patient_id,
+            user_id,
+            actor,
+            crate::routes::lead_representatives::ACCESS_REVOKED_CUSTODY_CHANGED,
+            cause.clone(),
+        )
+        .await?
+        .is_some()
+        {
+            ended.push(user_id);
+        }
+    }
+    Ok(ended)
+}
+
+/// SQL condition: the relation `pr` of the patient `pr.patient_id` names the
+/// login `pa.user_id` (see [`end_access_of_former_representatives_in_tx`]).
+const RELATION_NAMES_LOGIN_SQL: &str = r#"(
+    (pr.source_contact_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM lead_portal_access named
+        JOIN leads named_lead ON named_lead.id = named.lead_id
+        WHERE named.user_id = pa.user_id AND named.kind = 'guardian'
+          AND named.trusted_contact_id = pr.source_contact_id
+          AND (named_lead.converted_patient_id = pr.patient_id
+               OR named_lead.repeat_patient_id = pr.patient_id)
+    ))
+    OR (pr.related_patient_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM patient_assignments own
+        WHERE own.user_id = pa.user_id AND own.patient_id = pr.related_patient_id
+          AND own.source <> 'lead_guardian' AND own.revoked_at IS NULL
+    ))
+)"#;
+
+/// The parents' and guardians' logins with access to the patient whom the
+/// relation `relation_id` names (before a change of it).
+pub(crate) async fn logins_named_by_relation_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    patient_id: Uuid,
+    relation_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        r#"SELECT DISTINCT pa.user_id
+           FROM patient_assignments pa
+           JOIN patient_relations pr ON pr.patient_id = pa.patient_id AND pr.id = $2
+           WHERE pa.patient_id = $1 AND pa.source = 'lead_guardian' AND pa.revoked_at IS NULL
+             AND pr.relation_type IN ('parent', 'mother', 'father', 'guardian')
+             AND {RELATION_NAMES_LOGIN_SQL}"#
+    )))
+    .bind(patient_id)
+    .bind(relation_id)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+/// Ends a parent's or guardian's portal access to one converted child
+/// ([`end_guardian_child_access_in_tx`]). Only the roles that issue portal
 /// access (CEO, patient manager).
 async fn revoke_guardian_child_access(
     state: &AppState,
@@ -15301,64 +15494,25 @@ async fn revoke_guardian_child_access(
     };
     let result = async {
         let mut tx = state.db.begin().await?;
-        let revoked = sqlx::query(
-            r#"UPDATE patient_assignments
-               SET revoked_at = now(), manually_revoked_at = now(), revoked_by = $3
-               WHERE patient_id = $1 AND user_id = $2 AND source = 'lead_guardian'
-                 AND revoked_at IS NULL"#,
+        let ended = end_guardian_child_access_in_tx(
+            &mut tx,
+            patient_id,
+            user_id,
+            auth.user_id,
+            GUARDIAN_ACCESS_REVOKED_BY_STAFF,
+            Value::Null,
         )
-        .bind(patient_id)
-        .bind(user_id)
-        .bind(auth.user_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if revoked == 0 {
+        .await?;
+        if ended.is_none() {
             return Ok::<_, sqlx::Error>(false);
         }
-        let accesses: Vec<Uuid> = sqlx::query_scalar(
-            r#"UPDATE lead_portal_access a
-               SET revoked_at = now(), revoked_by = $3, revoked_reason = 'revoked_by_staff'
-               FROM leads l
-               WHERE l.id = a.lead_id AND l.converted_patient_id = $1
-                 AND a.user_id = $2 AND a.kind = 'guardian' AND a.revoked_at IS NULL
-               RETURNING a.id"#,
-        )
-        .bind(patient_id)
-        .bind(user_id)
-        .bind(auth.user_id)
-        .fetch_all(&mut *tx)
-        .await?;
-        audit::write_in_transaction(
-            &mut tx,
-            &audit::domain_event(
-                "revoke_guardian_child_access",
-                Some(auth.user_id),
-                "patient",
-                Some(patient_id),
-                json!({
-                    "revoked_user_id": user_id,
-                    "source": "lead_guardian",
-                    "lead_portal_access_ids": accesses,
-                }),
-            ),
-        )
-        .await?;
         tx.commit().await?;
         Ok(true)
     }
     .await;
     match result {
         Ok(true) => {
-            crate::realtime::publish_patient_event_with_targets(
-                state,
-                Some(auth.user_id),
-                "patient.assignment_revoked",
-                patient_id,
-                vec![user_id],
-                json!({ "revoked_user_id": user_id }),
-            )
-            .await;
+            publish_guardian_access_ended(state, auth.user_id, patient_id, &[user_id]).await;
             Json(json!({"ok": true})).into_response()
         }
         Ok(false) => err(
@@ -15366,6 +15520,26 @@ async fn revoke_guardian_child_access(
             "Assignment not found or already revoked",
         ),
         Err(error) => failed(error),
+    }
+}
+
+/// Tells the logins whose access to the patient ended (after the commit).
+pub(crate) async fn publish_guardian_access_ended(
+    state: &AppState,
+    actor: Uuid,
+    patient_id: Uuid,
+    user_ids: &[Uuid],
+) {
+    for user_id in user_ids {
+        crate::realtime::publish_patient_event_with_targets(
+            state,
+            Some(actor),
+            "patient.assignment_revoked",
+            patient_id,
+            vec![*user_id],
+            json!({ "revoked_user_id": user_id }),
+        )
+        .await;
     }
 }
 

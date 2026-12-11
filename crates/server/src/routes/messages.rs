@@ -1282,7 +1282,7 @@ async fn list_conversations(
                 attachment_filename
             FROM direct_messages
             WHERE (from_user = $1 OR to_user = $1)
-              AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
+              AND ($2::uuid IS NULL OR patient_id = $2)
               -- A closed cabinet lists only the kept conversations.
               AND ($2::uuid IS NULL OR portal_item_visible($2, 'chat', (CASE WHEN from_user = $1 THEN to_user ELSE from_user END)::text))
               AND deleted_at IS NULL
@@ -1308,7 +1308,7 @@ async fn list_conversations(
                   FROM direct_messages
                  WHERE from_user = l.peer
                    AND to_user = $1
-                   AND ($2::uuid IS NULL OR patient_id IS NULL OR patient_id = $2)
+                   AND ($2::uuid IS NULL OR patient_id = $2)
                    AND NOT is_read
                    AND deleted_at IS NULL
                    AND redacted_at IS NULL
@@ -1375,7 +1375,7 @@ async fn list_conversations(
                                          FROM direct_messages
                                         WHERE from_user = $2
                                           AND to_user = $1
-                                          AND (patient_id IS NULL OR patient_id = ANY($3))
+                                          AND patient_id = ANY($3)
                                           AND NOT is_read
                                           AND deleted_at IS NULL
                                           AND redacted_at IS NULL
@@ -1383,7 +1383,7 @@ async fn list_conversations(
                                  FROM direct_messages
                                 WHERE ((from_user = $1 AND to_user = $2)
                                        OR (from_user = $2 AND to_user = $1))
-                                  AND (patient_id IS NULL OR patient_id = ANY($3))
+                                  AND patient_id = ANY($3)
                                   AND deleted_at IS NULL
                                   AND redacted_at IS NULL
                                   AND (expires_at IS NULL OR expires_at > now())
@@ -1556,7 +1556,7 @@ async fn get_conversation(
                   attachment_converted_from_e2e_at, attachment_converted_by
            FROM direct_messages
            WHERE ((from_user = $1 AND to_user = $2) OR (from_user = $2 AND to_user = $1))
-             AND ($6::uuid[] IS NULL OR patient_id IS NULL OR patient_id = ANY($6))
+             AND ($6::uuid[] IS NULL OR patient_id = ANY($6))
              AND deleted_at IS NULL
              AND redacted_at IS NULL
              AND (expires_at IS NULL OR expires_at > now())
@@ -1949,7 +1949,7 @@ async fn delete_message(
                   AND from_user = $1
                   AND to_user = $2
                   AND deleted_at IS NULL
-                  AND ($4::uuid[] IS NULL OR patient_id IS NULL OR patient_id = ANY($4))
+                  AND ($4::uuid[] IS NULL OR patient_id = ANY($4))
                 FOR UPDATE
            ), updated AS (
                UPDATE direct_messages AS dm
@@ -2147,9 +2147,7 @@ async fn load_convertible_message_peer(
     };
     let allowed_patient_ids =
         ensure_message_peer_access_with_patient_scope(state, auth, peer_id).await?;
-    if let (Some(allowed), Some(pid)) = (allowed_patient_ids.as_deref(), msg_patient_id)
-        && !allowed.contains(&pid)
-    {
+    if !message_in_patient_scope(allowed_patient_ids.as_deref(), msg_patient_id) {
         return Err(err(StatusCode::NOT_FOUND, "Message not found"));
     }
     Ok((peer_id, from_user, to_user))
@@ -3315,9 +3313,7 @@ async fn download_file(
             Ok(scope) => scope,
             Err(resp) => return resp,
         };
-    if let (Some(allowed), Some(pid)) = (allowed_patient_ids.as_deref(), msg_patient_id)
-        && !allowed.contains(&pid)
-    {
+    if !message_in_patient_scope(allowed_patient_ids.as_deref(), msg_patient_id) {
         return err(StatusCode::NOT_FOUND, "File not found");
     }
 
@@ -3432,7 +3428,7 @@ async fn mark_conversation_read(
              read_at = COALESCE(read_at, now())
          WHERE from_user = $2
            AND to_user = $1
-           AND ($3::uuid[] IS NULL OR patient_id IS NULL OR patient_id = ANY($3))
+           AND ($3::uuid[] IS NULL OR patient_id = ANY($3))
            AND NOT is_read
            AND deleted_at IS NULL
            AND redacted_at IS NULL
@@ -3571,7 +3567,7 @@ async fn mark_all_conversations_read(
                SET is_read = true,
                    read_at = COALESCE(read_at, now())
                WHERE to_user = $1
-                 AND (patient_id IS NULL OR patient_id = $2)
+                 AND patient_id = $2
                  AND portal_item_visible($2, 'chat', from_user::text)
                  AND NOT is_read
                  AND deleted_at IS NULL
@@ -3707,7 +3703,7 @@ async fn mark_all_conversations_read(
                        read_at = COALESCE(read_at, now())
                    WHERE from_user = $2
                      AND to_user = $1
-                     AND ($3::uuid[] IS NULL OR patient_id IS NULL OR patient_id = ANY($3))
+                     AND ($3::uuid[] IS NULL OR patient_id = ANY($3))
                      AND NOT is_read
                      AND deleted_at IS NULL
                      AND redacted_at IS NULL
@@ -3820,7 +3816,7 @@ async fn unread_total(
                ON sender.id = dm.from_user
               AND sender.is_active = true
             WHERE dm.to_user = $1
-              AND ($2::uuid IS NULL OR dm.patient_id IS NULL OR dm.patient_id = $2)
+              AND ($2::uuid IS NULL OR dm.patient_id = $2)
               AND NOT dm.is_read
               AND dm.deleted_at IS NULL
               AND dm.redacted_at IS NULL
@@ -3893,9 +3889,7 @@ async fn unread_total(
         let Some(allowed_patients) = scope else {
             continue;
         };
-        if let (Some(allowed), Some(pid)) = (allowed_patients.as_deref(), msg_patient_id)
-            && !allowed.contains(&pid)
-        {
+        if !message_in_patient_scope(allowed_patients.as_deref(), msg_patient_id) {
             continue;
         }
         count += group_count;
@@ -4058,6 +4052,20 @@ async fn has_explicit_patient_deny(
                 "Failed to validate chat permissions",
             )
         })
+}
+
+/// Whether a message belongs to a patient-scoped conversation
+/// ([`ensure_message_peer_access_with_patient_scope`]): with a scope, only a
+/// message tagged with one of its patients. An untagged message the
+/// backfill could not attribute to one patient stays hidden there, so a
+/// parent with access to one child never sees another child's history,
+/// preview or file (security review F-017/F-020). Staff among themselves
+/// (no scope) see their messages as before.
+fn message_in_patient_scope(scope: Option<&[Uuid]>, message_patient: Option<Uuid>) -> bool {
+    match scope {
+        None => true,
+        Some(allowed) => message_patient.is_some_and(|pid| allowed.contains(&pid)),
+    }
 }
 
 #[allow(clippy::result_large_err)]

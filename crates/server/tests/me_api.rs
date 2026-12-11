@@ -501,14 +501,25 @@ async fn seed_shared_document(
     document_id
 }
 
-async fn seed_chat_message(pool: &PgPool, from_user: Uuid, to_user: Uuid, text: &str) {
-    sqlx::query("INSERT INTO direct_messages (from_user, to_user, message) VALUES ($1, $2, $3)")
-        .bind(from_user)
-        .bind(to_user)
-        .bind(text)
-        .execute(pool)
-        .await
-        .unwrap();
+/// A chat message; `patient` `None` is a legacy message from before the
+/// patient tag that the backfill could not attribute.
+async fn seed_chat_message(
+    pool: &PgPool,
+    from_user: Uuid,
+    to_user: Uuid,
+    text: &str,
+    patient: Option<Uuid>,
+) {
+    sqlx::query(
+        "INSERT INTO direct_messages (from_user, to_user, message, patient_id) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(from_user)
+    .bind(to_user)
+    .bind(text)
+    .bind(patient)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 fn listed_ids(export: &Value, section: &str) -> Vec<String> {
@@ -699,8 +710,16 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
         quotes.push(quote);
     }
 
-    seed_chat_message(&pool, mother, manager, "CHAT-of-the-mother").await;
-    seed_chat_message(&pool, manager, father, "CHAT-of-the-father").await;
+    seed_chat_message(
+        &pool,
+        mother,
+        manager,
+        "CHAT-of-the-mother",
+        Some(patient_id),
+    )
+    .await;
+    seed_chat_message(&pool, mother, manager, "LEGACY-of-the-mother", None).await;
+    seed_chat_message(&pool, manager, father, "CHAT-of-the-father", None).await;
 
     let (status, export) =
         json_request(&app, "GET", "/api/v1/me/export", &mother_bearer, None).await;
@@ -709,6 +728,9 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
     assert!(!payload.contains("STAFF-NOTE"), "{payload}");
     assert!(!payload.contains("CHAT-of-the-father"), "{payload}");
     assert!(payload.contains("CHAT-of-the-mother"), "{payload}");
+    // An untagged legacy message is not bound to this child: not exported
+    // to the portal (security review F-017).
+    assert!(!payload.contains("LEGACY-of-the-mother"), "{payload}");
 
     let mut documents = listed_ids(&export, "documents");
     documents.sort();
@@ -817,7 +839,10 @@ async fn the_patients_own_export_holds_what_the_login_sees_in_the_portal() {
     .unwrap();
     let (status, full) = json_request(&app, "GET", &path, &manager_bearer, None).await;
     assert_eq!(status, StatusCode::OK, "{full}");
-    assert!(!full.to_string().contains("CHAT-of-the-mother"), "{full}");
+    // Its untagged messages go to manual review; one tagged with this
+    // patient stays in the patient's file.
+    assert!(!full.to_string().contains("LEGACY-of-the-mother"), "{full}");
+    assert!(full.to_string().contains("CHAT-of-the-mother"), "{full}");
     assert_eq!(
         full["messages_manual_review"].as_array().unwrap().len(),
         2,
@@ -2497,8 +2522,8 @@ async fn a_closed_cabinet_hides_the_patient_but_kept_items_and_opening_restores_
     .fetch_one(&pool)
     .await
     .unwrap();
-    seed_chat_message(&pool, manager, login, "Hallo").await;
-    seed_chat_message(&pool, concierge, login, "Guten Tag").await;
+    seed_chat_message(&pool, manager, login, "Hallo", Some(patient_id)).await;
+    seed_chat_message(&pool, concierge, login, "Guten Tag", Some(patient_id)).await;
     sqlx::query(
         r#"INSERT INTO user_notifications (user_id, kind, title, body, patient_id)
            VALUES ($1, 'document_shared', 'Neues Dokument', 'Neues Dokument', $2)"#,

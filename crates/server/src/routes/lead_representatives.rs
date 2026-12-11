@@ -5327,9 +5327,9 @@ pub(crate) async fn set_lead_custody(
             )
             .await?
             .1;
-            access_ended = !revoke_unplaced_parent_access(&mut tx, lead_id, auth.user_id)
-                .await?
-                .is_empty();
+            let revoked = revoke_unplaced_parent_access(&mut tx, lead_id, auth.user_id).await?;
+            access_ended = !revoked.is_empty();
+            end_patient_access_after_staff_change(&mut tx, lead_id, &revoked, auth.user_id).await?;
             Ok::<(), sqlx::Error>(())
         }
         .await;
@@ -5540,6 +5540,57 @@ pub(crate) async fn revoke_access_of_former_guardians(
         .await?;
     }
     Ok(revoked)
+}
+
+/// A staff change of a repeat request of a known minor patient
+/// (`repeat_patient_id`) that ended parents' accesses (`revoked_access_ids`)
+/// also ends those logins' access to the child's patient record, in the same
+/// transaction (security review F-129): the custody or the representation of
+/// the child changed, not only of this request. A request without a patient
+/// record changes nothing here. Returns the patient and the logins whose
+/// access to it ended.
+pub(crate) async fn end_patient_access_after_staff_change(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    lead_id: Uuid,
+    revoked_access_ids: &[Uuid],
+    actor: Uuid,
+) -> Result<Option<(Uuid, Vec<Uuid>)>, sqlx::Error> {
+    if revoked_access_ids.is_empty() {
+        return Ok(None);
+    }
+    let patient_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT repeat_patient_id FROM leads WHERE id = $1")
+            .bind(lead_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten();
+    let Some(patient_id) = patient_id else {
+        return Ok(None);
+    };
+    let users: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT user_id FROM lead_portal_access WHERE id = ANY($1) AND lead_id = $2",
+    )
+    .bind(revoked_access_ids)
+    .bind(lead_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut ended = Vec::new();
+    for user_id in users {
+        if crate::routes::patients::end_guardian_child_access_in_tx(
+            tx,
+            patient_id,
+            user_id,
+            actor,
+            ACCESS_REVOKED_CUSTODY_CHANGED,
+            json!({ "lead_id": lead_id, "change": "lead_representation" }),
+        )
+        .await?
+        .is_some()
+        {
+            ended.push(user_id);
+        }
+    }
+    Ok(Some((patient_id, ended)))
 }
 
 /// One notice to the lead's staff that a custody change ended a parent's
@@ -5908,6 +5959,7 @@ pub(crate) async fn remove_lead_trusted_contact(
         .bind(auth.user_id)
         .fetch_all(&mut *tx)
         .await?;
+        end_patient_access_after_staff_change(&mut tx, lead_id, &revoked, auth.user_id).await?;
         store_lead(&mut tx, lead_id, Some(&contacts), &json!({})).await?;
         audit::write_in_transaction(
             &mut tx,

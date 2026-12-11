@@ -7622,6 +7622,19 @@ async fn update_lead(
     } else {
         Vec::new()
     };
+    // On a repeat request of a known child the access to the patient record
+    // ends with it (security review F-129).
+    if let Err(error) = super::lead_representatives::end_patient_access_after_staff_change(
+        &mut tx,
+        lead_id,
+        &revoked_guardian_access,
+        auth.user_id,
+    )
+    .await
+    {
+        tracing::error!(%error, lead_id = %lead_id, "end former guardians' patient access");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+    }
     // The representatives' rows follow the saved entries (a renamed parent's
     // name), and take the citizenships and birth data sent with a contact; a
     // refused key refuses the save, naming the contact and the key (F-11).

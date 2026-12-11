@@ -924,14 +924,14 @@ pub(crate) async fn visible_portal_items(
     }
 
     // Conversations of the patient's logins with staff, as the portal chat
-    // lists them (messages of this patient or without a patient).
+    // lists them (messages of this patient; untagged ones stay hidden there).
     let chats = sqlx::query(
         r#"SELECT peer.id, peer.name, peer.role, max(m.created_at) AS last_at
            FROM direct_messages m
            JOIN users peer ON peer.id = CASE WHEN m.from_user = ANY($2) THEN m.to_user ELSE m.from_user END
            WHERE (m.from_user = ANY($2) OR m.to_user = ANY($2))
              AND peer.role <> 'patient' AND peer.is_active = true
-             AND (m.patient_id IS NULL OR m.patient_id = $1)
+             AND m.patient_id = $1
              AND m.deleted_at IS NULL AND m.redacted_at IS NULL
              AND (m.expires_at IS NULL OR m.expires_at > now())
            GROUP BY peer.id, peer.name, peer.role
