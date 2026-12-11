@@ -555,6 +555,9 @@ fn realtime_event_capabilities(event_type: &str) -> Option<&'static [Capability]
         | "scan"
         | "report" => &[C::PatientsView],
         "lead" => &[C::LeadsView],
+        // The live header count and list chips of open portal requests: the
+        // handlers, who hold `patients.edit` (as `/portal-requests/summary`).
+        "portal_request" => &[C::PatientsEdit],
         "order" | "order_intake_documents" | "order_intake_catalog" => &[C::OrdersView],
         "invoice"
         | "provider_invoice"
@@ -872,6 +875,18 @@ mod tests {
         assert!(!release_workspace_allows_realtime_event(
             Role::Sales,
             "invoice.created"
+        ));
+
+        // Open portal requests reach their handlers live (header count, list chips).
+        for role in [Role::Ceo, Role::PatientManager] {
+            assert!(
+                release_workspace_allows_realtime_event(role, "portal_request.changed"),
+                "{role:?}"
+            );
+        }
+        assert!(!release_workspace_allows_realtime_event(
+            Role::Billing,
+            "portal_request.changed"
         ));
 
         assert!(!release_workspace_allows_realtime_event(
