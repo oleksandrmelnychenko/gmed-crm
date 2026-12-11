@@ -91,6 +91,12 @@ describe("the client's signature covers the signed terms (QA C3-01)", () => {
     expect(signedTermsChangeConfirmText(refusal(), null)).toMatch(/1\.002,20/);
   });
 
+  it("never names a screen total of 0,00 € over the server's new total", () => {
+    const text = signedTermsChangeConfirmText(refusal(), 0);
+    expect(text).toMatch(/1\.002,20/);
+    expect(text).not.toContain("0,00 €");
+  });
+
   it("says what changes when the totals stay equal", () => {
     const text = signedTermsChangeConfirmText(new ApiRequestError("refused", {
       status: 409,

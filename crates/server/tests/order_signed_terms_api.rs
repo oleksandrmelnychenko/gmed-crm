@@ -1464,3 +1464,272 @@ async fn the_signature_repair_restores_an_order_reset_by_a_report_line_storno() 
         1
     );
 }
+
+/// A released invoice of the order billing `lines` (each 1 × the net given,
+/// 19 % VAT, exact in cents) and marking them invoiced, as a release does.
+async fn seed_sent_invoice(
+    pool: &PgPool,
+    patient_id: Uuid,
+    order_id: Uuid,
+    by: Uuid,
+    lines: &[(Uuid, &str, rust_decimal::Decimal)],
+) -> Uuid {
+    let net: rust_decimal::Decimal = lines.iter().map(|line| line.2).sum();
+    let vat = net * rust_decimal::Decimal::new(19, 2);
+    let items: Vec<Value> = lines
+        .iter()
+        .map(|(id, description, line_net)| {
+            let line_vat = *line_net * rust_decimal::Decimal::new(19, 2);
+            json!({
+                "description": description,
+                "quantity": "1", "unit_price": line_net.to_string(), "vat_rate": "19",
+                "line_net": line_net.to_string(), "line_vat": line_vat.to_string(),
+                "line_gross": (*line_net + line_vat).to_string(),
+                // As a final invoice bills a delivered service straight from
+                // the order line: its Storno returns the line to `approved`.
+                "source": "final_order_service",
+                "source_order_leistung_id": id,
+            })
+        })
+        .collect();
+    let invoice_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO invoices (
+               order_id, patient_id, invoice_number, invoice_type, status, issued_at, due_date,
+               total_net, total_vat, total_gross, paid_amount, line_items, portal_visible,
+               hide_amounts_from_patient, created_by
+           ) VALUES ($1, $2, $3, 'interim', 'sent', now(), CURRENT_DATE + 14,
+                     $4, $5, $4 + $5, 0, $6, true, false, $7)
+           RETURNING id"#,
+    )
+    .bind(order_id)
+    .bind(patient_id)
+    .bind(format!("INV-TERMS-{}", Uuid::new_v4().simple()))
+    .bind(net)
+    .bind(vat)
+    .bind(Value::Array(items))
+    .bind(by)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let ids: Vec<Uuid> = lines.iter().map(|line| line.0).collect();
+    sqlx::query(
+        "UPDATE order_leistungen SET status = 'invoiced', approved_at = COALESCE(approved_at, now()) WHERE id = ANY($1)",
+    )
+    .bind(&ids)
+    .execute(pool)
+    .await
+    .unwrap();
+    invoice_id
+}
+
+/// Both order signatures stand, the order documents are current and the terms
+/// were not changed since `baseline`.
+async fn signature_kept(
+    pool: &PgPool,
+    order_id: Uuid,
+    baseline: Option<chrono::DateTime<chrono::Utc>>,
+) {
+    assert_eq!(order_signatures(pool, order_id).await, (true, true));
+    assert!(documents_current(pool, order_id).await);
+    assert_eq!(terms_changed_at(pool, order_id).await, baseline);
+    assert_eq!(
+        audit_count(pool, "reset_order_client_signature", order_id).await,
+        0
+    );
+}
+
+/// QA 2026-12-11 (browser round on the signed-order rule): billing work after
+/// the client signed — the storno of an invoiced line with its credit note, a
+/// credit note on the invoice and its reversal, the Storno of another invoice
+/// — keeps the client's and GMED's signatures and the order documents; only
+/// a planned service still asks, with the real change in the refusal.
+#[tokio::test]
+async fn credit_notes_and_invoice_storno_keep_the_signature() {
+    let Some((app, pool, admin_id, ceo)) = test_context().await else {
+        return;
+    };
+    let patient_id = seed_patient(&pool, admin_id).await;
+    let order_id = create_order_with_interpreter_hours(&app, &ceo, patient_id).await;
+    let transfer = add_transfer(&app, &ceo, order_id).await;
+    let document = seed_order_document(&pool, patient_id, order_id, admin_id).await;
+    let (status, signed) = sign_on_paper(&app, document, &ceo).await;
+    assert_eq!(status, StatusCode::OK, "{signed}");
+    assert_eq!(order_signatures(&pool, order_id).await, (true, true));
+    let baseline = terms_changed_at(&pool, order_id).await;
+    let hours: Uuid = sqlx::query_scalar(
+        "SELECT id FROM order_leistungen WHERE order_id = $1 AND client_reference = 'terms-test:interpreter'",
+    )
+    .bind(order_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    // The transfer and 1 h of the 3 planned hours are delivered and invoiced.
+    let yesterday = gmed_server::app_time::today() - chrono::Duration::days(1);
+    for (line, quantity) in [(transfer, "1"), (hours, "1")] {
+        let (status, delivered) = json_request(
+            &app,
+            "POST",
+            &format!("/api/v1/orders/{order_id}/leistungen/{line}/deliver"),
+            &ceo,
+            Some(json!({ "deliveries": [{ "service_date": yesterday.to_string(), "quantity": quantity }] })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{delivered}");
+    }
+    // The delivery splits the line: the delivered hour and the planned rest.
+    let hour_line = |status: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Uuid>(
+                r#"SELECT id FROM order_leistungen
+                   WHERE order_id = $1 AND description = 'Dolmetscherbetreuung' AND status = $2"#,
+            )
+            .bind(order_id)
+            .bind(status)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let delivered_hour = hour_line("delivered").await;
+    let planned_hours = hour_line("planned").await;
+    let first = seed_sent_invoice(
+        &pool,
+        patient_id,
+        order_id,
+        admin_id,
+        &[(
+            transfer,
+            "Flughafentransfer",
+            rust_decimal::Decimal::new(100, 0),
+        )],
+    )
+    .await;
+    let second = seed_sent_invoice(
+        &pool,
+        patient_id,
+        order_id,
+        admin_id,
+        &[(
+            delivered_hour,
+            "Dolmetscherbetreuung",
+            rust_decimal::Decimal::new(95, 0),
+        )],
+    )
+    .await;
+    signature_kept(&pool, order_id, baseline).await;
+
+    // A credit note on the first invoice and its reversal.
+    let (status, credited) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{first}/credit-notes"),
+        &ceo,
+        Some(json!({
+            "request_id": Uuid::new_v4(),
+            "amount_gross": 20,
+            "reason": "Kulanz Wartezeit",
+            "issued_on": gmed_server::app_time::today().to_string(),
+            "portal_visible": true,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{credited}");
+    let credit_id = credited["credit_note_transaction_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    signature_kept(&pool, order_id, baseline).await;
+    let (status, reversed) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{first}/credit-notes/{credit_id}/reversal"),
+        &ceo,
+        Some(json!({ "reason": "Gutschrift irrtümlich" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reversed}");
+    signature_kept(&pool, order_id, baseline).await;
+
+    // The storno of the invoiced transfer issues its credit note.
+    let (status, cancelled) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen/{transfer}/cancel"),
+        &ceo,
+        Some(json!({ "reason": "Transfer doppelt berechnet", "issue_credit_note": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(cancelled["signature_reset"], false);
+    assert_eq!(
+        cancelled["credit_notes"].as_array().map(Vec::len),
+        Some(1),
+        "{cancelled}"
+    );
+    signature_kept(&pool, order_id, baseline).await;
+    assert_eq!(
+        audit_count(
+            &pool,
+            "keep_order_client_signature_on_service_cancellation",
+            order_id
+        )
+        .await,
+        1
+    );
+
+    // The Storno of the second invoice.
+    let (status, storno) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/invoices/{second}/status"),
+        &ceo,
+        Some(json!({ "status": "cancelled", "reason": "Rechnung fehlerhaft" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{storno}");
+    assert_eq!(storno["status"], "cancelled");
+    signature_kept(&pool, order_id, baseline).await;
+
+    // The 2 h still planned: the refusal names the real new total (no
+    // «0,00 €»): the delivered hour stays, 95 € + 19 %. Confirmed, only the
+    // planned hours go; the delivered hour split from them stays approved.
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen/{planned_hours}/cancel"),
+        &ceo,
+        Some(json!({ "reason": "Dolmetscher entfällt" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["error"], "order_signed_terms_change", "{refused}");
+    assert_eq!(refused["new_total_label"], "113,05 €", "{refused}");
+    assert_ne!(refused["signed_total_label"], "0,00 €", "{refused}");
+    signature_kept(&pool, order_id, baseline).await;
+    let (status, cancelled) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{order_id}/leistungen/{planned_hours}/cancel"),
+        &ceo,
+        Some(json!({ "reason": "Dolmetscher entfällt", "confirm_signature_reset": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["signature_reset"], true, "{cancelled}");
+    assert_eq!(
+        cancelled["cancelled_split_rests"].as_array().map(Vec::len),
+        Some(0),
+        "{cancelled}"
+    );
+    let delivered_status: String =
+        sqlx::query_scalar("SELECT status FROM order_leistungen WHERE id = $1")
+            .bind(delivered_hour)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(delivered_status, "approved");
+    assert_eq!(order_signatures(&pool, order_id).await, (false, false));
+}

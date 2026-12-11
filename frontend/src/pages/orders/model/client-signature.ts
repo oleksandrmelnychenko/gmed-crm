@@ -112,13 +112,15 @@ export async function withSignedTermsConfirmation<T>(
  * The confirmation of a refused change: the signed total from the refusal
  * and the new total — the screen's own total when it changes several
  * services at once (the refusal knows only the first one), else the
- * refusal's.
+ * refusal's. A screen total of zero is never the order's (its lines were not
+ * read yet; a save leaves at least one service): the refusal's total is shown
+ * instead of «0,00 €» (QA 2026-12-11).
  */
 export function signedTermsChangeConfirmText(refusal: ApiRequestError, newTotal: number | null): string {
   const body = (refusal.body ?? {}) as Record<string, unknown>;
   const label = (value: unknown) => (typeof value === "string" && value ? value : "—");
   const signedTotal = label(body.signed_total_label);
-  const shownTotal = newTotal != null && Number.isFinite(newTotal)
+  const shownTotal = newTotal != null && Number.isFinite(newTotal) && newTotal > 0
     ? formatMoneyLabel(newTotal, "EUR")
     : label(body.new_total_label);
   const changes = signedTermsChanges(body, label);

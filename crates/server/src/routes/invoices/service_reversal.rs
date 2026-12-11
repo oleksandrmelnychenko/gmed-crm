@@ -338,7 +338,11 @@ async fn plan(
         && preview.credits.is_empty()
         && preview.draft_invoice_ids.is_empty()
         && !fully_credited_line_exists(conn, leistung_id, patient_id).await?;
-    preview.billed_split_rest_ids = billed_split_rests(conn, leistung_id, lock).await?;
+    // A planned service has no rests: the lines split from it are the work
+    // delivered on it (split delivery, 2026-12-07), which stays.
+    if status != "planned" {
+        preview.billed_split_rest_ids = billed_split_rests(conn, leistung_id, lock).await?;
+    }
     Ok(Some(Plan { preview, contexts }))
 }
 
@@ -647,9 +651,15 @@ pub(crate) async fn reverse_order_service_in_tx(
     reversal.cancelled_at = cancelled_at;
     // The open rests split from the service go with it. Left behind, a rest
     // stayed billable for work the order no longer records: the report that
-    // replaces a cancelled one was billed in full beside it.
-    reversal.cancelled_split_rests = match sqlx::query_scalar::<_, Uuid>(
-        r#"UPDATE order_leistungen
+    // replaces a cancelled one was billed in full beside it. The lines split
+    // from a planned service are the work delivered on it, no rests: they
+    // stay (QA 2026-12-11: cancelling the planned rest of 3 interpreter
+    // hours cancelled the delivered hour too and the order sum read 0,00 €).
+    reversal.cancelled_split_rests = if preview.status == "planned" {
+        Vec::new()
+    } else {
+        match sqlx::query_scalar::<_, Uuid>(
+            r#"UPDATE order_leistungen
            SET status = 'cancelled',
                cancelled_at = now(),
                cancelled_by = $2,
@@ -658,17 +668,18 @@ pub(crate) async fn reverse_order_service_in_tx(
              AND status <> 'cancelled'
              AND basket_added_at IS NULL
            RETURNING id"#,
-    )
-    .bind(leistung_id)
-    .bind(request.actor.user_id)
-    .bind(reason)
-    .fetch_all(&mut **tx)
-    .await
-    {
-        Ok(ids) => ids,
-        Err(error) => {
-            reversal.discard_documents().await;
-            return Err(failed(error, leistung_id, "cancel split rests"));
+        )
+        .bind(leistung_id)
+        .bind(request.actor.user_id)
+        .bind(reason)
+        .fetch_all(&mut **tx)
+        .await
+        {
+            Ok(ids) => ids,
+            Err(error) => {
+                reversal.discard_documents().await;
+                return Err(failed(error, leistung_id, "cancel split rests"));
+            }
         }
     };
     // Keep interpreter report billing facts consistent whenever an order line

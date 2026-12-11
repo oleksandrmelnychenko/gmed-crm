@@ -809,6 +809,14 @@ export function localizeInvoiceError(
       ? `Die Kasse (Standardkonto für Zahlungen) kann nicht ins Minus gehen. Verfügbar: ${available}.`
       : `Касса (счёт по умолчанию для оплат) не может уйти в минус. Доступно: ${available}.`;
   }
+  // The credit note of a service storno goes only with the service: the
+  // server sends `error: "Conflict"` with this `code` (QA 2026-12-11; the
+  // English message showed in the RU UI).
+  if (errorBody(error)?.code === "credit_note_of_cancelled_order_service") {
+    return lang === "de"
+      ? "Diese Gutschrift gehört zur Stornierung einer Auftragsleistung und wird nicht allein storniert: Die Leistung bleibt storniert."
+      : "Эта кредит-нота выставлена при отмене услуги заказа и не сторнируется отдельно: услуга остаётся отменённой.";
+  }
   if (errorCode(error) === "dunning_previous_deadline_running") {
     return dunningDeadlineText(errorBody(error), lang);
   }

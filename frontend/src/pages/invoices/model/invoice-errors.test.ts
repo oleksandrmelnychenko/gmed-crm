@@ -108,6 +108,16 @@ describe("localizeInvoiceError", () => {
     ).toContain("Steuernummer");
   });
 
+  it("says why the credit note of a service storno is not reversed alone", () => {
+    const error = Object.assign(
+      new Error("This credit note belongs to the cancellation of an order service and cannot be reversed on its own"),
+      // As `lib/api` builds it: `code` from the body's generic `error`.
+      { code: "Conflict", body: { error: "Conflict", code: "credit_note_of_cancelled_order_service" } },
+    );
+    expect(localizeInvoiceError(error, "ru", "Ошибка")).toContain("услуга остаётся отменённой");
+    expect(localizeInvoiceError(error, "de", "Fehler")).toContain("Leistung bleibt storniert");
+  });
+
   it("names the cash left when a refund would take the Kasse below zero", () => {
     const error = Object.assign(new Error("A cash account cannot go below zero"), {
       code: "cash_account_insufficient_balance",
