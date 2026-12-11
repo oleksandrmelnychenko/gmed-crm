@@ -127,8 +127,10 @@ pub enum CryptoError {
 pub enum KeyRegistryError {
     #[error("MESSAGE_ENCRYPTION_KEYS is empty")]
     Empty,
-    #[error("entry {0} is not in `id:base64` format")]
-    BadEntry(String),
+    /// The 1-based position of the entry: the entry itself may be a bare key
+    /// and never goes into the error (security review F-141).
+    #[error("entry #{0} is not in `id:base64` format")]
+    BadEntry(usize),
     #[error("invalid key id: {0}")]
     BadKeyId(String),
     #[error("key {0} is not valid base64: {1}")]
@@ -211,10 +213,15 @@ impl KeyRegistry {
         let mut first_id: Option<String> = None;
 
         if let Ok(multi) = std::env::var("MESSAGE_ENCRYPTION_KEYS") {
-            for entry in multi.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            for (position, entry) in multi
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .enumerate()
+            {
                 let (id, b64) = entry
                     .split_once(':')
-                    .ok_or_else(|| KeyRegistryError::BadEntry(entry.to_string()))?;
+                    .ok_or(KeyRegistryError::BadEntry(position + 1))?;
                 let id = id.trim().to_string();
                 if !is_valid_key_id(&id) {
                     return Err(KeyRegistryError::BadKeyId(id));

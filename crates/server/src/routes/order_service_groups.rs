@@ -646,7 +646,7 @@ async fn list_appointment_doctor_participants(
         return resp;
     }
     if auth.role != Role::CeoAssistant
-        && let Err(resp) = ensure_appointment_access(&state, &auth, appointment_id).await
+        && let Err(resp) = ensure_appointment_access(&state, &auth, appointment_id, false).await
     {
         return resp;
     }
@@ -705,7 +705,7 @@ async fn replace_appointment_doctor_participants(
     if let Err(resp) = auth.require_capability(Capability::OrdersEdit) {
         return resp;
     }
-    if let Err(resp) = ensure_appointment_access(&state, &auth, appointment_id).await {
+    if let Err(resp) = ensure_appointment_access(&state, &auth, appointment_id, true).await {
         return resp;
     }
     if body.participants.len() > 20 {
@@ -1264,16 +1264,19 @@ async fn ensure_order_access(
         )
     })?;
     let Some(patient_id) = patient_id else {
-        return if row
+        // A lead-stage order is written only by the manager who owns it, as
+        // it is read (owner decision 2026-12-09; security review F-009).
+        let has_lead = row
             .try_get::<Option<Uuid>, _>("source_lead_id")
             .unwrap_or_default()
-            .is_some()
-        {
+            .is_some();
+        return if has_lead && super::orders::owns_lead_order(state, auth.user_id, order_id).await? {
             Ok(())
         } else {
             Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
         };
     };
+    ensure_patient_not_denied(state, auth, patient_id, true).await?;
     let assigned = access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
         .await
         .map_err(|error| {
@@ -1294,6 +1297,7 @@ async fn ensure_appointment_access(
     state: &AppState,
     auth: &AuthUser,
     appointment_id: Uuid,
+    change: bool,
 ) -> Result<(), axum::response::Response> {
     if auth.role == Role::Ceo {
         return Ok(());
@@ -1318,6 +1322,7 @@ async fn ensure_appointment_access(
             "Failed to decode appointment access",
         )
     })?;
+    ensure_patient_not_denied(state, auth, patient_id, change).await?;
     let assigned = access::has_active_patient_assignment(&state.db, patient_id, auth.user_id)
         .await
         .map_err(|error| {
@@ -1331,6 +1336,23 @@ async fn ensure_appointment_access(
         Ok(())
     } else {
         Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
+    }
+}
+
+/// An explicit deny on the patient (with `change`, also a deny of editing)
+/// closes the order's service groups even with an active assignment
+/// (security review F-009).
+async fn ensure_patient_not_denied(
+    state: &AppState,
+    auth: &AuthUser,
+    patient_id: Uuid,
+    change: bool,
+) -> Result<(), axum::response::Response> {
+    if super::appointments::patient_denied_by_explicit_rule(state, auth, patient_id, change).await?
+    {
+        Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"))
+    } else {
+        Ok(())
     }
 }
 

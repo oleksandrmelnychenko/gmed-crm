@@ -469,7 +469,10 @@ async fn issue_patient_portal_access(
 /// adult at the conversion: a minor's request kept that login closed, so the
 /// conversion did not link it. Only an active login with the patient's
 /// e-mail qualifies that was never a parent's or guardian's login and
-/// reaches no other patient. The caller checked the age.
+/// reaches no other patient. A login an administrator deactivated (and did
+/// not activate again since) stays closed: only the login the minor's request
+/// kept closed is opened here (security review F-127). The caller checked
+/// the age.
 async fn link_converted_request_login(
     state: &AppState,
     actor: Uuid,
@@ -495,6 +498,19 @@ async fn link_converted_request_login(
                  SELECT 1 FROM patient_assignments pa
                  WHERE pa.user_id = u.id AND pa.patient_id <> $1 AND pa.revoked_at IS NULL
              )
+             AND (u.is_active OR NOT EXISTS (
+                 SELECT 1 FROM audit_log blocked
+                 WHERE blocked.entity_type = 'user'
+                   AND blocked.entity_id = u.id
+                   AND blocked.action = 'deactivate_user'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM audit_log reopened
+                       WHERE reopened.entity_type = 'user'
+                         AND reopened.entity_id = u.id
+                         AND reopened.action = 'activate_user'
+                         AND reopened.created_at >= blocked.created_at
+                   )
+             ))
            ORDER BY l.created_at DESC, l.id DESC
            LIMIT 1
            FOR UPDATE OF u"#,

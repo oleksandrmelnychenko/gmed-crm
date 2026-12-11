@@ -17612,7 +17612,7 @@ fn own_lead_order_sql(user_param: &str) -> String {
     )
 }
 
-async fn owns_lead_order(
+pub(crate) async fn owns_lead_order(
     state: &AppState,
     user_id: Uuid,
     order_id: Uuid,

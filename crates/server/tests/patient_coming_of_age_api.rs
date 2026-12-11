@@ -1285,3 +1285,57 @@ async fn the_job_trigger_is_not_reachable_without_e2e_support() {
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{body}");
     }
 }
+
+/// F-127: a request login an administrator deactivated is not opened again
+/// when the adult patient gets a portal login.
+#[tokio::test]
+async fn an_admin_deactivated_request_login_stays_closed() {
+    let Some(suite) = support::suite_context(SECRET).await else {
+        return;
+    };
+    let pool = &suite.pool;
+    let today = gmed_server::app_time::today();
+    let birth = years_before(today, 18);
+    let (child_login, child_email) = user(pool, "Hanna", "patient").await;
+    let child = patient(pool, suite.admin_id, "Hanna", birth, &child_email).await;
+    converted_request(pool, suite.admin_id, child, birth, child_login, None).await;
+    sqlx::query("UPDATE users SET is_active = false WHERE id = $1")
+        .bind(child_login)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO audit_log (user_id, action, entity_type, entity_id)
+         VALUES ($1, 'deactivate_user', 'user', $2)",
+    )
+    .bind(suite.admin_id)
+    .bind(child_login)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let (_, body) = request(
+        &suite.app,
+        "POST",
+        &format!("/api/v1/patients/{child}/portal-account"),
+        &bearer(suite.admin_id, "ceo"),
+        None,
+    )
+    .await;
+    assert_ne!(body["linked_request_login"], true, "{body}");
+    let active: bool = sqlx::query_scalar("SELECT is_active FROM users WHERE id = $1")
+        .bind(child_login)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert!(!active, "{body}");
+    let linked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM patient_assignments WHERE patient_id = $1 AND user_id = $2 AND revoked_at IS NULL",
+    )
+    .bind(child)
+    .bind(child_login)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(linked, 0, "{body}");
+}

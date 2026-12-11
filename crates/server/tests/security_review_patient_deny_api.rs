@@ -734,3 +734,134 @@ async fn documents_of_a_denied_patient_are_closed() {
         );
     }
 }
+
+/// F-009: service-group writes follow the order's reads: a deny on the patient
+/// closes them for an assigned manager, and a lead-stage order is written only
+/// by the manager who owns it.
+#[tokio::test]
+async fn service_group_writes_honour_a_deny_and_the_lead_order_owner() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let manager = seed_user(&pool, &tag, "patient_manager").await;
+    let other = seed_user(&pool, &tag, "patient_manager").await;
+    let open = seed_patient(&pool, admin, &tag, "A").await;
+    let denied = seed_patient(&pool, admin, &tag, "B").await;
+    assign(&pool, open, manager, admin).await;
+    assign(&pool, denied, manager, admin).await;
+    deny(&pool, manager, "patient_manager", denied, admin).await;
+    let open_order = seed_order(&pool, open, admin, &tag, "A").await;
+    let denied_order = seed_order(&pool, denied, admin, &tag, "B").await;
+    let token = bearer(manager, "patient_manager");
+    let body = || Some(json!({ "group_title": format!("Deny group {tag}") }));
+
+    let (status, text) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{denied_order}/service-groups"),
+        &token,
+        body(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{text}");
+    let (status, text) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/orders/{open_order}/service-groups"),
+        &token,
+        body(),
+    )
+    .await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "{text}");
+
+    let lead: Uuid = sqlx::query_scalar(
+        "INSERT INTO leads (first_name, last_name, date_of_birth, created_by)
+         VALUES ('Deny', $1, '1990-01-01', $2) RETURNING id",
+    )
+    .bind(format!("Lead{tag}"))
+    .bind(manager)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let lead_order: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO orders (order_number, source_lead_id, phase, status, currency, created_by)
+           VALUES ($1, $2, 'execution', 'active', 'EUR', $3)
+           RETURNING id"#,
+    )
+    .bind(format!("DN-{tag}-L"))
+    .bind(lead)
+    .bind(manager)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let path = format!("/api/v1/orders/{lead_order}/service-groups");
+    let (status, text) = call(
+        &app,
+        "POST",
+        &path,
+        &bearer(other, "patient_manager"),
+        body(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{text}");
+    let (status, text) = call(&app, "POST", &path, &token, body()).await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "{text}");
+}
+
+/// F-060, F-061: assigning a service package honours an edit deny on the
+/// patient and refuses a closed order.
+#[tokio::test]
+async fn package_assignment_honours_a_deny_and_a_closed_order() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let manager = seed_user(&pool, &tag, "patient_manager").await;
+    let open = seed_patient(&pool, admin, &tag, "A").await;
+    let denied = seed_patient(&pool, admin, &tag, "B").await;
+    assign(&pool, open, manager, admin).await;
+    assign(&pool, denied, manager, admin).await;
+    deny(&pool, manager, "patient_manager", denied, admin).await;
+    let active_order = seed_order(&pool, open, admin, &tag, "A").await;
+    let closed_order = seed_order(&pool, open, admin, &tag, "C").await;
+    sqlx::query("UPDATE orders SET status = 'cancelled', cancelled_at = now() WHERE id = $1")
+        .bind(closed_order)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let token = bearer(manager, "patient_manager");
+    let package = Uuid::new_v4();
+
+    let (status, text) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{denied}/service-packages"),
+        &token,
+        Some(json!({ "package_id": package })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{text}");
+
+    let path = format!("/api/v1/patients/{open}/service-packages");
+    let (status, text) = call(
+        &app,
+        "POST",
+        &path,
+        &token,
+        Some(json!({ "package_id": package, "order_id": closed_order })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{text}");
+
+    // An open order passes the checks; the unknown package is refused after.
+    let (status, text) = call(
+        &app,
+        "POST",
+        &path,
+        &token,
+        Some(json!({ "package_id": package, "order_id": active_order })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
+}

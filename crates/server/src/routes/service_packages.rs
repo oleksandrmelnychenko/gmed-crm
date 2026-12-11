@@ -2570,6 +2570,21 @@ async fn assign_patient_service_package(
     if let Err(resp) = ensure_patient_access(&state, &auth, patient_id).await {
         return resp;
     }
+    // Assigning a package changes the patient: a restricted or anonymised
+    // record and an explicit edit deny refuse it, as the order tariff does
+    // (security review F-060).
+    if let Err(resp) =
+        super::patients::ensure_patient_processing_not_restricted(&state, patient_id).await
+    {
+        return resp;
+    }
+    match super::appointments::patient_denied_by_explicit_rule(&state, &auth, patient_id, true)
+        .await
+    {
+        Ok(false) => {}
+        Ok(true) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Err(resp) => return resp,
+    }
 
     let status = body.status.unwrap_or_else(|| "active".to_string());
     if !is_valid_patient_package_status(&status) {
@@ -2593,19 +2608,27 @@ async fn assign_patient_service_package(
         );
     }
     if let Some(order_id) = body.order_id {
-        let belongs = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM orders WHERE id = $1 AND patient_id = $2)",
+        // A completed or cancelled order takes no new package, as with the
+        // order tariff (security review F-061).
+        let order_status = sqlx::query_scalar::<_, String>(
+            "SELECT status FROM orders WHERE id = $1 AND patient_id = $2",
         )
         .bind(order_id)
         .bind(patient_id)
-        .fetch_one(&state.db)
+        .fetch_optional(&state.db)
         .await
-        .unwrap_or(false);
-        if !belongs {
-            return err(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Order does not belong to patient",
-            );
+        .unwrap_or(None);
+        match order_status.as_deref() {
+            None => {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Order does not belong to patient",
+                );
+            }
+            Some("completed" | "cancelled") => {
+                return err(StatusCode::CONFLICT, "Order is closed");
+            }
+            Some(_) => {}
         }
     }
 
