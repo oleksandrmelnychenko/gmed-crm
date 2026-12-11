@@ -15756,3 +15756,270 @@ async fn staff_make_the_patient_form_from_the_data_they_recorded() {
         Some(false)
     );
 }
+
+/// Security review F-022: a translation PDF carries the original's pages, so
+/// exporting it needs the download right on the original, and the saved
+/// translation follows the original's current rules when it is downloaded.
+#[tokio::test]
+async fn translation_export_and_download_follow_the_originals_download_right() {
+    let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("f022");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let manager_id = seed_user(&pool, &tag, "patient_manager").await;
+    seed_patient_assignment(&pool, patient_id, manager_id, admin_id).await;
+    let manager_bearer = auth_header_for(manager_id, "patient_manager");
+    let provider_id = seed_provider(&pool, &tag).await;
+    let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
+    let appointment_id =
+        seed_appointment(&pool, patient_id, provider_id, doctor_id, admin_id, &tag).await;
+    // Without a stored PDF the original's text is the annex of the translation.
+    let source_id = seed_document(
+        &pool,
+        admin_id,
+        patient_id,
+        appointment_id,
+        "internal",
+        false,
+        "arztbrief",
+        &tag,
+    )
+    .await;
+
+    let translation_body = json!({
+        "source_language": "de",
+        "target_language": "ru",
+        "source_text": "Diagnosen",
+        "translated_text": "Диагнозы",
+        "provider": "manual"
+    });
+    let (status, created) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{source_id}/translations"),
+        &manager_bearer,
+        Some(translation_body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let translated_id =
+        Uuid::parse_str(created["translated_document_id"].as_str().unwrap()).unwrap();
+    let (status, _) = bytes_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents/{translated_id}/download"),
+        &manager_bearer,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The manager keeps view and use of the original, but loses its download.
+    seed_direct_document_rule(
+        &pool,
+        manager_id,
+        "patient_manager",
+        source_id,
+        "download",
+        "deny",
+        admin_id,
+    )
+    .await;
+
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{source_id}/translations"),
+        &manager_bearer,
+        Some(translation_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{translated_id}/translations/render-pdf"),
+        &manager_bearer,
+        Some(json!({ "translated_text": "Диагнозы 2" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let (status, _) = bytes_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents/{translated_id}/download"),
+        &manager_bearer,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Listing the translations of the original stays open (view and use).
+    let (status, listed) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents/{source_id}/translations"),
+        &manager_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+
+    // A newer version of the translation is still made from the original.
+    let (status, rendered) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{translated_id}/translations/render-pdf"),
+        &admin_bearer,
+        Some(json!({ "translated_text": "Диагнозы 3" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{rendered}");
+    let newest_id: Uuid = sqlx::query_scalar(
+        "SELECT translated_document_id FROM document_translations WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(created["id"].as_str().unwrap()).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_ne!(newest_id, translated_id);
+    let (status, _) = bytes_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents/{newest_id}/download"),
+        &manager_bearer,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // The CEO keeps both.
+    let (status, _) = bytes_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents/{newest_id}/download"),
+        &admin_bearer,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// Security review F-081: the merged signed package carries every member
+/// document, so it is handed out only while the caller may still view and
+/// download each of them, not by the rules copied when it was signed.
+#[tokio::test]
+async fn signed_package_download_rechecks_every_member_document() {
+    let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
+        return;
+    };
+
+    let tag = unique_tag("f081");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let manager_id = seed_user(&pool, &tag, "patient_manager").await;
+    seed_patient_assignment(&pool, patient_id, manager_id, admin_id).await;
+    let manager_bearer = auth_header_for(manager_id, "patient_manager");
+    let provider_id = seed_provider(&pool, &tag).await;
+    let doctor_id = seed_doctor(&pool, provider_id, &tag).await;
+    let appointment_id =
+        seed_appointment(&pool, patient_id, provider_id, doctor_id, admin_id, &tag).await;
+
+    let mut documents = Vec::new();
+    for (suffix, art) in [
+        ("first", "arztbrief"),
+        ("second", "befund"),
+        ("package", "signed_document_package"),
+    ] {
+        let document_id = seed_document(
+            &pool,
+            admin_id,
+            patient_id,
+            appointment_id,
+            "internal",
+            false,
+            art,
+            &format!("{tag}-{suffix}"),
+        )
+        .await;
+        store_synthetic_file(&pool, document_id).await;
+        documents.push(document_id);
+    }
+    let (first, second, package) = (documents[0], documents[1], documents[2]);
+    let request_id = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO document_signature_requests(
+               id, source_document_id, requested_by, source_sha256, source_context, signers,
+               provider_account, test_mode, status, result_document_id, report_storage_key,
+               report_sha256, signed_sha256, is_package)
+           VALUES ($1, $2, $3, 'h', '{}', '[]', 'demo', true, 'completed', $4, 'r', 'r', 's', true)"#,
+    )
+    .bind(request_id)
+    .bind(first)
+    .bind(admin_id)
+    .bind(package)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO document_signature_members(
+               request_id, document_id, position, sha256, source_context, result_document_id)
+           VALUES ($1, $2, 1, $3, '{}', $4)"#,
+    )
+    .bind(request_id)
+    .bind(second)
+    .bind("0".repeat(64))
+    .bind(package)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let download = |bearer: String| {
+        let app = app.clone();
+        async move {
+            bytes_request(
+                &app,
+                "GET",
+                &format!("/api/v1/documents/{package}/download"),
+                &bearer,
+            )
+            .await
+            .0
+        }
+    };
+    assert_eq!(download(manager_bearer.clone()).await, StatusCode::OK);
+
+    // A deny on one member document, added after signing, closes the package.
+    seed_direct_document_rule(
+        &pool,
+        manager_id,
+        "patient_manager",
+        second,
+        "view",
+        "deny",
+        admin_id,
+    )
+    .await;
+    assert_eq!(
+        download(manager_bearer.clone()).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(download(admin_bearer.clone()).await, StatusCode::OK);
+
+    // So does a download deny on the package's first document.
+    sqlx::query(
+        "UPDATE staff_user_access_rules SET revoked_at = now() WHERE user_id = $1 AND resource_id = $2",
+    )
+    .bind(manager_id)
+    .bind(second)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(download(manager_bearer.clone()).await, StatusCode::OK);
+    seed_direct_document_rule(
+        &pool,
+        manager_id,
+        "patient_manager",
+        first,
+        "download",
+        "deny",
+        admin_id,
+    )
+    .await;
+    assert_eq!(download(manager_bearer).await, StatusCode::FORBIDDEN);
+}

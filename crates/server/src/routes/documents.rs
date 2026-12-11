@@ -37810,6 +37810,10 @@ async fn create_document_translation(
         Ok(row) => row,
         Err(resp) => return resp,
     };
+    // The translated file carries the original's pages or text (F-022).
+    if let Err(resp) = require_document_export_access(&state, &auth, &row).await {
+        return resp;
+    }
     let Some(target_language) = normalize_translation_source_language(Some(&body.target_language))
         .filter(|language| *language != "de-ru")
     else {
@@ -38317,6 +38321,9 @@ async fn render_document_translation_pdf(
         Ok(row) => row,
         Err(resp) => return resp,
     };
+    if let Err(resp) = require_document_export_access(&state, &auth, &source_row).await {
+        return resp;
+    }
     let translated_row = match fetch_document_row(&state, id, auth.user_id).await {
         Ok(Some(row)) => row,
         Ok(None) => return err(StatusCode::NOT_FOUND, "Document not found"),
@@ -39100,6 +39107,128 @@ async fn concierge_expense_receipt_access(
     }))
 }
 
+/// Whether the caller may view and download this document row, decided as
+/// `GET /documents/{id}/download` decides it for the file itself.
+async fn staff_document_download_allowed(
+    state: &AppState,
+    auth: &AuthUser,
+    row: &sqlx::postgres::PgRow,
+    assignment_set: &DocumentPatientScope,
+) -> Result<bool, axum::response::Response> {
+    let document_id = row.try_get::<Uuid, _>("id").map_err(|error| {
+        tracing::error!(error = %error, "decode document id for download ACL");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate document access",
+        )
+    })?;
+    let receipt_access =
+        concierge_expense_receipt_access(state, auth, document_id, assignment_set).await?;
+    let baseline_view =
+        receipt_access.unwrap_or_else(|| can_view_document_row(auth, row, assignment_set));
+    for capability in [AccessCapability::View, AccessCapability::Download] {
+        if !document_row_capability_allowed(state, auth, row, capability, baseline_view).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The documents a stored file carries the content of: the original of a
+/// saved translation (its pages or its text are part of the translation PDF,
+/// in every version of it) and every document of a signed package. Followed
+/// through translations of translations and packages of such files (security
+/// review F-022, F-081).
+async fn derived_document_source_ids(
+    state: &AppState,
+    document_id: Uuid,
+) -> Result<Vec<Uuid>, axum::response::Response> {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"WITH RECURSIVE sources(id, depth) AS (
+               SELECT $1::uuid, 0
+               UNION
+               SELECT source.id, sources.depth + 1
+               FROM sources
+               JOIN documents derived ON derived.id = sources.id
+               CROSS JOIN LATERAL (
+                   SELECT translation.document_id AS id
+                   FROM document_translations translation
+                   JOIN documents translated
+                     ON translated.id = translation.translated_document_id
+                   WHERE COALESCE(translated.version_root_document_id, translated.id)
+                         = COALESCE(derived.version_root_document_id, derived.id)
+                   UNION ALL
+                   SELECT request.source_document_id
+                   FROM document_signature_requests request
+                   WHERE request.result_document_id = derived.id
+                     AND (request.is_package
+                          OR EXISTS (SELECT 1 FROM document_signature_members member
+                                     WHERE member.request_id = request.id))
+                   UNION ALL
+                   SELECT member.document_id
+                   FROM document_signature_members member
+                   JOIN document_signature_requests request ON request.id = member.request_id
+                   WHERE request.result_document_id = derived.id
+                      OR member.result_document_id = derived.id
+               ) source
+               WHERE sources.depth < 8
+           )
+           SELECT DISTINCT id FROM sources WHERE id <> $1"#,
+    )
+    .bind(document_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, document_id = %document_id, "load source documents of a derived document");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate document access",
+        )
+    })
+}
+
+/// A file made from other documents (a translation with the original's pages,
+/// a signed package) follows the current rules of those documents: whoever
+/// may not view and download one of them gets no copy of it this way either.
+async fn require_source_documents_downloadable(
+    state: &AppState,
+    auth: &AuthUser,
+    document_id: Uuid,
+    assignment_set: &DocumentPatientScope,
+) -> Result<(), axum::response::Response> {
+    for source_id in derived_document_source_ids(state, document_id).await? {
+        let Some(source_row) = fetch_document_row(state, source_id, auth.user_id).await? else {
+            continue;
+        };
+        if !staff_document_download_allowed(state, auth, &source_row, assignment_set).await? {
+            return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+        }
+    }
+    Ok(())
+}
+
+/// Exporting a document's content into a new file (the translation PDF with
+/// the original's pages or text) needs the download right on the document and
+/// on everything it was made from (security review F-022).
+async fn require_document_export_access(
+    state: &AppState,
+    auth: &AuthUser,
+    row: &sqlx::postgres::PgRow,
+) -> Result<(), axum::response::Response> {
+    let assignment_set = load_assignment_set(state, auth).await?;
+    if !staff_document_download_allowed(state, auth, row, &assignment_set).await? {
+        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+    }
+    let document_id = row.try_get::<Uuid, _>("id").map_err(|error| {
+        tracing::error!(error = %error, "decode document id for export ACL");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate document access",
+        )
+    })?;
+    require_source_documents_downloadable(state, auth, document_id, &assignment_set).await
+}
+
 /// A staff copy of a stored document: the row, the opened bytes and how the
 /// file is named.
 pub(crate) struct StaffDocumentCopy {
@@ -39178,39 +39307,12 @@ pub(crate) async fn load_staff_document_copy(
         }
     }
 
-    let receipt_access =
-        match concierge_expense_receipt_access(state, auth, id, &assignment_set).await {
-            Ok(value) => value,
-            Err(response) => return Err(response),
-        };
-    let is_medical = row.try_get::<bool, _>("is_medical").unwrap_or(false);
-    let baseline_view =
-        receipt_access.unwrap_or_else(|| can_view_document_row(auth, &row, &assignment_set));
-    let view_access =
-        match resolve_document_explicit_access(state, auth, id, AccessCapability::View, is_medical)
-            .await
-        {
-            Ok(value) => value,
-            Err(response) => return Err(response),
-        };
-    if !document_access_allowed(auth, &row, baseline_view, view_access) {
+    if !staff_document_download_allowed(state, auth, &row, &assignment_set).await? {
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
     }
-    let download_access = match resolve_document_explicit_access(
-        state,
-        auth,
-        id,
-        AccessCapability::Download,
-        is_medical,
-    )
-    .await
-    {
-        Ok(value) => value,
-        Err(response) => return Err(response),
-    };
-    if !document_access_allowed(auth, &row, baseline_view, download_access) {
-        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
-    }
+    // A translation with the original's pages or a signed package follows
+    // the current rules of what it was made from (F-022, F-081).
+    require_source_documents_downloadable(state, auth, id, &assignment_set).await?;
 
     let Some(storage_key) = row
         .try_get::<Option<String>, _>("storage_key")
