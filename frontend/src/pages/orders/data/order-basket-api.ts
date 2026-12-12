@@ -75,7 +75,9 @@ export function createOrderEstimate(orderId: string) {
 }
 
 export function fetchQuoteLines(quoteId: string) {
-  return apiFetch<{ line_items?: Array<{ source_order_leistung_id?: string | null }> }>(
+  return apiFetch<{
+    line_items?: Array<{ source_order_leistung_id?: string | null; discount_percent?: string | number | null }>;
+  }>(
     `/quotes/${encodeURIComponent(quoteId)}`,
     { forceFresh: true },
   );

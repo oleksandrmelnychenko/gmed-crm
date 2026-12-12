@@ -4314,3 +4314,67 @@ async fn a_receipt_added_later_is_the_outlays_and_its_supplier_invoices_document
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
 }
+
+/// Owner 2026-12-12: interpreter hours of the estimate take a discount on the
+/// invoice. It may only be raised (the patient never pays more than signed)
+/// and only on an invoice that bills the whole estimate line at once.
+#[tokio::test]
+async fn an_estimate_line_is_billed_with_a_raised_discount_only_as_a_whole() {
+    let Some(case) = case().await else {
+        return;
+    };
+    sqlx::query(
+        r#"UPDATE order_leistungen
+           SET status = 'approved', delivered_at = now(), approved_at = now()
+           WHERE id = $1"#,
+    )
+    .bind(case.planned_id)
+    .execute(&case.ctx.pool)
+    .await
+    .unwrap();
+    // 4 h × 95 € = 380 € net.
+    assert_eq!(
+        money(&item(&case.basket(&case.billing).await, case.planned_id)["net"]),
+        dec("380")
+    );
+    let interim = |quantity: u32, discount: &str| {
+        json!({
+            "request_id": Uuid::new_v4(),
+            "order_id": case.order_id,
+            "quote_id": case.quote_id,
+            "invoice_type": "interim",
+            "line_items": [{ "line_index": 0, "quantity": quantity, "discount_percent": discount }],
+            "external_invoice_ids": [],
+        })
+    };
+    let path = format!("/api/v1/patients/{}/billing-invoices", case.patient_id);
+
+    // A part of the line with a raised discount is refused.
+    let (status, refused) = call(
+        &case.ctx.app,
+        "POST",
+        &path,
+        &case.billing,
+        Some(interim(1, "10")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused:?}");
+    assert_eq!(refused["error"], "estimate_discount_whole_line");
+
+    // The whole line with 10 % bills 90 % of the estimate line.
+    let (status, created) = call(
+        &case.ctx.app,
+        "POST",
+        &path,
+        &case.billing,
+        Some(interim(4, "10")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    let lines = created["line_items"].as_array().unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(money(&lines[0]["discount_percent"]), dec("10"), "{lines:?}");
+    assert_eq!(money(&lines[0]["line_net"]), dec("342"), "{lines:?}");
+    let line = item(&case.basket(&case.billing).await, case.planned_id).clone();
+    assert_eq!(money(&line["open_quantity"]), dec("0"), "{line:?}");
+}

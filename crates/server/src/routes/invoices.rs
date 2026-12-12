@@ -423,6 +423,11 @@ struct CreateInvoiceLineSelection {
     quantity: MoneyInput,
     /// Remark printed under the position, see [`line_comments`].
     comment: Option<String>,
+    /// A discount above the estimate line's own (order basket, owner
+    /// 2026-12-12): the patient pays less than signed, never more. It applies
+    /// only to an invoice that bills the whole line at once.
+    #[serde(default)]
+    discount_percent: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -1091,6 +1096,44 @@ const INTERIM_UNDELIVERED_PASS_THROUGH: &str = "interim_undelivered_pass_through
 /// VAT after the estimate; what is billed is the signed estimate, so a new
 /// KV/EA version comes first (QA3 D S2-2).
 const ESTIMATE_TERMS_OUTDATED: &str = "estimate_terms_outdated";
+const ESTIMATE_DISCOUNT_BELOW_QUOTE: &str = "estimate_discount_below_quote";
+const ESTIMATE_DISCOUNT_WHOLE_LINE: &str = "estimate_discount_whole_line";
+
+/// The amounts of an estimate line billed with a discount above the quote's:
+/// only the whole line at once, so a later part can never take back the
+/// extra discount from the line total.
+#[allow(clippy::too_many_arguments)]
+fn raised_discount_part(
+    discount: Option<Decimal>,
+    line_index: usize,
+    already_allocated: Decimal,
+    billed_net: Decimal,
+    selected_quantity: Decimal,
+    quoted_quantity: Decimal,
+    unit_price: Decimal,
+    vat_rate: Decimal,
+) -> Result<Option<money::LineAmounts>, axum::response::Response> {
+    let Some(discount) = discount else {
+        return Ok(None);
+    };
+    if already_allocated > Decimal::ZERO
+        || billed_net != Decimal::ZERO
+        || selected_quantity < quoted_quantity
+    {
+        return Err(coded_err(
+            StatusCode::CONFLICT,
+            ESTIMATE_DISCOUNT_WHOLE_LINE,
+            "A discount above the estimate applies only when the whole estimate line is billed at once",
+            json!({ "line_index": line_index }),
+        ));
+    }
+    Ok(Some(money::line_amounts(
+        selected_quantity,
+        unit_price,
+        vat_rate,
+        discount,
+    )))
+}
 
 /// Error code: the quantities asked for are reserved by an unreleased draft
 /// of the order (QA3 D S3-9).
@@ -5251,6 +5294,7 @@ async fn build_selected_invoice_snapshot_on(
     );
     let mut requested = BTreeMap::<usize, Decimal>::new();
     let mut requested_comments = BTreeMap::<usize, String>::new();
+    let mut requested_discounts = BTreeMap::<usize, Decimal>::new();
     let mut dropped_lines = BTreeSet::<usize>::new();
     if let Some(items) = requested_items {
         if items.is_empty() && !actual_final {
@@ -5324,6 +5368,29 @@ async fn build_selected_invoice_snapshot_on(
                 }
                 Ok(None) => {}
                 Err(message) => return Err(err(StatusCode::UNPROCESSABLE_ENTITY, message)),
+            }
+            if item.discount_percent.is_some() {
+                let discount = money::discount_percent_input(item.discount_percent.as_ref())
+                    .map_err(|message| err(StatusCode::UNPROCESSABLE_ENTITY, message))?;
+                let source = &quote_items[item.line_index];
+                let quoted_discount = money::json_discount_percent(source);
+                if discount < quoted_discount {
+                    return Err(coded_err(
+                        StatusCode::CONFLICT,
+                        ESTIMATE_DISCOUNT_BELOW_QUOTE,
+                        "The discount of an estimate line can only be raised on the invoice",
+                        json!({ "line_index": item.line_index }),
+                    ));
+                }
+                if discount > quoted_discount {
+                    if money::json_line_pass_through(source) {
+                        return Err(err(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "A pass-through cost cannot have a discount",
+                        ));
+                    }
+                    requested_discounts.insert(item.line_index, discount);
+                }
             }
         }
     }
@@ -5474,23 +5541,43 @@ async fn build_selected_invoice_snapshot_on(
                 ));
             }
             let billed = billed_amounts.get(&line_index).copied().unwrap_or_default();
-            let discount_percent = money::json_discount_percent(source_item);
-            let part = money::final_line_part_amounts(
-                selected_quantity,
+            let raised_discount = requested_discounts.get(&line_index).copied();
+            let discount_percent =
+                raised_discount.unwrap_or_else(|| money::json_discount_percent(source_item));
+            let raised = raised_discount_part(
+                raised_discount,
+                line_index,
                 already_allocated,
+                billed.net,
+                selected_quantity,
                 quoted_quantity,
                 unit_price,
                 vat_rate,
-                discount_percent,
-                quote_line_amounts(source_item),
-                money::LineAmounts {
-                    net: billed.net,
-                    vat: billed.gross - billed.net,
-                    gross: billed.gross,
-                },
-            );
+            )?;
+            let part = raised.unwrap_or_else(|| {
+                money::final_line_part_amounts(
+                    selected_quantity,
+                    already_allocated,
+                    quoted_quantity,
+                    unit_price,
+                    vat_rate,
+                    discount_percent,
+                    quote_line_amounts(source_item),
+                    money::LineAmounts {
+                        net: billed.net,
+                        vat: billed.gross - billed.net,
+                        gross: billed.gross,
+                    },
+                )
+            });
             let mut selected_item = source_item.clone();
             if let Some(map) = selected_item.as_object_mut() {
+                if raised_discount.is_some() {
+                    map.insert(
+                        "discount_percent".to_string(),
+                        Value::String(decimal_to_string(discount_percent)),
+                    );
+                }
                 for (field, value) in [
                     ("quantity", selected_quantity),
                     ("line_net", part.net),
@@ -5614,24 +5701,44 @@ async fn build_selected_invoice_snapshot_on(
         // The part completing the line bills exactly what is left of the line
         // total; no split bills more than the quote line (QA 2026-11-15, A-1).
         let billed = billed_amounts.get(&line_index).copied().unwrap_or_default();
-        let discount_percent = money::json_discount_percent(source_item);
-        let part = money::line_part_amounts(
-            selected_quantity,
+        let raised_discount = requested_discounts.get(&line_index).copied();
+        let discount_percent =
+            raised_discount.unwrap_or_else(|| money::json_discount_percent(source_item));
+        let raised = raised_discount_part(
+            raised_discount,
+            line_index,
             already_allocated,
+            billed.net,
+            selected_quantity,
             quoted_quantity,
             unit_price,
             vat_rate,
-            discount_percent,
-            quote_line_amounts(source_item),
-            money::LineAmounts {
-                net: billed.net,
-                vat: billed.gross - billed.net,
-                gross: billed.gross,
-            },
-        );
+        )?;
+        let part = raised.unwrap_or_else(|| {
+            money::line_part_amounts(
+                selected_quantity,
+                already_allocated,
+                quoted_quantity,
+                unit_price,
+                vat_rate,
+                discount_percent,
+                quote_line_amounts(source_item),
+                money::LineAmounts {
+                    net: billed.net,
+                    vat: billed.gross - billed.net,
+                    gross: billed.gross,
+                },
+            )
+        });
         let (line_net, line_vat, line_gross) = (part.net, part.vat, part.gross);
         let mut selected_item = source_item.clone();
         if let Some(map) = selected_item.as_object_mut() {
+            if raised_discount.is_some() {
+                map.insert(
+                    "discount_percent".to_string(),
+                    Value::String(decimal_to_string(discount_percent)),
+                );
+            }
             map.insert(
                 "quantity".to_string(),
                 Value::String(decimal_to_string(selected_quantity)),

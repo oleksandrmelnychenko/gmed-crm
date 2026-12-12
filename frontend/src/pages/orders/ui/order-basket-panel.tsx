@@ -910,9 +910,10 @@ export function BasketInvoiceColumns({
         const item = byId.get(line.id);
         // An estimate line billed in part keeps its terms: only its rest is billed.
         if (!item || item.is_cost_passthrough || item.source === "concierge_service" || item.on_invoice) continue;
-        // A changed discount is the item's: it is stored before billing.
+        // A changed discount is the item's: it is stored before billing. An
+        // estimate line keeps its terms; a higher discount goes on the invoice line.
         const discount = parseBasketAmount(line.discount) ?? 0;
-        if (discount !== Number(item.discount_percent)) {
+        if (!item.quoted && discount !== Number(item.discount_percent)) {
           await updateOrderBasketItem(orderId, item.id, { discount_percent: String(discount) });
           changed = true;
         }
@@ -1139,7 +1140,7 @@ export function BasketInvoiceColumns({
                     onChange={(event) => updateLine(line.id, { quantity: event.target.value })}
                   />
                   <Input aria-label={tx("Скидка, %", "Rabatt, %")} className={NUMBER} inputMode="decimal" value={line.discount}
-                    disabled={item.is_cost_passthrough || item.quoted || item.on_invoice || item.source === "concierge_service"} onChange={(event) => updateLine(line.id, { discount: event.target.value })} />
+                    disabled={item.is_cost_passthrough || item.on_invoice || item.source === "concierge_service"} onChange={(event) => updateLine(line.id, { discount: event.target.value })} />
                   <Input aria-label={tx("Примечание", "Hinweis")} className="col-span-2 sm:col-span-1" maxLength={300} value={line.note}
                     disabled={item.source === "concierge_service"}
                     placeholder={tx("Примечание", "Hinweis")} onChange={(event) => updateLine(line.id, { note: event.target.value })} />

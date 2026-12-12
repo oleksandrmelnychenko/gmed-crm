@@ -1901,6 +1901,7 @@ async fn create_termination_final_invoice(
                 line_index,
                 quantity: MoneyInput::String(decimal_to_string(quantity)),
                 comment: None,
+                discount_percent: None,
             });
         }
         if !selections.is_empty() {

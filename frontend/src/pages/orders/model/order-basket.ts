@@ -452,9 +452,9 @@ function requestQuantity(raw: string): string {
  */
 export function basketInvoiceSelection(
   lines: readonly InvoiceDraftLine[],
-  quoteLines: readonly { source_order_leistung_id?: string | null }[],
+  quoteLines: readonly { source_order_leistung_id?: string | null; discount_percent?: string | number | null }[],
 ) {
-  const line_items: { line_index: number; quantity: string; comment?: string }[] = [];
+  const line_items: { line_index: number; quantity: string; comment?: string; discount_percent?: string }[] = [];
   const order_services: { order_leistung_id: string; quantity: string; comment: string }[] = [];
   const concierge_service_ids: string[] = [];
   for (const line of lines) {
@@ -466,7 +466,16 @@ export function basketInvoiceSelection(
     const comment = line.note.trim();
     const index = quoteLines.findIndex((quoteLine) => quoteLine.source_order_leistung_id === line.id);
     if (index >= 0) {
-      line_items.push({ line_index: index, quantity, ...(comment ? { comment } : {}) });
+      // A discount above the estimate's is the invoice line's own (owner
+      // 2026-12-12): the patient never pays more than the estimate.
+      const discount = parseBasketAmount(line.discount) ?? 0;
+      const raised = Math.abs(discount - Number(quoteLines[index].discount_percent ?? 0)) > 1e-9;
+      line_items.push({
+        line_index: index,
+        quantity,
+        ...(comment ? { comment } : {}),
+        ...(raised ? { discount_percent: String(discount) } : {}),
+      });
     } else {
       order_services.push({ order_leistung_id: line.id, quantity, comment });
     }

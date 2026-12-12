@@ -39,6 +39,14 @@ const BASKET_ERROR_CODES: Record<string, Pair> = {
     "Die abzurechnende Menge übersteigt die erbrachte Menge.",
     "Количество в счёт больше выполненного.",
   ],
+  estimate_discount_below_quote: [
+    "Die Leistung gehört zum Kostenvoranschlag: Der Rabatt kann nur erhöht werden.",
+    "Услуга входит в смету: скидку можно только увеличить.",
+  ],
+  estimate_discount_whole_line: [
+    "Ein höherer Rabatt als im Kostenvoranschlag gilt nur, wenn die ganze Position auf einmal abgerechnet wird.",
+    "Скидка больше сметной — только если позиция сметы выставляется целиком.",
+  ],
   basket_item_quoted_terms: [
     "Die Leistung gehört zum Kostenvoranschlag: Der Rabatt wird in den Auftragsleistungen geändert.",
     "Услуга входит в смету: скидка меняется в услугах заказа.",
