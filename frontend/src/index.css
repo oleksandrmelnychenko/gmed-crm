@@ -795,6 +795,8 @@ html[data-native-platform] {
 .appointments-calendar-shell .apt-cal-slot-label,
 .appointments-calendar-shell .apt-cal-axis-label {
   min-width: 3.25rem;
+  /* «Весь день» / «Нед. 50» stay on one line (owner 2026-12-12). */
+  white-space: nowrap;
 }
 .appointments-calendar-shell .apt-cal-week-number-header {
   background: var(--apt-cal-header-bg);

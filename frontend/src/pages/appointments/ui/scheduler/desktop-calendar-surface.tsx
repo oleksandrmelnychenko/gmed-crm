@@ -465,6 +465,8 @@ export function DesktopCalendarSurface({
           locale={lang === "de" ? DE_CALENDAR_LOCALE : RU_CALENDAR_LOCALE}
           views={calendarViews}
           eventTimeFormat={FULL_CALENDAR_EVENT_TIME_FORMAT}
+          // The hour axis reads «06:00», not «6» (owner 2026-12-12).
+          slotHeaderFormat={FULL_CALENDAR_EVENT_TIME_FORMAT}
           eventDisplay="block"
           displayEventEnd={false}
           initialView={calendarView}
