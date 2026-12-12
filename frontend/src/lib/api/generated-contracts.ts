@@ -591,6 +591,7 @@ export interface InvoicesCreateInvoiceLineSelection {
   line_index: number;
   quantity: InvoicesMoneyInput;
   comment?: string | null;
+  discount_percent?: unknown;
 }
 
 /** Source: `crates/server/src/routes/invoices.rs` (`struct ApplyInvoicePrepaymentRequest`) */
