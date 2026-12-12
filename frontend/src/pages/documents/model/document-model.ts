@@ -328,6 +328,7 @@ export function buildDocumentsPath(filters: FiltersState) {
   if (filters.financialStatus) params.set("financial_status", filters.financialStatus);
   if (filters.validity) params.set("validity", filters.validity);
   if (filters.signatureState) params.set("signature_state", filters.signatureState);
+  if (filters.sort === "document_date") params.set("sort", "document_date");
   return params.size ? `/documents?${params.toString()}` : "/documents";
 }
 

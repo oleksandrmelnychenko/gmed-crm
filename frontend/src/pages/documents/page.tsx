@@ -391,6 +391,25 @@ const MAX_DOCUMENT_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 type IntakeUploadStatus = "queued" | "uploading" | "uploaded" | "error";
 
+/**
+ * Documents the reader can see that were uploaded under the same file name
+ * (client 2026-12-12): a hint, never a refusal, since the same name may be a
+ * new version. Errors leave the hint out.
+ */
+async function documentsNamedLike(fileName: string): Promise<string[]> {
+  const name = fileName.trim();
+  if (!name) return [];
+  try {
+    const page = await fetchDocumentListPage(`/documents?${new URLSearchParams({ search: name }).toString()}`, 0);
+    return page.items
+      .filter((document) => document.original_filename?.trim().toLowerCase() === name.toLowerCase())
+      .slice(0, 3)
+      .map((document) => [document.document_number, document.patient_name].filter(Boolean).join(" · ") || document.auto_name);
+  } catch {
+    return [];
+  }
+}
+
 type IntakeUploadItem = {
   /** Documents already stored under the same file name (client 2026-12-12). */
   duplicateOf?: string[];
@@ -1232,6 +1251,7 @@ function StaffDocumentsPage({
     financialStatus: searchParams.get("financial_status") ?? "",
     validity: parseValidityFilter(searchParams.get("validity")),
     signatureState: parseSignatureStateFilter(searchParams.get("signature_state")),
+    sort: searchParams.get("sort") === "document_date" ? "document_date" : "",
   }));
   // «Изменить согласия» from an Einverständniserklärung row (fix-98).
   const [consentChangePatientId, setConsentChangePatientId] = useState<string | null>(null);
@@ -1312,6 +1332,7 @@ function StaffDocumentsPage({
   const [intakeUploadItems, setIntakeUploadItems] = useState<IntakeUploadItem[]>([]);
   const [intakeUploadBusy, setIntakeUploadBusy] = useState(false);
   const [intakeUploadError, setIntakeUploadError] = useState("");
+  const [uploadDuplicateOf, setUploadDuplicateOf] = useState<string[]>([]);
   const [intakeDragActive, setIntakeDragActive] = useState(false);
   const [intakeScanBusy, setIntakeScanBusy] = useState(false);
   const [scanBridgeReady, setScanBridgeReady] = useState(false);
@@ -2463,26 +2484,11 @@ function StaffDocumentsPage({
   // name may be a new version (client 2026-12-12).
   async function findIntakeDuplicates(items: IntakeUploadItem[]) {
     for (const item of items) {
-      const name = item.file.name.trim();
-      if (!name) continue;
-      try {
-        const page = await fetchDocumentListPage(
-          `/documents?${new URLSearchParams({ search: name }).toString()}`,
-          0,
-        );
-        const matches = page.items.filter(
-          (document) => document.original_filename?.trim().toLowerCase() === name.toLowerCase(),
-        );
-        if (matches.length === 0) continue;
-        const labels = matches.slice(0, 3).map((document) =>
-          [document.document_number, document.patient_name].filter(Boolean).join(" · ") || document.auto_name,
-        );
-        setIntakeUploadItems((current) =>
-          current.map((entry) => (entry.id === item.id ? { ...entry, duplicateOf: labels } : entry)),
-        );
-      } catch {
-        // The check is a hint only; the upload goes on without it.
-      }
+      const labels = await documentsNamedLike(item.file.name);
+      if (labels.length === 0) continue;
+      setIntakeUploadItems((current) =>
+        current.map((entry) => (entry.id === item.id ? { ...entry, duplicateOf: labels } : entry)),
+      );
     }
   }
 
@@ -2598,10 +2604,17 @@ function StaffDocumentsPage({
   }
 
   function handleUploadFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0] ?? null;
     setUploadForm((current) => ({
       ...current,
-      file: event.target.files?.[0] ?? null,
+      file,
     }));
+    setUploadDuplicateOf([]);
+    if (file) {
+      void documentsNamedLike(file.name).then((labels) => {
+        setUploadDuplicateOf((current) => (labels.length > 0 ? labels : current));
+      });
+    }
   }
 
   async function handleUpload(event: FormEvent<HTMLFormElement>) {
@@ -4221,6 +4234,23 @@ function StaffDocumentsPage({
                 </option>
               ))}
             </NativeComboboxSelect>
+            {/* Order of the list (client 2026-12-12): upload or document date. */}
+            <NativeComboboxSelect
+              value={filters.sort ?? ""}
+              data-readonly="exempt"
+              aria-label={lang === "de" ? "Sortierung" : "Сортировка"}
+              data-testid="documents-sort"
+              onChange={(event) =>
+                setFilters((current) => ({
+                  ...current,
+                  sort: event.target.value === "document_date" ? "document_date" : "",
+                }))
+              }
+              className={cn(selectClassName, documentFilterControlClassName)}
+            >
+              <option value="">{lang === "de" ? "Nach Upload" : "По загрузке"}</option>
+              <option value="document_date">{lang === "de" ? "Nach Dokumentdatum" : "По дате документа"}</option>
+            </NativeComboboxSelect>
             <Button
               variant="ghost"
               size="sm"
@@ -4245,6 +4275,7 @@ function StaffDocumentsPage({
                   financialStatus: "",
                   validity: "",
                   signatureState: "",
+                  sort: "",
                 })
               }
             >
@@ -5395,6 +5426,11 @@ function StaffDocumentsPage({
                         selected={uploadForm.file}
                         onChange={handleUploadFileChange}
                       />
+                      {uploadForm.file && uploadDuplicateOf.length > 0 ? (
+                        <p data-testid="upload-duplicate-warning" className="mt-1 text-xs text-amber-700">
+                          {metaText.intakeDuplicate(uploadDuplicateOf.join(", "))}
+                        </p>
+                      ) : null}
                     </Field>
                     <Field label={t.documents_filename}>
                       <Input

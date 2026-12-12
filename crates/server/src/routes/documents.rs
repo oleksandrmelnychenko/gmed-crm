@@ -3184,6 +3184,8 @@ struct DocumentListQuery {
     /// `not_sent`, `sent` or `signed`: `document_signature_state` (fix-98).
     signature_state: Option<String>,
     include_archived_versions: Option<bool>,
+    /// `document_date`: newest document date first; else newest upload first.
+    sort: Option<String>,
     /// `true`: answer `{ items, offset, has_more }` and page past the newest
     /// [`DOCUMENT_LIST_BATCH`] documents with `offset` / `limit` counted in
     /// the documents the caller may see (QA 2026-11-12 A-01). Without it the
@@ -15232,6 +15234,7 @@ fn document_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
         "created_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("created_at").unwrap_or_else(|_| chrono::Utc::now()),
         "updated_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated_at").unwrap_or_else(|_| chrono::Utc::now()),
         "share_count": row.try_get::<i64, _>("share_count").unwrap_or(0),
+        "clinical_import_applied": row.try_get::<bool, _>("clinical_import_applied").unwrap_or(false),
         "shared_to_current": row.try_get::<bool, _>("shared_to_current").unwrap_or(false),
         "deletion_protected": row.try_get::<bool, _>("deletion_protected").unwrap_or(false)
             || row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("signed_at").unwrap_or_default().is_some(),
@@ -34936,6 +34939,12 @@ const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.patient_id,
                   u.name AS uploaded_by_name,
                   deleter.name AS file_deleted_by_name,
                   COALESCE((SELECT count(*)::bigint FROM document_shares ds WHERE ds.document_id = d.id AND ds.revoked_at IS NULL), 0) AS share_count,
+                  -- Data taken into the clinical record from this document
+                  -- (client 2026-12-12: «already processed by OCR»).
+                  EXISTS(SELECT 1 FROM clinical_document_imports clinical_import
+                         WHERE clinical_import.document_id = d.id
+                           AND clinical_import.status = 'applied'
+                           AND clinical_import.deleted_at IS NULL) AS clinical_import_applied,
                   (d.signed_at IS NOT NULL
                    OR EXISTS(SELECT 1 FROM document_shares protected_share WHERE protected_share.document_id = d.id)
                    OR EXISTS(SELECT 1 FROM document_review_events review_event WHERE review_event.document_id = d.id)
@@ -35096,7 +35105,12 @@ const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.patient_id,
                   OR ($24 = 'attention' AND d.valid_until <= $25::date + 30))
            -- The id breaks ties, so batches read with OFFSET never skip or
            -- repeat a document.
-           ORDER BY d.created_at DESC, d.id DESC
+           -- `$28 = 'document_date'`: by the date on the document (client
+           -- 2026-12-12), undated documents by their upload day.
+           ORDER BY CASE WHEN $28::text = 'document_date'
+                         THEN COALESCE(d.document_date, (d.created_at AT TIME ZONE 'Europe/Berlin')::date)
+                    END DESC NULLS LAST,
+                    d.created_at DESC, d.id DESC
            LIMIT $22 OFFSET $23"#;
 
 /// The earlier versions of the listed documents (fix-98, owner 2026-11-16):
@@ -35161,6 +35175,7 @@ async fn attach_previous_versions(
             .bind(None::<String>)
             .bind(crate::app_time::today())
             .bind(Some(roots))
+            .bind(None::<String>)
             .bind(None::<String>)
             .fetch_all(&state.db)
             .await
@@ -35239,6 +35254,10 @@ async fn list_documents(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
+    let list_sort = query
+        .sort
+        .as_deref()
+        .filter(|value| *value == "document_date");
     let patient_id =
         match parse_required_uuid_query_filter(query.patient_id.as_deref(), "patient_id") {
             Ok(value) => value,
@@ -35378,6 +35397,7 @@ async fn list_documents(
             .bind(validity_today)
             .bind(None::<Vec<Uuid>>)
             .bind(signature_state_filter.as_deref())
+            .bind(list_sort)
             .fetch_all(&state.db)
             .await
         {

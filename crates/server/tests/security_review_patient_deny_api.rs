@@ -1520,3 +1520,87 @@ async fn vitals_lab_results_and_export_follow_the_field_policy() {
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
     }
 }
+
+/// Client 2026-12-12: the document list sorts by the date on the document
+/// and marks a document whose data went into the clinical record.
+#[tokio::test]
+async fn documents_sort_by_document_date_and_mark_the_applied_import() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let patient = seed_patient(&pool, admin, &tag, "A").await;
+    // Uploaded first with the newer document date.
+    let mut ids = Vec::new();
+    for (name, date) in [("newer", "2026-11-20"), ("older", "2026-01-05")] {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            r#"INSERT INTO documents (
+                   id, patient_id, auto_name, original_filename, art, category,
+                   status, visibility, is_medical, mime_type, file_size,
+                   version_root_document_id, version_number, uploaded_by, document_date
+               ) VALUES (
+                   $1, $2, $3, $3, 'other', 'general',
+                   'active', 'internal', false, 'application/pdf', 128,
+                   $1, 1, $4, $5::date
+               )"#,
+        )
+        .bind(id)
+        .bind(patient)
+        .bind(format!("sort-{name}-{tag}.pdf"))
+        .bind(admin)
+        .bind(date)
+        .execute(&pool)
+        .await
+        .unwrap();
+        ids.push(id);
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let (newer, older) = (ids[0], ids[1]);
+    sqlx::query(
+        r#"INSERT INTO clinical_document_imports (patient_id, document_id, requested_by, status)
+           VALUES ($1, $2, $3, 'applied')"#,
+    )
+    .bind(patient)
+    .bind(older)
+    .bind(admin)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let token = bearer(admin, "ceo");
+    let order_of = |body: &str| -> Vec<String> {
+        let value: Value = serde_json::from_str(body).unwrap();
+        let items = value["items"].as_array().cloned().unwrap_or_default();
+        items
+            .iter()
+            .filter_map(|item| item["id"].as_str().map(str::to_string))
+            .filter(|id| *id == newer.to_string() || *id == older.to_string())
+            .collect()
+    };
+    let base = format!("/api/v1/documents?paged=true&patient_id={patient}");
+    let (status, body) = call(&app, "GET", &base, &token, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(order_of(&body), vec![older.to_string(), newer.to_string()]);
+    let value: Value = serde_json::from_str(&body).unwrap();
+    let flag = |id: Uuid| {
+        value["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id.to_string())
+            .map(|item| item["clinical_import_applied"].clone())
+    };
+    assert_eq!(flag(older), Some(json!(true)), "{body}");
+    assert_eq!(flag(newer), Some(json!(false)), "{body}");
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("{base}&sort=document_date"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(order_of(&body), vec![newer.to_string(), older.to_string()]);
+}

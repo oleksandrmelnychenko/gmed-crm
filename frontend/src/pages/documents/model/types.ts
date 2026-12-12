@@ -121,6 +121,8 @@ export type DocumentItem = {
   created_at: string;
   updated_at: string;
   share_count: number;
+  /** Data of the document was taken into the clinical record (import applied). */
+  clinical_import_applied?: boolean;
   shared_to_current: boolean;
   deletion_protected: boolean;
   data_sensitivity: string;
@@ -325,6 +327,8 @@ export type FiltersState = {
   validity: string;
   /** `not_sent` / `sent` / `signed` (fix-98); empty = every document. */
   signatureState?: string;
+  /** `document_date`: by the date on the document; empty = newest upload first. */
+  sort?: string;
 };
 
 export type UploadFormState = {

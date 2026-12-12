@@ -74,6 +74,10 @@ type DocumentsGridItem = {
   file_size: number | null;
   uploaded_by_name: string | null;
   updated_at: string;
+  /** The date on the document (staff enter it), not the upload. */
+  document_date?: string | null;
+  /** Data of the document was taken into the clinical record (client 2026-12-12). */
+  clinical_import_applied?: boolean;
   needs_categorization: boolean;
   signed_at?: string | null;
   patient_id?: string | null;
@@ -530,6 +534,15 @@ export function DocumentsGrid({
               {needsCategorization}
             </Badge>
           ) : null}
+          {item.clinical_import_applied ? (
+            <Badge
+              variant="outline"
+              data-testid="document-clinical-import-applied"
+              className="shrink-0 rounded-full border-emerald-200 bg-emerald-50 text-[10px] text-emerald-700"
+            >
+              {lang === "de" ? "In Akte übernommen" : "Импорт в карту"}
+            </Badge>
+          ) : null}
         </div>
       ),
     },
@@ -646,6 +659,18 @@ export function DocumentsGrid({
             <span className="truncate">{formatSensitivityLabel(item.data_sensitivity)}</span>
           </Badge>
         </div>
+      ),
+    },
+    {
+      id: "document_date",
+      label: lang === "de" ? "Dokumentdatum" : "Дата документа",
+      accessor: (item) => item.document_date ?? "",
+      sortable: true,
+      width: 130,
+      render: (item) => (
+        <span className="font-mono text-xs tabular-nums text-foreground">
+          {item.document_date ? item.document_date.slice(0, 10).split("-").reverse().join(".") : "—"}
+        </span>
       ),
     },
     {
