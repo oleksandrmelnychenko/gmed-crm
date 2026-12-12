@@ -976,6 +976,19 @@ async fn provider_interactions_follow_the_visit_scope_of_the_caller() {
     let interactions = body["interactions"].as_array().unwrap();
     assert_eq!(interactions.len(), 1, "{text}");
     assert_eq!(interactions[0]["title"], open_title);
+    // The linked patients count only the visits in the same scope: one
+    // non-medical visit of the assigned patient, none of the task patient.
+    let count_of = |patient: Uuid| {
+        body["linked_patients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == patient.to_string())
+            .map(|row| row["appointment_count"].as_i64().unwrap_or_default())
+            .unwrap_or_default()
+    };
+    assert_eq!(count_of(assigned), 1, "{text}");
+    assert_eq!(count_of(task_only), 0, "{text}");
     for hidden in [&task_note, &medical_note, &medical_title] {
         assert!(!text.contains(hidden.as_str()), "{hidden} leaked: {text}");
     }
@@ -1465,4 +1478,45 @@ async fn consent_overview_counts_leave_a_denied_patient_out() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let value: Value = serde_json::from_str(&body).unwrap();
     assert!(value["total"].as_i64().unwrap() >= 2, "{body}");
+}
+
+/// F-099/F-218 rest: vital signs, laboratory values and the Art. 15 export
+/// follow the reader's clinical field policy.
+#[tokio::test]
+async fn vitals_lab_results_and_export_follow_the_field_policy() {
+    let Some((app, pool, admin)) = test_context().await else {
+        return;
+    };
+    let tag = tag();
+    let manager = seed_user(&pool, &tag, "patient_manager").await;
+    let patient = seed_patient(&pool, admin, &tag, "A").await;
+    assign(&pool, patient, manager, admin).await;
+    let token = bearer(manager, "patient_manager");
+    let paths = [
+        format!("/api/v1/patients/{patient}/vitals"),
+        format!("/api/v1/patients/{patient}/lab-results"),
+        format!("/api/v1/admin/compliance/patient/{patient}/export"),
+    ];
+    for path in &paths[..2] {
+        let (status, body) = call(&app, "GET", path, &token, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+
+    // Each test runs on its own database: the role policy change stays here.
+    sqlx::query(
+        r#"UPDATE field_access_policies SET access_level = 'hidden', condition_type = NULL
+           WHERE role = 'patient_manager' AND entity_type = 'patient'
+             AND field_name = 'vitals'"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for path in &paths {
+        let (status, body) = call(&app, "GET", path, &token, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+    for path in &paths[..2] {
+        let (status, body) = call(&app, "GET", path, &bearer(admin, "ceo"), None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
 }

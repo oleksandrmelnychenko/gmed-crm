@@ -392,6 +392,8 @@ const MAX_DOCUMENT_UPLOAD_BYTES = 25 * 1024 * 1024;
 type IntakeUploadStatus = "queued" | "uploading" | "uploaded" | "error";
 
 type IntakeUploadItem = {
+  /** Documents already stored under the same file name (client 2026-12-12). */
+  duplicateOf?: string[];
   error: string;
   file: File;
   id: string;
@@ -1157,6 +1159,8 @@ function StaffDocumentsPage({
       lang === "ru"
         ? `${name}: файл больше 25 МБ.`
         : `${name}: Datei ist größer als 25 MB.`,
+    intakeDuplicate: (names: string) =>
+      lang === "ru" ? `Уже загружен: ${names}` : `Bereits hochgeladen: ${names}`,
     intakeQueued: lang === "ru" ? "В очереди" : "Wartet",
     intakeUploading: lang === "ru" ? "Загружается" : "Wird hochgeladen",
     intakeUploaded: lang === "ru" ? "Ожидает проверки" : "Wartet auf Prüfung",
@@ -2450,8 +2454,36 @@ function StaffDocumentsPage({
               : "",
         }];
       });
+      void findIntakeDuplicates(additions);
       return [...current, ...additions];
     });
+  }
+
+  // A file name the archive already holds is flagged, not refused: the same
+  // name may be a new version (client 2026-12-12).
+  async function findIntakeDuplicates(items: IntakeUploadItem[]) {
+    for (const item of items) {
+      const name = item.file.name.trim();
+      if (!name) continue;
+      try {
+        const page = await fetchDocumentListPage(
+          `/documents?${new URLSearchParams({ search: name }).toString()}`,
+          0,
+        );
+        const matches = page.items.filter(
+          (document) => document.original_filename?.trim().toLowerCase() === name.toLowerCase(),
+        );
+        if (matches.length === 0) continue;
+        const labels = matches.slice(0, 3).map((document) =>
+          [document.document_number, document.patient_name].filter(Boolean).join(" · ") || document.auto_name,
+        );
+        setIntakeUploadItems((current) =>
+          current.map((entry) => (entry.id === item.id ? { ...entry, duplicateOf: labels } : entry)),
+        );
+      } catch {
+        // The check is a hint only; the upload goes on without it.
+      }
+    }
   }
 
   async function handleIntakeScan() {
@@ -5283,6 +5315,11 @@ function StaffDocumentsPage({
                           {formatFileSize(item.file.size)}
                           {item.error ? ` · ${item.error}` : ""}
                         </p>
+                        {item.duplicateOf?.length && item.status !== "uploaded" ? (
+                          <p data-testid="intake-duplicate-warning" className="mt-0.5 text-xs text-amber-700">
+                            {metaText.intakeDuplicate(item.duplicateOf.join(", "))}
+                          </p>
+                        ) : null}
                       </div>
                       <Badge
                         variant="outline"

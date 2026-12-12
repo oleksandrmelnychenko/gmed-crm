@@ -457,6 +457,14 @@ async fn export_patient_data(
     if let Err(e) = ensure_patient_visible(&state, &auth, patient_id).await {
         return e;
     }
+    // The copy carries the whole clinical record: a handler whose field
+    // policy hides a clinical field cannot make it, and the export is left
+    // to a reader who sees the full record (security review F-099/F-218).
+    match super::patients::load_clinical_field_visibility(&state, &auth).await {
+        Ok(visibility) if visibility.all_visible() => {}
+        Ok(_) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Err(response) => return response,
+    }
 
     let format = match parse_patient_export_format(query.format.as_deref()) {
         Ok(value) => value,

@@ -3437,7 +3437,7 @@ async fn get_provider(
     ) = tokio::join!(
         load_doctors_json(&state, &auth, &linked_patient_scope, provider_id),
         load_services_json(&state, provider_id),
-        load_provider_patients_json(&state, &linked_patient_scope, provider_id, None),
+        load_provider_patients_json(&state, &auth, &linked_patient_scope, provider_id, None),
         load_provider_interactions_json(&state, &auth, &linked_patient_scope, provider_id, None),
         load_provider_templates_json(&state, provider_id),
         load_provider_specializations_json(&state, provider_id),
@@ -3926,7 +3926,7 @@ async fn list_provider_patients(
         Ok(scope) => scope,
         Err(resp) => return resp,
     };
-    let items = match load_provider_patients_json(&state, &scope, provider_id, None).await {
+    let items = match load_provider_patients_json(&state, &auth, &scope, provider_id, None).await {
         Ok(linked) => linked.items,
         Err(resp) => return resp,
     };
@@ -4200,11 +4200,18 @@ async fn list_doctor_patients(
         Ok(scope) => scope,
         Err(resp) => return resp,
     };
-    let items =
-        match load_provider_patients_json(&state, &scope, provider_id, Some(doctor_id)).await {
-            Ok(linked) => linked.items,
-            Err(resp) => return resp,
-        };
+    let items = match load_provider_patients_json(
+        &state,
+        &auth,
+        &scope,
+        provider_id,
+        Some(doctor_id),
+    )
+    .await
+    {
+        Ok(linked) => linked.items,
+        Err(resp) => return resp,
+    };
     match filter_accessible_patient_items(&state, &auth, items, "id").await {
         Ok(items) => Json(items).into_response(),
         Err(resp) => resp,
@@ -4758,6 +4765,7 @@ async fn get_doctor(
             };
             let linked = match load_provider_patients_json(
                 &state,
+                &auth,
                 &linked_patient_scope,
                 provider_id,
                 Some(doctor_id),
@@ -10083,7 +10091,13 @@ async fn load_doctors_json(
         let (specializations, insurance_providers, linked_patients) = tokio::join!(
             load_doctor_specializations_json(state, doctor_id),
             load_doctor_insurances_json(state, doctor_id),
-            load_provider_patients_json(state, linked_patient_scope, provider_id, Some(doctor_id)),
+            load_provider_patients_json(
+                state,
+                auth,
+                linked_patient_scope,
+                provider_id,
+                Some(doctor_id)
+            ),
         );
         let specializations = specializations?;
         let insurance_providers = insurance_providers?;
@@ -10266,6 +10280,7 @@ async fn load_provider_templates_json(
 
 async fn load_provider_patients_json(
     state: &AppState,
+    auth: &AuthUser,
     scope: &LinkedPatientScope,
     provider_id: Uuid,
     doctor_id: Option<Uuid>,
@@ -10279,10 +10294,32 @@ async fn load_provider_patients_json(
     }
     // `$8` (finance only) keeps the order-line link alone: appointment,
     // concierge and clinical links are outside a finance role's scope.
-    let rows = sqlx::query(
+    // Appointments count only within the caller's visit scope, the row scope
+    // of the provider history (security review F-085).
+    let appointment_scope = crate::access::AppointmentScope::for_role(auth.role);
+    let awaits_first_interpreter = crate::access::APPOINTMENT_AWAITS_FIRST_INTERPRETER_SQL;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"WITH links AS (
                 SELECT a.patient_id,
                        COUNT(*)::bigint AS appointment_count,
+                       COUNT(*) FILTER (WHERE
+                  NOT ($15::boolean AND a.appointment_type = 'medical')
+                  AND (
+                      $9::boolean
+                      OR ($13::boolean AND a.interpreter_id = $10)
+                      OR ($11::boolean AND a.owner_user_id = $10)
+                      OR ($14::boolean AND (
+                          a.interpreter_id IS NOT NULL
+                          OR EXISTS (SELECT 1 FROM interpreter_reports report WHERE report.appointment_id = a.id)
+                          OR {awaits_first_interpreter}
+                      ))
+                      OR ($12::boolean AND EXISTS (
+                          SELECT 1 FROM patient_assignments assignment
+                          WHERE assignment.patient_id = a.patient_id
+                            AND assignment.user_id = $10
+                            AND assignment.revoked_at IS NULL
+                      ))
+                  ))::bigint AS scoped_appointment_count,
                        0::bigint AS leistung_count,
                        0::bigint AS concierge_count,
                        MAX((a.date::timestamp + COALESCE(a.time_start, TIME '00:00')) AT TIME ZONE 'Europe/Berlin') AS last_interaction_at
@@ -10296,6 +10333,7 @@ async fn load_provider_patients_json(
 
                 SELECT o.patient_id,
                        0::bigint AS appointment_count,
+                       0::bigint AS scoped_appointment_count,
                        COUNT(*)::bigint AS leistung_count,
                        0::bigint AS concierge_count,
                        MAX(COALESCE(ol.approved_at, ol.delivered_at, ol.created_at)) AS last_interaction_at
@@ -10309,6 +10347,7 @@ async fn load_provider_patients_json(
 
                 SELECT cs.patient_id,
                        0::bigint AS appointment_count,
+                       0::bigint AS scoped_appointment_count,
                        0::bigint AS leistung_count,
                        COUNT(*)::bigint AS concierge_count,
                        MAX(COALESCE(cs.starts_at, cs.completed_at, cs.updated_at, cs.created_at)) AS last_interaction_at
@@ -10322,6 +10361,7 @@ async fn load_provider_patients_json(
 
                 SELECT pd.patient_id,
                        0::bigint AS appointment_count,
+                       0::bigint AS scoped_appointment_count,
                        0::bigint AS leistung_count,
                        0::bigint AS concierge_count,
                        MAX(pd.created_at) AS last_interaction_at
@@ -10337,6 +10377,7 @@ async fn load_provider_patients_json(
 
                 SELECT pm.patient_id,
                        0::bigint AS appointment_count,
+                       0::bigint AS scoped_appointment_count,
                        0::bigint AS leistung_count,
                        0::bigint AS concierge_count,
                        MAX(pm.created_at) AS last_interaction_at
@@ -10350,6 +10391,7 @@ async fn load_provider_patients_json(
 
                 SELECT pe.patient_id,
                        0::bigint AS appointment_count,
+                       0::bigint AS scoped_appointment_count,
                        0::bigint AS leistung_count,
                        0::bigint AS concierge_count,
                        MAX(pe.created_at) AS last_interaction_at
@@ -10363,6 +10405,7 @@ async fn load_provider_patients_json(
 
                 SELECT pp.patient_id,
                        0::bigint AS appointment_count,
+                       0::bigint AS scoped_appointment_count,
                        0::bigint AS leistung_count,
                        0::bigint AS concierge_count,
                        MAX(pp.created_at) AS last_interaction_at
@@ -10376,6 +10419,7 @@ async fn load_provider_patients_json(
 
                 SELECT pr.patient_id,
                        0::bigint AS appointment_count,
+                       0::bigint AS scoped_appointment_count,
                        0::bigint AS leistung_count,
                        0::bigint AS concierge_count,
                        MAX(pr.created_at) AS last_interaction_at
@@ -10390,6 +10434,7 @@ async fn load_provider_patients_json(
             linked AS (
                 SELECT patient_id,
                        SUM(appointment_count)::bigint AS appointment_count,
+                       SUM(scoped_appointment_count)::bigint AS scoped_appointment_count,
                        SUM(leistung_count)::bigint AS leistung_count,
                        SUM(concierge_count)::bigint AS concierge_count,
                        MAX(last_interaction_at) AS last_interaction_at
@@ -10399,7 +10444,7 @@ async fn load_provider_patients_json(
             scoped AS (
                 SELECT p.id, p.patient_id, p.first_name, p.last_name,
                        p.address_supplement, p.address_street, p.address_city, p.address_zip, p.address_country,
-                       l.appointment_count, l.leistung_count, l.concierge_count,
+                       l.appointment_count, l.scoped_appointment_count, l.leistung_count, l.concierge_count,
                        l.last_interaction_at,
                        (
                            p.id = ANY($5::uuid[])
@@ -10424,7 +10469,7 @@ async fn load_provider_patients_json(
             LEFT JOIN LATERAL (
                 SELECT s.id, s.patient_id, s.first_name, s.last_name,
                        s.address_supplement, s.address_street, s.address_city, s.address_zip, s.address_country,
-                       s.appointment_count, s.leistung_count, s.concierge_count,
+                       s.appointment_count, s.scoped_appointment_count, s.leistung_count, s.concierge_count,
                        s.last_interaction_at
                 FROM scoped s
                 WHERE s.visible
@@ -10433,8 +10478,8 @@ async fn load_provider_patients_json(
             ) visible_rows ON true
             ORDER BY visible_rows.last_interaction_at DESC,
                      visible_rows.last_name,
-                     visible_rows.first_name"#,
-    )
+                     visible_rows.first_name"#
+    )))
     .bind(provider_id)
     .bind(doctor_id)
     .bind(scope.requires_assignment)
@@ -10443,6 +10488,13 @@ async fn load_provider_patients_json(
     .bind(&scope.record_rule_ids)
     .bind(scope.all_decision)
     .bind(scope.finance_only)
+    .bind(appointment_scope.all)
+    .bind(auth.user_id)
+    .bind(appointment_scope.as_owner)
+    .bind(appointment_scope.via_patient_assignment)
+    .bind(appointment_scope.as_interpreter)
+    .bind(appointment_scope.interpreter_team)
+    .bind(crate::routes::appointments::is_blocked_slot(auth, "medical"))
     .fetch_all(&state.db)
     .await
     .map_err(|e| {
@@ -10455,10 +10507,21 @@ async fn load_provider_patients_json(
 
     // A finance-only caller sees a part of the links, so aggregate metrics
     // over all of them stay hidden.
+    // So do they when a listed patient has visits outside the caller's visit
+    // scope (security review F-085): the counts show only the scoped visits.
     let restricted = scope.finance_only
         || rows.first().is_some_and(|row| {
             row.try_get::<i64, _>("hidden_count")
                 .is_ok_and(|hidden| hidden > 0)
+        })
+        || rows.iter().any(|row| {
+            row.try_get::<Option<i64>, _>("appointment_count")
+                .ok()
+                .flatten()
+                != row
+                    .try_get::<Option<i64>, _>("scoped_appointment_count")
+                    .ok()
+                    .flatten()
         });
     let mut patients = Vec::with_capacity(rows.len());
     for row in rows {
@@ -10483,7 +10546,7 @@ async fn load_provider_patients_json(
             "address_city": address("address_city"),
             "address_zip": address("address_zip"),
             "address_country": address("address_country"),
-            "appointment_count": row.try_get::<i64, _>("appointment_count").unwrap_or_default(),
+            "appointment_count": row.try_get::<i64, _>("scoped_appointment_count").unwrap_or_default(),
             "leistung_count": row.try_get::<i64, _>("leistung_count").unwrap_or_default(),
             "concierge_count": row.try_get::<i64, _>("concierge_count").unwrap_or_default(),
             "last_interaction_at": row.try_get::<chrono::DateTime<chrono::Utc>, _>("last_interaction_at").map(|v| v.to_rfc3339()).unwrap_or_default(),

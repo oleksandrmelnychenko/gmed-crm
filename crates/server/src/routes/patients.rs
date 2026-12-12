@@ -5174,6 +5174,11 @@ async fn list_patient_lab_results(
     if !has_patient_access(&state, &auth, patient_uuid).await? {
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
     }
+    // Laboratory values and vital signs follow the reader's `vitals` field
+    // policy, as the laboratory PDF does (security review F-099/F-218).
+    if !load_clinical_field_visibility(&state, &auth).await?.vitals {
+        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+    }
 
     let rows = sqlx::query(
         r#"SELECT lr.id, lr.measured_at, lr.measured_at_precision,
@@ -5897,6 +5902,11 @@ async fn list_patient_vitals(
     require_clinical_record_access(&auth)?;
 
     if !has_patient_access(&state, &auth, patient_uuid).await? {
+        return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
+    }
+    // Laboratory values and vital signs follow the reader's `vitals` field
+    // policy, as the laboratory PDF does (security review F-099/F-218).
+    if !load_clinical_field_visibility(&state, &auth).await?.vitals {
         return Err(err(StatusCode::FORBIDDEN, "Insufficient permissions"));
     }
 
@@ -16391,7 +16401,7 @@ async fn clinical_resolve_treating_doctor(
 /// in the clinical record and in the clinical, laboratory and medication
 /// PDFs. `vitals` also governs the free-text CAVE warning, as on the card.
 #[derive(Debug, Clone, Copy)]
-struct ClinicalFieldVisibility {
+pub(crate) struct ClinicalFieldVisibility {
     diagnosis: bool,
     medications: bool,
     allergies: bool,
@@ -16399,6 +16409,11 @@ struct ClinicalFieldVisibility {
 }
 
 impl ClinicalFieldVisibility {
+    /// Whether every clinical field is open to the reader.
+    pub(crate) fn all_visible(self) -> bool {
+        self.diagnosis && self.medications && self.allergies && self.vitals
+    }
+
     /// Whether a section of the clinical PDF (`CLINICAL_PDF_SECTIONS`) is open.
     fn pdf_section_visible(self, section: &str) -> bool {
         match section {
@@ -16447,7 +16462,7 @@ impl ClinicalFieldVisibility {
     }
 }
 
-async fn load_clinical_field_visibility(
+pub(crate) async fn load_clinical_field_visibility(
     state: &AppState,
     auth: &AuthUser,
 ) -> Result<ClinicalFieldVisibility, axum::response::Response> {

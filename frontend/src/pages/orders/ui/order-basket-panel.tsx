@@ -1121,7 +1121,11 @@ export function BasketInvoiceColumns({
                     <ArrowLeft className="size-3.5" />
                   </Button>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[5rem_5rem_1fr]">
+                <div aria-hidden="true" className="grid grid-cols-2 gap-1.5 text-[11px] text-muted-foreground sm:grid-cols-[5rem_5rem_1fr]">
+                  <span>{tx("Кол-во", "Menge")}</span>
+                  <span>{tx("Скидка, %", "Rabatt, %")}</span>
+                </div>
+                <div className="!mt-0.5 grid grid-cols-2 gap-1.5 sm:grid-cols-[5rem_5rem_1fr]">
                   <Input
                     aria-label={tx("Кол-во", "Menge")}
                     data-testid={`basket-line-quantity-${line.id}`}
