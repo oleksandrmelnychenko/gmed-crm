@@ -215,14 +215,14 @@ export function translationGlossaryPageCopy(lang: string) {
     };
   }
   return {
-    title: "Глоссарий переводов",
+    title: "Словарь терминов",
     subtitle:
       "Управляемые медицинские термины, аббревиатуры и правила для автоперевода документов и портала пациента.",
     helperBanner:
       "Добавляйте медицинские аббревиатуры и фразы: правила сразу применяются ко всем новым автопереводам документов и портала.",
     readOnlyNotice:
-      "Режим просмотра: ваша роль позволяет просматривать правила глоссария без редактирования.",
-    noAccess: "У вашей роли нет доступа к глоссарию переводов.",
+      "Режим просмотра: ваша роль позволяет просматривать правила словаря без редактирования.",
+    noAccess: "У вашей роли нет доступа к словарю терминов.",
     refresh: "Обновить",
     addRule: "Добавить правило",
     searchPlaceholder: "Поиск по исходному тексту, переводу или комментарию…",
@@ -242,7 +242,7 @@ export function translationGlossaryPageCopy(lang: string) {
     caseSensitiveBadge: "Aa",
     caseSensitiveTooltip: "Учитывается регистр букв",
     anyLangShort: "Все",
-    emptyAll: "В глоссарии пока нет правил.",
+    emptyAll: "В словаре пока нет правил.",
     emptyFiltered: "Нет правил, подходящих под выбранные фильтры.",
     totalRules: "Всего правил",
     activeRules: "Активных",
@@ -251,7 +251,7 @@ export function translationGlossaryPageCopy(lang: string) {
     deleteAction: "Удалить",
     toggleLabel: (active: boolean) =>
       active ? "Отключить правило" : "Включить правило",
-    sheetCreateTitle: "Новое правило глоссария",
+    sheetCreateTitle: "Новое правило словаря",
     sheetCreateDesc:
       "Новое правило сразу применяется ко всем последующим автопереводам.",
     sheetEditTitle: "Редактирование правила",
@@ -272,15 +272,15 @@ export function translationGlossaryPageCopy(lang: string) {
     cancel: "Отмена",
     save: "Сохранить",
     saving: "Сохранение…",
-    createSuccess: "Правило добавлено в глоссарий.",
-    updateSuccess: "Правило глоссария обновлено.",
+    createSuccess: "Правило добавлено в словарь.",
+    updateSuccess: "Правило словаря обновлено.",
     toggleSuccessActive: "Правило включено.",
     toggleSuccessInactive: "Правило отключено.",
-    deleteTitle: "Удалить правило глоссария",
-    deleteDesc: "Правило будет безвозвратно удалено из глоссария переводов.",
+    deleteTitle: "Удалить правило словаря",
+    deleteDesc: "Правило будет безвозвратно удалено из словаря терминов.",
     deleteConfirm: "Удалить",
     deleting: "Удаление…",
-    deleteSuccess: "Правило удалено из глоссария.",
+    deleteSuccess: "Правило удалено из словаря.",
     close: "Закрыть",
     previous: "Назад",
     next: "Вперёд",

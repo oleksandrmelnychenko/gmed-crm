@@ -104,7 +104,7 @@ describe("translation-glossary-api helpers", () => {
       code: "translation_glossary_duplicate",
     });
     expect(localizeTranslationGlossaryError(duplicate, "ru")).toContain(
-      "уже существует в глоссарии",
+      "уже существует в словаре",
     );
     expect(localizeTranslationGlossaryError(duplicate, "de")).toContain(
       "existiert bereits ein Glossareintrag",

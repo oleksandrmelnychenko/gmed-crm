@@ -237,19 +237,19 @@ export function localizeTranslationGlossaryError(
   ) {
     return de
       ? "Für diesen Typ, diese Sprache und diesen Ausgangstext existiert bereits ein Glossareintrag."
-      : "Запись для этого типа, языка и исходного текста уже существует в глоссарии.";
+      : "Запись для этого типа, языка и исходного текста уже существует в словаре.";
   }
 
   if (status === 404 || lower.includes("not found")) {
     return de
       ? "Der Glossareintrag wurde nicht gefunden (möglicherweise wurde er bereits gelöscht)."
-      : "Запись глоссария не найдена (возможно, она уже была удалена).";
+      : "Запись словаря не найдена (возможно, она уже была удалена).";
   }
 
   if (status === 403 || lower.includes("forbidden")) {
     return de
       ? "Sie haben keine Berechtigung, das Übersetzungsglossar zu bearbeiten."
-      : "Недостаточно прав для редактирования глоссария переводов.";
+      : "Недостаточно прав для редактирования словаря терминов.";
   }
 
   if (status === 400 || status === 422) {
@@ -266,7 +266,7 @@ export function localizeTranslationGlossaryError(
     if (lower.includes("entry_kind")) {
       return de
         ? "Der ausgewählte Regeltyp ist ungültig."
-        : "Выбран недопустимый тип правила глоссария.";
+        : "Выбран недопустимый тип правила словаря.";
     }
     if (lower.includes("source_text")) {
       return de
@@ -285,12 +285,12 @@ export function localizeTranslationGlossaryError(
     }
     return de
       ? "Bitte prüfen Sie die Eingaben der Glossarregel."
-      : "Проверьте корректность заполнения полей правила глоссария.";
+      : "Проверьте корректность заполнения полей правила словаря.";
   }
 
   return de
     ? "Das Übersetzungsglossar konnte nicht geladen oder gespeichert werden. Bitte versuchen Sie es erneut."
-    : "Не удалось загрузить или сохранить глоссарий переводов. Попробуйте ещё раз.";
+    : "Не удалось загрузить или сохранить словарь терминов. Попробуйте ещё раз.";
 }
 
 export function listTranslationGlossary(): Promise<TranslationGlossaryListResponse> {

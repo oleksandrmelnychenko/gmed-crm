@@ -84,7 +84,7 @@ function toNavItem(item: StaffNavItem, lang: string): NavItem {
     item.id === "admin/translation-glossary"
       ? lang === "de"
         ? "Übersetzungsglossar"
-        : "Глоссарий переводов"
+        : "Словарь терминов"
       : undefined;
   return {
     id: item.id,

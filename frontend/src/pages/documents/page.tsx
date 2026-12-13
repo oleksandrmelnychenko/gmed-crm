@@ -8222,7 +8222,7 @@ function StaffDocumentsPage({
                                             />
                                             {lang === "de"
                                               ? "Korrektur ins Glossar"
-                                              : "Сохранить правку в глоссарий"}
+                                              : "Сохранить правку в словарь"}
                                           </Button>
                                         ) : null}
                                         <Button
