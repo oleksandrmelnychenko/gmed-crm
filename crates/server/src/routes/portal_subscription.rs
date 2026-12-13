@@ -144,6 +144,7 @@ fn basic_path(path: &str) -> bool {
             "/me/invoices",
             "/me/lead-requests",
             "/legal",
+            "/video-calls",
         ]
         .iter()
         .any(|root| within(path, root))
@@ -244,6 +245,20 @@ mod tests {
         ] {
             assert!(!basic_path(path), "{path}");
         }
+    }
+
+    #[test]
+    fn video_call_paths_need_no_tariff() {
+        for (method, path) in [
+            (Method::GET, "/video-calls/active"),
+            (Method::POST, "/video-calls"),
+            (Method::POST, "/api/v1/video-calls/a/join"),
+            (Method::POST, "/video-calls/a/decline"),
+        ] {
+            assert!(basic_path(path), "{method} {path}");
+            assert!(!tariff_path(&method, path), "{method} {path}");
+        }
+        assert!(!basic_path("/video-callsx"));
     }
 
     #[test]

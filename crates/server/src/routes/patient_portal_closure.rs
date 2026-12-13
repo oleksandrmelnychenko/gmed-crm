@@ -276,6 +276,7 @@ fn classify(method: &Method, path: &str) -> PortalPath {
         "/translations",
         "/messages",
         "/notifications",
+        "/video-calls",
     ];
     if OPEN_EXACT.contains(&path) || OPEN_ROOTS.iter().any(|root| within(path, root)) {
         return PortalPath::Pass;
@@ -970,6 +971,19 @@ pub(crate) async fn visible_portal_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_call_paths_pass_a_closed_cabinet() {
+        for (method, path) in [
+            (Method::GET, "/video-calls/active"),
+            (Method::POST, "/api/v1/video-calls/abc/join"),
+            (Method::POST, "/video-calls/abc/decline"),
+            (Method::GET, "/video-calls/abc"),
+        ] {
+            assert_eq!(classify(&method, path), PortalPath::Pass, "{method} {path}");
+        }
+        assert_eq!(classify(&Method::GET, "/video-callsx"), PortalPath::Refused);
+    }
 
     #[test]
     fn portal_paths_are_classified_and_unknown_ones_fail_closed() {

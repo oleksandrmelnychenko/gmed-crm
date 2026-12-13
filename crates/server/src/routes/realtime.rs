@@ -801,10 +801,14 @@ async fn can_receive_portal_event(
     event: &RealtimeEvent,
 ) -> Result<bool, axum::response::Response> {
     // A cabinet staff closed (owner decision 2026-11-30) hears only of the
-    // patient's own privacy requests and feedback and of announcements; the
-    // pages of kept items show their state on the next load.
-    if !matches!(event.entity_type.as_str(), "privacy_request" | "feedback")
-        && !event.event_type.starts_with("announcement")
+    // patient's own privacy requests and feedback, of calls addressed to them
+    // (the server addresses a closed cabinet only after
+    // `cabinet_allows_direct_call`) and of announcements; the pages of kept
+    // items show their state on the next load.
+    if !matches!(
+        event.entity_type.as_str(),
+        "privacy_request" | "feedback" | "video_call"
+    ) && !event.event_type.starts_with("announcement")
         && super::patient_portal_closure::gate_for_request(state, auth)
             .await?
             .is_closed()

@@ -572,6 +572,7 @@ fn realtime_event_capabilities(event_type: &str) -> Option<&'static [Capability]
         "concierge_service" | "service_package" => &[C::ServicesView],
         "feedback" => &[C::FeedbackView],
         "messages" => &[C::ChatUse],
+        "video_call" => &[C::VideoCallsUse],
         "privacy_request" => &[C::AdminCompliance, C::ComplianceView],
         "user" => &[C::UsersView],
         "session" | "pending_login" => &[C::AdminSecurity, C::AdminSessions, C::UsersManage],
@@ -827,6 +828,30 @@ mod tests {
             );
             assert!(release_workspace_allows_path(role, "/api/v1/messages/ws"));
             assert!(release_workspace_allows_path(role, "/events/ws"));
+        }
+    }
+
+    #[test]
+    fn video_call_events_reach_only_roles_with_video_calls_use() {
+        let events = [
+            "video_call.ringing",
+            "video_call.updated",
+            "video_call.ended",
+        ];
+        for role in gmed_domain::access::capabilities::STAFF_ROLES {
+            for event in events {
+                assert_eq!(
+                    release_workspace_allows_realtime_event(*role, event),
+                    role.can(Capability::VideoCallsUse),
+                    "{role:?} {event}"
+                );
+            }
+        }
+        for event in events {
+            assert!(release_workspace_allows_realtime_event(
+                Role::Patient,
+                event
+            ));
         }
     }
 

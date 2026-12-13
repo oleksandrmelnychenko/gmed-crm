@@ -75,6 +75,7 @@ export const GENERATED_CAPABILITIES = [
   "tasks.use",
   "tasks.assign_any",
   "chat.use",
+  "video_calls.use",
   "users.view",
   "users.manage",
   "users.manage_ceo",

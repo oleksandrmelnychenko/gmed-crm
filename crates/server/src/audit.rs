@@ -132,6 +132,7 @@ const ROUTINE_READ_ROUTE_SUFFIXES: &[&str] = &[
     "/notifications/unread-count",
     "/stats/leads/by-status",
     "/users/online",
+    "/video-calls/active",
 ];
 
 /// One row destined for `audit_log`.
@@ -728,6 +729,20 @@ mod tests {
         ] {
             assert!(is_routine_background_read(&Method::GET, route, 200));
         }
+    }
+
+    #[test]
+    fn the_active_calls_read_is_routine() {
+        assert!(is_routine_background_read(
+            &Method::GET,
+            "/api/v1/video-calls/active",
+            200
+        ));
+        assert!(!is_routine_background_read(
+            &Method::POST,
+            "/api/v1/video-calls/active",
+            200
+        ));
     }
 
     #[test]

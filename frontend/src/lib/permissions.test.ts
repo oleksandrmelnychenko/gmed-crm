@@ -42,6 +42,15 @@ describe("capability mirror", () => {
     expect(new Set(ALL_CAPABILITIES).size).toBe(ALL_CAPABILITIES.length);
   });
 
+  it("grants video_calls.use to exactly the roles that hold chat.use, never to the patient", () => {
+    expect(ALL_CAPABILITIES).toContain("video_calls.use");
+    for (const [role, capabilities] of Object.entries(ROLE_CAPABILITIES)) {
+      expect(capabilities.includes("video_calls.use"), role).toBe(capabilities.includes("chat.use"));
+    }
+    expect(ROLE_CAPABILITIES.it_admin).toContain("video_calls.use");
+    expect(ROLE_CAPABILITIES.patient).not.toContain("video_calls.use");
+  });
+
   it("prefers the capabilities reported by /me over the role mirror", () => {
     expect(capabilitiesFor("it_admin")).toEqual(ROLE_CAPABILITIES.it_admin);
     expect(capabilitiesFor("it_admin", ["patients.view"])).toEqual(["patients.view"]);

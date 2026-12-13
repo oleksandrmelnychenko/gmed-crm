@@ -70,6 +70,7 @@ export const ALL_CAPABILITIES = [
   "tasks.use",
   "tasks.assign_any",
   "chat.use",
+  "video_calls.use",
   "users.view",
   "users.manage",
   "users.manage_ceo",
@@ -119,6 +120,7 @@ const CEO_ASSISTANT: readonly KnownCapability[] = [
   "compliance.view",
   "tasks.use",
   "chat.use",
+  "video_calls.use",
 ];
 
 const PATIENT_MANAGER: readonly KnownCapability[] = [
@@ -167,6 +169,7 @@ const PATIENT_MANAGER: readonly KnownCapability[] = [
   "reports.view",
   "tasks.use",
   "chat.use",
+  "video_calls.use",
 ];
 
 const INTERPRETER: readonly KnownCapability[] = [
@@ -181,6 +184,7 @@ const INTERPRETER: readonly KnownCapability[] = [
   "sops.view",
   "tasks.use",
   "chat.use",
+  "video_calls.use",
 ];
 
 const TEAMLEAD_INTERPRETER: readonly KnownCapability[] = [
@@ -206,6 +210,7 @@ const TEAMLEAD_INTERPRETER: readonly KnownCapability[] = [
   "feedback.view",
   "tasks.use",
   "chat.use",
+  "video_calls.use",
 ];
 
 const CONCIERGE: readonly KnownCapability[] = [
@@ -227,6 +232,7 @@ const CONCIERGE: readonly KnownCapability[] = [
   "feedback.view",
   "tasks.use",
   "chat.use",
+  "video_calls.use",
 ];
 
 const BILLING: readonly KnownCapability[] = [
@@ -253,6 +259,7 @@ const BILLING: readonly KnownCapability[] = [
   "datev.read",
   "tasks.use",
   "chat.use",
+  "video_calls.use",
 ];
 
 const SALES: readonly KnownCapability[] = [
@@ -264,11 +271,13 @@ const SALES: readonly KnownCapability[] = [
   "reports.market",
   "tasks.use",
   "chat.use",
+  "video_calls.use",
 ];
 
 const IT_ADMIN: readonly KnownCapability[] = [
   "sops.view",
   "chat.use",
+  "video_calls.use",
   "users.view",
   "users.manage",
   "admin.settings",

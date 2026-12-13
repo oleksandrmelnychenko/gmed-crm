@@ -129,6 +129,7 @@ capabilities! {
     TasksUse => "tasks.use",
     TasksAssignAny => "tasks.assign_any",
     ChatUse => "chat.use",
+    VideoCallsUse => "video_calls.use",
     // Users and roles
     UsersView => "users.view",
     UsersManage => "users.manage",
@@ -261,6 +262,7 @@ const CEO_ASSISTANT: &[Capability] = &[
     C::ComplianceView,
     C::TasksUse,
     C::ChatUse,
+    C::VideoCallsUse,
 ];
 
 const PATIENT_MANAGER: &[Capability] = &[
@@ -309,6 +311,7 @@ const PATIENT_MANAGER: &[Capability] = &[
     C::ReportsView,
     C::TasksUse,
     C::ChatUse,
+    C::VideoCallsUse,
 ];
 
 const INTERPRETER: &[Capability] = &[
@@ -323,6 +326,7 @@ const INTERPRETER: &[Capability] = &[
     C::SopsView,
     C::TasksUse,
     C::ChatUse,
+    C::VideoCallsUse,
 ];
 
 const TEAMLEAD_INTERPRETER: &[Capability] = &[
@@ -348,6 +352,7 @@ const TEAMLEAD_INTERPRETER: &[Capability] = &[
     C::FeedbackView,
     C::TasksUse,
     C::ChatUse,
+    C::VideoCallsUse,
 ];
 
 const CONCIERGE: &[Capability] = &[
@@ -369,6 +374,7 @@ const CONCIERGE: &[Capability] = &[
     C::FeedbackView,
     C::TasksUse,
     C::ChatUse,
+    C::VideoCallsUse,
 ];
 
 const BILLING: &[Capability] = &[
@@ -395,6 +401,7 @@ const BILLING: &[Capability] = &[
     C::DatevRead,
     C::TasksUse,
     C::ChatUse,
+    C::VideoCallsUse,
 ];
 
 const SALES: &[Capability] = &[
@@ -406,6 +413,7 @@ const SALES: &[Capability] = &[
     C::ReportsMarket,
     C::TasksUse,
     C::ChatUse,
+    C::VideoCallsUse,
 ];
 
 const IT_ADMIN: &[Capability] = &[
@@ -413,6 +421,7 @@ const IT_ADMIN: &[Capability] = &[
     // Matrix column «Комунікація»: with PM, billing and the CEO only — never
     // with patients (peer rule in `routes/messages.rs`, QA E-03 2026-10-11).
     C::ChatUse,
+    C::VideoCallsUse,
     C::UsersView,
     C::UsersManage,
     C::AdminSettings,
@@ -596,7 +605,7 @@ mod tests {
             assert!(
                 matches!(
                     module,
-                    "users" | "admin" | "datev" | "incidents" | "sops" | "chat"
+                    "users" | "admin" | "datev" | "incidents" | "sops" | "chat" | "video_calls"
                 ),
                 "it_admin must stay technical, found {capability}"
             );
@@ -720,6 +729,7 @@ mod tests {
                     "compliance.view",
                     "tasks.use",
                     "chat.use",
+                    "video_calls.use",
                 ],
             ),
             (
@@ -733,6 +743,7 @@ mod tests {
                     "reports.market",
                     "tasks.use",
                     "chat.use",
+                    "video_calls.use",
                 ],
             ),
             (
@@ -740,6 +751,7 @@ mod tests {
                 &[
                     "sops.view",
                     "chat.use",
+                    "video_calls.use",
                     "users.view",
                     "users.manage",
                     "admin.settings",
@@ -770,6 +782,7 @@ mod tests {
                     "sops.view",
                     "tasks.use",
                     "chat.use",
+                    "video_calls.use",
                 ],
             ),
             (
@@ -796,6 +809,7 @@ mod tests {
                     "feedback.view",
                     "tasks.use",
                     "chat.use",
+                    "video_calls.use",
                 ],
             ),
             (
@@ -818,6 +832,7 @@ mod tests {
                     "feedback.view",
                     "tasks.use",
                     "chat.use",
+                    "video_calls.use",
                 ],
             ),
             (
@@ -846,6 +861,7 @@ mod tests {
                     "datev.read",
                     "tasks.use",
                     "chat.use",
+                    "video_calls.use",
                 ],
             ),
             (
@@ -896,6 +912,7 @@ mod tests {
                     "reports.view",
                     "tasks.use",
                     "chat.use",
+                    "video_calls.use",
                 ],
             ),
             (Role::Patient, &[]),
