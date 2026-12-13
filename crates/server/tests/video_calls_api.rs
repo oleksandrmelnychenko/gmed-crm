@@ -121,6 +121,8 @@ struct FakeLiveKit {
     down: Arc<AtomicBool>,
     /// Rooms whose `ListParticipants` fails.
     broken: Arc<Mutex<BTreeSet<String>>>,
+    /// Identities whose `RemoveParticipant` fails.
+    unremovable: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl FakeLiveKit {
@@ -153,6 +155,10 @@ impl FakeLiveKit {
         self.broken.lock().unwrap().insert(room.to_string());
     }
 
+    fn refuse_removal_of(&self, user: Uuid) {
+        self.unremovable.lock().unwrap().insert(user.to_string());
+    }
+
     fn rooms(&self) -> Vec<String> {
         self.rooms.lock().unwrap().keys().cloned().collect()
     }
@@ -183,6 +189,15 @@ async fn fake_livekit(
     }
     let room = body["room"].as_str().unwrap_or_default().to_string();
     if method == "ListParticipants" && fake.broken.lock().unwrap().contains(&room) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "{}").into_response();
+    }
+    if method == "RemoveParticipant"
+        && fake
+            .unremovable
+            .lock()
+            .unwrap()
+            .contains(body["identity"].as_str().unwrap_or_default())
+    {
         return (StatusCode::INTERNAL_SERVER_ERROR, "{}").into_response();
     }
     let mut rooms = fake.rooms.lock().unwrap();
@@ -3410,4 +3425,62 @@ async fn a_tick_is_skipped_while_another_instance_holds_the_lock() {
             ..ReconcileOutcome::default()
         }
     );
+}
+
+#[tokio::test]
+async fn a_failed_disconnect_keeps_the_rest_of_the_call_going_and_still_tells_the_participants() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-failed-removal").await;
+    let (call_id, room) = rung_call(&test, &case).await;
+    let (status, joined) = join(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    wait_for_events(&test.pool, call_id, "video_call.updated", 2).await;
+    // Both joined without a webhook, then the cabinet closed: both lose the
+    // call, but LiveKit refuses to disconnect the manager.
+    test.livekit.set_room(
+        &room,
+        &[
+            (case.manager, "PA_failmanager"),
+            (case.portal, "PA_failportal"),
+        ],
+    );
+    sqlx::query("INSERT INTO patient_portal_closures (patient_id, closed_by) VALUES ($1, $2)")
+        .bind(case.patient)
+        .bind(test.admin_id)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    test.livekit.refuse_removal_of(case.manager);
+    let updates_before = events_of(
+        &call_events(&test.pool, call_id).await,
+        "video_call.updated",
+    )
+    .len();
+
+    let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
+    assert_eq!(outcome.presence_added, 2, "{outcome:?}");
+    assert_eq!(outcome.participants_removed, 1, "{outcome:?}");
+    assert_eq!(outcome.failed_calls, 1, "{outcome:?}");
+    assert!(
+        open_sessions(&test.pool, call_id, case.portal)
+            .await
+            .is_empty()
+    );
+    // Not disconnected, so not marked as gone: the next tick tries again.
+    assert_eq!(
+        open_sessions(&test.pool, call_id, case.manager).await,
+        vec!["PA_failmanager".to_string()]
+    );
+    let audits = removal_audits(&test.pool, call_id).await;
+    assert_eq!(audits.len(), 1, "{audits:?}");
+    assert_eq!(audits[0].1["user_id"], json!(case.portal));
+    let updates_after = events_of(
+        &call_events(&test.pool, call_id).await,
+        "video_call.updated",
+    )
+    .len();
+    assert_eq!(updates_after, updates_before + 1);
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
 }

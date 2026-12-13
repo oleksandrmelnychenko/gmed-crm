@@ -261,8 +261,47 @@ async fn reconcile_call(
         }
     }
 
+    // (4)–(6). A change already made is announced even when a later step
+    // fails: the next tick would find nothing left to change and never tell.
+    let mut progress = Progress::default();
+    let result = sync_call(state, video, call, now, outcome, &mut progress).await;
+    if progress.changed && !matches!(result, Ok(Some(_))) {
+        notify::changed(state, call.id).await;
+    }
+    if progress.failed && result.is_ok() {
+        outcome.failed_calls += 1;
+    }
+    result
+}
+
+/// What rules (4)–(6) did to one call so far.
+#[derive(Default)]
+struct Progress {
+    /// Presence changed or somebody was removed.
+    changed: bool,
+    /// A step for one person failed (logged); the others went on.
+    failed: bool,
+}
+
+impl Progress {
+    fn failed(&mut self, call_id: Uuid, step: &'static str, error: &CallError) {
+        self.failed = true;
+        tracing::warn!(%call_id, step, %error, "reconcile a video call");
+    }
+}
+
+/// Rules (4)–(6). A failure that concerns one person (one join or leave to
+/// record, one disconnect) is logged and the others go on; a failure to read
+/// the call's state or LiveKit's participant list ends the call's turn.
+async fn sync_call(
+    state: &AppState,
+    video: &VideoService,
+    call: &CallRow,
+    now: DateTime<Utc>,
+    outcome: &mut ReconcileOutcome,
+    progress: &mut Progress,
+) -> Result<Option<EndReason>, CallError> {
     let participants = participant_roles(state, call.id).await?;
-    let mut changed = false;
 
     // (4) Presence follows LiveKit. The open rows are read before LiveKit is
     // asked, so a join recorded meanwhile is not taken for a stale row.
@@ -281,40 +320,54 @@ async fn reconcile_call(
             continue;
         }
         connected.insert(connection.user_id);
-        if !open_sessions.contains(connection.session_id.as_str())
-            && lifecycle::record_join(
-                state,
-                call.id,
-                connection.user_id,
-                &connection.session_id,
-                now,
-            )
-            .await?
+        if open_sessions.contains(connection.session_id.as_str()) {
+            continue;
+        }
+        match lifecycle::record_join(
+            state,
+            call.id,
+            connection.user_id,
+            &connection.session_id,
+            now,
+        )
+        .await
         {
-            outcome.presence_added += 1;
-            changed = true;
+            Ok(true) => {
+                outcome.presence_added += 1;
+                progress.changed = true;
+            }
+            Ok(false) => {}
+            Err(error) => progress.failed(call.id, "record a join", &CallError::from(error)),
         }
     }
     for stranger in strangers {
-        video.remove_participant(&call.room_name, stranger).await?;
-        outcome.strangers_removed += 1;
+        match video.remove_participant(&call.room_name, stranger).await {
+            Ok(()) => outcome.strangers_removed += 1,
+            Err(error) => progress.failed(
+                call.id,
+                "disconnect a non-participant",
+                &CallError::from(error),
+            ),
+        }
     }
     for (user_id, session_id) in &before {
         if listed_sessions.contains(session_id.as_str()) {
             continue;
         }
-        match lifecycle::record_leave(state, call.id, *user_id, Some(session_id), now).await? {
-            LeaveOutcome::StillOpen => {
+        match lifecycle::record_leave(state, call.id, *user_id, Some(session_id), now).await {
+            Ok(LeaveOutcome::StillOpen) => {
                 outcome.presence_closed += 1;
-                changed = true;
+                progress.changed = true;
             }
             // Closed meanwhile (a webhook or a request): nothing left to do.
-            LeaveOutcome::NotOpen | LeaveOutcome::Closed(_) => return Ok(None),
+            Ok(LeaveOutcome::NotOpen | LeaveOutcome::Closed(_)) => return Ok(None),
+            Err(error) => progress.failed(call.id, "record a leave", &CallError::from(error)),
         }
     }
 
     // (5) Everybody connected must still have the right to the call. A
-    // failure of the check itself removes nobody.
+    // failure of the check itself removes nobody; the presence of a person
+    // LiveKit could not disconnect stays as it is, for the next tick.
     connected.extend(
         open_presence(state, call.id)
             .await?
@@ -328,10 +381,20 @@ async fn reconcile_call(
         match access::participant_may_stay(state, call, user_id, role).await {
             Ok(true) => {}
             Ok(false) => {
-                video.remove_participant(&call.room_name, user_id).await?;
-                if lifecycle::record_removal(state, call.id, user_id, REMOVAL_REASON, now).await? {
-                    outcome.participants_removed += 1;
-                    changed = true;
+                if let Err(error) = video.remove_participant(&call.room_name, user_id).await {
+                    progress.failed(call.id, "disconnect a participant", &CallError::from(error));
+                    continue;
+                }
+                match lifecycle::record_removal(state, call.id, user_id, REMOVAL_REASON, now).await
+                {
+                    Ok(true) => {
+                        outcome.participants_removed += 1;
+                        progress.changed = true;
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        progress.failed(call.id, "record a removal", &CallError::from(error));
+                    }
                 }
             }
             Err(_) => {
@@ -346,10 +409,6 @@ async fn reconcile_call(
     // (6) The last staff member left and did not come back.
     if call.staff_joined_at.is_some() && staff_gone_since(state, call.id, now).await? {
         return close(state, call.id, EndReason::StaffLeft).await;
-    }
-
-    if changed {
-        notify::changed(state, call.id).await;
     }
     Ok(None)
 }
