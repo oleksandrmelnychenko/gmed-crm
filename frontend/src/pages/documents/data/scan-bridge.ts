@@ -147,12 +147,39 @@ export async function scanViaBridge(options: ScanBridgeOptions = {}): Promise<Fi
   });
 }
 
+/**
+ * Safari itself: Chrome, Edge and Opera also carry "Safari/" in the user
+ * agent but name themselves next to it, Firefox does not carry it.
+ */
+export function isSafari(userAgent: string): boolean {
+  return (
+    /Safari\//.test(userAgent) &&
+    !/(Chrome|Chromium|Edg|OPR|CriOS|FxiOS|EdgiOS)\//.test(userAgent)
+  );
+}
+
+function currentUserAgent(): string {
+  return typeof navigator === "undefined" ? "" : navigator.userAgent;
+}
+
 /** The message for the intake error banner. */
-export function scanBridgeErrorMessage(error: unknown, lang: Lang): string {
+export function scanBridgeErrorMessage(
+  error: unknown,
+  lang: Lang,
+  userAgent = currentUserAgent(),
+): string {
   const ru = lang === "ru";
   const code = error instanceof ScanBridgeError ? error.code : "unreachable";
   switch (code) {
     case "unreachable":
+      // Safari refuses an HTTPS page's request to http://127.0.0.1, so the
+      // bridge never hears from it even while it runs (clinic Mac,
+      // 2026-12-13: Chrome scanned, Safari did not).
+      if (isSafari(userAgent)) {
+        return ru
+          ? "Safari блокирует связь с GMED Scan: откройте консоль в Chrome, Edge или Firefox"
+          : "Safari blockiert die Verbindung zu GMED Scan: Konsole in Chrome, Edge oder Firefox öffnen";
+      }
       return ru
         ? "Сканер не подключен: запустите GMED Scan на этом компьютере"
         : "Scanner nicht verbunden: GMED Scan auf diesem Computer starten";
