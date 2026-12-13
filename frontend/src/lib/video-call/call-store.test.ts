@@ -236,14 +236,25 @@ async function connected(context: ReturnType<typeof setup>, callId = "call-1") {
 
 describe("video call store", () => {
   it("a_replayed_ring_for_an_ended_call_shows_nothing", async () => {
-    // Review Focus 2: the event comes 48 h late; the call ended long ago.
-    const ended = makeCall({ state: "ended", end_reason: "missed", ended_at: "2026-12-11T10:00:45Z" });
-    const context = setup({ active: [], calls: [ended] });
+    // Review Focus 2: the call rang, ended, and its ring event is replayed 48 h later.
+    const context = setup({ active: [makeCall()] });
+    context.store.onRealtimeEvent("call-1");
+    await flush();
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["call-1"]);
 
+    const ended = makeCall({ state: "ended", end_reason: "missed", ended_at: "2026-12-13T10:00:45Z" });
+    context.server.active = [];
+    context.server.calls.set("call-1", ended);
+    context.store.onRealtimeEvent("call-1");
+    await flush();
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+
+    context.clock.advance(48 * 60 * 60_000);
     context.store.onRealtimeEvent("call-1");
     await flush();
 
     const snapshot = context.store.getSnapshot();
+    expect(context.api.fetchActiveVideoCalls).toHaveBeenCalledTimes(3);
     expect(snapshot.incoming).toEqual([]);
     expect(snapshot.phase).toBe("idle");
     expect(snapshot.call).toBeNull();
@@ -754,6 +765,134 @@ describe("video call store", () => {
     expect(context.rooms).toHaveLength(1);
     expect(context.api.joinVideoCall).toHaveBeenCalledTimes(1);
     expect(context.store.getSnapshot().phase).toBe("connected");
+  });
+
+  it("a_waiting_patient_enters_without_any_realtime_event", async () => {
+    const waiting = makeCall({
+      staff_joined_at: null,
+      participants: [person(STAFF_CALLER, true, "invited"), person(PATIENT, false, "invited")],
+    });
+    const context = setup({ me: { id: PATIENT.id, isStaff: false }, calls: [waiting] });
+    context.api.joinVideoCall.mockRejectedValueOnce(apiError(409, "video_call_waiting_for_staff"));
+    await context.store.openPrejoin("call-1");
+    await context.store.enter({ mic: true, cam: false });
+    await flush();
+    expect(context.store.getSnapshot().waitingForStaff).toBe(true);
+
+    // Nobody joined yet: the 10 s re-check finds nothing and checks again later.
+    context.clock.advance(10_000);
+    await flush();
+    expect(context.api.joinVideoCall).toHaveBeenCalledTimes(1);
+    expect(context.store.getSnapshot().waitingForStaff).toBe(true);
+
+    // Staff joined, but the realtime event never arrived.
+    context.server.calls.set("call-1", { ...waiting, staff_joined_at: "2026-12-13T10:01:00Z" });
+    context.clock.advance(10_000);
+    await flush();
+    await flush();
+
+    expect(context.api.joinVideoCall).toHaveBeenCalledTimes(2);
+    expect(context.store.getSnapshot().phase).toBe("connected");
+    expect(context.store.getSnapshot().waitingForStaff).toBe(false);
+    // Connected: no more re-checks.
+    const reads = context.api.fetchVideoCall.mock.calls.length;
+    context.clock.advance(30_000);
+    await flush();
+    expect(context.api.fetchVideoCall.mock.calls.length).toBe(reads);
+  });
+
+  it("a ring whose end event was lost leaves on the next re-check", async () => {
+    const context = setup({ active: [makeCall()] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming).toHaveLength(1);
+
+    context.server.active = [];
+    context.clock.advance(10_000);
+    await flush();
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+  });
+
+  it("a failed re-enter after waiting does not keep waiting", async () => {
+    const waiting = makeCall({
+      staff_joined_at: null,
+      participants: [person(STAFF_CALLER, true, "invited"), person(PATIENT, false, "invited")],
+    });
+    const context = setup({ me: { id: PATIENT.id, isStaff: false }, calls: [waiting] });
+    context.api.joinVideoCall
+      .mockRejectedValueOnce(apiError(409, "video_call_waiting_for_staff"))
+      .mockRejectedValueOnce(apiError(500, "internal"));
+    await context.store.openPrejoin("call-1");
+    await context.store.enter({ mic: false, cam: false });
+    await flush();
+
+    context.server.calls.set("call-1", { ...waiting, staff_joined_at: "2026-12-13T10:01:00Z" });
+    context.store.onRealtimeEvent("call-1");
+    await flush();
+    await flush();
+
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.error).toBe("connect_failed");
+    expect(snapshot.waitingForStaff).toBe(false);
+    expect(snapshot.phase).toBe("prejoin");
+
+    // Later refreshes do not start another entry on their own.
+    context.store.onRealtimeEvent("call-1");
+    context.clock.advance(30_000);
+    await flush();
+    expect(context.store.getSnapshot().waitingForStaff).toBe(false);
+    expect(context.api.joinVideoCall).toHaveBeenCalledTimes(2);
+  });
+
+  it("a_takeover_by_another_device_does_not_offer_to_resume", async () => {
+    const context = setup({ active: [makeCall()] });
+    const room = await connected(context);
+    // The other device is in the call: the server shows me present.
+    context.server.active = [
+      makeCall({
+        state: "active",
+        participants: [person(STAFF_CALLER, true, "present"), person(STAFF_ME, true, "present")],
+      }),
+    ];
+
+    room.emit({ type: "connection", state: "disconnected", reason: "taken_over" });
+    await flush();
+    await context.store.refresh();
+
+    let snapshot = context.store.getSnapshot();
+    expect(snapshot.phase).toBe("idle");
+    expect(snapshot.resumable).toBeNull();
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.notice).toEqual({ kind: "ended" });
+    expect(room.disconnect).toHaveBeenCalledTimes(1);
+    expect(context.storage.values.has(STORAGE_KEY)).toBe(false);
+
+    // Opening it again here is a new entry.
+    await context.store.openPrejoin("call-1");
+    expect(context.store.getSnapshot().phase).toBe("prejoin");
+
+    // Removed by the server (access revoked): the same.
+    const removed = setup({ active: [makeCall()] });
+    const removedRoom = await connected(removed);
+    removed.server.active = [makeCall({ state: "active" })];
+    removedRoom.emit({ type: "connection", state: "disconnected", reason: "removed" });
+    await flush();
+    await removed.store.refresh();
+    snapshot = removed.store.getSnapshot();
+    expect(snapshot.resumable).toBeNull();
+    expect(snapshot.notice).toEqual({ kind: "ended" });
+  });
+
+  it("a decline the server never heard rings again", async () => {
+    const context = setup({ active: [makeCall()] });
+    await context.store.refresh();
+    context.api.declineVideoCall.mockRejectedValueOnce(apiError(503, "network"));
+    await context.store.decline("call-1");
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["call-1"]);
+
+    // Already in it elsewhere (409 not declinable): stays hidden.
+    context.api.declineVideoCall.mockRejectedValueOnce(apiError(409, "video_call_not_declinable"));
+    await context.store.decline("call-1");
+    expect(context.store.getSnapshot().incoming).toEqual([]);
   });
 
   it("the snapshot keeps its identity until something changes", async () => {

@@ -1,5 +1,12 @@
 import { livekitUrl, type VideoCall } from "./api";
-import type { CallDevice, CallRoom, CallRoomEvent, RoomTile } from "./livekit-room";
+import {
+  DISCONNECT_REMOVED,
+  DISCONNECT_TAKEN_OVER,
+  type CallDevice,
+  type CallRoom,
+  type CallRoomEvent,
+  type RoomTile,
+} from "./livekit-room";
 import type { TabClaim } from "./tab-claim";
 
 /**
@@ -16,6 +23,8 @@ import type { TabClaim } from "./tab-claim";
 export const RING_WINDOW_MS = 45_000;
 /** While connected the idle logout is told about activity this often. */
 export const ACTIVITY_INTERVAL_MS = 60_000;
+/** While waiting for staff or ringing, the server is re-read this often (a lost event must not strand anyone). */
+export const POLL_INTERVAL_MS = 10_000;
 /** sessionStorage: the call this tab was connected to (survives a reload; never a token). */
 const CONNECTED_CALL_KEY = "gmed_video_call_connected";
 
@@ -215,6 +224,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   const handled = new Set<string>();
   /** Left here, the server's leave still in flight: not offered again. */
   const leaving = new Set<string>();
+  /** Taken over by another device or removed: not offered again until entered anew. */
+  const noResume = new Set<string>();
 
   let room: CallRoom | null = null;
   let roomOff: (() => void) | null = null;
@@ -230,6 +241,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
   let ringTimer: unknown = null;
   let ringTimerAt: number | null = null;
   let activityTimer: unknown = null;
+  let pollTimer: unknown = null;
 
   // --- storage ---------------------------------------------------------------
   const remembered = (): string | null => {
@@ -285,6 +297,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         (call) =>
           call.state !== "ended" &&
           !leaving.has(call.id) &&
+          !noResume.has(call.id) &&
           (myState(call, me.id) === "present" || call.id === stored),
       ) ?? null
     );
@@ -319,6 +332,21 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     );
   };
 
+  const schedulePoll = (next: VideoCallSnapshot) => {
+    const needed = (next.phase === "prejoin" && next.waitingForStaff) || next.incoming.length > 0;
+    if (!needed) {
+      if (pollTimer !== null) deps.clearTimer(pollTimer);
+      pollTimer = null;
+      return;
+    }
+    if (pollTimer !== null) return;
+    pollTimer = deps.setTimer(() => {
+      pollTimer = null;
+      // Re-arms through `publish`, also when the refresh failed or was stale.
+      void refresh().then(() => publish());
+    }, POLL_INTERVAL_MS);
+  };
+
   function publish(patch: Partial<BaseState> = {}) {
     base = { ...base, ...patch };
     const next: VideoCallSnapshot = {
@@ -328,6 +356,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       tiles: computeTiles(),
     };
     scheduleRingTimer(next.incoming);
+    schedulePoll(next);
     const keys = Object.keys(next) as (keyof VideoCallSnapshot)[];
     if (keys.every((key) => sameValue(next[key], snapshot[key]))) return;
     snapshot = next;
@@ -378,7 +407,10 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       case "connection":
         if (event.state === "reconnecting" && base.phase === "connected") publish({ phase: "reconnecting" });
         else if (event.state === "connected" && base.phase === "reconnecting") publish({ phase: "connected" });
-        else if (event.state === "disconnected" && inCall()) void roomDropped();
+        else if (event.state === "disconnected" && inCall()) {
+          if (event.reason === DISCONNECT_TAKEN_OVER || event.reason === DISCONNECT_REMOVED) endedHere();
+          else void roomDropped();
+        }
         return;
     }
   };
@@ -394,6 +426,14 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     forget();
     handled.add(callId);
     publish({ ...outOfCall, error: null, notice: noticeFor(call, deps.me()?.id ?? null) });
+  };
+
+  /** In the call on another device now, or removed from it: over in this tab, nothing to resume. */
+  const endedHere = () => {
+    const call = base.call;
+    if (!call) return;
+    noResume.add(call.id);
+    endedOnServer(null, call.id);
   };
 
   /** The room dropped on its own (network, media server): end or offer again. */
@@ -509,7 +549,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         created = await deps.createRoom();
       } catch {
         // `livekit-client` did not load (an old chunk after a deploy, offline).
-        if (at === epoch) publish({ phase: "prejoin", error: "connect_failed" });
+        if (at === epoch) publish({ phase: "prejoin", waitingForStaff: false, error: "connect_failed" });
         return;
       }
       if (at !== epoch) {
@@ -541,7 +581,8 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       }
       if ((choice.mic || choice.cam) && !micOn && !camOn) {
         void releaseRoom();
-        publish({ error: "device_denied" });
+        pendingChoice = null;
+        publish({ waitingForStaff: false, error: "device_denied" });
         return;
       }
       if (choice.micDeviceId) chosen.microphone = choice.micDeviceId;
@@ -566,7 +607,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
         if (code === "video_call_waiting_for_staff") publish({ ...back, waitingForStaff: true });
         else if (code === "video_call_full") publish({ ...back, waitingForStaff: false, error: "call_full" });
         else if (isGone(error)) endedOnServer(null, call.id);
-        else publish({ ...back, error: "connect_failed" });
+        else publish({ ...back, waitingForStaff: false, error: "connect_failed" });
         return;
       }
 
@@ -576,7 +617,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       } catch {
         if (at !== epoch) return;
         void releaseRoom();
-        publish({ phase: "prejoin", micOn: false, camOn: false, error: "connect_failed" });
+        publish({ phase: "prejoin", micOn: false, camOn: false, waitingForStaff: false, error: "connect_failed" });
         return;
       }
       if (at !== epoch || room !== created) {
@@ -654,12 +695,14 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       const call = await deps.api.createVideoCall(input);
       if (at !== epoch) return;
       handled.add(call.id);
+      noResume.delete(call.id);
       publish({ phase: "prejoin", call, waitingForStaff: false, error: null, notice: null });
     },
 
     async openPrejoin(callId) {
       if (entering || (base.phase !== "idle" && base.phase !== "prejoin")) return;
       pendingChoice = null;
+      noResume.delete(callId);
       handled.add(callId);
       deps.claim.claim(callId);
       let call = active.find((c) => c.id === callId) ?? (base.call?.id === callId ? base.call : null);
@@ -700,8 +743,13 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       }
       try {
         await deps.api.declineVideoCall(callId);
-      } catch {
-        /* 409 `video_call_not_declinable`: already in it elsewhere; nothing to undo. */
+      } catch (error) {
+        // `video_call_not_declinable`: already in it elsewhere, nothing to undo.
+        // Anything else: the server never heard the decline, so it rings again here.
+        if (errorCode(error) !== "video_call_not_declinable") {
+          handled.delete(callId);
+          publish();
+        }
       }
       await refresh();
     },
@@ -803,6 +851,7 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       claimedElsewhere.clear();
       handled.clear();
       leaving.clear();
+      noResume.clear();
       delete chosen.camera;
       delete chosen.microphone;
       base = initialBase();

@@ -30,7 +30,7 @@ export type CallRoomEvent =
   | {
       type: "connection";
       state: "connected" | "reconnecting" | "disconnected";
-      /** LiveKit's `DisconnectReason` name, for `disconnected`. */
+      /** For `disconnected`: `taken_over`, `removed`, or another LiveKit `DisconnectReason` name. */
       reason?: string;
     }
   | { type: "local"; micOn: boolean; camOn: boolean; sharing: boolean }
@@ -64,6 +64,21 @@ export function connectOptions(): { rtcConfig: { iceServers: [] } } {
 }
 
 type LivekitModule = typeof import("livekit-client");
+
+/**
+ * The stable reasons the store acts on: `taken_over` (the same person joined
+ * from another device or tab) and `removed` (the server removed the
+ * participant, e.g. access revoked). Other reasons pass through as LiveKit names.
+ */
+export const DISCONNECT_TAKEN_OVER = "taken_over";
+export const DISCONNECT_REMOVED = "removed";
+
+function disconnectReason(lk: LivekitModule, reason: number | undefined): string | undefined {
+  if (reason === undefined) return undefined;
+  if (reason === lk.DisconnectReason.DUPLICATE_IDENTITY) return DISCONNECT_TAKEN_OVER;
+  if (reason === lk.DisconnectReason.PARTICIPANT_REMOVED) return DISCONNECT_REMOVED;
+  return lk.DisconnectReason[reason] ?? String(reason);
+}
 
 export async function createLivekitRoom(): Promise<CallRoom> {
   const lk = await import("livekit-client");
@@ -217,8 +232,7 @@ function wrapRoom(lk: LivekitModule, room: Room): CallRoom {
     .on("disconnected", (reason) => {
       if (closed) return;
       connected = false;
-      const name = reason === undefined ? undefined : (lk.DisconnectReason[reason] ?? String(reason));
-      emit({ type: "connection", state: "disconnected", reason: name });
+      emit({ type: "connection", state: "disconnected", reason: disconnectReason(lk, reason) });
     });
 
   const stopHeld = () => {
@@ -243,6 +257,8 @@ function wrapRoom(lk: LivekitModule, room: Room): CallRoom {
         }
         try {
           await room.localParticipant.publishTrack(track);
+          // Disconnected while publishing: the device must not stay open.
+          if (closed) track.stop();
         } catch {
           track.stop();
         }
