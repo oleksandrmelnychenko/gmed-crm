@@ -184,7 +184,7 @@ describe("VideoCallLayer above an open dialog", () => {
 
   it("the floating root renders the layer's own props", () => {
     const html = renderToStaticMarkup(<VideoCallFloatingRoot><span>x</span></VideoCallFloatingRoot>);
-    expect(html).toBe('<div aria-live="off" data-video-call-floating=""><span>x</span></div>');
+    expect(html).toBe('<div aria-live="off" data-overlay-interaction-root="" data-overlay-floating-window="" data-video-call-floating=""><span>x</span></div>');
   });
 
   it("sits above every dialog and sheet layer of the kit", () => {

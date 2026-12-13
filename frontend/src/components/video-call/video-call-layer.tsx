@@ -19,11 +19,14 @@ import { useCallScreen } from "./video-call-provider";
  * cover the page. `aria-live="off"` keeps this root out of `aria-hidden`
  * without announcing anything, and its children sit at z-[60], above every
  * dialog layer: a ring can be answered and a call left while a form dialog
- * is open. A press here is no press on the dialog's backdrop, so the dialog
- * stays open.
+ * is open. A press here is no press on the dialog's backdrop, and like the
+ * floating document window it carries the kit's overlay markers, so the kit
+ * dialog and sheet never treat it as a dismissing outside press either.
  */
 export const VIDEO_CALL_FLOATING_ROOT_PROPS = {
   "aria-live": "off",
+  "data-overlay-interaction-root": "",
+  "data-overlay-floating-window": "",
   "data-video-call-floating": "",
 } as const;
 
