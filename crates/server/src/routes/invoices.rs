@@ -1019,7 +1019,6 @@ struct InvoicePdfContext {
     stated_service_period: Option<document::StatedServicePeriod>,
     /// Money received before the invoice was issued (owner 2026-11-17).
     received_payment: Option<document::ReceivedPayment>,
-    order_number: String,
     quote_number: Option<String>,
     language: String,
     /// The Mollie pay link printed as a QR code (issued invoices with money
@@ -3320,6 +3319,32 @@ impl InvoicePdfLayout {
         }
     }
 
+    /// A line set at the bottom of the last page, right above the footer
+    /// (owner 2026-12-13); on a full page it moves to the next one.
+    fn text_above_footer(&mut self, text: &str, size_pt: f32, color: InvoicePdfColor) {
+        let lines = wrap_invoice_text(text, size_pt, self.available_width(0.0));
+        if lines.is_empty() {
+            return;
+        }
+        let line_height_mm = invoice_pdf_line_height_mm(size_pt, 1.35);
+        let height_mm = line_height_mm * lines.len() as f32;
+        self.ensure_space(height_mm + 3.0);
+        self.y_mm = self.y_mm.min(INVOICE_PDF_CONTENT_BOTTOM_MM + height_mm);
+        let font = self.regular_font.clone();
+        for line in lines {
+            append_invoice_pdf_text_line(
+                &mut self.page_ops,
+                &line,
+                INVOICE_PDF_LEFT_MARGIN_MM,
+                self.y_mm,
+                size_pt,
+                &font,
+                color,
+            );
+            self.y_mm -= line_height_mm;
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn text_block_centered(
         &mut self,
@@ -3763,14 +3788,37 @@ fn invoice_pdf_label<'a>(language: &str, key: &'a str) -> &'a str {
         ("ru", "due_date") => "Оплатить до",
         ("en", "due_date") => "Payable by",
         (_, "due_date") => "Zahlbar bis",
-        ("uk", "patient_id") => "ID пацієнта",
-        ("ru", "patient_id") => "ID пациента",
-        ("en", "patient_id") => "Patient ID",
-        (_, "patient_id") => "Patienten-ID",
-        ("uk", "patient_name") => "Пацієнт",
-        ("ru", "patient_name") => "Пациент",
-        ("en", "patient_name") => "Patient",
-        (_, "patient_name") => "Patient",
+        // The invoice names the client «Kunde» (owner 2026-12-13).
+        ("uk", "patient_id") => "ID клієнта",
+        ("ru", "patient_id") => "ID клиента",
+        ("en", "patient_id") => "Customer ID",
+        (_, "patient_id") => "Kunden-ID",
+        ("uk", "patient_name") => "Клієнт",
+        ("ru", "patient_name") => "Клиент",
+        ("en", "patient_name") => "Customer",
+        (_, "patient_name") => "Kunde",
+        // Owner 2026-12-13: the line above the positions, the note under
+        // the totals and the label of the bank details, on every invoice.
+        ("uk", "items_intro") => "За наші послуги дозвольте виставити:",
+        ("ru", "items_intro") => "За наши услуги позвольте выставить:",
+        ("en", "items_intro") => "For our services we charge:",
+        (_, "items_intro") => "Für unsere Bemühungen erlauben wir uns zu berechnen:",
+        ("uk", "service_date_note") => {
+            "Якщо не вказано інше, дата надання послуг відповідає даті рахунку."
+        }
+        ("ru", "service_date_note") => {
+            "Если не указано иное, дата оказания услуг соответствует дате счёта."
+        }
+        ("en", "service_date_note") => {
+            "Unless stated otherwise, the service date is the invoice date."
+        }
+        (_, "service_date_note") => {
+            "Wenn nicht anders angegeben entspricht das Leistungsdatum dem Rechnungsdatum."
+        }
+        ("uk", "bank_details") => "Банківські реквізити:",
+        ("ru", "bank_details") => "Банковские реквизиты:",
+        ("en", "bank_details") => "Bank details:",
+        (_, "bank_details") => "Bankverbindung:",
         ("uk", "service_recipient") => "Отримувач послуг (Leistungsempfänger)",
         ("ru", "service_recipient") => "Получатель услуг (Leistungsempfänger)",
         ("en", "service_recipient") => "Service recipient (Leistungsempfänger)",
@@ -4208,7 +4256,8 @@ fn invoice_pdf_footer_side_lines(language: &str, agency: &InvoicePdfAgency) -> V
         join(vec![
             clean(agency.bank_holder.as_deref()),
             clean(agency.bank_name.as_deref()),
-        ]),
+        ])
+        .map(|account| format!("{} {account}", invoice_pdf_label(language, "bank_details"))),
         labelled("bank_iban", agency.bank_iban.as_deref()),
         clean(agency.bank_swift.as_deref()).map(|swift| format!("BIC {swift}")),
         join(vec![
@@ -8162,10 +8211,6 @@ async fn load_invoice_pdf_context_on(
             row.try_get("payment_received_on").unwrap_or_default(),
             row.try_get("payment_received_amount").unwrap_or_default(),
         ),
-        order_number: row
-            .try_get::<Option<String>, _>("order_number")
-            .unwrap_or_default()
-            .unwrap_or_default(),
         quote_number: row
             .try_get::<Option<String>, _>("quote_number")
             .unwrap_or_default()
@@ -9023,12 +9068,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
         };
         meta_cells.push((label, buyer_reference.to_string()));
     }
-    if !context.order_number.is_empty() {
-        meta_cells.push((
-            invoice_pdf_label(language, "order_number"),
-            context.order_number.clone(),
-        ));
-    }
+    // The order number is internal and is not printed (owner 2026-12-13).
     if let Some(quote_number) = context.quote_number.as_deref() {
         meta_cells.push((
             invoice_pdf_label(language, "quote_number"),
@@ -9045,6 +9085,15 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
         invoice_pdf_label(language, "items_heading"),
         14.0,
         true,
+        0.0,
+        InvoicePdfColor::Body,
+        0.0,
+        2.0,
+    );
+    layout.text_block(
+        invoice_pdf_label(language, "items_intro"),
+        10.5,
+        false,
         0.0,
         InvoicePdfColor::Body,
         0.0,
@@ -9236,6 +9285,12 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
         );
         layout.text_block(notes, 10.5, false, 0.0, InvoicePdfColor::Body, 0.0, 0.0);
     }
+
+    layout.text_above_footer(
+        invoice_pdf_label(language, "service_date_note"),
+        8.5,
+        InvoicePdfColor::Muted,
+    );
 
     let mut warnings: Vec<PdfWarnMsg> = Vec::new();
     let save_options = pdf_text_save_options();
@@ -21556,7 +21611,6 @@ mod tests {
             stated_service_period: None,
             expected_service_period: None,
             received_payment: None,
-            order_number: "ORD-UNIT-1".to_string(),
             quote_number: Some("Q-UNIT-1".to_string()),
             language: "ru".to_string(),
             pay_link_url: None,
@@ -21602,6 +21656,21 @@ mod tests {
         context.pay_link_url = Some(url.clone());
         let text = pdf_text(&context);
         assert!(text.contains("Online bezahlen"), "{text}");
+        // Owner 2026-12-13: the formal texts of every invoice.
+        assert!(
+            text.contains("Für unsere Bemühungen erlauben wir uns zu berechnen:"),
+            "{text}"
+        );
+        let heading = text.find("Positionen").expect("Positionen");
+        let intro = text.find("Für unsere Bemühungen").expect("intro");
+        assert!(heading < intro, "{text}");
+        assert!(
+            text.contains(
+                "Wenn nicht anders angegeben entspricht das Leistungsdatum dem Rechnungsdatum."
+            ),
+            "{text}"
+        );
+        assert!(text.contains("Bankverbindung: GMED · Test Bank"), "{text}");
         assert!(text.contains("QR-Code scannen oder Link öffnen"), "{text}");
         let joined: String = text.split_whitespace().collect();
         assert!(joined.contains(&url), "{text}");
@@ -21807,7 +21876,6 @@ mod tests {
         assert!(extracted_text.contains("145"));
         assert!(extracted_text.contains("145,00 €"));
         assert_eq!(invoice_pdf_filename(&context), "RECHNUNG-INV-UNIT-1.pdf");
-        context.order_number.clear();
         context.quote_number = None;
         let no_order_text = pdf_text(&context);
         assert!(!no_order_text.contains("ORD-UNIT-1"));
@@ -21941,7 +22009,6 @@ mod tests {
     fn invoice_pdf_carries_the_mandatory_invoice_content() {
         let mut context = sample_context();
         context.language = "de".to_string();
-        context.order_number = "A-20260927-0001-FAMILIE-KOPF-2".to_string();
         context.recipient = document::InvoiceRecipient {
             name: "Ivan Zahler".to_string(),
             street: Some("Kyivska 5".to_string()),
@@ -22003,8 +22070,9 @@ mod tests {
         assert!(text.contains("01.09.2026 – 05.09.2026"));
         assert!(text.contains("Rechnungsnummer"));
         assert!(text.contains("Rechnungsdatum"));
-        // The full order number, however long.
-        assert!(text.contains("A-20260927-0001-FAMILIE-KOPF-2"), "{text}");
+        // The order number is not printed (owner 2026-12-13).
+        assert!(!text.contains("A-20260927-0001-FAMILIE-KOPF-2"), "{text}");
+        assert!(!text.contains("Auftrag"), "{text}");
         // VAT breakdown per rate and the totals.
         assert!(text.contains("19 %"));
         assert!(text.contains("0 % (steuerbefreit)"));
@@ -22051,15 +22119,23 @@ mod tests {
         assert!(text.contains("Leistungsdatum"), "{text}");
         assert!(text.contains("entspricht dem Rechnungsdatum"), "{text}");
 
+        // The formal note under every invoice (owner 2026-12-13) is not the
+        // service-date row these checks are about.
+        let without_note = |text: String| {
+            text.replace(
+                "Wenn nicht anders angegeben entspricht das Leistungsdatum dem Rechnungsdatum.",
+                "",
+            )
+        };
         context.services_not_rendered = document::ServicesNotRendered::All;
-        let text = pdf_text(&context);
+        let text = without_note(pdf_text(&context));
         assert!(text.contains("Leistung noch nicht erbracht"), "{text}");
         assert!(!text.contains("entspricht dem Rechnungsdatum"), "{text}");
         assert!(!text.contains("Übrige Leistungen"), "{text}");
 
         // The advance invoice is a prepayment request by its title.
         context.invoice_type = "advance".to_string();
-        let text = pdf_text(&context);
+        let text = without_note(pdf_text(&context));
         assert!(!text.contains("Leistungsdatum"), "{text}");
         assert!(!text.contains("noch nicht erbracht"), "{text}");
     }
