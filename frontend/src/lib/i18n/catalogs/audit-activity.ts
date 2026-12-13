@@ -356,6 +356,8 @@ const ACTIONS: Record<string, Pair> = {
   save_patient_verlauf: ["Течение болезни сохранено", "Verlauf gespeichert"],
   record_patient_lab_result: ["Лабораторный результат добавлен", "Laborwert erfasst"],
   correct_patient_lab_result: ["Лабораторный результат исправлен", "Laborwert korrigiert"],
+  merge_patient_lab_result: ["Лабораторный результат объединён", "Laborwert zusammengeführt"],
+  merge_patient_lab_results: ["Лабораторные показатели объединены", "Laborwerte zusammengeführt"],
   delete_patient_lab_result: ["Лабораторный результат удалён", "Laborwert gelöscht"],
   record_patient_vitals: ["Показатели жизнедеятельности добавлены", "Vitalwerte erfasst"],
   update_patient_vitals: ["Показатели жизнедеятельности изменены", "Vitalwerte geändert"],

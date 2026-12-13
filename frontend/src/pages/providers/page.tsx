@@ -1739,6 +1739,19 @@ const PERSISTED_PROVIDER_FILTER_KEYS = [
 
 type PersistedProviderFilters = Pick<ProviderFilters, (typeof PERSISTED_PROVIDER_FILTER_KEYS)[number]>;
 
+const PROVIDER_FILTER_URL_PARAMS = [
+  "q",
+  "active",
+  "provider_type",
+  "contract",
+  "specializations",
+  "taxonomy",
+  "internal_rating",
+  "attr_key",
+  "attr_value",
+  "insurance",
+] as const;
+
 function pickPersistedProviderFilters(filters: ProviderFilters): PersistedProviderFilters {
   return {
     providerType: filters.providerType,
@@ -1847,7 +1860,7 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
       },
     );
   const [filters, setFiltersState] = useState<ProviderFilters>(() => {
-    const base: ProviderFilters = {
+    let base: ProviderFilters = {
       ...DEFAULT_FILTERS,
       ...persistedProviderFilters,
       providerType: permissions.forceNonMedical
@@ -1857,6 +1870,14 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
     if (typeof window === "undefined") return base;
 
     const params = new URLSearchParams(window.location.search);
+    // A link that carries its own filters opens exactly those, without the
+    // stored choices narrowing it further.
+    if (PROVIDER_FILTER_URL_PARAMS.some((key) => params.has(key))) {
+      base = {
+        ...DEFAULT_FILTERS,
+        providerType: permissions.forceNonMedical ? "non_medical" : DEFAULT_FILTERS.providerType,
+      };
+    }
     const tableState = readDataTableState(params);
     const activeOnly = params.get("active");
     const providerType = params.get("provider_type");

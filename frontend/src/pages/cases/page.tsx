@@ -410,7 +410,6 @@ function useCasesPageContent() {
     { status: DEFAULT_FILTERS.status, patientId: DEFAULT_FILTERS.patientId },
     {
       schemaVersion: 1,
-      keepOnSignOut: true,
       validate: (value): value is PersistedCaseFilters =>
         Boolean(value) &&
         typeof value === "object" &&

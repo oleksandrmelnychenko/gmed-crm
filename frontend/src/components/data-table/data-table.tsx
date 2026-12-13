@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, ChevronsUpDown, Pin,
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -259,18 +260,29 @@ function useDataTableContent<T>({
     [storageKey],
   );
 
+  // A measured height belongs to its row, not to a position: a new row list
+  // (filter, «Запросы пациентов») must not inherit an opened row's height,
+  // which left an empty band between rows (owner 2026-12-13). The key function
+  // changes only with the rows: the virtualizer recomputes every measurement
+  // whenever it gets a new one.
+  const rowIdRef = useRef(rowId);
+  useLayoutEffect(() => {
+    rowIdRef.current = rowId;
+  });
+  const getItemKey = useCallback(
+    (index: number) => {
+      const row = rows[index];
+      return row === undefined ? index : rowIdRef.current(row);
+    },
+    [rows],
+  );
+
   // eslint-disable-next-line react-hooks/incompatible-library -- tanstack-virtual returns functions that the React compiler can't memoize; safe here because DataTable is not memoized.
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowHeight,
-    // A measured height belongs to its row, not to a position: a new row list
-    // (filter, «Запросы пациентов») must not inherit an opened row's height,
-    // which left an empty band between rows (owner 2026-12-13).
-    getItemKey: (index) => {
-      const row = rows[index];
-      return row === undefined ? index : rowId(row);
-    },
+    getItemKey,
     overscan,
   });
 

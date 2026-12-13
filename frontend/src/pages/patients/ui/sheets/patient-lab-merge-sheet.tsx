@@ -77,6 +77,18 @@ export function PatientLabMergeSheet({
         group.name.toLocaleLowerCase().includes(query),
     );
   }, [groups, search, selected]);
+  // Values in different units stay as recorded; the dialog names the mix.
+  const selectedUnits = useMemo(() => {
+    const units = new Set<string>();
+    for (const key of selected) {
+      const group = groups.find((item) => groupKey(item.name) === key);
+      for (const row of group?.rows ?? []) {
+        const unit = row.unit?.trim();
+        if (unit) units.add(unit);
+      }
+    }
+    return [...units];
+  }, [groups, selected]);
   const effectiveTarget =
     target && selectedNames.includes(target) ? target : defaultLabMergeTarget(selectedNames);
 
@@ -195,6 +207,11 @@ export function PatientLabMergeSheet({
           );
         })}
       </div>
+      {selectedUnits.length > 1 ? (
+        <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          {tx("Разные единицы", "Unterschiedliche Einheiten")}: {selectedUnits.join(", ")}
+        </p>
+      ) : null}
       {selectedNames.length >= 2 ? (
         <fieldset className="space-y-1.5 rounded-lg border border-border/60 bg-card px-3 py-2.5">
           <legend className="px-1 text-xs font-medium text-muted-foreground">
