@@ -462,6 +462,13 @@ function formatCorrectionTimestamp(value: string) {
   return formatAppDateTime(value) || value;
 }
 
+/** A merge renames a value with the note «old → new» (POST lab-results/merge). */
+export function isPatientLabMerge(item: Pick<PatientLabResult, "analyte_name" | "correction_note">) {
+  const note = item.correction_note?.trim() ?? "";
+  const name = item.analyte_name?.trim() ?? "";
+  return Boolean(name) && note.endsWith(` → ${name}`) && note.length > name.length + 3;
+}
+
 export function PatientLabCorrectionMetadata({
   item,
   tx,
@@ -480,7 +487,10 @@ export function PatientLabCorrectionMetadata({
       title={details}
     >
       <CheckCircle2 className="size-3" aria-hidden="true" />
-      {tx("Исправлено", "Korrigiert")} {when}
+      {isPatientLabMerge(item)
+        ? tx("Объединено", "Zusammengeführt")
+        : tx("Исправлено", "Korrigiert")}{" "}
+      {when}
     </span>
   );
 }

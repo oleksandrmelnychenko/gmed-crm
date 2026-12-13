@@ -423,4 +423,16 @@ describe("lab history correction affordances", () => {
     expect(html).toContain("Dr. Reviewer");
     expect(html).toContain("OCR read 134 instead of 13.4");
   });
+
+  it("names a merged value «Объединено», not «Исправлено» (owner 2026-12-13)", () => {
+    const merged = labResult({
+      analyte_name: "PSA gesamt",
+      corrected_at: "2026-12-13T17:30:00Z",
+      correction_note: "PSA → PSA gesamt",
+    });
+    const html = renderToStaticMarkup(<PatientLabCorrectionMetadata item={merged} tx={(ru) => ru} />);
+    expect(html).toContain("Объединено");
+    expect(html).not.toContain("Исправлено");
+    expect(html).toContain("PSA → PSA gesamt");
+  });
 });
