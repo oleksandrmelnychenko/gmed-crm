@@ -41,9 +41,14 @@ use super::{
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::money::CommercialRounding;
-use crate::pdf_text::{add_unicode_pdf_fonts, pdf_text_save_options, unicode_show_text_op};
+use crate::pdf_text::{
+    add_onest_pdf_fonts, onest_cap_height_mm, onest_descender_mm, onest_text_width_mm,
+    pdf_text_save_options, unicode_show_text_op, wrap_onest_text,
+};
 use crate::routes::me::resolve_self_patient_id;
-use crate::services::patient_pdf_brand::{PatientPdfBrand, append_company_chrome};
+use crate::services::patient_pdf_brand::{
+    PatientPdfBrand, append_company_chrome_onest, append_din5008_fold_marks,
+};
 use crate::state::AppState;
 use gmed_domain::role::Role;
 
@@ -51,12 +56,16 @@ const PAGE_WIDTH_MM: f32 = 210.0;
 const PAGE_HEIGHT_MM: f32 = 297.0;
 const LEFT_MM: f32 = 18.0;
 const RIGHT_MM: f32 = 18.0;
-const TOP_MM: f32 = 36.5;
-const CONTENT_BOTTOM_MM: f32 = 34.0;
+const TOP_MM: f32 = 34.5;
+const CONTENT_BOTTOM_MM: f32 = 30.0;
 const HEADER_REFERENCE_Y_MM: f32 = 278.0;
+const HEADER_PAGE_COUNTER_Y_MM: f32 = 282.5;
+const HEADER_LOGO_TOP_MM: f32 = 284.5;
+const HEADER_LOGO_HEIGHT_MM: f32 = 7.0;
 const HEADER_RULE_Y_MM: f32 = 274.5;
 const FOOTER_RULE_Y_MM: f32 = 21.5;
-const FOOTER_CONTENT_TOP_MM: f32 = 18.5;
+const FOOTER_CONTENT_TOP_MM: f32 = 18.8;
+const CELL_PAD_X_MM: f32 = 1.5;
 const CONTENT_WIDTH_MM: f32 = PAGE_WIDTH_MM - LEFT_MM - RIGHT_MM;
 
 /// `transaction_type` of a cancellation document (Stornorechnung).
@@ -692,16 +701,14 @@ fn format_number(language: &str, value: Decimal) -> String {
 
 #[derive(Clone, Copy)]
 enum Tone {
-    Accent,
     Body,
     Muted,
 }
 
 fn color(tone: Tone) -> Color {
     match tone {
-        Tone::Accent => Color::Rgb(Rgb::new(0.95, 0.35, 0.06, None)),
-        Tone::Muted => Color::Rgb(Rgb::new(0.46, 0.44, 0.42, None)),
-        Tone::Body => Color::Rgb(Rgb::new(0.12, 0.11, 0.10, None)),
+        Tone::Muted => Color::Rgb(Rgb::new(0.41, 0.44, 0.48, None)),
+        Tone::Body => Color::Rgb(Rgb::new(0.08, 0.09, 0.10, None)),
     }
 }
 
@@ -709,55 +716,12 @@ fn pt_to_mm(value: f32) -> f32 {
     value * 0.352_778
 }
 
-fn text_width_mm(text: &str, size_pt: f32) -> f32 {
-    let em: f32 = text
-        .chars()
-        .map(|character| match character {
-            ' ' | '.' | ',' | ':' | ';' | '!' | '|' | 'i' | 'j' | 'l' => 0.28,
-            '-' | '/' | '(' | ')' | 'f' | 't' | 'r' | 'I' => 0.36,
-            '0'..='9' => 0.556,
-            'm' | 'w' | 'M' | 'W' => 0.86,
-            'A'..='Z' | 'Ä' | 'Ö' | 'Ü' => 0.70,
-            'a'..='z' | 'ä' | 'ö' | 'ü' | 'ß' => 0.52,
-            _ => 0.58,
-        })
-        .sum();
-    pt_to_mm(size_pt) * em
+fn text_width_mm(text: &str, size_pt: f32, bold: bool) -> f32 {
+    onest_text_width_mm(text, size_pt, bold)
 }
 
-fn wrap(text: &str, size_pt: f32, width_mm: f32) -> Vec<String> {
-    let max_chars = ((width_mm / (pt_to_mm(size_pt) * 0.54)).floor() as usize).max(12);
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in text.split_whitespace() {
-        let projected = if current.is_empty() {
-            word.chars().count()
-        } else {
-            current.chars().count() + 1 + word.chars().count()
-        };
-        if projected <= max_chars {
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
-            continue;
-        }
-        if !current.is_empty() {
-            lines.push(std::mem::take(&mut current));
-        }
-        let mut chunk = String::new();
-        for character in word.chars() {
-            chunk.push(character);
-            if chunk.chars().count() >= max_chars {
-                lines.push(std::mem::take(&mut chunk));
-            }
-        }
-        current = chunk;
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-    lines
+fn wrap(text: &str, size_pt: f32, width_mm: f32, bold: bool) -> Vec<String> {
+    wrap_onest_text(text, size_pt, width_mm, bold)
 }
 
 #[derive(Clone, Copy)]
@@ -795,13 +759,13 @@ impl Layout {
         self.ops.push(Op::EndTextSection);
     }
 
-    fn rule(&mut self, y_mm: f32, height_mm: f32, tone: Tone) {
-        self.ops.push(Op::SetFillColor { col: color(tone) });
+    fn fill_rect(&mut self, x_mm: f32, y_mm: f32, width_mm: f32, height_mm: f32, col: Color) {
+        self.ops.push(Op::SetFillColor { col });
         self.ops.push(Op::DrawPolygon {
             polygon: Rect {
-                x: Mm(LEFT_MM).into(),
+                x: Mm(x_mm).into(),
                 y: Mm(y_mm).into(),
-                width: Mm(CONTENT_WIDTH_MM).into(),
+                width: Mm(width_mm).into(),
                 height: Mm(height_mm).into(),
                 mode: Some(PaintMode::Fill),
                 winding_order: Some(WindingOrder::NonZero),
@@ -815,16 +779,23 @@ impl Layout {
             return;
         }
         let reference = self.reference.clone();
-        let x_mm = (PAGE_WIDTH_MM - RIGHT_MM - text_width_mm(&reference, 8.5)).max(LEFT_MM);
+        let x_mm = (PAGE_WIDTH_MM - RIGHT_MM - text_width_mm(&reference, 8.2, true)).max(LEFT_MM);
         self.text(
             &reference,
             x_mm,
             HEADER_REFERENCE_Y_MM,
-            8.5,
-            false,
+            8.2,
+            true,
             Tone::Body,
         );
-        append_company_chrome(
+        append_din5008_fold_marks(&mut self.ops);
+        self.ops.extend(crate::pdf_logo::gmed_logo_ops(
+            LEFT_MM,
+            HEADER_LOGO_TOP_MM,
+            HEADER_LOGO_HEIGHT_MM,
+            Color::Rgb(Rgb::new(0.05, 0.06, 0.07, None)),
+        ));
+        append_company_chrome_onest(
             &mut self.ops,
             &self.brand,
             &self.regular,
@@ -854,79 +825,402 @@ impl Layout {
     }
 
     fn paragraph(&mut self, text: &str, size_pt: f32, bold: bool, tone: Tone) {
-        let height = pt_to_mm(size_pt * 1.4);
-        for line in wrap(text, size_pt, CONTENT_WIDTH_MM) {
+        let height = pt_to_mm(size_pt * 1.38);
+        let cap = onest_cap_height_mm(size_pt, bold);
+        for line in wrap(text, size_pt, CONTENT_WIDTH_MM, bold) {
             self.ensure(height);
-            self.text(&line, LEFT_MM, self.y_mm, size_pt, bold, tone);
+            self.text(&line, LEFT_MM, self.y_mm - cap, size_pt, bold, tone);
             self.y_mm -= height;
         }
     }
 
-    /// Label/value pairs in two columns.
-    fn meta(&mut self, cells: &[(&str, String)]) {
-        let column_mm = CONTENT_WIDTH_MM / 2.0;
-        for pair in cells.chunks(2) {
-            self.ensure(9.0);
-            for (column, (name, value)) in pair.iter().enumerate() {
-                let x_mm = LEFT_MM + column as f32 * column_mm;
-                self.text(name, x_mm, self.y_mm, 7.0, false, Tone::Muted);
-                let value = wrap(value, 9.5, column_mm - 4.0)
+    /// Munich DIN 5008 B two-column header: left envelope-window address block
+    /// (return line + recipient when present) and right frameless key-value
+    /// metadata rows separated by subtle hairlines.
+    fn din5008_header(
+        &mut self,
+        sender_line: Option<&str>,
+        recipient_name: Option<&str>,
+        recipient_lines: &[String],
+        recipient_vat_id: Option<&str>,
+        meta_cells: &[(&str, String)],
+    ) {
+        const LEFT_COL_WIDTH_MM: f32 = 85.0;
+        const RIGHT_COL_X_MM: f32 = LEFT_MM + 90.0;
+        const RIGHT_COL_WIDTH_MM: f32 = CONTENT_WIDTH_MM - 90.0; // 84.0 mm
+        const RIGHT_COL_END_X_MM: f32 = RIGHT_COL_X_MM + RIGHT_COL_WIDTH_MM;
+
+        let top_y_mm = self.y_mm;
+        let mut left_y = top_y_mm;
+
+        if let Some(name) = recipient_name {
+            if let Some(sender) = sender_line {
+                let sender_pt = [6.0_f32, 5.8, 5.6, 5.4]
                     .into_iter()
-                    .next()
-                    .unwrap_or_default();
-                self.text(&value, x_mm, self.y_mm - 4.0, 9.5, true, Tone::Body);
+                    .find(|&pt| text_width_mm(sender, pt, false) <= LEFT_COL_WIDTH_MM)
+                    .unwrap_or(5.4);
+                let sender_cap = onest_cap_height_mm(sender_pt, false);
+                let sender_step = pt_to_mm(sender_pt * 1.32);
+                for line in wrap(sender, sender_pt, LEFT_COL_WIDTH_MM, false) {
+                    self.text(
+                        &line,
+                        LEFT_MM,
+                        left_y - sender_cap,
+                        sender_pt,
+                        false,
+                        Tone::Muted,
+                    );
+                    left_y -= sender_step;
+                }
+                left_y -= 0.8;
+                self.fill_rect(
+                    LEFT_MM,
+                    left_y,
+                    LEFT_COL_WIDTH_MM,
+                    0.2,
+                    Color::Rgb(Rgb::new(0.84, 0.86, 0.88, None)),
+                );
+                left_y -= 2.6;
             }
-            self.y_mm -= 9.0;
+            let name_pt = 10.0;
+            let name_cap = onest_cap_height_mm(name_pt, true);
+            let name_step = pt_to_mm(name_pt * 1.32);
+            for line in wrap(name, name_pt, LEFT_COL_WIDTH_MM, true) {
+                self.text(&line, LEFT_MM, left_y - name_cap, name_pt, true, Tone::Body);
+                left_y -= name_step;
+            }
+            left_y -= 0.4;
+            let addr_pt = 9.4;
+            let addr_cap = onest_cap_height_mm(addr_pt, false);
+            let addr_step = pt_to_mm(addr_pt * 1.38);
+            for raw_line in recipient_lines {
+                for line in wrap(raw_line, addr_pt, LEFT_COL_WIDTH_MM, false) {
+                    self.text(
+                        &line,
+                        LEFT_MM,
+                        left_y - addr_cap,
+                        addr_pt,
+                        false,
+                        Tone::Body,
+                    );
+                    left_y -= addr_step;
+                }
+            }
+            if let Some(vat_id) = recipient_vat_id {
+                left_y -= 0.8;
+                let vat_pt = 8.4;
+                let vat_cap = onest_cap_height_mm(vat_pt, false);
+                let vat_step = pt_to_mm(vat_pt * 1.32);
+                for line in wrap(vat_id, vat_pt, LEFT_COL_WIDTH_MM, false) {
+                    self.text(&line, LEFT_MM, left_y - vat_cap, vat_pt, false, Tone::Body);
+                    left_y -= vat_step;
+                }
+            }
         }
+
+        let mut right_y = top_y_mm - 3.0;
+        let meta_pt = 8.2;
+        let meta_cap = onest_cap_height_mm(meta_pt, false);
+        let meta_val_cap = onest_cap_height_mm(meta_pt, true);
+        let meta_desc = onest_descender_mm(meta_pt, true);
+        let meta_step = pt_to_mm(meta_pt * 1.32);
+        let row_pad_bottom = 1.5;
+        let row_gap = 1.4;
+        let hairline = Color::Rgb(Rgb::new(0.92, 0.93, 0.95, None));
+
+        for (index, (name, value)) in meta_cells.iter().enumerate() {
+            let label_w = text_width_mm(name, meta_pt, false);
+            let value_w = text_width_mm(value, meta_pt, true);
+            if label_w + value_w + 4.0 <= RIGHT_COL_WIDTH_MM {
+                let baseline = right_y - meta_cap.max(meta_val_cap);
+                self.text(name, RIGHT_COL_X_MM, baseline, meta_pt, false, Tone::Muted);
+                self.text(
+                    value,
+                    (RIGHT_COL_END_X_MM - value_w).max(RIGHT_COL_X_MM),
+                    baseline,
+                    meta_pt,
+                    true,
+                    Tone::Body,
+                );
+                right_y = baseline - meta_desc - row_pad_bottom;
+            } else {
+                for line in wrap(name, meta_pt, RIGHT_COL_WIDTH_MM, false) {
+                    self.text(
+                        &line,
+                        RIGHT_COL_X_MM,
+                        right_y - meta_cap,
+                        meta_pt,
+                        false,
+                        Tone::Muted,
+                    );
+                    right_y -= meta_step;
+                }
+                for line in wrap(value, meta_pt, RIGHT_COL_WIDTH_MM, true) {
+                    let w = text_width_mm(&line, meta_pt, true);
+                    self.text(
+                        &line,
+                        (RIGHT_COL_END_X_MM - w).max(RIGHT_COL_X_MM),
+                        right_y - meta_val_cap,
+                        meta_pt,
+                        true,
+                        Tone::Body,
+                    );
+                    right_y -= meta_step;
+                }
+                right_y -= 0.4;
+            }
+            if index + 1 < meta_cells.len() {
+                self.fill_rect(
+                    RIGHT_COL_X_MM,
+                    right_y,
+                    RIGHT_COL_WIDTH_MM,
+                    0.16,
+                    hairline.clone(),
+                );
+                right_y -= row_gap;
+            }
+        }
+
+        self.y_mm = left_y.min(right_y) - 5.5;
     }
 
     fn row(&mut self, cells: &[(&str, f32, Align)], header: bool, bold: bool) {
-        let size_pt = if header { 7.2 } else { 9.2 };
-        let line_height = pt_to_mm(size_pt * 1.25);
+        self.row_styled(cells, header, bold, false, false);
+    }
+
+    fn position_row(&mut self, cells: &[(&str, f32, Align)]) {
+        self.row_styled(cells, false, false, false, true);
+    }
+
+    fn row_styled(
+        &mut self,
+        cells: &[(&str, f32, Align)],
+        header: bool,
+        bold: bool,
+        emphasized: bool,
+        bold_last_column: bool,
+    ) {
+        let size_pt = if header {
+            6.9
+        } else if emphasized {
+            9.8
+        } else if bold {
+            8.9
+        } else {
+            8.8
+        };
+        let effective_bold = header || bold;
+        let line_height = pt_to_mm(size_pt * 1.32);
+        let cap = onest_cap_height_mm(size_pt, effective_bold);
+        let desc = if header {
+            0.25
+        } else {
+            onest_descender_mm(size_pt, effective_bold)
+        };
         let total: f32 = cells.iter().map(|(_, width, _)| width).sum();
         let scale = CONTENT_WIDTH_MM / total.max(1.0);
+        let col_count = cells.len();
         let wrapped = cells
             .iter()
-            .map(|(text, width, _)| {
+            .enumerate()
+            .map(|(idx, (text, width, _))| {
+                let cell_bold = effective_bold || (bold_last_column && idx + 1 == col_count);
                 let text = if header {
                     text.to_uppercase()
                 } else {
                     (*text).to_string()
                 };
-                wrap(&text, size_pt, (width * scale - 3.0).max(10.0))
+                wrap(
+                    &text,
+                    size_pt,
+                    (width * scale - CELL_PAD_X_MM * 2.0).max(6.0),
+                    cell_bold,
+                )
             })
             .collect::<Vec<_>>();
         let lines = wrapped.iter().map(Vec::len).max().unwrap_or(1).max(1);
-        let height = lines as f32 * line_height + 3.6;
+        let pad_y = if header {
+            2.0
+        } else if emphasized {
+            2.4
+        } else {
+            2.0
+        };
+        let top_rule = if emphasized {
+            0.45
+        } else if header {
+            0.35
+        } else {
+            0.0
+        };
+        let bottom_rule = if header {
+            0.35
+        } else if emphasized {
+            0.45
+        } else {
+            0.18
+        };
+        let text_block = (lines.saturating_sub(1) as f32) * line_height + cap + desc;
+        let height = top_rule + pad_y + text_block + pad_y + bottom_rule;
         self.ensure(height + 0.4);
         let top = self.y_mm;
+        let bottom = top - height;
+        if emphasized {
+            self.fill_rect(
+                LEFT_MM,
+                top - top_rule,
+                CONTENT_WIDTH_MM,
+                top_rule,
+                color(Tone::Body),
+            );
+            self.fill_rect(
+                LEFT_MM,
+                bottom,
+                CONTENT_WIDTH_MM,
+                bottom_rule,
+                color(Tone::Body),
+            );
+        } else {
+            if header {
+                // Munich DIN 5008 open table header: crisp dark ink rules top and bottom, no gray box fill.
+                self.fill_rect(
+                    LEFT_MM,
+                    top - top_rule,
+                    CONTENT_WIDTH_MM,
+                    top_rule,
+                    color(Tone::Body),
+                );
+            }
+            self.fill_rect(
+                LEFT_MM,
+                bottom,
+                CONTENT_WIDTH_MM,
+                bottom_rule,
+                if header {
+                    color(Tone::Body)
+                } else {
+                    Color::Rgb(Rgb::new(0.89, 0.90, 0.92, None))
+                },
+            );
+        }
+        let first_baseline = top - top_rule - pad_y - cap;
         let mut x_mm = LEFT_MM;
-        for ((_, width, align), lines) in cells.iter().zip(wrapped) {
+        for (idx, ((_, width, align), lines)) in cells.iter().zip(wrapped).enumerate() {
             let width = width * scale;
+            let cell_bold = effective_bold || (bold_last_column && idx + 1 == col_count);
+            let pad_left = if idx == 0 { 0.0 } else { CELL_PAD_X_MM };
+            let pad_right = if idx + 1 == col_count {
+                0.0
+            } else {
+                CELL_PAD_X_MM
+            };
             for (index, line) in lines.iter().enumerate() {
                 let text_x = match align {
-                    Align::Left => x_mm + 1.5,
+                    Align::Left => x_mm + pad_left,
                     Align::Right => {
-                        (x_mm + width - 1.5 - text_width_mm(line, size_pt)).max(x_mm + 1.5)
+                        (x_mm + width - pad_right - text_width_mm(line, size_pt, cell_bold))
+                            .max(x_mm + pad_left)
                     }
                 };
                 self.text(
                     line,
                     text_x,
-                    top - 3.4 - index as f32 * line_height,
+                    first_baseline - index as f32 * line_height,
                     size_pt,
-                    bold,
+                    cell_bold,
                     if header { Tone::Muted } else { Tone::Body },
                 );
             }
             x_mm += width;
         }
-        self.y_mm = top - height;
-        self.rule(
-            self.y_mm,
-            if header { 0.35 } else { 0.18 },
-            if header { Tone::Body } else { Tone::Muted },
+        self.y_mm = bottom;
+    }
+
+    /// Munich DIN 5008 right-half accounting summary block (`x = 104..192 mm`),
+    /// with classic German double accounting underline on the final total and
+    /// zero gray/orange box fill.
+    fn summary_row(&mut self, label: &str, value: &str, bold: bool, emphasized: bool) {
+        const SUMMARY_X_MM: f32 = LEFT_MM + 86.0;
+        const SUMMARY_WIDTH_MM: f32 = CONTENT_WIDTH_MM - 86.0;
+        const VALUE_COL_MM: f32 = 34.0;
+        const LABEL_COL_MM: f32 = SUMMARY_WIDTH_MM - VALUE_COL_MM - 2.0;
+
+        let font_size_pt = if emphasized { 10.6 } else { 8.9 };
+        let effective_bold = bold || emphasized;
+        let line_height_mm = pt_to_mm(font_size_pt * 1.3);
+        let cap_mm = onest_cap_height_mm(font_size_pt, effective_bold);
+        let desc_mm = onest_descender_mm(font_size_pt, effective_bold);
+        let label_lines = wrap(label, font_size_pt, LABEL_COL_MM, effective_bold);
+        let line_count = label_lines.len().max(1);
+        let pad_top_mm = if emphasized { 2.8 } else { 1.9 };
+        let pad_bottom_mm = if emphasized { 2.8 } else { 1.9 };
+        let top_rule_mm = if emphasized { 0.45 } else { 0.0 };
+        let bottom_rule_mm = if emphasized { 1.15 } else { 0.16 };
+        let text_block_mm =
+            (line_count.saturating_sub(1) as f32) * line_height_mm + cap_mm + desc_mm;
+        let row_height_mm =
+            top_rule_mm + pad_top_mm + text_block_mm + pad_bottom_mm + bottom_rule_mm;
+
+        if emphasized {
+            self.space(1.2);
+        }
+        self.ensure(row_height_mm + 0.4);
+        let row_top_mm = self.y_mm;
+        let row_bottom_mm = row_top_mm - row_height_mm;
+        let ink = color(Tone::Body);
+
+        if emphasized {
+            self.fill_rect(
+                SUMMARY_X_MM,
+                row_top_mm - top_rule_mm,
+                SUMMARY_WIDTH_MM,
+                top_rule_mm,
+                ink.clone(),
+            );
+            self.fill_rect(
+                SUMMARY_X_MM,
+                row_bottom_mm + 0.85,
+                SUMMARY_WIDTH_MM,
+                0.28,
+                ink.clone(),
+            );
+            self.fill_rect(SUMMARY_X_MM, row_bottom_mm, SUMMARY_WIDTH_MM, 0.35, ink);
+        } else {
+            self.fill_rect(
+                SUMMARY_X_MM,
+                row_bottom_mm,
+                SUMMARY_WIDTH_MM,
+                bottom_rule_mm,
+                Color::Rgb(Rgb::new(0.92, 0.93, 0.95, None)),
+            );
+        }
+
+        let first_baseline_mm = row_top_mm - top_rule_mm - pad_top_mm - cap_mm;
+        let label_tone = if effective_bold {
+            Tone::Body
+        } else {
+            Tone::Muted
+        };
+        for (line_index, line) in label_lines.iter().enumerate() {
+            self.text(
+                line,
+                SUMMARY_X_MM,
+                first_baseline_mm - line_index as f32 * line_height_mm,
+                font_size_pt,
+                effective_bold,
+                label_tone,
+            );
+        }
+        let value_w = text_width_mm(value, font_size_pt, effective_bold);
+        self.text(
+            value,
+            (SUMMARY_X_MM + SUMMARY_WIDTH_MM - value_w).max(SUMMARY_X_MM + LABEL_COL_MM + 2.0),
+            first_baseline_mm,
+            font_size_pt,
+            effective_bold,
+            Tone::Body,
         );
+        self.y_mm = row_bottom_mm;
     }
 
     fn finish(mut self, language: &str) -> Vec<PdfPage> {
@@ -935,14 +1229,14 @@ impl Layout {
         let regular = self.regular.clone();
         for (index, page) in self.pages.iter_mut().enumerate() {
             let text = format!("{}: {}/{}", label(language, "page"), index + 1, total);
-            let x_mm = (PAGE_WIDTH_MM - RIGHT_MM - text_width_mm(&text, 7.0)).max(LEFT_MM);
+            let x_mm = (PAGE_WIDTH_MM - RIGHT_MM - text_width_mm(&text, 7.0, false)).max(LEFT_MM);
             page.ops.push(Op::SetFont {
                 font: regular.clone(),
                 size: Pt(7.0),
             });
             page.ops.push(Op::StartTextSection);
             page.ops.push(Op::SetTextCursor {
-                pos: Point::new(Mm(x_mm), Mm(16.8)),
+                pos: Point::new(Mm(x_mm), Mm(HEADER_PAGE_COUNTER_Y_MM)),
             });
             page.ops.push(Op::SetFillColor {
                 col: color(Tone::Muted),
@@ -1007,7 +1301,15 @@ fn render_released_advances(layout: &mut Layout, context: &CreditNotePdfContext,
             bold,
         );
     };
-    layout.space(3.0);
+    let advance_row_count: usize = 2
+        + context
+            .deducted_advances
+            .iter()
+            .map(|advance| 1 + advance.rows.len())
+            .sum::<usize>()
+        + usize::from(context.deducted_advances.len() > 1);
+    layout.ensure((4.5 + advance_row_count as f32 * 7.8).min(140.0));
+    layout.space(4.5);
     layout.row(
         &[
             (label(language, heading), 76.0, Align::Left),
@@ -1063,7 +1365,7 @@ pub(crate) fn build_credit_note_pdf(
         Decimal::NEGATIVE_ONE
     };
     let mut document = PdfDocument::new(&context.document_number);
-    let (regular, bold) = add_unicode_pdf_fonts(&mut document)?;
+    let (regular, bold) = add_onest_pdf_fonts(&mut document)?;
     let mut layout = Layout {
         pages: Vec::new(),
         ops: Vec::new(),
@@ -1077,71 +1379,6 @@ pub(crate) fn build_credit_note_pdf(
         regular,
         bold,
     };
-
-    // Address block as on the invoice: sender line, then the addressee.
-    if let Some(recipient) = &context.recipient {
-        let sender = std::iter::once(context.agency.name.trim().to_string())
-            .chain(
-                context
-                    .agency
-                    .address
-                    .as_deref()
-                    .unwrap_or_default()
-                    .replace('\r', "\n")
-                    .split(['\n', ','])
-                    .map(str::trim)
-                    .filter(|part| !part.is_empty())
-                    .map(ToOwned::to_owned),
-            )
-            .collect::<Vec<_>>()
-            .join(" · ");
-        layout.paragraph(&sender, 7.5, false, Tone::Muted);
-        layout.space(1.0);
-        layout.paragraph(&recipient.name, 11.0, true, Tone::Body);
-        for line in recipient.address_lines() {
-            layout.paragraph(&line, 10.5, false, Tone::Body);
-        }
-        // As on the invoice: the recipient's USt-IdNr. frozen with it.
-        if let Some(vat_id) = recipient.vat_id.as_deref() {
-            layout.paragraph(
-                &format!("{}: {vat_id}", label(language, "vat_id")),
-                9.5,
-                false,
-                Tone::Body,
-            );
-        }
-        layout.space(8.0);
-    }
-
-    layout.paragraph(
-        &label(
-            language,
-            if is_storno {
-                "storno_title"
-            } else if is_reversal {
-                "reversal_title"
-            } else {
-                "title"
-            },
-        )
-        .to_uppercase(),
-        17.0,
-        true,
-        Tone::Body,
-    );
-    layout.paragraph(
-        &format!(
-            "{} {} {} {}",
-            label(language, "refers_to"),
-            context.invoice_number,
-            label(language, "of"),
-            format_date(context.invoice_date)
-        ),
-        11.0,
-        false,
-        Tone::Accent,
-    );
-    layout.space(4.0);
 
     let mut cells = vec![
         (
@@ -1183,36 +1420,102 @@ pub(crate) fn build_credit_note_pdf(
     if let Some(tax_number) = &context.tax_number {
         cells.push((label(language, "tax_number"), tax_number.clone()));
     }
-    layout.meta(&cells);
-    layout.space(2.0);
+
+    let sender = std::iter::once(context.agency.name.trim().to_string())
+        .chain(
+            context
+                .agency
+                .address
+                .as_deref()
+                .unwrap_or_default()
+                .replace('\r', "\n")
+                .split(['\n', ','])
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(ToOwned::to_owned),
+        )
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let recipient_lines = context
+        .recipient
+        .as_ref()
+        .map(|recipient| recipient.address_lines())
+        .unwrap_or_default();
+    let recipient_vat_id = context
+        .recipient
+        .as_ref()
+        .and_then(|recipient| recipient.vat_id.as_deref())
+        .map(|vat_id| format!("{}: {vat_id}", label(language, "vat_id")));
+
+    layout.din5008_header(
+        context.recipient.as_ref().map(|_| sender.as_str()),
+        context
+            .recipient
+            .as_ref()
+            .map(|recipient| recipient.name.as_str()),
+        &recipient_lines,
+        recipient_vat_id.as_deref(),
+        &cells,
+    );
+
+    layout.paragraph(
+        &label(
+            language,
+            if is_storno {
+                "storno_title"
+            } else if is_reversal {
+                "reversal_title"
+            } else {
+                "title"
+            },
+        )
+        .to_uppercase(),
+        17.5,
+        true,
+        Tone::Body,
+    );
+    layout.space(0.8);
+    layout.paragraph(
+        &format!(
+            "{} {} {} {}",
+            label(language, "refers_to"),
+            context.invoice_number,
+            label(language, "of"),
+            format_date(context.invoice_date)
+        ),
+        9.4,
+        false,
+        Tone::Muted,
+    );
     // Staff write the reason in their own words, it may name the treatment.
     if !context
         .recipient
         .as_ref()
         .is_some_and(|recipient| recipient.is_third_party_payer())
     {
+        layout.space(2.0);
         layout.paragraph(
             &format!("{}: {}", label(language, "reason"), context.reason.trim()),
-            10.0,
+            9.0,
             false,
             Tone::Body,
         );
     }
-    layout.space(4.0);
+    layout.space(3.8);
 
     layout.paragraph(
         label(language, if is_storno { "storno_lines" } else { "lines" }),
-        12.0,
+        10.2,
         true,
         Tone::Body,
     );
     layout.space(1.5);
     layout.row(
         &[
-            (label(language, "item"), 84.0, Align::Left),
-            (label(language, "quantity"), 16.0, Align::Right),
-            (label(language, "unit_price"), 26.0, Align::Right),
-            (label(language, "vat_rate"), 16.0, Align::Right),
+            (label(language, "item"), 78.0, Align::Left),
+            (label(language, "quantity"), 20.0, Align::Right),
+            (label(language, "unit_price"), 27.0, Align::Right),
+            (label(language, "vat_rate"), 19.0, Align::Right),
             (label(language, "amount"), 30.0, Align::Right),
         ],
         true,
@@ -1243,17 +1546,13 @@ pub(crate) fn build_credit_note_pdf(
             "—".to_string()
         };
         let amount = format_money(sign * line.gross, &context.currency);
-        layout.row(
-            &[
-                (description.as_str(), 84.0, Align::Left),
-                (quantity.as_str(), 16.0, Align::Right),
-                (unit_price.as_str(), 26.0, Align::Right),
-                (rate.as_str(), 16.0, Align::Right),
-                (amount.as_str(), 30.0, Align::Right),
-            ],
-            false,
-            false,
-        );
+        layout.position_row(&[
+            (description.as_str(), 78.0, Align::Left),
+            (quantity.as_str(), 20.0, Align::Right),
+            (unit_price.as_str(), 27.0, Align::Right),
+            (rate.as_str(), 19.0, Align::Right),
+            (amount.as_str(), 30.0, Align::Right),
+        ]);
         // The discount of a whole credited line under it, like the invoice
         // prints it (QA2 S3: the Storno showed «— —» and no «Rabatt»).
         if let Some(discount) = line.discount_amount() {
@@ -1282,10 +1581,10 @@ pub(crate) fn build_credit_note_pdf(
             );
             layout.row(
                 &[
-                    (text.as_str(), 84.0, Align::Left),
-                    ("", 16.0, Align::Right),
-                    ("", 26.0, Align::Right),
-                    ("", 16.0, Align::Right),
+                    (text.as_str(), 78.0, Align::Left),
+                    ("", 20.0, Align::Right),
+                    ("", 27.0, Align::Right),
+                    ("", 19.0, Align::Right),
                     ("", 30.0, Align::Right),
                 ],
                 false,
@@ -1293,10 +1592,10 @@ pub(crate) fn build_credit_note_pdf(
             );
         }
     }
-    layout.space(5.0);
+    layout.space(4.2);
 
     if context.lines.is_some() {
-        layout.paragraph(label(language, "vat_summary"), 12.0, true, Tone::Body);
+        layout.paragraph(label(language, "vat_summary"), 10.2, true, Tone::Body);
         layout.space(1.5);
         layout.row(
             &[
@@ -1332,9 +1631,11 @@ pub(crate) fn build_credit_note_pdf(
                 false,
             );
         }
-        layout.space(5.0);
+        layout.space(3.5);
     }
 
+    // Keep the three accounting summary lines together on one page.
+    layout.ensure(30.0);
     for (key, amount, emphasized) in [
         ("total_net", context.amount_net, false),
         ("total_vat", context.amount_vat, false),
@@ -1349,15 +1650,7 @@ pub(crate) fn build_credit_note_pdf(
         ),
     ] {
         let value = format_money(sign * amount, &context.currency);
-        layout.row(
-            &[
-                ("", 96.0, Align::Left),
-                (label(language, key), 46.0, Align::Right),
-                (value.as_str(), 30.0, Align::Right),
-            ],
-            false,
-            emphasized,
-        );
+        layout.summary_row(label(language, key), value.as_str(), emphasized, emphasized);
     }
     // A Storno or a credit note of a final invoice re-adds the advance
     // deductions it released; a reversal never stores any.
@@ -1365,7 +1658,7 @@ pub(crate) fn build_credit_note_pdf(
     if lists_advances {
         render_released_advances(&mut layout, context, sign);
     }
-    layout.space(6.0);
+    layout.space(3.8);
     layout.paragraph(
         label(
             language,
@@ -1377,11 +1670,12 @@ pub(crate) fn build_credit_note_pdf(
                 "credit_statement"
             },
         ),
-        9.5,
+        8.6,
         false,
         Tone::Muted,
     );
     if lists_advances {
+        layout.space(1.5);
         layout.paragraph(
             label(
                 language,
@@ -1391,7 +1685,7 @@ pub(crate) fn build_credit_note_pdf(
                     "credit_advances_statement"
                 },
             ),
-            9.5,
+            8.6,
             false,
             Tone::Muted,
         );
@@ -2081,11 +2375,18 @@ mod tests {
     /// «Zahlbar bis» row.
     #[test]
     fn credit_note_and_storno_print_dates_but_no_payable_by_row() {
+        let has_meta_row = |text: &str, label: &str, value: &str| {
+            text.contains(&format!("{label} {value}"))
+                || text.contains(&format!("{label}\n{value}"))
+        };
         for transaction_type in ["credit_note", STORNO_DOCUMENT] {
             let bytes = build_credit_note_pdf(&context(None, transaction_type)).unwrap();
             let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
-            assert!(text.contains("Datum\n27.09.2026"), "{text}");
-            assert!(text.contains("Rechnungsdatum\n01.09.2026"), "{text}");
+            assert!(has_meta_row(&text, "Datum", "27.09.2026"), "{text}");
+            assert!(
+                has_meta_row(&text, "Rechnungsdatum", "01.09.2026"),
+                "{text}"
+            );
             for due in ["Zahlbar bis", "Fällig am"] {
                 assert!(!text.contains(due), "{transaction_type}: {text}");
             }
