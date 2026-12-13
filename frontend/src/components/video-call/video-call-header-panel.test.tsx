@@ -53,6 +53,8 @@ describe("VideoCallHeaderPanelView", () => {
   it("names the screen share in words and offers to stop it", () => {
     const html = panel(makeScreen({ sharing: true }));
     expect(html).toContain("Вы показываете экран");
+    // Read out, never shown: shown in words it pushed the top bar past 1536 px (live run 2026-12-14).
+    expect(html).toContain('<span class="sr-only">Вы показываете экран</span>');
     expect(buttonNames(html)).toContain("Остановить показ");
     expect(buttonNames(html)).not.toContain("Экран");
   });

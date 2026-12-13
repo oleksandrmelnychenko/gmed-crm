@@ -105,9 +105,8 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
           {snapshot.canShareScreen ? (
             snapshot.sharing ? (
               <>
-                <span className="sr-only 2xl:not-sr-only 2xl:whitespace-nowrap 2xl:px-1 2xl:text-[12px] 2xl:text-muted-foreground">
-                  {texts.sharing}
-                </span>
+                {/* Read out only: in words on screen it would push the bar past 1536 px (the stop button names the state). */}
+                <span className="sr-only">{texts.sharing}</span>
                 <PanelButton
                   label={texts.stop_sharing}
                   icon={<MonitorOff aria-hidden="true" />}
