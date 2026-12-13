@@ -4,6 +4,7 @@ import {
   BRIDGE_URL,
   ScanBridgeError,
   fetchScanBridgeStatus,
+  isSafari,
   scanBridgeErrorMessage,
   scanFileName,
   scanViaBridge,
@@ -169,5 +170,39 @@ describe("scan bridge client", () => {
     const broken = await scanViaBridge().catch((error: unknown) => error);
     expect((broken as ScanBridgeError).code).toBe("scan_failed");
     expect(scanBridgeErrorMessage(broken, "de")).toBe("Scannen fehlgeschlagen");
+  });
+
+  it("tells a Safari user to open the console in another browser", () => {
+    const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)";
+    const safari = `${mac} AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15`;
+    const chrome = `${mac} AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36`;
+    const edge = `${chrome} Edg/142.0.0.0`;
+    const firefox =
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:145.0) Gecko/20100101 Firefox/145.0";
+
+    expect(isSafari(safari)).toBe(true);
+    expect(isSafari(chrome)).toBe(false);
+    expect(isSafari(edge)).toBe(false);
+    expect(isSafari(firefox)).toBe(false);
+    expect(isSafari("")).toBe(false);
+
+    // Safari never reaches the bridge, so "start GMED Scan" would mislead.
+    const down = new ScanBridgeError("unreachable", "");
+    expect(scanBridgeErrorMessage(down, "ru", safari)).toBe(
+      "Safari блокирует связь с GMED Scan: откройте консоль в Chrome, Edge или Firefox",
+    );
+    expect(scanBridgeErrorMessage(down, "de", safari)).toBe(
+      "Safari blockiert die Verbindung zu GMED Scan: Konsole in Chrome, Edge oder Firefox öffnen",
+    );
+    expect(scanBridgeErrorMessage(down, "ru", chrome)).toBe(
+      "Сканер не подключен: запустите GMED Scan на этом компьютере",
+    );
+    expect(scanBridgeErrorMessage(down, "ru", firefox)).toBe(
+      "Сканер не подключен: запустите GMED Scan на этом компьютере",
+    );
+    // Answers that did come from the bridge keep their own message.
+    expect(scanBridgeErrorMessage(new ScanBridgeError("busy", ""), "ru", safari)).toBe(
+      "Сканер занят",
+    );
   });
 });
