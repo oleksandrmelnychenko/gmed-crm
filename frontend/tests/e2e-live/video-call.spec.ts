@@ -400,8 +400,8 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
   }
 });
 
-// Open: the staff top bar has no room for the call panel next to a full row
-// of online colleagues (topbar.tsx, outside the video-call files).
+// Open: next to a full row of online colleagues the call panel squeezes the
+// staff logo away at 1024/1280 px (topbar.tsx, outside the video-call files).
 test.fixme("the staff top bar still fits a call when eight colleagues are online", async ({ browser }) => {
   test.setTimeout(240_000);
   requireLocalStack();
@@ -417,14 +417,28 @@ test.fixme("the staff top bar still fits a call when eight colleagues are online
       expect(response.ok(), `login ${email}`).toBe(true);
     }
     await patient.page.goto("/");
-    await connectCall(manager.page, patient.page);
+    // The crowded bar idle, on the page the call starts from.
+    await manager.page.goto(`/chat?peer=${encodeURIComponent(PATIENT_USER_ID)}`);
     await expect
       .poll(() => topBar(manager.page).locator("[data-online-avatar]").count(), { timeout: 30_000 })
       .toBeGreaterThanOrEqual(7);
+    const idleBars = new Map<number, BarMetrics>();
+    for (const width of BAR_WIDTHS) {
+      await manager.page.setViewportSize({ width, height: DESKTOP.height });
+      idleBars.set(width, await barMetrics(manager.page));
+    }
+    await manager.page.setViewportSize(DESKTOP);
+    await connectCall(manager.page, patient.page);
     for (const width of BAR_WIDTHS) {
       await manager.page.setViewportSize({ width, height: DESKTOP.height });
       const metrics = await barMetrics(manager.page);
+      const idle = idleBars.get(width);
+      const idleSqueeze = idle ? Math.max(0, idle.leftScrollWidth - idle.leftClientWidth) : 0;
+      await shot(manager.page, `bar-crowded-manager-bar-${width}.png`);
       expect.soft(metrics.scrollWidth, `crowded manager bar at ${width}: no overflow`).toBeLessThanOrEqual(metrics.clientWidth + 1);
+      expect
+        .soft(metrics.leftScrollWidth - metrics.leftClientWidth, `crowded manager bar at ${width}: logo squeezed no more than idle`)
+        .toBeLessThanOrEqual(idleSqueeze + 1);
     }
   } finally {
     await manager.context.close();
