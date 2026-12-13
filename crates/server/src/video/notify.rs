@@ -80,7 +80,11 @@ async fn publish_notice_event(
 }
 
 /// One bell row about the call. `title`/`body` are the English fallback
-/// without names; the UI words the notice from `kind` and `params`.
+/// without names; the UI words the notice from `kind` and `params`. An
+/// invitation is written only while the call is open: the check holds a share
+/// lock on the call row, so a close either waits for the row (and then
+/// removes it) or has committed and nothing is written. `None` when nothing
+/// was written.
 async fn insert_notice<'e, E>(
     executor: E,
     user_id: Uuid,
@@ -88,19 +92,23 @@ async fn insert_notice<'e, E>(
     call_id: Uuid,
     patient_id: Option<Uuid>,
     params: &Value,
-) -> Result<Uuid, sqlx::Error>
+) -> Result<Option<Uuid>, sqlx::Error>
 where
     E: sqlx::PgExecutor<'e>,
 {
-    let (title, body) = if kind == MISSED {
-        ("Missed video call", "Open chat")
+    let (title, body, only_open) = if kind == MISSED {
+        ("Missed video call", "Open chat", false)
     } else {
-        ("Incoming video call", "Open call")
+        ("Incoming video call", "Open call", true)
     };
     sqlx::query_scalar(
         r#"INSERT INTO user_notifications
                (user_id, kind, title, body, entity_type, entity_id, patient_id, params)
-           VALUES ($1, $2, $3, $4, 'video_call', $5, $6, $7)
+           SELECT $1, $2, $3, $4, 'video_call', $5, $6, $7
+           WHERE NOT $8
+              OR EXISTS (SELECT 1 FROM video_calls
+                         WHERE id = $5 AND ended_at IS NULL
+                         FOR SHARE)
            RETURNING id"#,
     )
     .bind(user_id)
@@ -110,15 +118,30 @@ where
     .bind(call_id)
     .bind(patient_id)
     .bind(params)
-    .fetch_one(executor)
+    .bind(only_open)
+    .fetch_optional(executor)
     .await
+}
+
+/// Whether the bell may hold a notice of a portal login about `patient_id`.
+/// Not when staff closed the patient's cabinet: the portal lists none of its
+/// notices, so a closed cabinet gets the ring event and the e-mail only.
+/// Staff notices (`None`) always may. A failed check writes no row.
+async fn cabinet_lists_notices(state: &AppState, patient_id: Option<Uuid>) -> bool {
+    let Some(patient_id) = patient_id else {
+        return true;
+    };
+    crate::routes::patient_portal_closure::gate_for(state, patient_id)
+        .await
+        .is_ok_and(|gate| !gate.is_closed())
 }
 
 /// Rings the call after its first staff join (`joiner`): every other
 /// participant who is not in the call and has not declined gets
 /// `video_call.ringing` and a `video_call_invite` notice, and a portal login
 /// one invitation e-mail per call. A portal login's notice is listed under
-/// the call's patient, so a parent sees it under the child the call is about.
+/// the call's patient, so a parent sees it under the child the call is about;
+/// a cabinet staff closed gets no notice, only the ring and the e-mail.
 pub async fn ring(state: &AppState, call_id: Uuid, joiner: Uuid) {
     let Some(call) = current_call(state, call_id).await.filter(CallRow::is_open) else {
         return;
@@ -163,22 +186,33 @@ pub async fn ring(state: &AppState, call_id: Uuid, joiner: Uuid) {
         return;
     }
 
-    let targets = invitees.iter().map(|row| row.get("user_id")).collect();
-    realtime::publish_event(state, call_event("video_call.ringing", &call, targets)).await;
-
+    // The bell rows first, only while the call is still open, then the ring;
+    // the transaction keeps its share lock on the call until the ring is out,
+    // so a close waits and then removes the rows. A call closed before leaves
+    // no invitation behind and does not ring.
+    let patient_notices = cabinet_lists_notices(state, call.patient_id).await;
     let params = json!({ "caller_name": caller_name });
+    let written = match write_invitations(state, &call, &invitees, patient_notices, &params).await {
+        Ok(Some((tx, written))) => {
+            let targets = invitees.iter().map(|row| row.get("user_id")).collect();
+            realtime::publish_event(state, call_event("video_call.ringing", &call, targets)).await;
+            if let Err(error) = tx.commit().await {
+                tracing::warn!(%call_id, %error, "commit the video call invitation notices");
+                return;
+            }
+            written
+        }
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(%call_id, %error, "write the video call invitation notices");
+            return;
+        }
+    };
+    publish_notice_event(state, "notification.created", call_id, &written).await;
+
     for row in &invitees {
         let user_id: Uuid = row.get("user_id");
         let is_patient = Role::parse(row.get::<&str, _>("role")) == Some(Role::Patient);
-        let patient_id = if is_patient { call.patient_id } else { None };
-        match insert_notice(&state.db, user_id, INVITE, call_id, patient_id, &params).await {
-            Ok(id) => {
-                publish_notice_event(state, "notification.created", call_id, &[(id, user_id)]).await
-            }
-            Err(error) => {
-                tracing::warn!(%call_id, %user_id, %error, "write the video call invitation notice");
-            }
-        }
         if is_patient {
             send_invite_email(
                 state,
@@ -194,6 +228,51 @@ pub async fn ring(state: &AppState, call_id: Uuid, joiner: Uuid) {
             .await;
         }
     }
+}
+
+/// The open transaction holding the call's share lock and the written
+/// `(notice id, user_id)` pairs.
+type PendingInvitations = (
+    sqlx::Transaction<'static, sqlx::Postgres>,
+    Vec<(Uuid, Uuid)>,
+);
+
+/// Locks the open call (`FOR SHARE`) and writes the invitation notices in a
+/// transaction the caller commits after the ring. `None` when the call is
+/// closed already. A portal login gets no notice when its cabinet is closed
+/// (`patient_notices` false).
+async fn write_invitations(
+    state: &AppState,
+    call: &CallRow,
+    invitees: &[sqlx::postgres::PgRow],
+    patient_notices: bool,
+    params: &Value,
+) -> Result<Option<PendingInvitations>, sqlx::Error> {
+    let mut tx = state.db.begin().await?;
+    let open: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM video_calls WHERE id = $1 AND ended_at IS NULL FOR SHARE",
+    )
+    .bind(call.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if open.is_none() {
+        return Ok(None);
+    }
+    let mut written = Vec::new();
+    for row in invitees {
+        let user_id: Uuid = row.get("user_id");
+        let is_patient = Role::parse(row.get::<&str, _>("role")) == Some(Role::Patient);
+        if is_patient && !patient_notices {
+            continue;
+        }
+        let patient_id = if is_patient { call.patient_id } else { None };
+        if let Some(id) =
+            insert_notice(&mut *tx, user_id, INVITE, call.id, patient_id, params).await?
+        {
+            written.push((id, user_id));
+        }
+    }
+    Ok(Some((tx, written)))
 }
 
 struct InviteRecipient {
@@ -234,7 +313,8 @@ async fn send_invite_email(
            WHERE p.call_id = $1 AND p.user_id = $2
              AND p.invite_email_sent_at IS NULL
              AND EXISTS (SELECT 1 FROM video_calls c
-                         WHERE c.id = p.call_id AND c.ended_at IS NULL)"#,
+                         WHERE c.id = p.call_id AND c.ended_at IS NULL
+                         FOR SHARE)"#,
     )
     .bind(call_id)
     .bind(user_id)
@@ -352,19 +432,19 @@ async fn settle_notices(
             if entered {
                 continue;
             }
+            // A cabinet closed since the ring gets no missed notice either.
+            let patient_id: Option<Uuid> = row.get("patient_id");
+            if !cabinet_lists_notices(state, patient_id).await {
+                continue;
+            }
             let params = row
                 .get::<Option<Value>, _>("params")
                 .unwrap_or_else(|| json!({ "caller_name": null }));
-            let id = insert_notice(
-                &mut *tx,
-                user_id,
-                MISSED,
-                call.id,
-                row.get("patient_id"),
-                &params,
-            )
-            .await?;
-            missed.push((id, user_id));
+            if let Some(id) =
+                insert_notice(&mut *tx, user_id, MISSED, call.id, patient_id, &params).await?
+            {
+                missed.push((id, user_id));
+            }
         }
     }
     tx.commit().await?;

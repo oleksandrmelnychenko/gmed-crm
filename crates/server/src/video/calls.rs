@@ -127,6 +127,13 @@ fn ensure_role_may_take_part(auth: &AuthUser) -> Result<(), Response> {
     Ok(())
 }
 
+/// `video_call.updated` after a committed change, independent of the request
+/// (a dropped request does not lose it).
+fn spawn_changed(state: &AppState, call_id: Uuid) {
+    let state = state.clone();
+    tokio::spawn(async move { notify::changed(&state, call_id).await });
+}
+
 /// The call, if `auth` takes part in it; otherwise the 404 of an unknown call.
 async fn participant_call(
     state: &AppState,
@@ -487,10 +494,16 @@ async fn join_call(
     tx.commit()
         .await
         .map_err(|error| failed(error, "commit video call join"))?;
-    if rings {
-        notify::ring(&state, call.id, auth.user_id).await;
-    }
-    notify::changed(&state, call.id).await;
+    // Detached: a client that drops the request must not lose the ring, which
+    // would never come again once `staff_joined_at` is set.
+    let notices_state = state.clone();
+    let (call_id, joiner) = (call.id, auth.user_id);
+    tokio::spawn(async move {
+        if rings {
+            notify::ring(&notices_state, call_id, joiner).await;
+        }
+        notify::changed(&notices_state, call_id).await;
+    });
 
     let token = video.join_token(&call.room_name, auth.user_id, Utc::now());
     let view = view_for(&state, &call, &auth).await?;
@@ -513,7 +526,7 @@ async fn leave_call(
             .map_err(|error| failed(error, "leave video call"))?;
         // A close has told everybody already (`after_close`).
         if outcome == LeaveOutcome::StillOpen {
-            notify::changed(&state, call.id).await;
+            spawn_changed(&state, call.id);
         }
     }
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -602,7 +615,7 @@ async fn decline_call(
         .map_err(|error| failed(error, "commit video call decline"))?;
     match closed {
         Some(closed) => lifecycle::after_close(&state, &closed).await,
-        None => notify::changed(&state, call.id).await,
+        None => spawn_changed(&state, call.id),
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }

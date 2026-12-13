@@ -986,6 +986,7 @@ async fn decline_closes_a_ringing_call_as_declined() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    wait_for_events(&test.pool, call_id, "video_call.updated", 1).await;
 
     // The caller cannot decline their own call.
     let (status, refused) = call_api(
@@ -1505,6 +1506,16 @@ fn assert_call_payload(event: &StoredEvent, initiator: Uuid) {
     assert_eq!(event.patient_id, None, "{event:?}");
 }
 
+/// The notices of a join run detached from the request: wait until the call
+/// has `count` events of `event_type`. `video_call.updated` follows the ring
+/// in the same task, so waiting for it waits for the ring's rows too.
+async fn wait_for_events(pool: &PgPool, call_id: Uuid, event_type: &str, count: usize) {
+    support::wait_until(&format!("{count} × {event_type}"), || async move {
+        events_of(&call_events(pool, call_id).await, event_type).len() >= count
+    })
+    .await;
+}
+
 fn users(ids: &[Uuid]) -> BTreeSet<Uuid> {
     ids.iter().copied().collect()
 }
@@ -1650,6 +1661,7 @@ async fn the_ring_goes_out_when_staff_joins_not_when_the_call_is_created() {
 
     let (status, joined) = join(&test.app, &case.manager_bearer, call_id).await;
     assert_eq!(status, StatusCode::OK, "{joined}");
+    wait_for_events(&test.pool, call_id, "video_call.updated", 1).await;
     let events = call_events(&test.pool, call_id).await;
     let ringing = events_of(&events, "video_call.ringing");
     assert_eq!(ringing.len(), 1, "{events:?}");
@@ -1685,6 +1697,7 @@ async fn the_ring_goes_out_when_staff_joins_not_when_the_call_is_created() {
     // Joining again rings nobody twice.
     let (status, _) = join(&test.app, &case.manager_bearer, call_id).await;
     assert_eq!(status, StatusCode::OK);
+    wait_for_events(&test.pool, call_id, "video_call.updated", 2).await;
     let events = call_events(&test.pool, call_id).await;
     assert_eq!(events_of(&events, "video_call.ringing").len(), 1);
     assert_eq!(events_of(&events, "video_call.updated").len(), 2);
@@ -1706,6 +1719,7 @@ async fn no_event_or_notification_holds_a_token_or_room_name() {
         assert_eq!(status, StatusCode::OK, "{joined}");
         secrets.push(joined["token"].as_str().unwrap().to_string());
     }
+    wait_for_events(&test.pool, call_id, "video_call.updated", 2).await;
     let now = Utc::now();
     lifecycle::record_join(&test.state, call_id, case.manager, "PA_leakmanage1", now)
         .await
@@ -1733,6 +1747,7 @@ async fn no_event_or_notification_holds_a_token_or_room_name() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(call_notices(&test.pool, call_id).await.is_empty());
 
     let events = call_events(&test.pool, call_id).await;
     for event_type in [
@@ -1806,6 +1821,7 @@ async fn the_parents_notification_is_listed_under_the_calls_child_only() {
     let call_b = call_id_of(&about_b);
     let (status, _) = join(&test.app, &manager_bearer, call_b).await;
     assert_eq!(status, StatusCode::OK);
+    wait_for_events(&test.pool, call_b, "video_call.updated", 1).await;
 
     let of_call = |list: &[Value]| {
         list.iter()
@@ -1827,7 +1843,9 @@ async fn the_parents_notification_is_listed_under_the_calls_child_only() {
 
 #[tokio::test]
 async fn a_closed_cabinet_with_the_kept_chat_still_gets_the_ring_event() {
-    let Some(test) = video_test().await else {
+    let fake = FakeMailApi::default();
+    let api_url = start_fake_mail_api(fake.clone()).await;
+    let Some(test) = video_test_with_mail(Some(api_url)).await else {
         return;
     };
     let case = patient_case(&test, "video-ring-closed").await;
@@ -1859,16 +1877,28 @@ async fn a_closed_cabinet_with_the_kept_chat_still_gets_the_ring_event() {
         .unwrap();
     let (status, joined) = join(&test.app, &case.manager_bearer, call_id).await;
     assert_eq!(status, StatusCode::OK, "{joined}");
+    wait_for_events(&test.pool, call_id, "video_call.updated", 1).await;
     let events = call_events(&test.pool, call_id).await;
     let ringing = events_of(&events, "video_call.ringing");
     assert_eq!(ringing.len(), 1, "{events:?}");
     assert_eq!(ringing[0].targets, users(&[case.portal]));
-    // The bell row is written as for any patient.
+    // The e-mail goes out; the bell, which the closed cabinet cannot list,
+    // gets no row.
+    support::wait_until("the invitation e-mail reaches the mail API", || async {
+        !fake.received().is_empty()
+    })
+    .await;
+    assert!(invite_email_sent(&test.pool, call_id, case.portal).await);
     let notices = call_notices(&test.pool, call_id).await;
-    assert_eq!(notices.len(), 1, "{notices:?}");
-    assert_eq!(notices[0].user_id, case.portal);
-    assert_eq!(notices[0].kind, "video_call_invite");
-    assert_eq!(notices[0].patient_id, Some(case.patient));
+    assert!(notices.is_empty(), "{notices:?}");
+    let portal_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM user_notifications WHERE user_id = $1 AND entity_type = 'video_call'",
+    )
+    .bind(case.portal)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(portal_rows, 0);
     // The call's own end is the marker that closes the replay.
     let (status, _) = call_api(
         &test.app,
@@ -2109,6 +2139,7 @@ async fn a_colleague_gets_the_ring_and_no_email() {
     let call_id = call_id_of(&created);
     let (status, joined) = join(&test.app, &it_bearer, call_id).await;
     assert_eq!(status, StatusCode::OK, "{joined}");
+    wait_for_events(&test.pool, call_id, "video_call.updated", 1).await;
 
     let events = call_events(&test.pool, call_id).await;
     let ringing = events_of(&events, "video_call.ringing");
@@ -2149,6 +2180,7 @@ async fn an_unanswered_call_leaves_one_missed_notification_and_no_invitation() {
     let call_id = call_id_of(&created);
     let (status, _) = join(&test.app, &case.manager_bearer, call_id).await;
     assert_eq!(status, StatusCode::OK);
+    wait_for_events(&test.pool, call_id, "video_call.updated", 1).await;
     lifecycle::record_join(
         &test.state,
         call_id,
