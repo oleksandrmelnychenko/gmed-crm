@@ -27,6 +27,11 @@ const ChildQuestionnairePanel = lazy(() =>
     default: module.ChildQuestionnairePanel,
   })),
 );
+const ChildQuestionnaireTabs = lazy(() =>
+  import("@/pages/patient-lead/child-questionnaire-panel").then((module) => ({
+    default: module.ChildQuestionnaireTabs,
+  })),
+);
 import { clearApiCache } from "@/lib/api";
 import { selectPortalPatient, usePortalPatientId } from "@/lib/portal-patient-context";
 import {
@@ -139,24 +144,30 @@ function AuthenticatedAppShellContent() {
   };
 
   const normalizedPath = location.pathname.replace(/\/+$/, "") || "/";
+  const profileTabsShown = !accountPage && patients.length > 1;
   const hideMobileTabbar = needsPatient || normalizedPath === "/request";
 
   return (
     <AppShellFrame workspaceRailKind={workspaceRailKind} hideMobileTabbar={hideMobileTabbar}>
       <TwoFactorReminder />
-      {user?.role === "patient" && (
+      {user?.role === "patient" && !profileTabsShown && (
         normalizedPath === "/account" || (normalizedPath === "/" && !isLeadPortalUser(user))
       ) && (
         <Suspense fallback={null}>
           <ChildQuestionnairePanel key={`child-questionnaire-${user.id}`} />
         </Suspense>
       )}
-      {!accountPage && patients.length > 1 ? (
+      {profileTabsShown ? (
         <PortalPatientSwitcherBanner
           patients={patients}
           selectedPatientId={patientId}
           lang={portalLang}
           onSelect={handleSelectPortalPatient}
+          extraTabs={user?.role === "patient" ? (
+            <Suspense fallback={null}>
+              <ChildQuestionnaireTabs key={`child-questionnaire-tabs-${user.id}`} />
+            </Suspense>
+          ) : null}
         />
       ) : null}
       {needsPatient ? (

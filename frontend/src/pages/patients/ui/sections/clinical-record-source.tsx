@@ -44,6 +44,25 @@ function supportsInlinePreview(contentType?: string) {
     || mimeType === "text/html";
 }
 
+const importNoteLinePattern = /^(?:Import:\s*.+|\[clinical-import:[^\]]+\])$/i;
+
+/**
+ * The note without the import's own line («Import: <document> [clinical-import:…]»)
+ * when the record shows its source document as a chip (owner 2026-12-13).
+ */
+export function clinicalNoteWithoutImportLine(
+  note: string | null | undefined,
+  item: ClinicalRecordProvenance,
+): string {
+  if (!note) return "";
+  if (!(item.source_document_id || item.source_import_id)) return note.trim();
+  return note
+    .split(/\r?\n/)
+    .filter((line) => !importNoteLinePattern.test(line.trim()))
+    .join("\n")
+    .trim();
+}
+
 export function ClinicalRecordSource({
   item,
   tx,
