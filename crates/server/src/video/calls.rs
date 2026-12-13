@@ -129,7 +129,7 @@ fn ensure_role_may_take_part(auth: &AuthUser) -> Result<(), Response> {
 
 /// `video_call.updated` after a committed change, independent of the request
 /// (a dropped request does not lose it).
-fn spawn_changed(state: &AppState, call_id: Uuid) {
+pub(super) fn spawn_changed(state: &AppState, call_id: Uuid) {
     let state = state.clone();
     tokio::spawn(async move { notify::changed(&state, call_id).await });
 }

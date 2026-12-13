@@ -42,7 +42,10 @@ pub async fn cabinet_allows_direct_call(
 }
 
 /// Whether `user_id` may (still) take part in `call`: an active account with
-/// a session that was not ended, the chat rule towards the other party for
+/// a live session (an unrevoked token family holding an unused, unexpired
+/// refresh token, as the `active_sessions` view of migration
+/// `20260407000002_auth_tokens` defines it; a family has no expiry of its
+/// own), the chat rule towards the other party for
 /// the call's own patient, and the cabinet of that patient for the staff
 /// side. Runs without a request (the reconciler calls it), so the chat rule
 /// sees a synthetic login whose selected patient is the call's patient —
@@ -58,7 +61,14 @@ pub async fn participant_may_stay(
         r#"SELECT u.is_active
                   AND EXISTS (
                       SELECT 1 FROM token_families tf
-                      WHERE tf.user_id = u.id AND NOT tf.is_revoked
+                      WHERE tf.user_id = u.id
+                        AND NOT tf.is_revoked
+                        AND EXISTS (
+                            SELECT 1 FROM refresh_tokens rt
+                            WHERE rt.family_id = tf.id
+                              AND NOT rt.is_used
+                              AND rt.expires_at > now()
+                        )
                   )
            FROM users u
            WHERE u.id = $1"#,

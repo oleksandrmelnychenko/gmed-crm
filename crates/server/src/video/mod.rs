@@ -20,7 +20,9 @@ pub mod calls;
 pub mod lifecycle;
 pub mod livekit;
 pub mod notify;
+pub mod reconcile;
 pub mod token;
+pub mod webhook;
 
 pub use livekit::{LiveKitError, RoomParticipant};
 pub use token::WebhookAuthError;
@@ -28,6 +30,11 @@ pub use token::WebhookAuthError;
 /// Signed-in routes under `/api/v1/video-calls`.
 pub fn router() -> axum::Router<crate::state::AppState> {
     calls::router()
+}
+
+/// Without a sign-in: LiveKit's webhook (the signature is the credential).
+pub fn public_webhook_router() -> axum::Router<crate::state::AppState> {
+    webhook::public_router()
 }
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);

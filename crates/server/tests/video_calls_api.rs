@@ -5,8 +5,9 @@
 
 use crate::support;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,11 +17,13 @@ use axum::http::{HeaderMap, Request, StatusCode, Uri};
 use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::{Extension, Router};
-use chrono::Utc;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use chrono::{DateTime, Utc};
 use futures_util::{SinkExt, StreamExt};
-use jsonwebtoken::{Algorithm, DecodingKey, Validation};
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use secrecy::SecretString;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use tower::ServiceExt;
@@ -31,6 +34,7 @@ use gmed_server::config::{MailConfig, VideoConfig};
 use gmed_server::state::AppState;
 use gmed_server::video::lifecycle::{self, LeaveOutcome};
 use gmed_server::video::notify;
+use gmed_server::video::reconcile::{self, ReconcileOutcome};
 
 const TEST_SECRET: &str = "test-secret-at-least-32-characters-long!!";
 const LIVEKIT_KEY: &str = "test-key";
@@ -104,11 +108,19 @@ async fn me_reports_video_calls_on_with_livekit() {
 // Calls API
 // ---------------------------------------------------------------------------
 
-/// A stand-in LiveKit room service: answers every Twirp call with `{}` and
-/// records the method and body.
+/// Room name → `(identity, sid)` of each connection.
+type FakeRooms = BTreeMap<String, Vec<(Uuid, String)>>;
+
+/// A stand-in LiveKit room service: records the method and body of every
+/// Twirp call; keeps the rooms (and who is connected to each) the test set;
+/// answers `{}` to anything else. While `down`, every call gets a 503.
 #[derive(Clone, Default)]
 struct FakeLiveKit {
     seen: Arc<Mutex<Vec<(String, Value)>>>,
+    rooms: Arc<Mutex<FakeRooms>>,
+    down: Arc<AtomicBool>,
+    /// Rooms whose `ListParticipants` fails.
+    broken: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl FakeLiveKit {
@@ -120,6 +132,33 @@ impl FakeLiveKit {
             .filter(|(name, _)| name == method)
             .map(|(_, body)| body.clone())
             .collect()
+    }
+
+    /// The room `room` exists with these `(identity, sid)` connections.
+    fn set_room(&self, room: &str, people: &[(Uuid, &str)]) {
+        self.rooms.lock().unwrap().insert(
+            room.to_string(),
+            people
+                .iter()
+                .map(|(user, sid)| (*user, (*sid).to_string()))
+                .collect(),
+        );
+    }
+
+    fn remove_room(&self, room: &str) {
+        self.rooms.lock().unwrap().remove(room);
+    }
+
+    fn break_room(&self, room: &str) {
+        self.broken.lock().unwrap().insert(room.to_string());
+    }
+
+    fn rooms(&self) -> Vec<String> {
+        self.rooms.lock().unwrap().keys().cloned().collect()
+    }
+
+    fn set_down(&self, down: bool) {
+        self.down.store(down, Ordering::SeqCst);
     }
 }
 
@@ -134,11 +173,54 @@ async fn fake_livekit(
         .next()
         .unwrap_or_default()
         .to_string();
+    let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
     fake.seen
         .lock()
         .unwrap()
-        .push((method, serde_json::from_slice(&body).unwrap_or(Value::Null)));
-    (StatusCode::OK, "{}").into_response()
+        .push((method.clone(), body.clone()));
+    if fake.down.load(Ordering::SeqCst) {
+        return (StatusCode::SERVICE_UNAVAILABLE, "{}").into_response();
+    }
+    let room = body["room"].as_str().unwrap_or_default().to_string();
+    if method == "ListParticipants" && fake.broken.lock().unwrap().contains(&room) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "{}").into_response();
+    }
+    let mut rooms = fake.rooms.lock().unwrap();
+    let answer = match method.as_str() {
+        "ListRooms" => json!({
+            "rooms": rooms.keys().map(|name| json!({ "name": name })).collect::<Vec<_>>()
+        }),
+        "ListParticipants" => match rooms.get(&room) {
+            Some(people) => json!({
+                "participants": people
+                    .iter()
+                    .map(|(user, sid)| json!({ "identity": user.to_string(), "sid": sid }))
+                    .collect::<Vec<_>>()
+            }),
+            None => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(
+                        json!({ "code": "not_found", "msg": "requested room does not exist" }),
+                    ),
+                )
+                    .into_response();
+            }
+        },
+        "RemoveParticipant" => {
+            let identity = body["identity"].as_str().unwrap_or_default().to_string();
+            if let Some(people) = rooms.get_mut(&room) {
+                people.retain(|(user, _)| user.to_string() != identity);
+            }
+            json!({})
+        }
+        "DeleteRoom" => {
+            rooms.remove(&room);
+            json!({})
+        }
+        _ => json!({}),
+    };
+    (StatusCode::OK, axum::Json(answer)).into_response()
 }
 
 struct VideoTest {
@@ -263,7 +345,8 @@ async fn revoke_assignment(pool: &PgPool, patient_id: Uuid, user_id: Uuid) {
     .unwrap();
 }
 
-/// A bearer of a real, unrevoked session: the join rule needs one.
+/// A bearer of a real, live session (an unrevoked family holding an unused,
+/// unexpired refresh token): the join rule needs one.
 async fn sign_in(pool: &PgPool, user_id: Uuid, role: &str) -> String {
     let family: Uuid =
         sqlx::query_scalar("INSERT INTO token_families (user_id) VALUES ($1) RETURNING id")
@@ -271,6 +354,15 @@ async fn sign_in(pool: &PgPool, user_id: Uuid, role: &str) -> String {
             .fetch_one(pool)
             .await
             .unwrap();
+    sqlx::query(
+        "INSERT INTO refresh_tokens (family_id, token_hash, expires_at)
+         VALUES ($1, $2, now() + interval '30 days')",
+    )
+    .bind(family)
+    .bind(format!("test-refresh-{}", Uuid::new_v4().simple()))
+    .execute(pool)
+    .await
+    .unwrap();
     let token = jwt::issue_access_token(TEST_SECRET, user_id, role, family).unwrap();
     format!("Bearer {token}")
 }
@@ -2249,4 +2341,1073 @@ async fn an_unanswered_call_leaves_one_missed_notification_and_no_invitation() {
     let events = call_events(&test.pool, quiet_id).await;
     assert!(events_of(&events, "video_call.ringing").is_empty());
     assert_eq!(events_of(&events, "video_call.ended").len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// LiveKit webhook and the reconciler
+// ---------------------------------------------------------------------------
+
+const WEBHOOK_PATH: &str = "/api/v1/public/livekit/webhook";
+
+/// The captured bodies (Task 1) of one person's second connection: LiveKit
+/// first reported the leave of the old connection, then the new join.
+const FIXTURE_JOINED: &[u8] = include_bytes!("fixtures/livekit/participant_joined.json");
+const FIXTURE_RECONNECT_LEFT: &[u8] = include_bytes!("fixtures/livekit/reconnect_left.json");
+const FIXTURE_RECONNECT_JOINED: &[u8] = include_bytes!("fixtures/livekit/reconnect_joined.json");
+const FIXTURE_IDENTITY: &str = "3f2b6c1e-8a4d-4f7b-9c2e-1d5a6b7c8e90";
+const FIXTURE_ROOM: &str = "gmed-fdab4a4ea8864c48c90397cebb3f67a7";
+const FIXTURE_OLD_SID: &str = "PA_FPEckQz8jta8";
+const FIXTURE_NEW_SID: &str = "PA_LVDv7FTDx5xu";
+
+/// The `Authorization` value LiveKit would send with `body`, signed for now.
+fn sign_webhook(body: &[u8]) -> String {
+    sign_webhook_with(body, LIVEKIT_SECRET)
+}
+
+fn sign_webhook_with(body: &[u8], secret: &str) -> String {
+    let now = Utc::now().timestamp();
+    let claims = json!({
+        "iss": LIVEKIT_KEY,
+        "iat": now,
+        "nbf": now,
+        "exp": now + 300,
+        "sha256": STANDARD.encode(Sha256::digest(body)),
+    });
+    jsonwebtoken::encode(
+        &Header::new(Algorithm::HS256),
+        &claims,
+        &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
+    )
+    .unwrap()
+}
+
+async fn post_webhook(app: &Router, body: &[u8], authorization: Option<&str>) -> StatusCode {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(WEBHOOK_PATH)
+        .header("Content-Type", "application/webhook+json");
+    if let Some(authorization) = authorization {
+        request = request.header("Authorization", authorization);
+    }
+    app.clone()
+        .oneshot(request.body(Body::from(body.to_vec())).unwrap())
+        .await
+        .unwrap()
+        .status()
+}
+
+/// `body` posted with a valid signature.
+async fn send_webhook(app: &Router, body: &[u8]) -> StatusCode {
+    post_webhook(app, body, Some(&sign_webhook(body))).await
+}
+
+fn participant_event(
+    event: &str,
+    room: &str,
+    identity: &str,
+    sid: &str,
+    at: DateTime<Utc>,
+) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "event": event,
+        "room": { "sid": "RM_synthetic01", "name": room },
+        "participant": { "sid": sid, "identity": identity, "state": "ACTIVE" },
+        "id": format!("EV_{}", Uuid::new_v4().simple()),
+        "createdAt": at.timestamp().to_string(),
+    }))
+    .unwrap()
+}
+
+fn room_event(event: &str, room: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "event": event,
+        "room": { "sid": "RM_synthetic01", "name": room },
+        "id": format!("EV_{}", Uuid::new_v4().simple()),
+        "createdAt": Utc::now().timestamp().to_string(),
+    }))
+    .unwrap()
+}
+
+/// `(user_id, session_id, open)` of every presence row of the call.
+async fn presence(pool: &PgPool, call_id: Uuid) -> Vec<(Uuid, String, bool)> {
+    sqlx::query_as(
+        "SELECT user_id, session_id, left_at IS NULL FROM video_call_presence
+         WHERE call_id = $1 ORDER BY joined_at, session_id",
+    )
+    .bind(call_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn open_sessions(pool: &PgPool, call_id: Uuid, user_id: Uuid) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT session_id FROM video_call_presence
+         WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL ORDER BY session_id",
+    )
+    .bind(call_id)
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn audit_count(pool: &PgPool, call_id: Uuid, action: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log
+         WHERE entity_type = 'video_call' AND entity_id = $1 AND action = $2",
+    )
+    .bind(call_id)
+    .bind(action)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// `(actor, context)` of the call's `video_call_participant_removed` rows.
+async fn removal_audits(pool: &PgPool, call_id: Uuid) -> Vec<(Option<Uuid>, Value)> {
+    sqlx::query_as(
+        "SELECT user_id, context FROM audit_log
+         WHERE entity_type = 'video_call' AND entity_id = $1
+           AND action = 'video_call_participant_removed'
+         ORDER BY created_at, id",
+    )
+    .bind(call_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn created_at(pool: &PgPool, call_id: Uuid) -> DateTime<Utc> {
+    sqlx::query_scalar("SELECT created_at FROM video_calls WHERE id = $1")
+        .bind(call_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The identities LiveKit was asked to remove.
+fn removed_identities(livekit: &FakeLiveKit) -> BTreeSet<Uuid> {
+    livekit
+        .calls("RemoveParticipant")
+        .iter()
+        .map(|body| Uuid::parse_str(body["identity"].as_str().unwrap()).unwrap())
+        .collect()
+}
+
+async fn view_of(app: &Router, bearer: &str, call_id: Uuid) -> Value {
+    let (status, view) = call_api(app, "GET", &format!("/{call_id}"), bearer, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    view
+}
+
+/// A call the manager started (joined through the API) and rang, with
+/// both people connected to its room: presence rows and LiveKit's
+/// participant list agree.
+async fn connected_call(test: &VideoTest, case: &PatientCase) -> (Uuid, String) {
+    let (status, created) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    let (status, joined) = join(&test.app, &case.manager_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    wait_for_events(&test.pool, call_id, "video_call.updated", 1).await;
+    let room = room_name(&test.pool, call_id).await;
+    let now = Utc::now();
+    for (user, sid) in [(case.manager, "PA_manager"), (case.portal, "PA_portal")] {
+        assert!(
+            lifecycle::record_join(&test.state, call_id, user, sid, now)
+                .await
+                .unwrap()
+        );
+    }
+    test.livekit.set_room(
+        &room,
+        &[(case.manager, "PA_manager"), (case.portal, "PA_portal")],
+    );
+    (call_id, room)
+}
+
+/// A call the manager started and rang; nobody is connected yet.
+async fn rung_call(test: &VideoTest, case: &PatientCase) -> (Uuid, String) {
+    let (status, created) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    let (status, joined) = join(&test.app, &case.manager_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    wait_for_events(&test.pool, call_id, "video_call.updated", 1).await;
+    (call_id, room_name(&test.pool, call_id).await)
+}
+
+#[tokio::test]
+async fn a_signed_webhook_records_presence_and_makes_the_call_active() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-hook").await;
+    let (call_id, room) = rung_call(&test, &case).await;
+    let at = DateTime::from_timestamp(Utc::now().timestamp() - 5, 0).unwrap();
+
+    for (user, sid) in [
+        (case.manager, "PA_hookmanager"),
+        (case.portal, "PA_hookportal"),
+    ] {
+        let body = participant_event("participant_joined", &room, &user.to_string(), sid, at);
+        assert_eq!(send_webhook(&test.app, &body).await, StatusCode::OK);
+    }
+    assert_eq!(
+        presence(&test.pool, call_id).await,
+        vec![
+            (case.manager, "PA_hookmanager".to_string(), true),
+            (case.portal, "PA_hookportal".to_string(), true),
+        ]
+    );
+    // The event's own time is the join time.
+    let joined_at: Vec<DateTime<Utc>> =
+        sqlx::query_scalar("SELECT joined_at FROM video_call_presence WHERE call_id = $1")
+            .bind(call_id)
+            .fetch_all(&test.pool)
+            .await
+            .unwrap();
+    assert_eq!(joined_at, vec![at, at]);
+    let view = view_of(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(view["state"], "active");
+    assert_eq!(participant_state(&view, case.manager), "present");
+    assert_eq!(participant_state(&view, case.portal), "present");
+    wait_for_events(&test.pool, call_id, "video_call.updated", 3).await;
+
+    // A replayed join changes nothing.
+    let replay = participant_event(
+        "participant_joined",
+        &room,
+        &case.portal.to_string(),
+        "PA_hookportal",
+        at,
+    );
+    assert_eq!(send_webhook(&test.app, &replay).await, StatusCode::OK);
+    assert_eq!(presence(&test.pool, call_id).await.len(), 2);
+
+    // A leave LiveKit reports closes that connection, never the call.
+    let left = participant_event(
+        "participant_left",
+        &room,
+        &case.portal.to_string(),
+        "PA_hookportal",
+        Utc::now(),
+    );
+    assert_eq!(send_webhook(&test.app, &left).await, StatusCode::OK);
+    assert!(
+        open_sessions(&test.pool, call_id, case.portal)
+            .await
+            .is_empty()
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    let view = view_of(&test.app, &case.manager_bearer, call_id).await;
+    assert_eq!(participant_state(&view, case.portal), "left");
+    assert_eq!(view["state"], "active");
+
+    // The room finished: two people were in it, so the call was completed.
+    let finished = room_event("room_finished", &room);
+    assert_eq!(send_webhook(&test.app, &finished).await, StatusCode::OK);
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("completed".to_string()))
+    );
+    assert!(
+        presence(&test.pool, call_id)
+            .await
+            .iter()
+            .all(|(_, _, open)| !open)
+    );
+    assert_eq!(
+        test.livekit.calls("DeleteRoom"),
+        vec![json!({ "room": room })]
+    );
+    assert_eq!(send_webhook(&test.app, &finished).await, StatusCode::OK);
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_ended").await,
+        1
+    );
+    let events = call_events(&test.pool, call_id).await;
+    assert_eq!(events_of(&events, "video_call.ended").len(), 1);
+}
+
+#[tokio::test]
+async fn a_finished_room_with_one_person_closes_the_call_as_missed() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-hook-missed").await;
+    let (call_id, room) = rung_call(&test, &case).await;
+    let joined = participant_event(
+        "participant_joined",
+        &room,
+        &case.manager.to_string(),
+        "PA_alone000001",
+        Utc::now(),
+    );
+    assert_eq!(send_webhook(&test.app, &joined).await, StatusCode::OK);
+    let left = participant_event(
+        "participant_left",
+        &room,
+        &case.manager.to_string(),
+        "PA_alone000001",
+        Utc::now(),
+    );
+    assert_eq!(send_webhook(&test.app, &left).await, StatusCode::OK);
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+
+    let finished = room_event("room_finished", &room);
+    assert_eq!(send_webhook(&test.app, &finished).await, StatusCode::OK);
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+    let notices = call_notices(&test.pool, call_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].user_id, case.portal);
+    assert_eq!(notices[0].kind, "video_call_missed");
+}
+
+#[tokio::test]
+async fn a_tampered_webhook_gets_401_and_changes_nothing() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-hook-tampered").await;
+    let (call_id, room) = rung_call(&test, &case).await;
+    let body = participant_event(
+        "participant_joined",
+        &room,
+        &case.manager.to_string(),
+        "PA_tampered001",
+        Utc::now(),
+    );
+    let authorization = sign_webhook(&body);
+    let tampered = String::from_utf8(body.clone())
+        .unwrap()
+        .replace("PA_tampered001", "PA_tampered002")
+        .into_bytes();
+
+    assert_eq!(
+        post_webhook(&test.app, &tampered, Some(&authorization)).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post_webhook(&test.app, &body, None).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post_webhook(&test.app, &body, Some("Bearer not-a-token")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let foreign = sign_webhook_with(&body, "another-livekit-secret-that-is-long-0000");
+    assert_eq!(
+        post_webhook(&test.app, &body, Some(&foreign)).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let finished = room_event("room_finished", &room);
+    assert_eq!(
+        post_webhook(&test.app, &finished, Some(&authorization)).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(presence(&test.pool, call_id).await.is_empty());
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert!(test.livekit.calls("DeleteRoom").is_empty());
+
+    // The same body with its own signature is taken.
+    assert_eq!(
+        post_webhook(&test.app, &body, Some(&authorization)).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        presence(&test.pool, call_id).await,
+        vec![(case.manager, "PA_tampered001".to_string(), true)]
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_room_answers_200() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-hook-unknown").await;
+    let (call_id, room) = rung_call(&test, &case).await;
+    let manager = case.manager.to_string();
+    let stranger = seed_user(&test.pool, &unique_tag("video-hook-stranger"), "ceo").await;
+    let unknown_room = lifecycle::new_room_name();
+    let now = Utc::now();
+
+    let quiet_bodies: Vec<Vec<u8>> = vec![
+        participant_event("participant_joined", &unknown_room, &manager, "PA_q1", now),
+        room_event("room_finished", &unknown_room),
+        b"not json at all".to_vec(),
+        br#"{"room":{"name":"gmed-00000000000000000000000000000000"}}"#.to_vec(),
+        participant_event("track_published", &room, &manager, "PA_q2", now),
+        room_event("room_started", &room),
+        participant_event(
+            "participant_joined",
+            &room,
+            &stranger.to_string(),
+            "PA_q3",
+            now,
+        ),
+        participant_event("participant_joined", &room, "not-a-user-id", "PA_q4", now),
+        participant_event("participant_joined", &room, &manager, "", now),
+        serde_json::to_vec(&json!({
+            "event": "participant_joined",
+            "room": { "name": room },
+            "participant": { "identity": manager },
+        }))
+        .unwrap(),
+        participant_event(
+            "participant_left",
+            &room,
+            &stranger.to_string(),
+            "PA_q5",
+            now,
+        ),
+    ];
+    for body in &quiet_bodies {
+        assert_eq!(
+            send_webhook(&test.app, body).await,
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(body)
+        );
+    }
+    assert!(presence(&test.pool, call_id).await.is_empty());
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM video_call_presence")
+        .fetch_one(&test.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+
+    // A closed call takes no presence either.
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/end"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let late = participant_event("participant_joined", &room, &manager, "PA_q6", now);
+    assert_eq!(send_webhook(&test.app, &late).await, StatusCode::OK);
+    assert!(presence(&test.pool, call_id).await.is_empty());
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("ended_by_staff".to_string()))
+    );
+}
+
+#[tokio::test]
+async fn the_webhook_needs_no_login() {
+    // Video off: 503, as every video route.
+    {
+        let Some(suite) = support::suite_context(TEST_SECRET).await else {
+            return;
+        };
+        let body = room_event("room_finished", &lifecycle::new_room_name());
+        assert_eq!(
+            post_webhook(&suite.app, &body, Some(&sign_webhook(&body))).await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-hook-public").await;
+    let (call_id, room) = rung_call(&test, &case).await;
+    // No session, no cookie: the LiveKit signature is the only credential.
+    let body = participant_event(
+        "participant_joined",
+        &room,
+        &case.manager.to_string(),
+        "PA_public00001",
+        Utc::now(),
+    );
+    assert_eq!(send_webhook(&test.app, &body).await, StatusCode::OK);
+    assert_eq!(
+        presence(&test.pool, call_id).await,
+        vec![(case.manager, "PA_public00001".to_string(), true)]
+    );
+}
+
+#[tokio::test]
+async fn a_late_leave_of_a_replaced_connection_keeps_the_person_present_and_the_call_open() {
+    let identity = Uuid::parse_str(FIXTURE_IDENTITY).unwrap();
+    // The captured order (old leave, then new join) and the reverse.
+    for (case_name, order) in [
+        (
+            "captured",
+            [FIXTURE_RECONNECT_LEFT, FIXTURE_RECONNECT_JOINED],
+        ),
+        (
+            "reverse",
+            [FIXTURE_RECONNECT_JOINED, FIXTURE_RECONNECT_LEFT],
+        ),
+    ] {
+        let Some(test) = video_test().await else {
+            return;
+        };
+        let tag = unique_tag("video-reconnect");
+        sqlx::query(
+            "INSERT INTO users (id, email, password_hash, name, role)
+             VALUES ($1, $2, 'test-password-hash', $3, 'patient_manager')",
+        )
+        .bind(identity)
+        .bind(format!("{tag}-manager@example.com"))
+        .bind(format!("patient_manager {tag}"))
+        .execute(&test.pool)
+        .await
+        .unwrap();
+        let portal = seed_user(&test.pool, &tag, "patient").await;
+        let patient = seed_patient(&test.pool, test.admin_id, &tag).await;
+        seed_patient_assignment(&test.pool, patient, identity, test.admin_id).await;
+        seed_patient_assignment(&test.pool, patient, portal, test.admin_id).await;
+        // A call that rings: the manager is in it, the patient not yet.
+        let call_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO video_calls (room_name, kind, patient_id, created_by, staff_joined_at)
+             VALUES ($1, 'direct', $2, $3, now()) RETURNING id",
+        )
+        .bind(FIXTURE_ROOM)
+        .bind(patient)
+        .bind(identity)
+        .fetch_one(&test.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO video_call_participants (call_id, user_id, invited_by)
+             VALUES ($1, $2, $2), ($1, $3, $2)",
+        )
+        .bind(call_id)
+        .bind(identity)
+        .bind(portal)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            send_webhook(&test.app, FIXTURE_JOINED).await,
+            StatusCode::OK,
+            "{case_name}"
+        );
+        assert_eq!(
+            open_sessions(&test.pool, call_id, identity).await,
+            vec![FIXTURE_OLD_SID.to_string()],
+            "{case_name}"
+        );
+        for body in order {
+            assert_eq!(
+                send_webhook(&test.app, body).await,
+                StatusCode::OK,
+                "{case_name}"
+            );
+        }
+
+        assert_eq!(
+            open_sessions(&test.pool, call_id, identity).await,
+            vec![FIXTURE_NEW_SID.to_string()],
+            "{case_name}"
+        );
+        assert_eq!(
+            end_state(&test.pool, call_id).await,
+            (false, None),
+            "{case_name}"
+        );
+        assert_eq!(
+            audit_count(&test.pool, call_id, "video_call_ended").await,
+            0,
+            "{case_name}"
+        );
+        let manager_bearer = sign_in(&test.pool, identity, "patient_manager").await;
+        let view = view_of(&test.app, &manager_bearer, call_id).await;
+        assert_eq!(view["state"], "ringing", "{case_name}");
+        assert_eq!(participant_state(&view, identity), "present", "{case_name}");
+        assert!(
+            call_notices(&test.pool, call_id).await.is_empty(),
+            "{case_name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_lost_join_webhook_is_filled_in_by_the_reconciler() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-lost-join").await;
+    let (call_id, room) = rung_call(&test, &case).await;
+    let (status, joined) = join(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    wait_for_events(&test.pool, call_id, "video_call.updated", 2).await;
+    // Both are in the room; neither join webhook arrived.
+    test.livekit.set_room(
+        &room,
+        &[
+            (case.manager, "PA_lostmanager"),
+            (case.portal, "PA_lostportal"),
+        ],
+    );
+    assert!(presence(&test.pool, call_id).await.is_empty());
+    let updates_before = events_of(
+        &call_events(&test.pool, call_id).await,
+        "video_call.updated",
+    )
+    .len();
+
+    let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
+    assert_eq!(outcome.presence_added, 2, "{outcome:?}");
+    assert!(!outcome.skipped, "{outcome:?}");
+    assert_eq!(
+        presence(&test.pool, call_id).await,
+        vec![
+            (case.manager, "PA_lostmanager".to_string(), true),
+            (case.portal, "PA_lostportal".to_string(), true),
+        ]
+    );
+    let view = view_of(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(view["state"], "active");
+    assert_eq!(participant_state(&view, case.manager), "present");
+    let updates_after = events_of(
+        &call_events(&test.pool, call_id).await,
+        "video_call.updated",
+    )
+    .len();
+    assert_eq!(updates_after, updates_before + 1);
+
+    // The next tick finds nothing to do.
+    let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
+    assert!(!outcome.changed(), "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+}
+
+#[tokio::test]
+async fn a_call_whose_room_is_gone_is_closed() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-room-gone").await;
+    let (call_id, room) = connected_call(&test, &case).await;
+    // LiveKit restarted: the room and its people are gone, and no webhook
+    // told GMED.
+    test.livekit.remove_room(&room);
+    let now = Utc::now();
+
+    // Right after the staff join the room may still be coming up: the
+    // presence follows LiveKit, the call stays.
+    let outcome = reconcile::reconcile_open_calls(&test.state, now).await;
+    assert_eq!(outcome.presence_closed, 2, "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, now + chrono::Duration::minutes(3)).await;
+    assert_eq!(outcome.closed_completed, 1, "{outcome:?}");
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("completed".to_string()))
+    );
+    assert!(
+        test.livekit
+            .calls("DeleteRoom")
+            .contains(&json!({ "room": room }))
+    );
+    // The patient is not left waiting: the call reads as ended.
+    let view = view_of(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(view["state"], "ended");
+    let events = call_events(&test.pool, call_id).await;
+    assert_eq!(events_of(&events, "video_call.ended").len(), 1);
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_ended").await,
+        1
+    );
+}
+
+/// Runs one tick and checks that `expected` were removed from the call,
+/// each with one audit row of ids and a reason code only.
+async fn assert_removed(test: &VideoTest, call_id: Uuid, expected: &[Uuid]) {
+    let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
+    assert_eq!(outcome.participants_removed, expected.len(), "{outcome:?}");
+    assert_eq!(removed_identities(&test.livekit), users(expected));
+    for user in expected {
+        assert!(open_sessions(&test.pool, call_id, *user).await.is_empty());
+    }
+    let audits = removal_audits(&test.pool, call_id).await;
+    assert_eq!(audits.len(), expected.len(), "{audits:?}");
+    let mut audited = BTreeSet::new();
+    for (actor, context) in &audits {
+        assert_eq!(*actor, None, "{context}");
+        let keys: BTreeSet<&str> = context
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            BTreeSet::from(["call_id", "reason", "user_id"]),
+            "{context}"
+        );
+        assert_eq!(context["call_id"], json!(call_id));
+        assert_eq!(context["reason"], "access_lost");
+        audited.insert(Uuid::parse_str(context["user_id"].as_str().unwrap()).unwrap());
+    }
+    assert_eq!(audited, users(expected));
+    wait_for_events(&test.pool, call_id, "video_call.updated", 2).await;
+
+    // The next tick removes nobody again.
+    let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
+    assert_eq!(outcome.participants_removed, 0, "{outcome:?}");
+    assert_eq!(
+        removal_audits(&test.pool, call_id).await.len(),
+        expected.len()
+    );
+}
+
+#[tokio::test]
+async fn a_participant_whose_assignment_was_revoked_is_removed() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-remove-assignment").await;
+    let (call_id, _) = connected_call(&test, &case).await;
+    revoke_assignment(&test.pool, case.patient, case.manager).await;
+    // Without the shared patient neither side may talk to the other.
+    assert_removed(&test, call_id, &[case.manager, case.portal]).await;
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+}
+
+#[tokio::test]
+async fn a_participant_whose_cabinet_was_closed_is_removed() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-remove-cabinet").await;
+    let (call_id, _) = connected_call(&test, &case).await;
+    sqlx::query("INSERT INTO patient_portal_closures (patient_id, closed_by) VALUES ($1, $2)")
+        .bind(case.patient)
+        .bind(test.admin_id)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    assert_removed(&test, call_id, &[case.manager, case.portal]).await;
+}
+
+#[tokio::test]
+async fn a_participant_whose_account_was_disabled_is_removed() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-remove-disabled").await;
+    let (call_id, _) = connected_call(&test, &case).await;
+    sqlx::query("UPDATE users SET is_active = false WHERE id = $1")
+        .bind(case.portal)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    // The manager's chat partner is gone too, so the manager is removed as well.
+    assert_removed(&test, call_id, &[case.manager, case.portal]).await;
+}
+
+#[tokio::test]
+async fn a_participant_whose_sessions_all_expired_is_removed() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-remove-expired").await;
+    let (call_id, _) = connected_call(&test, &case).await;
+    // The family stays unrevoked; only its refresh token ran out.
+    sqlx::query(
+        "UPDATE refresh_tokens SET expires_at = now() - interval '1 minute'
+         WHERE family_id IN (SELECT id FROM token_families WHERE user_id = $1)",
+    )
+    .bind(case.portal)
+    .execute(&test.pool)
+    .await
+    .unwrap();
+    assert_removed(&test, call_id, &[case.portal]).await;
+    assert_eq!(
+        open_sessions(&test.pool, call_id, case.manager).await,
+        vec!["PA_manager".to_string()]
+    );
+    let (status, refused) = join(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+}
+
+#[tokio::test]
+async fn a_room_without_an_open_call_is_deleted() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-orphan").await;
+    let (call_id, room) = connected_call(&test, &case).await;
+    // A closed call whose room is still there (somebody reconnected with a
+    // token issued before the close).
+    let other = patient_case(&test, "video-orphan-closed").await;
+    let (closed_id, closed_room) = rung_call(&test, &other).await;
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{closed_id}/end"),
+        &other.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    test.livekit.set_room(&closed_room, &[]);
+    let orphan = lifecycle::new_room_name();
+    test.livekit.set_room(&orphan, &[]);
+    test.livekit.set_room("another-app-room", &[]);
+    let deletes_before = test.livekit.calls("DeleteRoom").len();
+
+    let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
+    assert_eq!(outcome.rooms_deleted, 2, "{outcome:?}");
+    let deleted: BTreeSet<String> = test.livekit.calls("DeleteRoom")[deletes_before..]
+        .iter()
+        .map(|body| body["room"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(deleted, BTreeSet::from([orphan, closed_room]));
+    let mut expected = vec![room, "another-app-room".to_string()];
+    expected.sort();
+    assert_eq!(test.livekit.rooms(), expected);
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+}
+
+#[tokio::test]
+async fn the_call_ends_60_seconds_after_the_last_staff_member_left() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-staff-left").await;
+    let (call_id, room) = connected_call(&test, &case).await;
+    let left_at = Utc::now();
+    assert_eq!(
+        lifecycle::record_leave(
+            &test.state,
+            call_id,
+            case.manager,
+            Some("PA_manager"),
+            left_at
+        )
+        .await
+        .unwrap(),
+        LeaveOutcome::StillOpen
+    );
+    test.livekit.set_room(&room, &[(case.portal, "PA_portal")]);
+
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, left_at + chrono::Duration::seconds(59)).await;
+    assert_eq!(outcome.closed_staff_left, 0, "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert_eq!(
+        open_sessions(&test.pool, call_id, case.portal).await,
+        vec!["PA_portal".to_string()]
+    );
+
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, left_at + chrono::Duration::seconds(60)).await;
+    assert_eq!(outcome.closed_staff_left, 1, "{outcome:?}");
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("staff_left".to_string()))
+    );
+    assert!(
+        test.livekit
+            .calls("DeleteRoom")
+            .contains(&json!({ "room": room }))
+    );
+    let view = view_of(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(view["state"], "ended");
+    assert_eq!(view["end_reason"], "staff_left");
+}
+
+#[tokio::test]
+async fn a_call_older_than_4_hours_is_closed_as_timeout() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-timeout").await;
+    let (call_id, room) = connected_call(&test, &case).await;
+    let created = created_at(&test.pool, call_id).await;
+
+    let outcome = reconcile::reconcile_open_calls(
+        &test.state,
+        created + chrono::Duration::hours(4) - chrono::Duration::minutes(1),
+    )
+    .await;
+    assert!(!outcome.changed(), "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+
+    let outcome = reconcile::reconcile_open_calls(
+        &test.state,
+        created + chrono::Duration::hours(4) + chrono::Duration::seconds(1),
+    )
+    .await;
+    assert_eq!(outcome.closed_timeout, 1, "{outcome:?}");
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("timeout".to_string()))
+    );
+    assert!(
+        test.livekit
+            .calls("DeleteRoom")
+            .contains(&json!({ "room": room }))
+    );
+    assert!(
+        presence(&test.pool, call_id)
+            .await
+            .iter()
+            .all(|(_, _, open)| !open)
+    );
+}
+
+#[tokio::test]
+async fn a_call_nobody_entered_is_closed_without_a_missed_notice() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-unentered").await;
+    let (status, created) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    let created = created_at(&test.pool, call_id).await;
+
+    let outcome = reconcile::reconcile_open_calls(
+        &test.state,
+        created + chrono::Duration::minutes(5) - chrono::Duration::seconds(1),
+    )
+    .await;
+    assert!(!outcome.changed(), "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+
+    let outcome = reconcile::reconcile_open_calls(
+        &test.state,
+        created + chrono::Duration::minutes(5) + chrono::Duration::seconds(1),
+    )
+    .await;
+    assert_eq!(outcome.closed_missed, 1, "{outcome:?}");
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+    assert!(call_notices(&test.pool, call_id).await.is_empty());
+    let events = call_events(&test.pool, call_id).await;
+    assert!(events_of(&events, "video_call.ringing").is_empty());
+    assert_eq!(events_of(&events, "video_call.ended").len(), 1);
+}
+
+#[tokio::test]
+async fn a_livekit_outage_leaves_the_call_open_for_the_next_tick() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-outage").await;
+    let (call_id, room) = connected_call(&test, &case).await;
+    let other = patient_case(&test, "video-outage-unentered").await;
+    let (status, created) = create(&test.app, &other.manager_bearer, other.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let unentered = call_id_of(&created);
+    test.livekit.remove_room(&room);
+    test.livekit.set_down(true);
+    let later = Utc::now() + chrono::Duration::minutes(10);
+
+    let outcome = reconcile::reconcile_open_calls(&test.state, later).await;
+    assert!(outcome.skipped, "{outcome:?}");
+    assert!(!outcome.changed(), "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert_eq!(end_state(&test.pool, unentered).await, (false, None));
+    assert!(
+        presence(&test.pool, call_id)
+            .await
+            .iter()
+            .all(|(_, _, open)| *open)
+    );
+    assert_eq!(test.livekit.calls("ListRooms").len(), 1);
+    assert!(test.livekit.calls("ListParticipants").is_empty());
+    assert!(test.livekit.calls("DeleteRoom").is_empty());
+
+    test.livekit.set_down(false);
+    let outcome = reconcile::reconcile_open_calls(&test.state, later).await;
+    assert_eq!(outcome.closed_completed, 1, "{outcome:?}");
+    assert_eq!(outcome.closed_missed, 1, "{outcome:?}");
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("completed".to_string()))
+    );
+    assert_eq!(
+        end_state(&test.pool, unentered).await,
+        (true, Some("missed".to_string()))
+    );
+}
+
+#[tokio::test]
+async fn one_failing_call_does_not_stop_the_others() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let first = patient_case(&test, "video-isolated-a").await;
+    let second = patient_case(&test, "video-isolated-b").await;
+    let (broken_id, broken_room) = rung_call(&test, &first).await;
+    let (healthy_id, healthy_room) = rung_call(&test, &second).await;
+    test.livekit
+        .set_room(&broken_room, &[(first.manager, "PA_brokenroom1")]);
+    test.livekit.break_room(&broken_room);
+    test.livekit
+        .set_room(&healthy_room, &[(second.manager, "PA_healthyroom")]);
+
+    let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
+    assert_eq!(outcome.failed_calls, 1, "{outcome:?}");
+    assert_eq!(outcome.presence_added, 1, "{outcome:?}");
+    assert!(presence(&test.pool, broken_id).await.is_empty());
+    assert_eq!(
+        presence(&test.pool, healthy_id).await,
+        vec![(second.manager, "PA_healthyroom".to_string(), true)]
+    );
+    assert_eq!(end_state(&test.pool, broken_id).await, (false, None));
+    // A room whose call could not be checked is not mistaken for an orphan.
+    assert!(test.livekit.calls("DeleteRoom").is_empty());
+}
+
+#[tokio::test]
+async fn a_tick_is_skipped_while_another_instance_holds_the_lock() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-tick-lock").await;
+    let (status, created) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    let later = Utc::now() + chrono::Duration::minutes(6);
+
+    let mut other_instance = test.pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(reconcile::TICK_LOCK_KEY)
+        .execute(&mut *other_instance)
+        .await
+        .unwrap();
+    let outcome = reconcile::reconcile_open_calls(&test.state, later).await;
+    assert!(outcome.skipped, "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert!(test.livekit.calls("ListRooms").is_empty());
+
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(reconcile::TICK_LOCK_KEY)
+        .execute(&mut *other_instance)
+        .await
+        .unwrap();
+    drop(other_instance);
+    let outcome = reconcile::reconcile_open_calls(&test.state, later).await;
+    assert_eq!(outcome.closed_missed, 1, "{outcome:?}");
+    assert_eq!(
+        outcome,
+        ReconcileOutcome {
+            closed_missed: 1,
+            ..ReconcileOutcome::default()
+        }
+    );
 }

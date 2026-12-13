@@ -237,6 +237,85 @@ pub async fn after_close(state: &AppState, call: &CallRow) {
     notify::closed(state, call).await;
 }
 
+/// Closes a call whose media room is gone (LiveKit's `room_finished`, or the
+/// reconciler finding no room): `completed` when at least two different
+/// people were ever connected, otherwise `missed`. No actor. Runs
+/// [`after_close`] after the commit. The closed row; `None` when the call
+/// was already closed or does not exist.
+pub async fn close_finished_call(
+    state: &AppState,
+    call_id: Uuid,
+) -> Result<Option<CallRow>, sqlx::Error> {
+    let mut tx = state.db.begin().await?;
+    let open = lock_call(&mut tx, call_id)
+        .await?
+        .is_some_and(|call| call.is_open());
+    if !open {
+        return Ok(None);
+    }
+    let people: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT user_id) FROM video_call_presence WHERE call_id = $1",
+    )
+    .bind(call_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let reason = if people >= 2 {
+        EndReason::Completed
+    } else {
+        EndReason::Missed
+    };
+    let closed = close_call_in_tx(&mut tx, call_id, reason, None).await?;
+    tx.commit().await?;
+    if let Some(closed) = &closed {
+        after_close(state, closed).await;
+    }
+    Ok(closed)
+}
+
+/// After the reconciler disconnected `user_id` from the call's room because
+/// they lost the right to take part: closes their open presence rows and
+/// writes `video_call_participant_removed` (call id, user id and
+/// `reason_code` only, no actor) in the same transaction. `false` when the
+/// call is no longer open, and then nothing is written.
+pub async fn record_removal(
+    state: &AppState,
+    call_id: Uuid,
+    user_id: Uuid,
+    reason_code: &'static str,
+    at: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = state.db.begin().await?;
+    let open = lock_call(&mut tx, call_id)
+        .await?
+        .is_some_and(|call| call.is_open());
+    if !open {
+        return Ok(false);
+    }
+    sqlx::query(
+        r#"UPDATE video_call_presence
+           SET left_at = GREATEST($3, joined_at)
+           WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL"#,
+    )
+    .bind(call_id)
+    .bind(user_id)
+    .bind(at)
+    .execute(&mut *tx)
+    .await?;
+    audit::write_in_transaction(
+        &mut tx,
+        &audit::domain_event(
+            "video_call_participant_removed",
+            None,
+            "video_call",
+            Some(call_id),
+            json!({ "call_id": call_id, "user_id": user_id, "reason": reason_code }),
+        ),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 /// Records that `user_id` connected to the call's room with LiveKit's
 /// participant `session_id`. Idempotent per `session_id`; nothing is written
 /// for a closed call or for somebody who is not a participant. `true` when a

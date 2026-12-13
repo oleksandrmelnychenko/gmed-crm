@@ -1,0 +1,547 @@
+//! The once-a-minute reconciler: makes GMED's picture of every open call
+//! follow the media rooms and cleans up what a lost webhook, a restart or a
+//! revoked permission leaves behind. A person who lost the right to a call
+//! is out of the room within about a minute.
+//!
+//! One tick lists LiveKit's rooms once; when that fails, nothing changes in
+//! the tick. Then, per open call, in this order:
+//! 1. older than 4 h → closed as `timeout`;
+//! 2. never started (no staff join) and older than 5 min → `missed` (it
+//!    never rang, so nobody gets a missed notice);
+//! 3. started more than 2 min ago and its room is gone → `completed` when two
+//!    people were ever in it, otherwise `missed`;
+//! 4. presence rows made equal to LiveKit's participants, by session;
+//!    a connected identity that is not a participant is disconnected;
+//! 5. a connected participant who may no longer take part is disconnected,
+//!    their presence closed and `video_call_participant_removed` written;
+//! 6. started, no staff member connected and the last one left 60 s ago or
+//!    more → `staff_left`.
+//!
+//! A call that was closed skips the later steps; a failure in one call is
+//! logged with its id and the other calls go on. Last, every `gmed-` room
+//! that belongs to no open call is deleted. Two backend instances never run
+//! a tick at the same time (a Postgres session advisory lock). Logs carry
+//! call ids only: no room name, token or name.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use sqlx::{Connection as _, Row};
+use uuid::Uuid;
+
+use super::access::{self, counts_as_staff};
+use super::lifecycle::{self, CALL_COLUMNS, CallRow, EndReason, LeaveOutcome, call_from_row};
+use super::{LiveKitError, VideoService, notify};
+use crate::state::AppState;
+use gmed_domain::role::Role;
+
+/// Key of the session advisory lock one tick holds.
+pub const TICK_LOCK_KEY: i64 = 0x4756_4944_454f_5243;
+
+const FIRST_TICK_AFTER: Duration = Duration::from_secs(30);
+const TICK_EVERY: Duration = Duration::from_secs(60);
+const ROOM_PREFIX: &str = "gmed-";
+/// Audit reason of a participant the reconciler disconnected.
+const REMOVAL_REASON: &str = "access_lost";
+
+fn max_call_age() -> chrono::Duration {
+    chrono::Duration::hours(4)
+}
+
+fn unentered_limit() -> chrono::Duration {
+    chrono::Duration::minutes(5)
+}
+
+/// How long after the first staff join a missing room is still expected to
+/// appear (the join token lives 2 minutes).
+fn room_grace() -> chrono::Duration {
+    chrono::Duration::minutes(2)
+}
+
+fn staff_grace() -> chrono::Duration {
+    chrono::Duration::seconds(60)
+}
+
+/// What one tick did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReconcileOutcome {
+    /// Nothing was looked at: video is off, another instance holds the
+    /// tick, the call list could not be read or LiveKit's rooms could not
+    /// be listed.
+    pub skipped: bool,
+    pub closed_timeout: usize,
+    pub closed_missed: usize,
+    pub closed_completed: usize,
+    pub closed_staff_left: usize,
+    pub presence_added: usize,
+    pub presence_closed: usize,
+    /// Participants disconnected because they may no longer take part.
+    pub participants_removed: usize,
+    /// Connected identities that are not participants of the call.
+    pub strangers_removed: usize,
+    pub rooms_deleted: usize,
+    /// Calls whose handling failed this tick (logged with the call id).
+    pub failed_calls: usize,
+}
+
+impl ReconcileOutcome {
+    /// Whether the tick changed anything.
+    pub fn changed(&self) -> bool {
+        self.closed_timeout
+            + self.closed_missed
+            + self.closed_completed
+            + self.closed_staff_left
+            + self.presence_added
+            + self.presence_closed
+            + self.participants_removed
+            + self.strangers_removed
+            + self.rooms_deleted
+            > 0
+    }
+
+    fn count_close(&mut self, reason: EndReason) {
+        match reason {
+            EndReason::Timeout => self.closed_timeout += 1,
+            EndReason::Missed => self.closed_missed += 1,
+            EndReason::Completed => self.closed_completed += 1,
+            EndReason::StaffLeft => self.closed_staff_left += 1,
+            _ => {}
+        }
+    }
+}
+
+/// Starts the reconciler: first tick after 30 s, then every 60 s. Does
+/// nothing while video is off (the setting is fixed at startup).
+pub fn spawn(state: AppState) {
+    if state.video.is_none() {
+        return;
+    }
+    tokio::spawn(async move {
+        tokio::time::sleep(FIRST_TICK_AFTER).await;
+        let mut ticker = tokio::time::interval(TICK_EVERY);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            let outcome = reconcile_open_calls(&state, Utc::now()).await;
+            if outcome.changed() {
+                tracing::debug!(?outcome, "reconciled video calls");
+            }
+        }
+    });
+}
+
+/// One tick at `now` (tests pass a later `now` instead of waiting).
+pub async fn reconcile_open_calls(state: &AppState, now: DateTime<Utc>) -> ReconcileOutcome {
+    let mut outcome = ReconcileOutcome::default();
+    let Some(video) = state.video.clone() else {
+        outcome.skipped = true;
+        return outcome;
+    };
+    let lock = match TickLock::try_acquire(&state.db).await {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            outcome.skipped = true;
+            return outcome;
+        }
+        Err(error) => {
+            tracing::warn!(%error, "take the video call reconcile lock");
+            outcome.skipped = true;
+            return outcome;
+        }
+    };
+    run_tick(state, &video, now, &mut outcome).await;
+    lock.release().await;
+    outcome
+}
+
+async fn run_tick(
+    state: &AppState,
+    video: &Arc<VideoService>,
+    now: DateTime<Utc>,
+    outcome: &mut ReconcileOutcome,
+) {
+    // Rooms first, calls second: a call created during the tick is never
+    // taken for the owner-less room of an older list.
+    let rooms = match video.list_rooms().await {
+        Ok(rooms) => rooms,
+        Err(error) => {
+            tracing::warn!(%error, "list LiveKit rooms; video call reconcile tick skipped");
+            outcome.skipped = true;
+            return;
+        }
+    };
+    let calls = match open_calls(state).await {
+        Ok(calls) => calls,
+        Err(error) => {
+            tracing::error!(%error, "load open video calls; reconcile tick skipped");
+            outcome.skipped = true;
+            return;
+        }
+    };
+    let listed: HashSet<&str> = rooms.iter().map(String::as_str).collect();
+    let mut closed_rooms = HashSet::new();
+    for call in &calls {
+        let room_listed = listed.contains(call.room_name.as_str());
+        match reconcile_call(state, video, call, room_listed, now, outcome).await {
+            Ok(Some(reason)) => {
+                outcome.count_close(reason);
+                closed_rooms.insert(call.room_name.as_str());
+            }
+            Ok(None) => {}
+            Err(error) => {
+                outcome.failed_calls += 1;
+                tracing::warn!(call_id = %call.id, %error, "reconcile a video call");
+            }
+        }
+    }
+    let orphans: Vec<String> = rooms
+        .iter()
+        .filter(|room| room.starts_with(ROOM_PREFIX) && !closed_rooms.contains(room.as_str()))
+        .cloned()
+        .collect();
+    delete_orphan_rooms(state, video, orphans, outcome).await;
+}
+
+/// Why one call could not be reconciled. Carries no room name.
+enum CallError {
+    Database(sqlx::Error),
+    LiveKit(LiveKitError),
+}
+
+impl fmt::Display for CallError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Database(error) => write!(formatter, "database: {error}"),
+            Self::LiveKit(error) => write!(formatter, "livekit: {error}"),
+        }
+    }
+}
+
+impl From<sqlx::Error> for CallError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<LiveKitError> for CallError {
+    fn from(error: LiveKitError) -> Self {
+        Self::LiveKit(error)
+    }
+}
+
+/// Rules (1)–(6) for one open call. `Some(reason)` when this tick closed it.
+async fn reconcile_call(
+    state: &AppState,
+    video: &VideoService,
+    call: &CallRow,
+    room_listed: bool,
+    now: DateTime<Utc>,
+    outcome: &mut ReconcileOutcome,
+) -> Result<Option<EndReason>, CallError> {
+    // (1) Too long.
+    if now - call.created_at > max_call_age() {
+        return close(state, call.id, EndReason::Timeout).await;
+    }
+    match call.staff_joined_at {
+        // (2) Nobody entered: no token was ever issued, so no room to ask.
+        None => {
+            if now - call.created_at > unentered_limit() {
+                return close(state, call.id, EndReason::Missed).await;
+            }
+        }
+        // (3) The room is gone and the `room_finished` webhook did not come.
+        Some(staff_joined_at) => {
+            if !room_listed && now - staff_joined_at > room_grace() {
+                let closed = lifecycle::close_finished_call(state, call.id).await?;
+                return Ok(closed.and_then(|closed| closed.end_reason));
+            }
+        }
+    }
+
+    let participants = participant_roles(state, call.id).await?;
+    let mut changed = false;
+
+    // (4) Presence follows LiveKit. The open rows are read before LiveKit is
+    // asked, so a join recorded meanwhile is not taken for a stale row.
+    let before = open_presence(state, call.id).await?;
+    let in_room = video.list_participants(&call.room_name).await?;
+    let open_sessions: HashSet<&str> = before.iter().map(|(_, sid)| sid.as_str()).collect();
+    let listed_sessions: HashSet<&str> = in_room
+        .iter()
+        .map(|connection| connection.session_id.as_str())
+        .collect();
+    let mut strangers = BTreeSet::new();
+    let mut connected = BTreeSet::new();
+    for connection in &in_room {
+        if !participants.contains_key(&connection.user_id) {
+            strangers.insert(connection.user_id);
+            continue;
+        }
+        connected.insert(connection.user_id);
+        if !open_sessions.contains(connection.session_id.as_str())
+            && lifecycle::record_join(
+                state,
+                call.id,
+                connection.user_id,
+                &connection.session_id,
+                now,
+            )
+            .await?
+        {
+            outcome.presence_added += 1;
+            changed = true;
+        }
+    }
+    for stranger in strangers {
+        video.remove_participant(&call.room_name, stranger).await?;
+        outcome.strangers_removed += 1;
+    }
+    for (user_id, session_id) in &before {
+        if listed_sessions.contains(session_id.as_str()) {
+            continue;
+        }
+        match lifecycle::record_leave(state, call.id, *user_id, Some(session_id), now).await? {
+            LeaveOutcome::StillOpen => {
+                outcome.presence_closed += 1;
+                changed = true;
+            }
+            // Closed meanwhile (a webhook or a request): nothing left to do.
+            LeaveOutcome::NotOpen | LeaveOutcome::Closed(_) => return Ok(None),
+        }
+    }
+
+    // (5) Everybody connected must still have the right to the call. A
+    // failure of the check itself removes nobody.
+    connected.extend(
+        open_presence(state, call.id)
+            .await?
+            .into_iter()
+            .map(|(user_id, _)| user_id),
+    );
+    for user_id in connected {
+        let Some(role) = participants.get(&user_id).copied() else {
+            continue;
+        };
+        match access::participant_may_stay(state, call, user_id, role).await {
+            Ok(true) => {}
+            Ok(false) => {
+                video.remove_participant(&call.room_name, user_id).await?;
+                if lifecycle::record_removal(state, call.id, user_id, REMOVAL_REASON, now).await? {
+                    outcome.participants_removed += 1;
+                    changed = true;
+                }
+            }
+            Err(_) => {
+                tracing::warn!(
+                    call_id = %call.id,
+                    "video call access check failed; participant kept this tick"
+                );
+            }
+        }
+    }
+
+    // (6) The last staff member left and did not come back.
+    if call.staff_joined_at.is_some() && staff_gone_since(state, call.id, now).await? {
+        return close(state, call.id, EndReason::StaffLeft).await;
+    }
+
+    if changed {
+        notify::changed(state, call.id).await;
+    }
+    Ok(None)
+}
+
+async fn close(
+    state: &AppState,
+    call_id: Uuid,
+    reason: EndReason,
+) -> Result<Option<EndReason>, CallError> {
+    let closed = lifecycle::close_call(state, call_id, reason, None).await?;
+    Ok(closed.then_some(reason))
+}
+
+async fn open_calls(state: &AppState) -> Result<Vec<CallRow>, sqlx::Error> {
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {CALL_COLUMNS} FROM video_calls
+         WHERE ended_at IS NULL
+         ORDER BY created_at, id"
+    )))
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows.iter().map(call_from_row).collect())
+}
+
+/// Every participant of the call with the role of their account.
+async fn participant_roles(
+    state: &AppState,
+    call_id: Uuid,
+) -> Result<HashMap<Uuid, Role>, sqlx::Error> {
+    let rows = sqlx::query(
+        r#"SELECT p.user_id, u.role
+           FROM video_call_participants p
+           JOIN users u ON u.id = p.user_id
+           WHERE p.call_id = $1"#,
+    )
+    .bind(call_id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let role: String = row.get("role");
+            Some((row.get("user_id"), Role::parse(&role)?))
+        })
+        .collect())
+}
+
+/// `(user_id, session_id)` of the call's open presence rows.
+async fn open_presence(
+    state: &AppState,
+    call_id: Uuid,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT user_id, session_id FROM video_call_presence
+         WHERE call_id = $1 AND left_at IS NULL",
+    )
+    .bind(call_id)
+    .fetch_all(&state.db)
+    .await
+}
+
+/// Whether staff were in the call, none is connected now and the last one
+/// left at least 60 s before `now`.
+async fn staff_gone_since(
+    state: &AppState,
+    call_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let rows: Vec<(String, Option<DateTime<Utc>>)> = sqlx::query_as(
+        r#"SELECT u.role, pr.left_at
+           FROM video_call_presence pr
+           JOIN users u ON u.id = pr.user_id
+           WHERE pr.call_id = $1"#,
+    )
+    .bind(call_id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut last_left = None;
+    for (role, left_at) in rows {
+        if !Role::parse(&role).is_some_and(counts_as_staff) {
+            continue;
+        }
+        let Some(left_at) = left_at else {
+            return Ok(false);
+        };
+        last_left = last_left.max(Some(left_at));
+    }
+    Ok(last_left.is_some_and(|left_at| now - left_at >= staff_grace()))
+}
+
+/// Deletes the `gmed-` rooms that belong to no open call. The open calls are
+/// read again here, so a call created during the tick keeps its room.
+async fn delete_orphan_rooms(
+    state: &AppState,
+    video: &VideoService,
+    candidates: Vec<String>,
+    outcome: &mut ReconcileOutcome,
+) {
+    if candidates.is_empty() {
+        return;
+    }
+    let owned: Vec<String> = match sqlx::query_scalar(
+        "SELECT room_name FROM video_calls WHERE ended_at IS NULL AND room_name = ANY($1)",
+    )
+    .bind(&candidates)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(owned) => owned,
+        Err(error) => {
+            tracing::error!(%error, "load the rooms of open video calls");
+            return;
+        }
+    };
+    let owned: HashSet<String> = owned.into_iter().collect();
+    for room in candidates.iter().filter(|room| !owned.contains(*room)) {
+        match video.delete_room(room).await {
+            Ok(()) => outcome.rooms_deleted += 1,
+            Err(error) => tracing::warn!(%error, "delete a LiveKit room without an open call"),
+        }
+    }
+}
+
+/// The session-level advisory lock one tick holds, on a connection of its
+/// own (the pattern of `sanctions::download`'s guard). A tick that is
+/// cancelled or panics closes the connection instead of returning it to the
+/// pool, so PostgreSQL releases the lock at once.
+struct TickLock {
+    conn: Option<sqlx::pool::PoolConnection<sqlx::Postgres>>,
+}
+
+impl TickLock {
+    async fn try_acquire(db: &sqlx::PgPool) -> Result<Option<Self>, sqlx::Error> {
+        let mut conn = db.acquire().await?;
+        let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+            .bind(TICK_LOCK_KEY)
+            .fetch_one(&mut *conn)
+            .await?;
+        Ok(locked.then(|| Self { conn: Some(conn) }))
+    }
+
+    async fn release(mut self) {
+        if let Some(mut conn) = self.conn.take()
+            && sqlx::query("SELECT pg_advisory_unlock($1)")
+                .bind(TICK_LOCK_KEY)
+                .execute(&mut *conn)
+                .await
+                .is_err()
+        {
+            let _ = conn.detach().close().await;
+        }
+    }
+}
+
+impl Drop for TickLock {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            let raw = conn.detach();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    let _ = raw.close().await;
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tick_that_only_failed_changed_nothing() {
+        let outcome = ReconcileOutcome {
+            skipped: true,
+            failed_calls: 3,
+            ..ReconcileOutcome::default()
+        };
+        assert!(!outcome.changed());
+        let outcome = ReconcileOutcome {
+            rooms_deleted: 1,
+            ..ReconcileOutcome::default()
+        };
+        assert!(outcome.changed());
+    }
+
+    #[test]
+    fn the_limits_are_those_of_the_plan() {
+        assert_eq!(max_call_age(), chrono::Duration::hours(4));
+        assert_eq!(unentered_limit(), chrono::Duration::minutes(5));
+        assert_eq!(room_grace(), chrono::Duration::minutes(2));
+        assert_eq!(staff_grace(), chrono::Duration::seconds(60));
+        assert_eq!(TICK_EVERY, Duration::from_secs(60));
+    }
+}
