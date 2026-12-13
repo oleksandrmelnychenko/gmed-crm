@@ -104,9 +104,12 @@ pub(crate) async fn portal_clinical_view(
         .bind(patient_id)
         .fetch_optional(&state.db)
         .await?;
-        // Only doctors the patient has already been with (owner 2026-11-28):
-        // a visit that took place, or a record dated today or earlier. A
-        // doctor of a visit or an examination still ahead is not named.
+        // Only doctors the patient has already been with or who prescribed
+        // something (owner 2026-11-28, 2026-12-13): a visit that took place
+        // (completed, or its day is over), a medication already started, a
+        // recommendation shown to the patient, or a record dated today or
+        // earlier. A doctor of a visit still ahead («from the plan») is not
+        // named.
         let doctors = sqlx::query_scalar::<_, Value>(
             "SELECT jsonb_build_object('id', dr.id, 'name', dr.name, 'title', dr.title,
                  'fachbereich', dr.fachbereich, 'fachbereich_ru', max(ms.name_ru),
@@ -114,15 +117,26 @@ pub(crate) async fn portal_clinical_view(
              FROM (
                  SELECT doctor_id, true AS treating FROM appointments
                   WHERE patient_id = $1 AND doctor_id IS NOT NULL
-                    AND portal_released_at IS NOT NULL
-                    AND status = 'completed' AND date <= $2::date
+                    AND status <> 'cancelled'
+                    AND ((status = 'completed' AND date <= $2::date) OR date < $2::date)
                  UNION ALL
                  SELECT adp.doctor_id, true AS treating
                    FROM appointment_doctor_participants adp
                    JOIN appointments a ON a.id = adp.appointment_id
                   WHERE a.patient_id = $1
-                    AND a.portal_released_at IS NOT NULL
-                    AND a.status = 'completed' AND a.date <= $2::date
+                    AND a.status <> 'cancelled'
+                    AND ((a.status = 'completed' AND a.date <= $2::date) OR a.date < $2::date)
+                 UNION ALL
+                 SELECT doctor_id, true FROM patient_medications
+                  WHERE patient_id = $1 AND doctor_id IS NOT NULL AND superseded_at IS NULL
+                    AND (NULLIF(BTRIM(einnahme_von), '') IS NULL
+                         OR BTRIM(einnahme_von) !~ '^\\d{4}-\\d{2}-\\d{2}'
+                         OR LEFT(BTRIM(einnahme_von), 10) <= $2)
+                 UNION ALL
+                 SELECT source_doctor_id, true FROM patient_recommendations
+                  WHERE patient_id = $1 AND source_doctor_id IS NOT NULL
+                    AND portal_visible = true
+                    AND status NOT IN ('cancelled', 'superseded')
                  UNION ALL
                  SELECT doctor_id, false FROM patient_diagnoses
                   WHERE patient_id = $1 AND doctor_id IS NOT NULL
