@@ -31,6 +31,7 @@ self.addEventListener("fetch", (event) => {
     url.origin !== self.location.origin ||
     url.pathname === "/api" ||
     url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/livekit/") ||
     url.pathname === "/auth" ||
     url.pathname.startsWith("/auth/")
   ) {

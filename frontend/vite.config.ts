@@ -86,6 +86,13 @@ export default defineConfig(({ mode, command }) => {
           changeOrigin: true,
           ...(proxyHeaders ? { headers: proxyHeaders } : {}),
         },
+        // Local LiveKit server (WSL); Caddy strips the same prefix on DEV.
+        '/livekit': {
+          target: 'http://127.0.0.1:7880',
+          changeOrigin: true,
+          ws: true,
+          rewrite: (requestPath) => requestPath.replace(/^\/livekit/, ''),
+        },
       },
     },
     resolve: {

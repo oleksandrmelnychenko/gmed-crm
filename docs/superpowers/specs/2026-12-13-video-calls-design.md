@@ -514,6 +514,37 @@
 - **Локальна розробка.** `livekit-server --dev` у WSL або Docker, проксі Vite
   `/livekit` → `127.0.0.1:7880`.
 
+Проба 1 (локально), 13.12.2026 — LiveKit v1.14.0 у WSL, Chrome і Vite у Windows,
+два синтетичні учасники:
+
+- (a) Пройдено. Службове з'єднання йде на `ws://localhost:4191/livekit/rtc/v1?…`:
+  префікс `/livekit` зберігається, проксі Vite зрізає його, з'єднання вдається.
+- (b) Пройдено. `getConfiguration().iceServers` кожного `RTCPeerConnection` —
+  `[]`. Кандидатів `srflx` і `relay` немає, жодної адреси STUN/TURN. Сервер
+  оголошує лише `127.0.0.1:7882/udp` і `127.0.0.1:7881/tcp` (`rtc.node_ip`
+  працює як ключ конфігурації). Власні кандидати браузера — адреси інтерфейсів
+  цього комп'ютера; ще один віддалений кандидат `prflx` — це сам відеосервер за
+  NAT WSL (браузер приховує його адресу). Обрано UDP.
+- (c) Пройдено. Кожен бачить камеру й мікрофон іншого; показ екрана
+  (`getDisplayMedia`) одного доходить до другого.
+- (d) Пройдено. Друге підключення з тим самим `identity` відключає перше
+  (причина `DUPLICATE_IDENTITY`). `participant_left` старого підключення
+  прийшов раніше за `participant_joined` нового, у ту саму секунду; кожне несе
+  власний `participant.sid`.
+- (e) Пройдено. Повідомлення `participant_joined`, `participant_left`,
+  `room_finished` прийшли з заголовком `Authorization` (JWT HS256 без
+  `Bearer`, з `sha256` тіла, діє 300 с) і збережені як фікстури в
+  `crates/server/tests/fixtures/livekit/`. `room_finished` приходить через 20 с
+  після виходу останнього учасника (`departureTimeout`), а не через
+  `empty_timeout`.
+- (f) Пройдено. `ListRooms`, `ListParticipants`, `RemoveParticipant`,
+  `DeleteRoom` (`POST /twirp/livekit.RoomService/<метод>`) приймають JSON і
+  відповідають JSON з назвами полів у `snake_case`. Невідома кімната:
+  `ListParticipants` → 200 `{"participants":[]}`, `DeleteRoom` → 404
+  `{"code":"not_found","msg":"requested room does not exist"}`,
+  `RemoveParticipant` → 404 `{"code":"not_found","msg":"participant does not exist"}`.
+  Перепустка на іншу кімнату → 401 `{"code":"unauthenticated","msg":"permissions denied"}`.
+
 ### Обмеження першої версії
 
 У мережі, яка пропускає назовні лише 80 і 443 (деякі лікарняні й корпоративні
