@@ -50,6 +50,10 @@ pub fn router() -> Router<AppState> {
             get(list_patient_lab_results).post(create_patient_lab_result),
         )
         .route(
+            "/patients/{patient_id}/lab-results/merge",
+            post(merge_patient_lab_results),
+        )
+        .route(
             "/patients/{patient_id}/lab-results.pdf",
             get(get_patient_lab_results_pdf),
         )
@@ -5677,6 +5681,221 @@ async fn delete_patient_lab_result(
     .await;
 
     Json(json!({ "ok": true, "id": lab_result_id })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct MergePatientLabResultsRequest {
+    analyte_names: Vec<String>,
+    target_name: String,
+}
+
+/// Puts the values of several names of one lab test under one name (owner
+/// 2026-12-13: «GOT» and «GOT (ASAT)», «PSA» twice). Every value keeps its
+/// date, result and source file and gets the chosen name; one transaction,
+/// one audit row per renamed value.
+async fn merge_patient_lab_results(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Extension(audit_context): Extension<audit::AuditContext>,
+    Path(patient_uuid): Path<Uuid>,
+    Json(body): Json<MergePatientLabResultsRequest>,
+) -> axum::response::Response {
+    if let Err(response) = auth.require_capability(Capability::PatientsMedicalEdit) {
+        return response;
+    }
+    match has_patient_edit_access(&state, &auth, patient_uuid).await {
+        Ok(true) => {}
+        Ok(false) => return err(StatusCode::FORBIDDEN, "Insufficient permissions"),
+        Err(response) => return response,
+    }
+    let target_name = body.target_name.trim().to_string();
+    if target_name.is_empty() || target_name.len() > 160 {
+        return err(StatusCode::UNPROCESSABLE_ENTITY, "Invalid target_name");
+    }
+    let mut names: Vec<String> = body
+        .analyte_names
+        .iter()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty() && name.len() <= 160)
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup_by_key(|name| name.to_lowercase());
+    if names.len() < 2 || names.len() > 50 {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Choose between 2 and 50 lab tests to merge",
+        );
+    }
+    let target_key = target_name.to_lowercase();
+    if !names.iter().any(|name| name.to_lowercase() == target_key) {
+        return err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "target_name must be one of the merged lab tests",
+        );
+    }
+
+    let mut tx = match state.db.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(error = %error, patient_id = %patient_uuid, "Failed to begin lab merge transaction");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to merge lab results",
+            );
+        }
+    };
+    let rows = match sqlx::query(
+        r#"SELECT id, analyte_name, source_import_id, corrected_at, corrected_by, correction_note
+           FROM patient_lab_results
+           WHERE patient_id = $1
+             AND deleted_at IS NULL
+             AND lower(btrim(analyte_name)) = ANY(
+                 SELECT lower(btrim(name)) FROM unnest($2::text[]) AS name
+             )
+           ORDER BY measured_at, id
+           FOR UPDATE"#,
+    )
+    .bind(patient_uuid)
+    .bind(&names)
+    .fetch_all(&mut *tx)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::error!(error = %error, patient_id = %patient_uuid, "Failed to lock lab results for merge");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to merge lab results",
+            );
+        }
+    };
+    if rows.is_empty() {
+        return err(StatusCode::NOT_FOUND, "Lab results not found");
+    }
+    let changed: Vec<&PgRow> = rows
+        .iter()
+        .filter(|row| row.get::<String, _>("analyte_name") != target_name)
+        .collect();
+    let mut import_ids: Vec<Uuid> = changed
+        .iter()
+        .filter_map(|row| row.get::<Option<Uuid>, _>("source_import_id"))
+        .collect();
+    import_ids.sort();
+    import_ids.dedup();
+    if !import_ids.is_empty() {
+        let open_imports = match sqlx::query_scalar::<_, i64>(
+            r#"SELECT count(*)
+               FROM clinical_document_imports
+               WHERE patient_id = $1
+                 AND id = ANY($2)
+                 AND status NOT IN ('applied', 'abandoned')"#,
+        )
+        .bind(patient_uuid)
+        .bind(&import_ids)
+        .fetch_one(&mut *tx)
+        .await
+        {
+            Ok(count) => count,
+            Err(error) => {
+                tracing::error!(error = %error, patient_id = %patient_uuid, "Failed to validate lab merge import state");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Failed to merge lab results",
+                );
+            }
+        };
+        if open_imports > 0 {
+            return err(
+                StatusCode::CONFLICT,
+                "Imported lab result can only be corrected after the clinical import is applied",
+            );
+        }
+    }
+
+    for row in &changed {
+        let lab_result_id = row.get::<Uuid, _>("id");
+        let previous_name = row.get::<String, _>("analyte_name");
+        let note = format!("{} → {}", previous_name.trim(), target_name);
+        if let Err(error) = sqlx::query(
+            r#"UPDATE patient_lab_results
+               SET analyte_name = $3,
+                   corrected_at = now(),
+                   corrected_by = $4,
+                   correction_note = $5,
+                   updated_at = now()
+               WHERE id = $1 AND patient_id = $2"#,
+        )
+        .bind(lab_result_id)
+        .bind(patient_uuid)
+        .bind(&target_name)
+        .bind(auth.user_id)
+        .bind(&note)
+        .execute(&mut *tx)
+        .await
+        {
+            tracing::error!(error = %error, patient_id = %patient_uuid, lab_result_id = %lab_result_id, "Failed to rename lab result for merge");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to merge lab results",
+            );
+        }
+        let mut event = audit::domain_diff_event(
+            "merge_patient_lab_result",
+            Some(auth.user_id),
+            "patient_lab_result",
+            Some(lab_result_id),
+            json!({
+                "analyte_name": previous_name,
+                "correction_note": row.get::<Option<String>, _>("correction_note"),
+                "corrected_at": row
+                    .get::<Option<chrono::DateTime<chrono::Utc>>, _>("corrected_at")
+                    .map(|value| value.to_rfc3339()),
+                "corrected_by": row.get::<Option<Uuid>, _>("corrected_by"),
+            }),
+            json!({
+                "analyte_name": target_name,
+                "correction_note": note,
+                "corrected_by": auth.user_id,
+            }),
+        );
+        event.context = json!({ "patient_id": patient_uuid, "merged_names": names });
+        if let Err(error) = audit::write_in_transaction(&mut tx, &event).await {
+            tracing::error!(error = %error, patient_id = %patient_uuid, lab_result_id = %lab_result_id, "Failed to audit lab merge");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to merge lab results",
+            );
+        }
+    }
+
+    if let Err(error) = tx.commit().await {
+        tracing::error!(error = %error, patient_id = %patient_uuid, "Failed to commit lab merge");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to merge lab results",
+        );
+    }
+
+    audit_context.set_entity("patient", patient_uuid);
+    audit_context.set_action("merge_patient_lab_results");
+    audit_context.set_context(json!({
+        "patient_id": patient_uuid,
+        "merged_names": names,
+        "target_name": target_name,
+        "renamed": changed.len(),
+    }));
+
+    crate::realtime::publish_patient_event(
+        &state,
+        Some(auth.user_id),
+        "patient.clinical_updated",
+        patient_uuid,
+        json!({ "section": "lab_results", "action": "merge" }),
+    )
+    .await;
+
+    Json(json!({ "ok": true, "renamed": changed.len(), "target_name": target_name }))
+        .into_response()
 }
 
 async fn create_patient_lab_result(

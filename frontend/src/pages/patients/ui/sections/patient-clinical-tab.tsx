@@ -45,6 +45,7 @@ import {
   PlayCircle,
   Plus,
   TestTubes,
+  Merge,
   Trash2,
   TriangleAlert,
   type LucideIcon,
@@ -131,6 +132,7 @@ import { ParagraphText } from "@/components/paragraph-text";
 import { ProviderDoctorFields } from "./provider-doctor-fields";
 import { MedicationBmpImportAction } from "./medication-bmp-import-sheet";
 import { LabResultsPdfAction } from "./lab-results-pdf-action";
+import { PatientLabMergeSheet } from "../sheets/patient-lab-merge-sheet";
 import { PatientSymptomsPainSections } from "./patient-symptoms-pain-sections";
 import {
   collectAttachedClinicalSpecializations,
@@ -2722,6 +2724,7 @@ export function PatientClinicalTab({
   const [vitalsEditor, setVitalsEditor] = useState<PatientVitalMeasurement | null>(null);
   const [labResultEditor, setLabResultEditor] = useState<PatientLabResult | null>(null);
   const [labResultDeleteTarget, setLabResultDeleteTarget] = useState<PatientLabResult | null>(null);
+  const [labMergeOpen, setLabMergeOpen] = useState(false);
   const [riskScoreSheetOpen, setRiskScoreSheetOpen] = useState(false);
   const [riskScoreEditor, setRiskScoreEditor] = useState<PatientRiskScore | null>(null);
   const [vitalDeleteTarget, setVitalDeleteTarget] = useState<PatientVitalMeasurement | null>(null);
@@ -2816,6 +2819,8 @@ export function PatientClinicalTab({
   const labResultGroups = useMemo(() => {
     return groupPatientLabResults(filteredLabResults);
   }, [filteredLabResults]);
+  // Merging works on every value of the patient, not only the chosen period.
+  const allLabResultGroups = useMemo(() => groupPatientLabResults(labResults), [labResults]);
 
   const labPeriodIsApplied = Boolean(labPeriodApplied.dateFrom || labPeriodApplied.dateTo);
 
@@ -4111,6 +4116,18 @@ export function PatientClinicalTab({
               <CountBadge>{formatCount(uiLang(tx), labResultGroups.length, PARAMETER_WORDS)}</CountBadge>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
+              {canManage && allLabResultGroups.length >= 2 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 gap-1.5 rounded-lg"
+                  onClick={() => setLabMergeOpen(true)}
+                >
+                  <Merge className="size-3.5" />
+                  {tx("Объединить", "Zusammenführen")}
+                </Button>
+              ) : null}
               <LabResultsPdfAction patientId={patientId} hasResults={labResults.length > 0} />
               <Badge variant="outline" className="rounded-full border-cyan-200 bg-cyan-50 text-cyan-800">
                 {filteredLabResults.length}
@@ -4304,6 +4321,13 @@ export function PatientClinicalTab({
               );
               setLabResultEditor(null);
             }}
+          />
+          <PatientLabMergeSheet
+            patientId={patientId}
+            groups={allLabResultGroups}
+            open={labMergeOpen}
+            onOpenChange={setLabMergeOpen}
+            onMerged={() => setVersion((current) => current + 1)}
           />
           <PatientLabResultDeleteSheet
             patientId={patientId}

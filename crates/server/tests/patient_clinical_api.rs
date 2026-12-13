@@ -5966,3 +5966,95 @@ async fn ceo_assistant_reads_the_clinical_record_but_never_writes_it() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "assistant starts no import");
 }
+
+#[tokio::test]
+async fn ceo_can_merge_two_names_of_one_lab_test_with_audit() {
+    let Some((app, pool, admin_id)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("ceo-lab-merge");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+    let bearer = auth_header_for(admin_id, "ceo");
+
+    for (measured_at, analyte_name, result) in [
+        ("2026-01-16T00:00:00Z", "GOT", "31"),
+        ("2026-06-25T00:00:00Z", "GOT (ASAT)", "19"),
+        ("2026-06-25T00:00:00Z", "GPT", "59"),
+    ] {
+        let (status, created) = json_request(
+            &app,
+            "POST",
+            &format!("/api/v1/patients/{patient_id}/lab-results"),
+            &bearer,
+            Some(json!({
+                "measured_at": measured_at,
+                "analyte_name": analyte_name,
+                "result_text": result,
+                "unit": "U/l",
+                "abnormal_flag": "normal",
+                "source_country": "DE",
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created:?}");
+    }
+
+    let (status, refused) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/lab-results/merge"),
+        &bearer,
+        Some(json!({ "analyte_names": ["GOT", "GOT (ASAT)"], "target_name": "GPT" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+
+    let (status, merged) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/patients/{patient_id}/lab-results/merge"),
+        &bearer,
+        Some(json!({ "analyte_names": ["got", "GOT (ASAT)"], "target_name": "GOT (ASAT)" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{merged:?}");
+    assert_eq!(merged["renamed"], 1);
+
+    let (status, listed) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/patients/{patient_id}/lab-results"),
+        &bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed:?}");
+    let items = listed["items"].as_array().expect("items");
+    let names: Vec<&str> = items
+        .iter()
+        .map(|item| item["analyte_name"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        names.iter().filter(|name| **name == "GOT (ASAT)").count(),
+        2
+    );
+    assert_eq!(names.iter().filter(|name| **name == "GPT").count(), 1);
+    let renamed = items
+        .iter()
+        .find(|item| item["result_text"] == "31")
+        .expect("renamed value");
+    assert_eq!(renamed["correction_note"], "GOT → GOT (ASAT)");
+    assert_eq!(renamed["measured_at"], "2026-01-16T00:00:00+00:00");
+
+    let audit_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log
+         WHERE action = 'merge_patient_lab_result'
+           AND entity_type = 'patient_lab_result'
+           AND context->>'patient_id' = $1",
+    )
+    .bind(patient_id.to_string())
+    .fetch_one(&pool)
+    .await
+    .expect("audit count");
+    assert_eq!(audit_rows, 1);
+}
