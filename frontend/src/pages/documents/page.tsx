@@ -440,23 +440,55 @@ type IntakeUploadStatus = "queued" | "uploading" | "uploaded" | "error";
  * (client 2026-12-12): a hint, never a refusal, since the same name may be a
  * new version. Errors leave the hint out.
  */
-async function documentsNamedLike(fileName: string): Promise<string[]> {
-  const name = fileName.trim();
-  if (!name) return [];
+/** Documents already in the archive like a file about to be uploaded. */
+type UploadDuplicates = { labels: string[]; sameContent: boolean };
+
+const NO_UPLOAD_DUPLICATES: UploadDuplicates = { labels: [], sameContent: false };
+
+async function fileSha256(file: File): Promise<string | null> {
   try {
+    if (!globalThis.crypto?.subtle) return null;
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return null;
+  }
+}
+
+function duplicateLabel(document: DocumentItem): string {
+  return [document.document_number, document.patient_name].filter(Boolean).join(" · ") || document.auto_name;
+}
+
+/**
+ * The same content anywhere in the archive, whatever its name (owner
+ * 2026-12-13); otherwise the same file name, which may be a new version
+ * (client 2026-12-12). Both are warnings, never a refusal.
+ */
+async function documentsLikeFile(file: File): Promise<UploadDuplicates> {
+  try {
+    const sha256 = await fileSha256(file);
+    if (sha256) {
+      const page = await fetchDocumentListPage(`/documents?${new URLSearchParams({ content_sha256: sha256 }).toString()}`, 0);
+      if (page.items.length > 0) {
+        return { labels: page.items.slice(0, 3).map(duplicateLabel), sameContent: true };
+      }
+    }
+    const name = file.name.trim();
+    if (!name) return NO_UPLOAD_DUPLICATES;
     const page = await fetchDocumentListPage(`/documents?${new URLSearchParams({ search: name }).toString()}`, 0);
-    return page.items
+    const labels = page.items
       .filter((document) => document.original_filename?.trim().toLowerCase() === name.toLowerCase())
       .slice(0, 3)
-      .map((document) => [document.document_number, document.patient_name].filter(Boolean).join(" · ") || document.auto_name);
+      .map(duplicateLabel);
+    return { labels, sameContent: false };
   } catch {
-    return [];
+    return NO_UPLOAD_DUPLICATES;
   }
 }
 
 type IntakeUploadItem = {
-  /** Documents already stored under the same file name (client 2026-12-12). */
-  duplicateOf?: string[];
+  /** Documents already stored with the same content or file name. */
+  duplicates?: UploadDuplicates;
   error: string;
   file: File;
   id: string;
@@ -1231,8 +1263,13 @@ function StaffDocumentsPage({
       lang === "ru"
         ? `${name}: файл больше 25 МБ.`
         : `${name}: Datei ist größer als 25 MB.`,
-    intakeDuplicate: (names: string) =>
-      lang === "ru" ? `Уже загружен: ${names}` : `Bereits hochgeladen: ${names}`,
+    intakeDuplicate: (duplicates: UploadDuplicates) => {
+      const names = duplicates.labels.join(", ");
+      if (duplicates.sameContent) {
+        return lang === "ru" ? `Такой же файл уже есть: ${names}` : `Dieselbe Datei liegt bereits vor: ${names}`;
+      }
+      return lang === "ru" ? `Файл с таким именем уже есть: ${names}` : `Datei mit diesem Namen liegt bereits vor: ${names}`;
+    },
     intakeQueued: lang === "ru" ? "В очереди" : "Wartet",
     intakeUploading: lang === "ru" ? "Загружается" : "Wird hochgeladen",
     intakeUploaded: lang === "ru" ? "Ожидает проверки" : "Wartet auf Prüfung",
@@ -1391,7 +1428,7 @@ function StaffDocumentsPage({
   const [intakeUploadItems, setIntakeUploadItems] = useState<IntakeUploadItem[]>([]);
   const [intakeUploadBusy, setIntakeUploadBusy] = useState(false);
   const [intakeUploadError, setIntakeUploadError] = useState("");
-  const [uploadDuplicateOf, setUploadDuplicateOf] = useState<string[]>([]);
+  const [uploadDuplicates, setUploadDuplicates] = useState<UploadDuplicates>(NO_UPLOAD_DUPLICATES);
   const [intakeDragActive, setIntakeDragActive] = useState(false);
   const [intakeScanBusy, setIntakeScanBusy] = useState(false);
   const [scanBridgeReady, setScanBridgeReady] = useState(false);
@@ -2543,10 +2580,10 @@ function StaffDocumentsPage({
   // name may be a new version (client 2026-12-12).
   async function findIntakeDuplicates(items: IntakeUploadItem[]) {
     for (const item of items) {
-      const labels = await documentsNamedLike(item.file.name);
-      if (labels.length === 0) continue;
+      const duplicates = await documentsLikeFile(item.file);
+      if (duplicates.labels.length === 0) continue;
       setIntakeUploadItems((current) =>
-        current.map((entry) => (entry.id === item.id ? { ...entry, duplicateOf: labels } : entry)),
+        current.map((entry) => (entry.id === item.id ? { ...entry, duplicates } : entry)),
       );
     }
   }
@@ -2668,10 +2705,10 @@ function StaffDocumentsPage({
       ...current,
       file,
     }));
-    setUploadDuplicateOf([]);
+    setUploadDuplicates(NO_UPLOAD_DUPLICATES);
     if (file) {
-      void documentsNamedLike(file.name).then((labels) => {
-        setUploadDuplicateOf((current) => (labels.length > 0 ? labels : current));
+      void documentsLikeFile(file).then((duplicates) => {
+        setUploadDuplicates((current) => (duplicates.labels.length > 0 ? duplicates : current));
       });
     }
   }
@@ -5534,9 +5571,9 @@ function StaffDocumentsPage({
                           {formatFileSize(item.file.size)}
                           {item.error ? ` · ${item.error}` : ""}
                         </p>
-                        {item.duplicateOf?.length && item.status !== "uploaded" ? (
+                        {item.duplicates?.labels.length && item.status !== "uploaded" ? (
                           <p data-testid="intake-duplicate-warning" className="mt-0.5 text-xs text-amber-700">
-                            {metaText.intakeDuplicate(item.duplicateOf.join(", "))}
+                            {metaText.intakeDuplicate(item.duplicates)}
                           </p>
                         ) : null}
                       </div>
@@ -5614,9 +5651,9 @@ function StaffDocumentsPage({
                         selected={uploadForm.file}
                         onChange={handleUploadFileChange}
                       />
-                      {uploadForm.file && uploadDuplicateOf.length > 0 ? (
+                      {uploadForm.file && uploadDuplicates.labels.length > 0 ? (
                         <p data-testid="upload-duplicate-warning" className="mt-1 text-xs text-amber-700">
-                          {metaText.intakeDuplicate(uploadDuplicateOf.join(", "))}
+                          {metaText.intakeDuplicate(uploadDuplicates)}
                         </p>
                       ) : null}
                     </Field>
