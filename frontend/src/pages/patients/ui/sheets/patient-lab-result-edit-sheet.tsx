@@ -11,7 +11,6 @@ import {
   Trash2,
 } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Input } from "@/components/ui/input";
@@ -471,27 +470,18 @@ export function PatientLabCorrectionMetadata({
   tx: Bilingual;
 }) {
   if (!item.corrected_at) return null;
+  const when = formatCorrectionTimestamp(item.corrected_at);
+  // One line inside the table row, so the source document above it stays in
+  // view after a merge (owner 2026-12-13); who and why are in the tooltip.
+  const details = [when, item.corrected_by_name, item.correction_note].filter(Boolean).join(" · ");
   return (
-    <div className="mt-1.5 min-w-0 border-t border-amber-200/70 pt-1.5 text-[10px] text-amber-800">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <Badge
-          variant="outline"
-          className="h-5 rounded-full border-amber-300 bg-amber-50 px-1.5 text-[9px] font-semibold text-amber-800"
-        >
-          <CheckCircle2 className="mr-1 size-3" />
-          {tx("Исправлено", "Korrigiert")}
-        </Badge>
-        <span className="min-w-0 truncate" title={item.corrected_by_name ?? undefined}>
-          {formatCorrectionTimestamp(item.corrected_at)}
-          {item.corrected_by_name ? ` · ${item.corrected_by_name}` : ""}
-        </span>
-      </div>
-      {item.correction_note ? (
-        <p className="mt-0.5 truncate text-amber-700/90" title={item.correction_note}>
-          {item.correction_note}
-        </p>
-      ) : null}
-    </div>
+    <span
+      className="inline-flex shrink-0 items-center gap-1 font-medium text-amber-700"
+      title={details}
+    >
+      <CheckCircle2 className="size-3" aria-hidden="true" />
+      {tx("Исправлено", "Korrigiert")} {when}
+    </span>
   );
 }
 

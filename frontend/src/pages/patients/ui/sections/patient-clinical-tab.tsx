@@ -2016,18 +2016,20 @@ function PatientLabHistoryTable({
         accessor: (row) => row.source_document_name,
         width: 320,
         cellClassName: "whitespace-normal",
+        // Two lines that fit the row: the source document, then country,
+        // who entered it and a correction (owner 2026-12-13 after a merge).
         render: (row) => (
-          <div className="min-w-0 space-y-1 text-muted-foreground">
+          <div className="min-w-0 space-y-0.5 text-muted-foreground">
             <ClinicalRecordSource item={row} tx={tx} />
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
-              {row.source_country ? <span>{row.source_country}</span> : null}
+            <div className="flex min-w-0 items-center gap-x-2 whitespace-nowrap text-[10px]">
+              {row.source_country ? <span className="shrink-0">{row.source_country}</span> : null}
               {row.recorded_by_name ? (
                 <span className="min-w-0 truncate" title={row.recorded_by_name}>
                   {tx("Внёс", "Erfasst von")}: {row.recorded_by_name}
                 </span>
               ) : null}
+              <PatientLabCorrectionMetadata item={row} tx={tx} />
             </div>
-            <PatientLabCorrectionMetadata item={row} tx={tx} />
           </div>
         ),
       },
