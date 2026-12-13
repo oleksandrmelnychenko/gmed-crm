@@ -5,6 +5,7 @@ import {
   fixedDropdownStyle,
   useFixedDropdownPosition,
 } from "@/components/data-table/use-fixed-dropdown-position";
+import { FloatingLayer } from "@/components/ui/floating-layer";
 import { cn } from "@/lib/utils";
 
 type StatusActionPillProps = {
@@ -37,7 +38,8 @@ export function StatusActionPill({
     if (!open) return;
 
     function handle(event: MouseEvent) {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (ref.current && !ref.current.contains(target) && !menuRef.current?.contains(target)) {
         setOpen(false);
       }
     }
@@ -95,34 +97,36 @@ export function StatusActionPill({
         <ChevronDown className="size-3" />
       </button>
       {open ? (
-        <div
-          ref={menuRef}
-          className="fixed z-[110] w-[220px] rounded-lg border border-border bg-popover p-1.5 shadow-md"
-          style={fixedDropdownStyle(menuPosition)}
-        >
-          <button
-            type="button"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await onToggle?.();
-              } finally {
-                setBusy(false);
-                setOpen(false);
-              }
-            }}
-            className={cn(
-              "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors disabled:opacity-50",
-              isActive
-                ? "text-rose-700 hover:bg-rose-50"
-                : "text-emerald-700 hover:bg-emerald-50"
-            )}
+        <FloatingLayer>
+          <div
+            ref={menuRef}
+            className="fixed z-[110] w-[220px] rounded-lg border border-border bg-popover p-1.5 shadow-md"
+            style={fixedDropdownStyle(menuPosition)}
           >
-            {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
-            {isActive ? toggleActiveLabel : toggleInactiveLabel}
-          </button>
-        </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await onToggle?.();
+                } finally {
+                  setBusy(false);
+                  setOpen(false);
+                }
+              }}
+              className={cn(
+                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors disabled:opacity-50",
+                isActive
+                  ? "text-rose-700 hover:bg-rose-50"
+                  : "text-emerald-700 hover:bg-emerald-50"
+              )}
+            >
+              {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+              {isActive ? toggleActiveLabel : toggleInactiveLabel}
+            </button>
+          </div>
+        </FloatingLayer>
       ) : null}
     </div>
   );

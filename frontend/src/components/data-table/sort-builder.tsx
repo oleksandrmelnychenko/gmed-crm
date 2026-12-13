@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronUp, Plus, X } from
 import { useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { FloatingLayer } from "@/components/ui/floating-layer";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -57,7 +58,7 @@ export function SortBuilder<T>({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const panelPosition = useFixedDropdownPosition(menuRef, panelRef, open);
-  useOutsideClose(menuRef, () => setOpen(false), { enabled: open });
+  useOutsideClose(menuRef, () => setOpen(false), { enabled: open, panelRef });
 
   const sortable = useMemo(() => columns.filter((c) => c.sortable), [columns]);
 
@@ -128,60 +129,62 @@ export function SortBuilder<T>({
         <ChevronDown className="size-3.5 text-muted-foreground" />
       </Button>
       {open ? (
-        <div
-          ref={panelRef}
-          role="menu"
-          data-table-sort-menu
-          className="fixed z-[110] flex w-96 max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
-          style={fixedDropdownStyle(panelPosition)}
-        >
-          {value.length === 0 ? (
-            <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-              {resolvedTranslations.emptyHint ?? t.table_no_sort_applied}
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1">
-              {value.map((key, index) => (
-                <SortRow
-                  key={key.field}
-                  sortKey={key}
-                  columns={availableForIndex(index)}
-                  canMoveUp={index > 0}
-                  canMoveDown={index < value.length - 1}
-                  onUpdate={(patch) => updateAt(index, patch)}
-                  onRemove={() => removeAt(index)}
-                  onMoveUp={() => moveUp(index)}
-                  onMoveDown={() => moveDown(index)}
-                  translations={resolvedTranslations}
-                />
-              ))}
-            </div>
-          )}
-          <div className="mt-1 flex flex-wrap items-center justify-between gap-1 border-t border-border pt-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
-              disabled={value.length >= MAX_SORT_STACK || sortable.length <= value.length}
-              onClick={addSort}
-            >
-              <Plus className="size-3" />
-              <span>{resolvedTranslations.addSort}</span>
-            </Button>
-            {value.length > 0 ? (
+        <FloatingLayer>
+          <div
+            ref={panelRef}
+            role="menu"
+            data-table-sort-menu
+            className="fixed z-[110] flex w-96 max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
+            style={fixedDropdownStyle(panelPosition)}
+          >
+            {value.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                {resolvedTranslations.emptyHint ?? t.table_no_sort_applied}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1">
+                {value.map((key, index) => (
+                  <SortRow
+                    key={key.field}
+                    sortKey={key}
+                    columns={availableForIndex(index)}
+                    canMoveUp={index > 0}
+                    canMoveDown={index < value.length - 1}
+                    onUpdate={(patch) => updateAt(index, patch)}
+                    onRemove={() => removeAt(index)}
+                    onMoveUp={() => moveUp(index)}
+                    onMoveDown={() => moveDown(index)}
+                    translations={resolvedTranslations}
+                  />
+                ))}
+              </div>
+            )}
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-1 border-t border-border pt-1.5">
               <Button
                 type="button"
                 variant="ghost"
                 size="xs"
                 className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
-                onClick={clearAll}
+                disabled={value.length >= MAX_SORT_STACK || sortable.length <= value.length}
+                onClick={addSort}
               >
-                {resolvedTranslations.clearAll}
+                <Plus className="size-3" />
+                <span>{resolvedTranslations.addSort}</span>
               </Button>
-            ) : null}
+              {value.length > 0 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+                  onClick={clearAll}
+                >
+                  {resolvedTranslations.clearAll}
+                </Button>
+              ) : null}
+            </div>
           </div>
-        </div>
+        </FloatingLayer>
       ) : null}
     </div>
   );

@@ -178,7 +178,8 @@ for (const lang of ["ru", "de"]) {
     await expect(fullEconomics(page)).toBeVisible();
     await expect(table.getByRole("columnheader")).toHaveCount(3);
     await section.getByRole("button", { name: lang === "ru" ? /Колонки/ : /Spalten/ }).click();
-    await expect(section.getByRole("menuitemcheckbox")).toHaveCount(3);
+    // The panel renders into document.body (FloatingLayer), outside the section.
+    await expect(page.getByRole("menuitemcheckbox")).toHaveCount(3);
     expect(errors).toEqual([]);
   });
 }

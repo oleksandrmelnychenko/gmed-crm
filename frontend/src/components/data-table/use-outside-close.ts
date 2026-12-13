@@ -1,16 +1,23 @@
 import { useEffect, type RefObject } from "react";
 
+type ElementRef = RefObject<HTMLElement | null>;
+
+/**
+ * Closes on a press outside `ref` and on Escape. A dropdown rendered through
+ * `FloatingLayer` sits in document.body, outside `ref`: pass it as `panelRef`.
+ */
 export function useOutsideClose(
-  ref: RefObject<HTMLElement | null>,
+  ref: ElementRef,
   onClose: () => void,
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean; panelRef?: ElementRef },
 ) {
+  const panelRef = options?.panelRef;
   useEffect(() => {
     if (options?.enabled === false) return;
     function handlePointer(event: MouseEvent) {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        onClose();
-      }
+      const target = event.target as Node;
+      if (!ref.current || ref.current.contains(target) || panelRef?.current?.contains(target)) return;
+      onClose();
     }
     function handleKey(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
@@ -21,5 +28,5 @@ export function useOutsideClose(
       window.removeEventListener("mousedown", handlePointer);
       window.removeEventListener("keydown", handleKey);
     };
-  }, [ref, onClose, options?.enabled]);
+  }, [ref, panelRef, onClose, options?.enabled]);
 }

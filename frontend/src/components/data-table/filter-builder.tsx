@@ -3,6 +3,7 @@ import { ChevronDown, Plus, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { FloatingLayer } from "@/components/ui/floating-layer";
 import { Input } from "@/components/ui/input";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { useLang, useLanguageBound } from "@/lib/i18n";
@@ -203,7 +204,7 @@ export function FilterBuilder<T>({
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const pickerMenuRef = useRef<HTMLDivElement | null>(null);
   const pickerPosition = useFixedDropdownPosition(pickerRef, pickerMenuRef, pickerOpen);
-  useOutsideClose(pickerRef, () => setPickerOpen(false), { enabled: pickerOpen });
+  useOutsideClose(pickerRef, () => setPickerOpen(false), { enabled: pickerOpen, panelRef: pickerMenuRef });
 
   const [editing, setEditing] = useState<string | null>(null);
   const dismissedAutoEditIds = useRef<Set<string>>(new Set());
@@ -307,48 +308,50 @@ export function FilterBuilder<T>({
           <span>{addFilter}</span>
         </Button>
         {pickerOpen ? (
-          <div
-            ref={pickerMenuRef}
-            role="menu"
-            data-table-filter-picker
-            className="fixed z-[110] flex w-64 max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
-            style={fixedDropdownStyle(pickerPosition)}
-          >
-            <div className="flex items-center gap-1.5 border-b border-border p-2">
-              <Search className="size-3.5 shrink-0 text-muted-foreground" />
-              <Input
-                value={pickerQuery}
-                onChange={(e) => setPickerQuery(e.target.value)}
-                placeholder={resolvedTranslations.searchPlaceholder}
-                className="h-9 border-0 px-0 text-base shadow-none focus-visible:ring-0 lg:text-xs pointer-coarse:h-10 pointer-coarse:text-base lg:pointer-fine:h-6"
-              />
+          <FloatingLayer>
+            <div
+              ref={pickerMenuRef}
+              role="menu"
+              data-table-filter-picker
+              className="fixed z-[110] flex w-64 max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
+              style={fixedDropdownStyle(pickerPosition)}
+            >
+              <div className="flex items-center gap-1.5 border-b border-border p-2">
+                <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                <Input
+                  value={pickerQuery}
+                  onChange={(e) => setPickerQuery(e.target.value)}
+                  placeholder={resolvedTranslations.searchPlaceholder}
+                  className="h-9 border-0 px-0 text-base shadow-none focus-visible:ring-0 lg:text-xs pointer-coarse:h-10 pointer-coarse:text-base lg:pointer-fine:h-6"
+                />
+              </div>
+              <div className="max-h-64 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-1">
+                {pickerOptions.length === 0 ? (
+                  <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                    {resolvedTranslations.noFields}
+                  </div>
+                ) : (
+                  pickerOptions.map((col) => {
+                    const groupLabel = filterColumnGroupLabel(col.group, groupLabels);
+                    return (
+                      <button
+                        key={col.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleAdd(col)}
+                        className="flex min-h-9 w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
+                      >
+                        <span className="truncate">{col.label}</span>
+                        {groupLabel ? (
+                          <span className="ml-auto text-[10px] text-muted-foreground">{groupLabel}</span>
+                        ) : null}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
             </div>
-            <div className="max-h-64 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] p-1">
-              {pickerOptions.length === 0 ? (
-                <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-                  {resolvedTranslations.noFields}
-                </div>
-              ) : (
-                pickerOptions.map((col) => {
-                  const groupLabel = filterColumnGroupLabel(col.group, groupLabels);
-                  return (
-                    <button
-                      key={col.id}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => handleAdd(col)}
-                      className="flex min-h-9 w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted pointer-coarse:min-h-11 lg:pointer-fine:min-h-0"
-                    >
-                      <span className="truncate">{col.label}</span>
-                      {groupLabel ? (
-                        <span className="ml-auto text-[10px] text-muted-foreground">{groupLabel}</span>
-                      ) : null}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
+          </FloatingLayer>
         ) : null}
       </div>
       {filters.length > 0 ? (
@@ -394,7 +397,7 @@ function FilterChip<T>({
   const chipRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const editorPosition = useFixedDropdownPosition(chipRef, editorRef, isEditing);
-  useOutsideClose(chipRef, onClose, { enabled: isEditing });
+  useOutsideClose(chipRef, onClose, { enabled: isEditing, panelRef: editorRef });
 
   const options = resolveOptions(column, rows);
   const operators = OPERATORS_BY_FIELD_TYPE[column.filterType ?? "text"];
@@ -446,39 +449,41 @@ function FilterChip<T>({
         </button>
       </div>
       {isEditing ? (
-        <div
-          ref={editorRef}
-          data-table-filter-editor
-          className="fixed z-[120] flex max-w-[calc(100vw-1rem)] flex-wrap items-center gap-1.5 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
-          style={fixedDropdownStyle(editorPosition)}
-        >
-          <NativeComboboxSelect
-            value={predicate.operator}
-            onChange={(e) => changeOperator(e.target.value as FilterOperator)}
-            className="h-9 min-h-9 max-w-full rounded-md border border-input bg-field px-2 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:text-xs"
+        <FloatingLayer>
+          <div
+            ref={editorRef}
+            data-table-filter-editor
+            className="fixed z-[120] flex max-w-[calc(100vw-1rem)] flex-wrap items-center gap-1.5 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
+            style={fixedDropdownStyle(editorPosition)}
           >
-            {operators.map((op) => (
-              <option key={op} value={op}>
-                {labelForFieldOperator(op, column.filterType, translations?.operatorLabels)}
-              </option>
-            ))}
-          </NativeComboboxSelect>
-          <FilterValueInput
-            column={column}
-            rows={rows}
-            operator={predicate.operator}
-            value={predicate.value}
-            onChange={changeValue}
-            translations={{
-              clear: translations?.clearAll,
-              noMatch: translations?.noFields,
-              searchPlaceholder: translations?.searchPlaceholder,
-              valuePlaceholder: translations?.valuePlaceholder,
-              yes: translations?.yes,
-              no: translations?.no,
-            }}
-          />
-        </div>
+            <NativeComboboxSelect
+              value={predicate.operator}
+              onChange={(e) => changeOperator(e.target.value as FilterOperator)}
+              className="h-9 min-h-9 max-w-full rounded-md border border-input bg-field px-2 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:text-xs"
+            >
+              {operators.map((op) => (
+                <option key={op} value={op}>
+                  {labelForFieldOperator(op, column.filterType, translations?.operatorLabels)}
+                </option>
+              ))}
+            </NativeComboboxSelect>
+            <FilterValueInput
+              column={column}
+              rows={rows}
+              operator={predicate.operator}
+              value={predicate.value}
+              onChange={changeValue}
+              translations={{
+                clear: translations?.clearAll,
+                noMatch: translations?.noFields,
+                searchPlaceholder: translations?.searchPlaceholder,
+                valuePlaceholder: translations?.valuePlaceholder,
+                yes: translations?.yes,
+                no: translations?.no,
+              }}
+            />
+          </div>
+        </FloatingLayer>
       ) : null}
     </div>
   );

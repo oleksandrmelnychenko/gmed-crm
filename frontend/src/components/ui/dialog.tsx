@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dismissal-guard"
 import { createOverlayDirtyTracker } from "@/components/ui/overlay-dirty-tracker"
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog"
+import { FloatingLayerInline } from "@/components/ui/floating-layer"
 import { useLang } from "@/lib/i18n"
 import { useInAppNavigationBlocker } from "@/lib/use-unsaved-guard"
 import { XIcon } from "lucide-react"
@@ -340,7 +341,7 @@ function DialogContent({
         onSubmitCapture={handleSubmitCapture}
         {...props}
       >
-        {children}
+        <FloatingLayerInline>{children}</FloatingLayerInline>
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
