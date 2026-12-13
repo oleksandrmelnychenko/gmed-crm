@@ -245,7 +245,7 @@ Rules the handlers apply: `POST /` requires `VideoCallsUse`, then `ensure_messag
 ### Task 9: Browser core — API, call store, activity, tab claim
 
 **Files:**
-- Create: `frontend/src/lib/video-call/api.ts`, `call-store.ts`, `call-store.test.ts`, `livekit-room.ts`, `livekit-room.test.ts`, `tab-claim.ts`, `texts.ts`, `texts.test.ts`
+- Create: `frontend/src/lib/video-call/api.ts`, `call-store.ts`, `call-store.test.ts`, `livekit-room.ts`, `livekit-room.test.ts`, `tab-claim.ts`
 - Modify: `frontend/src/lib/idle-logout.ts` (+ its test), the user type in `frontend/src/lib/auth.tsx` (`video_calls_enabled?: boolean`)
 
 **Interfaces — Produces:**
@@ -255,14 +255,12 @@ Rules the handlers apply: `POST /` requires `VideoCallsUse`, then `ensure_messag
 - `call-store.ts`: `createVideoCallStore(deps: { api; createRoom: () => Promise<CallRoom>; now: () => number; setTimer; clearTimer; claim; markActivity: () => void; me: () => { id: string; isStaff: boolean } | null })` returning `{ getSnapshot, subscribe, refresh(), onRealtimeEvent(callId), startCall(input), openPrejoin(callId), enter({ mic, cam, micDeviceId?, camDeviceId? }), decline(callId), toggleMic(), toggleCam(), toggleScreenShare(), loadDevices(), switchDevice(kind, deviceId), enableAudio(), setView(view), leave(), endForAll(), reset() }` (the dependencies also carry `listCallDevices` and `canShareScreen`).
   Snapshot: `{ phase: "idle"|"prejoin"|"connecting"|"connected"|"reconnecting"; view: "panel"|"expanded"; call: VideoCall | null; waitingForStaff: boolean; incoming: VideoCall[]; resumable: VideoCall | null; micOn; camOn; sharing; canShareScreen: boolean; audioBlocked: boolean; devices: { cameras: CallDevice[]; microphones: CallDevice[] }; tiles: CallTile[]; connectedAt: number | null; error: "device_denied"|"connect_failed"|"call_full"|null; notice: { kind: "declined"|"ended"|"staff_left"; name?: string } | null }`; `CallTile = { key, userId, name, role, isLocal, kind: "camera"|"screen", micOn, camOn }`, a remote screen tile sorted first.
 - `idle-logout.ts`: `export function markUserActivity(now: number = Date.now()): void` (same effect as a pointer event for every tracker of this browser).
-- `texts.ts`: `videoCallTexts(lang: "de" | "ru" | "en" | "es")` with the keys of the table in Task 10.
 
 Store rules: every event leads to `refresh()`; `incoming` = calls in state `ringing` where I am invited, not declined, not claimed by another tab, and first seen less than 45 s ago (the call stays joinable through the notification); a call I am `present` in or was connected to before a reload, while `phase` is `idle`, is `resumable`; `enter` on 409 `video_call_waiting_for_staff` sets `waitingForStaff` and retries when a refresh shows `staff_joined_at`; `setView` and anything outside `leave`/`endForAll`/`reset`/a server-side end never call `disconnect`; while `connected`, `markActivity` runs every 60 s; `reset()` (logout) disconnects and clears everything.
 
 - [ ] Step 1: Failing tests.
   `call-store.test.ts`: `a_replayed_ring_for_an_ended_call_shows_nothing` (Review Focus 2); `the_ring_leaves_the_screen_after_45_seconds`; `answering_in_one_tab_hides_the_ring_in_the_others`; `a_patient_waits_and_enters_once_staff_joined`; `changing_the_view_never_disconnects` (Review Focus 4); `an_open_call_is_offered_again_after_a_reload`; `leave_disconnects_and_tells_the_server`; `reset_on_logout_disconnects`; `a_connected_call_marks_activity_every_minute`; `a_remote_screen_share_is_the_first_tile`; `a_refused_camera_still_allows_microphone_only`; `a_decline_from_the_other_side_ends_with_a_named_notice`; `a_full_room_is_reported_as_call_full`; `devices_are_listed_for_the_prejoin_and_switchable_in_the_call`; `blocked_audio_is_flagged_and_cleared_by_enable_audio`; `screen_sharing_is_off_where_the_browser_has_none`.
   `livekit-room.test.ts`: `the_room_connects_with_an_empty_ice_server_list`.
-  `texts.test.ts`: `every_language_has_every_key_and_none_is_empty`.
   idle-logout test: `mark_user_activity_resets_the_idle_clock`.
 - [ ] Step 2: `npm test -- src/lib/video-call src/lib/idle-logout.test.ts` → FAIL. Step 3: Implement. Step 4: → PASS; `npm run typecheck`.
 - [ ] Step 5: Commit `feat(video): browser call store over livekit-client`.
@@ -271,6 +269,7 @@ Store rules: every event leads to `refresh()`; `incoming` = calls in state `ring
 
 **Files:**
 - Create in `frontend/src/components/video-call/`: `video-call-provider.tsx`, `video-call-layer.tsx`, `video-call-header-panel.tsx`, `video-call-mini-window.tsx`, `video-call-overlay.tsx`, `video-call-prejoin.tsx`, `incoming-video-call.tsx`, `track-view.tsx`, `call-link-page.tsx`, and `*.test.tsx` for panel, mini window, overlay, pre-join, incoming card
+- Create: `frontend/src/lib/video-call/texts.ts` (`videoCallTexts(lang: "de" | "ru" | "en" | "es")`, one typed object per language with the keys of the copy table below; the console reads `useLang()`, the portal `usePortalLang()`), `texts.test.ts`
 - Modify: `frontend/src/App.tsx`, `frontend/src/components/topbar.tsx`, `frontend/src/components/topbar-data.ts` (+ test), `frontend/src/lib/staff-route-access.ts` (route `/call/:id` open to every signed-in role)
 
 **Interfaces — Consumes:** Task 9. **Produces:** `VideoCallProvider`, `useVideoCall(): { snapshot: VideoCallSnapshot; actions: VideoCallStore; enabled: boolean }`.
@@ -318,7 +317,7 @@ Copy (ru | de; en and es for the portal carry the same meaning, sentence case, f
 | notif_invite | Приглашение на видеозвонок: {caller} | Einladung zum Videoanruf: {caller} |
 | notif_missed | Пропущенный видеозвонок от {caller} | Verpasster Videoanruf von {caller} |
 
-- [ ] Step 1: Failing tests (`renderToStaticMarkup` with a fixed snapshot): `the_header_panel_names_a_muted_microphone_in_words`; `the_header_panel_offers_return_for_a_resumable_call`; `the_mini_window_always_has_leave` (Review Focus 4); `the_overlay_shows_end_for_all_only_with_can_end`; `the_prejoin_of_a_patient_waits_for_staff`; `a_refused_device_shows_the_error_and_retry`; `the_incoming_card_offers_answer_and_decline`; `blocked_audio_shows_enable_audio_in_panel_and_mini_window`; `there_is_no_screen_button_without_screen_capture`; `topbar-data.test.ts`: `a_video_call_notice_opens_the_call_link_for_staff_and_patient`, `video_call_notices_are_worded_from_the_caller_name`.
+- [ ] Step 1: Failing tests (`renderToStaticMarkup` with a fixed snapshot): `texts.test.ts`: `every_language_has_every_key_and_none_is_empty`; `the_header_panel_names_a_muted_microphone_in_words`; `the_header_panel_offers_return_for_a_resumable_call`; `the_mini_window_always_has_leave` (Review Focus 4); `the_overlay_shows_end_for_all_only_with_can_end`; `the_prejoin_of_a_patient_waits_for_staff`; `a_refused_device_shows_the_error_and_retry`; `the_incoming_card_offers_answer_and_decline`; `blocked_audio_shows_enable_audio_in_panel_and_mini_window`; `there_is_no_screen_button_without_screen_capture`; `topbar-data.test.ts`: `a_video_call_notice_opens_the_call_link_for_staff_and_patient`, `video_call_notices_are_worded_from_the_caller_name`.
 - [ ] Step 2: `npm test -- src/components/video-call src/components/topbar-data.test.ts` → FAIL. Step 3: Implement with the kit in `frontend/src/components/ui/` and `lucide-react` icons, per `docs/design-system/gmed-interface.md`. Step 4: → PASS; `npm run typecheck`; `npm run lint`.
 - [ ] Step 5: Commit `feat(video): call panel in the header, mini window, expanded view and incoming call`.
 
