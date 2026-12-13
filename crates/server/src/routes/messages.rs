@@ -4005,7 +4005,7 @@ fn ensure_chat_workspace_role(auth: &AuthUser) -> Result<(), axum::response::Res
     ))
 }
 
-async fn load_active_peer(
+pub(crate) async fn load_active_peer(
     state: &AppState,
     user_id: Uuid,
 ) -> Result<Option<(String, Role)>, axum::response::Response> {
@@ -4327,7 +4327,7 @@ async fn ensure_message_peer_access_with_patient_scope(
 /// Validates peer access for sending a new message or attachment, resolves the
 /// associated `patient_id` (when either side is a portal user), and enforces
 /// GDPR Art. 18 processing restrictions on that patient record.
-async fn ensure_message_peer_write_access(
+pub(crate) async fn ensure_message_peer_write_access(
     state: &AppState,
     auth: &AuthUser,
     peer_id: Uuid,

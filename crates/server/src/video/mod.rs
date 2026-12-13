@@ -15,11 +15,19 @@ use uuid::Uuid;
 
 use crate::config::VideoConfig;
 
+pub mod access;
+pub mod calls;
+pub mod lifecycle;
 pub mod livekit;
 pub mod token;
 
 pub use livekit::{LiveKitError, RoomParticipant};
 pub use token::WebhookAuthError;
+
+/// Signed-in routes under `/api/v1/video-calls`.
+pub fn router() -> axum::Router<crate::state::AppState> {
+    calls::router()
+}
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
