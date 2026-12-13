@@ -56,6 +56,7 @@ import {
   privacyStatusTone,
   recommendationStatusTone,
   usePortalLabels,
+  portalRecommendationDoctor,
 } from "@/pages/patients/model/portal-shared";
 import {
   isMultiDayAppointment,
@@ -545,7 +546,7 @@ function usePatientDashboardPageContent() {
       time: null,
       span: null,
       title: item.title,
-      detail: item.source_doctor_name ?? "",
+      detail: portalRecommendationDoctor(item) ?? "",
       kindLabel: ptx({
         de: "Ärztliche Empfehlung",
         ru: "Назначение врача",
@@ -701,7 +702,7 @@ function usePatientDashboardPageContent() {
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-foreground">{tr(item.title)}</p>
                       <p className={cn("mt-1", tokens.text.muted)}>
-                        {[item.source_doctor_name, recommendationTypeLabel(item.recommendation_type)]
+                        {[portalRecommendationDoctor(item), recommendationTypeLabel(item.recommendation_type)]
                           .filter(Boolean)
                           .join(" / ")}
                       </p>

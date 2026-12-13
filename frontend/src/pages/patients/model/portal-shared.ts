@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { STATUS_TONE } from "@/components/record-workspace/primitives/status-tones";
 import { apiFetchFile } from "@/lib/api";
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
@@ -714,6 +715,7 @@ export type PortalRecommendationItem = {
   recommendation_type: string;
   source_doctor_id: string | null;
   source_doctor_name: string | null;
+  source_doctor_title?: string | null;
   source_appointment_id: string | null;
   source_appointment_title: string | null;
   source_document_id: string | null;
@@ -2181,4 +2183,12 @@ export function portalMollieReturnNotice(
       es: "El pago aún se está procesando. El estado se actualizará automáticamente.",
     }),
   };
+}
+
+/** The recommending doctor with the academic title (owner 2026-12-13): «Herr Dr. med. Thomas Kalteis». */
+export function portalRecommendationDoctor(item: {
+  source_doctor_name: string | null;
+  source_doctor_title?: string | null;
+}): string | null {
+  return doctorNameWithTitle(item.source_doctor_title, item.source_doctor_name).trim() || null;
 }

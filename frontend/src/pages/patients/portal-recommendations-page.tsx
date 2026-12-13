@@ -51,6 +51,7 @@ import {
   documentCategoryLabel,
   recommendationStatusTone,
   usePortalLabels,
+  portalRecommendationDoctor,
 } from "@/pages/patients/model/portal-shared";
 import type { PortalRecommendationItem } from "@/pages/patients/model/portal-shared";
 import { cn } from "@/lib/utils";
@@ -512,7 +513,7 @@ export function PatientRecommendationsPage() {
                     </div>
                     <h2 className="mt-2 text-base font-semibold text-foreground">{tr(item.title)}</h2>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      {[item.source_doctor_name, item.source_appointment_title, item.source_document_name, item.source_order_number]
+                      {[portalRecommendationDoctor(item), item.source_appointment_title, item.source_document_name, item.source_order_number]
                         .filter(Boolean)
                         .join(" / ") || copy.careTeam}
                     </p>
@@ -1355,7 +1356,7 @@ function useStaffRecommendationsWorkspaceContent() {
                       <p className="mt-2 text-sm font-semibold text-foreground">{item.title}</p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {[
-                          item.source_doctor_name,
+                          portalRecommendationDoctor(item),
                           item.source_order_number,
                           item.source_appointment_title,
                           item.source_document_name,
