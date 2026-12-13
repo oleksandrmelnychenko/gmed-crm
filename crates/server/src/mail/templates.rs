@@ -966,6 +966,105 @@ pub fn retention_reminder(email: &RetentionReminderEmail<'_>) -> RenderedEmail {
     }
 }
 
+/// The invitation of a portal login to a video call a GMED staff member has
+/// opened (owner 2026-12-13): who calls and the link to the call. Nothing
+/// about the patient or why the call happens.
+#[derive(Debug, Clone)]
+pub struct VideoCallInviteEmail<'a> {
+    pub language: MailLanguage,
+    /// The recipient login's own name.
+    pub recipient_name: &'a str,
+    /// The staff member who joined the call.
+    pub inviter_name: &'a str,
+    /// `{console_url}/call/{call_id}`.
+    pub call_url: &'a str,
+    pub agency: &'a AgencyIdentity,
+    pub logo_url: Option<&'a str>,
+}
+
+struct InviteCopy {
+    subject: &'static str,
+    line: &'static str,
+    button: &'static str,
+}
+
+fn invite_copy(language: MailLanguage) -> InviteCopy {
+    match language {
+        MailLanguage::De => InviteCopy {
+            subject: "Einladung zum Videoanruf",
+            line: "{inviter} (GMED) lädt Sie zu einem Videoanruf ein.",
+            button: "Anruf öffnen",
+        },
+        MailLanguage::En => InviteCopy {
+            subject: "Video call invitation",
+            line: "{inviter} (GMED) invites you to a video call.",
+            button: "Open call",
+        },
+        MailLanguage::Ru => InviteCopy {
+            subject: "Приглашение на видеозвонок",
+            line: "{inviter} (GMED) приглашает вас на видеозвонок.",
+            button: "Открыть звонок",
+        },
+    }
+}
+
+pub fn video_call_invite(email: &VideoCallInviteEmail<'_>) -> RenderedEmail {
+    let copy = invite_copy(email.language);
+    let login = login_copy(email.language);
+    let name = email.recipient_name.trim();
+    let greeting = if name.is_empty() {
+        login.greeting.to_string()
+    } else {
+        login.greeting_named.replace("{name}", name)
+    };
+    let line = copy.line.replace("{inviter}", email.inviter_name.trim());
+    let footer = email.agency.lines();
+    let mut text = vec![
+        greeting.clone(),
+        String::new(),
+        line.clone(),
+        String::new(),
+        format!("{}: {}", copy.button, email.call_url),
+        String::new(),
+        "-- ".to_string(),
+    ];
+    text.extend(footer.iter().cloned());
+    text.push(login.automatic.to_string());
+
+    let url = escape_html(email.call_url);
+    let body = format!(
+        r#"<p style="margin:0 0 16px;font:600 17px/1.5 {FONT};color:{INK};">{greeting}</p>
+{line}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr>
+<td style="border-radius:8px;background:{BRAND};">
+<a href="{url}" target="_blank" rel="noopener" style="display:inline-block;padding:13px 24px;font:600 15px/1.2 {FONT};color:#ffffff;text-decoration:none;border-radius:8px;">{button}</a>
+</td>
+</tr></table>
+<p style="margin:0 0 24px;font:13px/1.5 {FONT};color:{MUTED};">{link_hint}<br><a href="{url}" target="_blank" rel="noopener" style="color:{BRAND};word-break:break-all;">{url}</a></p>"#,
+        greeting = escape_html(&greeting),
+        line = paragraph(&line),
+        button = escape_html(copy.button),
+        link_hint = escape_html(login.link_hint),
+    );
+    let html = shell(
+        &Shell {
+            language: email.language,
+            subject: copy.subject,
+            preheader: &line,
+            label: login.portal,
+            logo_url: email.logo_url,
+            footer: &footer,
+            automatic: login.automatic,
+        },
+        &body,
+    );
+    RenderedEmail {
+        subject: copy.subject.to_string(),
+        text: text.join("\n"),
+        html,
+    }
+}
+
 pub fn connection_test(email: &ConnectionTestEmail<'_>) -> RenderedEmail {
     let copy = test_copy(email.language);
     let requested = copy
@@ -1085,6 +1184,84 @@ mod tests {
         });
         assert!(guardian.text.starts_with("Guten Tag,\n"));
         assert!(guardian.text.contains("für Ihr Kind"));
+    }
+
+    #[test]
+    fn video_call_invite_names_the_inviter_and_links_the_call() {
+        let agency = agency();
+        let call_url = "https://console.gmed-health.test/call/0b7c6a52-3f1e-4c2a-9d7e-5a1b2c3d4e5f";
+        for (language, subject, line, button, greeting) in [
+            (
+                MailLanguage::De,
+                "Einladung zum Videoanruf",
+                "Dr. Mia <Probe> (GMED) lädt Sie zu einem Videoanruf ein.",
+                "Anruf öffnen",
+                "Guten Tag Anna Muster,",
+            ),
+            (
+                MailLanguage::En,
+                "Video call invitation",
+                "Dr. Mia <Probe> (GMED) invites you to a video call.",
+                "Open call",
+                "Hello Anna Muster,",
+            ),
+            (
+                MailLanguage::Ru,
+                "Приглашение на видеозвонок",
+                "Dr. Mia <Probe> (GMED) приглашает вас на видеозвонок.",
+                "Открыть звонок",
+                "Здравствуйте, Anna Muster!",
+            ),
+        ] {
+            let rendered = video_call_invite(&VideoCallInviteEmail {
+                language,
+                recipient_name: "Anna Muster",
+                inviter_name: "Dr. Mia <Probe>",
+                call_url,
+                agency: &agency,
+                logo_url: Some("https://console.gmed-health.test/gmed-logo.png"),
+            });
+            assert_eq!(rendered.subject, subject);
+            assert!(rendered.text.starts_with(greeting), "{language:?}");
+            assert!(rendered.text.contains(line), "{language:?}");
+            assert!(
+                rendered.text.contains(&format!("{button}: {call_url}")),
+                "{language:?}"
+            );
+            assert!(
+                rendered.html.contains(&escape_html(greeting)),
+                "{language:?}"
+            );
+            assert!(rendered.html.contains(&escape_html(line)), "{language:?}");
+            assert!(!rendered.html.contains("<Probe>"), "{language:?}");
+            assert!(rendered.html.contains(&escape_html(button)), "{language:?}");
+            assert!(
+                rendered
+                    .html
+                    .contains(&format!("<html lang=\"{}\">", language.code()))
+            );
+            for part in [&rendered.text, &rendered.html] {
+                assert!(part.contains(call_url), "{language:?}");
+                assert!(part.contains("80331 München"), "{language:?}");
+                assert!(!part.contains('{'), "{language:?}: placeholder left");
+            }
+            // The links lead to the call only.
+            for href in rendered.html.split("href=\"").skip(1) {
+                assert!(href.starts_with(&format!("{call_url}\"")), "{language:?}");
+            }
+            assert!(!rendered.subject.contains("Mia"));
+            assert!(!rendered.subject.contains("Anna"));
+        }
+        // Without a name the greeting is the neutral one.
+        let rendered = video_call_invite(&VideoCallInviteEmail {
+            language: MailLanguage::De,
+            recipient_name: " ",
+            inviter_name: "Mia Probe",
+            call_url,
+            agency: &agency,
+            logo_url: None,
+        });
+        assert!(rendered.text.starts_with("Guten Tag,\n"));
     }
 
     #[test]

@@ -5,26 +5,32 @@
 
 use crate::support;
 
+use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, State};
-use axum::http::{Request, StatusCode, Uri};
+use axum::http::{HeaderMap, Request, StatusCode, Uri};
 use axum::response::IntoResponse;
+use axum::routing::post;
 use axum::{Extension, Router};
 use chrono::Utc;
+use futures_util::{SinkExt, StreamExt};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio_tungstenite::{connect_async, tungstenite::Message};
 use tower::ServiceExt;
 use uuid::Uuid;
 
 use gmed_server::auth::jwt;
-use gmed_server::config::VideoConfig;
+use gmed_server::config::{MailConfig, VideoConfig};
 use gmed_server::state::AppState;
 use gmed_server::video::lifecycle::{self, LeaveOutcome};
+use gmed_server::video::notify;
 
 const TEST_SECRET: &str = "test-secret-at-least-32-characters-long!!";
 const LIVEKIT_KEY: &str = "test-key";
@@ -145,6 +151,13 @@ struct VideoTest {
 }
 
 async fn video_test() -> Option<VideoTest> {
+    video_test_with_mail(None).await
+}
+
+const CONSOLE_URL: &str = "https://console.gmed-health.test";
+
+/// [`video_test`] with e-mail sent to the stand-in mail API at `mail_api_url`.
+async fn video_test_with_mail(mail_api_url: Option<String>) -> Option<VideoTest> {
     let suite = support::suite_context(TEST_SECRET).await?;
     let livekit = FakeLiveKit::default();
     let router = Router::new()
@@ -155,10 +168,19 @@ async fn video_test() -> Option<VideoTest> {
     tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });
-    let state = suite.state.clone().with_video(Some(VideoConfig {
+    let mut state = suite.state.clone().with_video(Some(VideoConfig {
         livekit_url: format!("http://{address}"),
         ..synthetic_video_config()
     }));
+    if let Some(api_url) = mail_api_url {
+        state = state.with_mailer(MailConfig {
+            api_key: Some(SecretString::from("eu_test_video_calls")),
+            api_url: Some(api_url),
+            from: Some("zugang@gmed-health.test".into()),
+            reply_to: None,
+            console_url: Some(CONSOLE_URL.into()),
+        });
+    }
     let app = gmed_server::build_app(state.clone()).layer(Extension(ConnectInfo(
         SocketAddr::from(([127, 0, 0, 1], 41_201)),
     )));
@@ -1006,6 +1028,12 @@ async fn decline_closes_a_ringing_call_as_declined() {
         test.livekit.calls("DeleteRoom"),
         vec![json!({ "room": room })]
     );
+    // A declined call takes its invitation back and leaves no missed notice.
+    assert!(call_notices(&test.pool, call_id).await.is_empty());
+    let events = call_events(&test.pool, call_id).await;
+    let ended = events_of(&events, "video_call.ended");
+    assert_eq!(ended.len(), 1, "{events:?}");
+    assert_eq!(ended[0].targets, users(&[case.manager, case.portal]));
 
     let (status, view) = call_api(
         &test.app,
@@ -1418,4 +1446,733 @@ async fn each_state_change_writes_one_audit_row_and_none_holds_the_token_or_room
         .unwrap();
         assert_eq!(leaks, 0);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Ring: events, notifications, invitation e-mail
+// ---------------------------------------------------------------------------
+
+/// One stored `video_call.*` realtime event of a call.
+#[derive(Debug)]
+struct StoredEvent {
+    event_type: String,
+    targets: BTreeSet<Uuid>,
+    payload: Value,
+    patient_id: Option<Uuid>,
+}
+
+/// `event_type, entity_type, target_user_ids, payload, patient_id`.
+type EventRow = (String, String, Vec<Uuid>, Value, Option<Uuid>);
+
+async fn call_events(pool: &PgPool, call_id: Uuid) -> Vec<StoredEvent> {
+    let rows: Vec<EventRow> = sqlx::query_as(
+        "SELECT event_type, entity_type, target_user_ids, payload, patient_id
+         FROM realtime_events
+         WHERE entity_id = $1 AND event_type LIKE 'video_call.%'
+         ORDER BY seq",
+    )
+    .bind(call_id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(event_type, entity_type, targets, payload, patient_id)| {
+            assert_eq!(entity_type, "video_call", "{event_type}");
+            StoredEvent {
+                event_type,
+                targets: targets.into_iter().collect(),
+                payload,
+                patient_id,
+            }
+        })
+        .collect()
+}
+
+fn events_of<'a>(events: &'a [StoredEvent], event_type: &str) -> Vec<&'a StoredEvent> {
+    events
+        .iter()
+        .filter(|event| event.event_type == event_type)
+        .collect()
+}
+
+/// The payload is exactly `{ kind, initiator_user_id }`.
+fn assert_call_payload(event: &StoredEvent, initiator: Uuid) {
+    assert_eq!(
+        event.payload,
+        json!({ "kind": "direct", "initiator_user_id": initiator }),
+        "{event:?}"
+    );
+    assert_eq!(event.patient_id, None, "{event:?}");
+}
+
+fn users(ids: &[Uuid]) -> BTreeSet<Uuid> {
+    ids.iter().copied().collect()
+}
+
+/// One `user_notifications` row of a call.
+#[derive(Debug)]
+struct StoredNotice {
+    user_id: Uuid,
+    kind: String,
+    patient_id: Option<Uuid>,
+    params: Value,
+}
+
+async fn call_notices(pool: &PgPool, call_id: Uuid) -> Vec<StoredNotice> {
+    let rows: Vec<(Uuid, String, Option<Uuid>, Option<Value>)> = sqlx::query_as(
+        "SELECT user_id, kind, patient_id, params FROM user_notifications
+         WHERE entity_type = 'video_call' AND entity_id = $1
+         ORDER BY created_at, id",
+    )
+    .bind(call_id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(user_id, kind, patient_id, params)| StoredNotice {
+            user_id,
+            kind,
+            patient_id,
+            params: params.unwrap_or(Value::Null),
+        })
+        .collect()
+}
+
+async fn user_name(pool: &PgPool, user_id: Uuid) -> String {
+    sqlx::query_scalar("SELECT name FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn invite_email_sent(pool: &PgPool, call_id: Uuid, user_id: Uuid) -> bool {
+    sqlx::query_scalar(
+        "SELECT invite_email_sent_at IS NOT NULL FROM video_call_participants
+         WHERE call_id = $1 AND user_id = $2",
+    )
+    .bind(call_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn join(app: &Router, bearer: &str, call_id: Uuid) -> (StatusCode, Value) {
+    call_api(app, "POST", &format!("/{call_id}/join"), bearer, None, None).await
+}
+
+/// `GET /api/v1/notifications` as the bell lists it.
+async fn bell(app: &Router, bearer: &str, selected_patient: Option<Uuid>) -> Vec<Value> {
+    let mut request = Request::builder()
+        .method("GET")
+        .uri("/api/v1/notifications")
+        .header("Authorization", bearer);
+    if let Some(patient) = selected_patient {
+        request = request.header("X-Patient-Id", patient.to_string());
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body.as_array().cloned().unwrap_or_default()
+}
+
+/// What the stand-in mail API received. With `hold`, every request waits for
+/// a notification and is then refused.
+#[derive(Clone, Default)]
+struct FakeMailApi {
+    received: Arc<Mutex<Vec<(HeaderMap, Value)>>>,
+    hold: Option<Arc<tokio::sync::Notify>>,
+}
+
+impl FakeMailApi {
+    fn received(&self) -> Vec<(HeaderMap, Value)> {
+        self.received.lock().unwrap().clone()
+    }
+}
+
+async fn fake_mail_send(
+    State(fake): State<FakeMailApi>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> axum::response::Response {
+    let count = {
+        let mut received = fake.received.lock().unwrap();
+        received.push((headers, serde_json::from_slice(&body).unwrap()));
+        received.len()
+    };
+    if let Some(hold) = &fake.hold {
+        hold.notified().await;
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            axum::Json(json!({ "message": "rejected" })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::CREATED,
+        axum::Json(json!({ "id": format!("email_{count}") })),
+    )
+        .into_response()
+}
+
+async fn start_fake_mail_api(fake: FakeMailApi) -> String {
+    let router = Router::new()
+        .route("/emails", post(fake_mail_send))
+        .with_state(fake);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    format!("http://{address}")
+}
+
+#[tokio::test]
+async fn the_ring_goes_out_when_staff_joins_not_when_the_call_is_created() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-ring").await;
+    let (status, created) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    assert!(call_events(&test.pool, call_id).await.is_empty());
+    assert!(call_notices(&test.pool, call_id).await.is_empty());
+
+    let (status, joined) = join(&test.app, &case.manager_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    let events = call_events(&test.pool, call_id).await;
+    let ringing = events_of(&events, "video_call.ringing");
+    assert_eq!(ringing.len(), 1, "{events:?}");
+    assert_eq!(ringing[0].targets, users(&[case.portal]));
+    assert_call_payload(ringing[0], case.manager);
+    let updated = events_of(&events, "video_call.updated");
+    assert_eq!(updated.len(), 1, "{events:?}");
+    assert_eq!(updated[0].targets, users(&[case.manager, case.portal]));
+    assert_call_payload(updated[0], case.manager);
+
+    let notices = call_notices(&test.pool, call_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].user_id, case.portal);
+    assert_eq!(notices[0].kind, "video_call_invite");
+    assert_eq!(notices[0].patient_id, Some(case.patient));
+    assert_eq!(
+        notices[0].params,
+        json!({ "caller_name": user_name(&test.pool, case.manager).await })
+    );
+    let bell_event: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM realtime_events
+         WHERE event_type = 'notification.created' AND entity_type = 'notification'
+           AND $1 = ANY(target_user_ids)
+           AND payload = jsonb_build_object('entity_type', 'video_call', 'entity_id', $2::text)",
+    )
+    .bind(case.portal)
+    .bind(call_id.to_string())
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(bell_event, 1);
+
+    // Joining again rings nobody twice.
+    let (status, _) = join(&test.app, &case.manager_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK);
+    let events = call_events(&test.pool, call_id).await;
+    assert_eq!(events_of(&events, "video_call.ringing").len(), 1);
+    assert_eq!(events_of(&events, "video_call.updated").len(), 2);
+    assert_eq!(call_notices(&test.pool, call_id).await.len(), 1);
+}
+
+#[tokio::test]
+async fn no_event_or_notification_holds_a_token_or_room_name() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-ring-leak").await;
+    let (status, created) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    let mut secrets = vec![room_name(&test.pool, call_id).await];
+    for bearer in [&case.manager_bearer, &case.portal_bearer] {
+        let (status, joined) = join(&test.app, bearer, call_id).await;
+        assert_eq!(status, StatusCode::OK, "{joined}");
+        secrets.push(joined["token"].as_str().unwrap().to_string());
+    }
+    let now = Utc::now();
+    lifecycle::record_join(&test.state, call_id, case.manager, "PA_leakmanage1", now)
+        .await
+        .unwrap();
+    lifecycle::record_join(&test.state, call_id, case.portal, "PA_leakportal1", now)
+        .await
+        .unwrap();
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/leave"),
+        &case.portal_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/end"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let events = call_events(&test.pool, call_id).await;
+    for event_type in [
+        "video_call.ringing",
+        "video_call.updated",
+        "video_call.ended",
+    ] {
+        assert!(
+            !events_of(&events, event_type).is_empty(),
+            "{event_type}: {events:?}"
+        );
+    }
+    for event in &events {
+        assert_call_payload(event, case.manager);
+    }
+    assert_eq!(
+        events_of(&events, "video_call.ended")[0].targets,
+        users(&[case.manager, case.portal])
+    );
+
+    let participants = vec![case.manager, case.portal];
+    for secret in &secrets {
+        let (event_rows, notice_rows): (i64, i64) = sqlx::query_as(
+            "SELECT
+                 (SELECT count(*) FROM realtime_events e
+                  WHERE (e.entity_id = $2 OR e.target_user_ids && $3::uuid[])
+                    AND strpos(row_to_json(e)::text, $1) > 0),
+                 (SELECT count(*) FROM user_notifications n
+                  WHERE (n.entity_id = $2 OR n.user_id = ANY($3::uuid[]))
+                    AND strpos(row_to_json(n)::text, $1) > 0)",
+        )
+        .bind(secret)
+        .bind(call_id)
+        .bind(&participants)
+        .fetch_one(&test.pool)
+        .await
+        .unwrap();
+        assert_eq!((event_rows, notice_rows), (0, 0));
+    }
+    // The rows searched exist: the call's events and the bell's own events.
+    let scanned: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM realtime_events e
+         WHERE e.entity_type = 'notification' AND e.target_user_ids && $1::uuid[]",
+    )
+    .bind(&participants)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    assert!(scanned >= 2, "{scanned}");
+}
+
+#[tokio::test]
+async fn the_parents_notification_is_listed_under_the_calls_child_only() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let tag = unique_tag("video-ring-family");
+    let parent = seed_user(&test.pool, &tag, "patient").await;
+    let manager = seed_user(&test.pool, &tag, "patient_manager").await;
+    let child_a = seed_patient(&test.pool, test.admin_id, &format!("{tag}-a")).await;
+    let child_b = seed_patient(&test.pool, test.admin_id, &format!("{tag}-b")).await;
+    for child in [child_a, child_b] {
+        seed_patient_assignment(&test.pool, child, parent, test.admin_id).await;
+        seed_patient_assignment(&test.pool, child, manager, test.admin_id).await;
+    }
+    let manager_bearer = sign_in(&test.pool, manager, "patient_manager").await;
+    let parent_bearer = sign_in(&test.pool, parent, "patient").await;
+
+    let (status, about_b) = create(&test.app, &manager_bearer, parent, Some(child_b)).await;
+    assert_eq!(status, StatusCode::CREATED, "{about_b}");
+    let call_b = call_id_of(&about_b);
+    let (status, _) = join(&test.app, &manager_bearer, call_b).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let of_call = |list: &[Value]| {
+        list.iter()
+            .filter(|notice| notice["entity_id"] == json!(call_b))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let under_b = of_call(&bell(&test.app, &parent_bearer, Some(child_b)).await);
+    assert_eq!(under_b.len(), 1, "{under_b:?}");
+    assert_eq!(under_b[0]["kind"], "video_call_invite");
+    assert_eq!(under_b[0]["entity_type"], "video_call");
+    assert_eq!(
+        under_b[0]["params"],
+        json!({ "caller_name": user_name(&test.pool, manager).await })
+    );
+    let under_a = of_call(&bell(&test.app, &parent_bearer, Some(child_a)).await);
+    assert!(under_a.is_empty(), "{under_a:?}");
+}
+
+#[tokio::test]
+async fn a_closed_cabinet_with_the_kept_chat_still_gets_the_ring_event() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-ring-closed").await;
+    sqlx::query("INSERT INTO patient_portal_closures (patient_id, closed_by) VALUES ($1, $2)")
+        .bind(case.patient)
+        .bind(test.admin_id)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO patient_portal_closure_exceptions (patient_id, item_kind, item_ref)
+         VALUES ($1, 'chat', $2)",
+    )
+    .bind(case.patient)
+    .bind(case.manager.to_string())
+    .execute(&test.pool)
+    .await
+    .unwrap();
+    let (status, created) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+
+    // A cursor before the ring that a client could hold (`last_seq` > 0).
+    gmed_server::realtime::publish_user_profile_event(&test.state, None, case.manager, json!({}))
+        .await;
+    let after_seq: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) FROM realtime_events")
+        .fetch_one(&test.pool)
+        .await
+        .unwrap();
+    let (status, joined) = join(&test.app, &case.manager_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    let events = call_events(&test.pool, call_id).await;
+    let ringing = events_of(&events, "video_call.ringing");
+    assert_eq!(ringing.len(), 1, "{events:?}");
+    assert_eq!(ringing[0].targets, users(&[case.portal]));
+    // The call's own end is the marker that closes the replay.
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/end"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // The real delivery filter: the portal login's realtime socket replays
+    // what it may hear since the cursor.
+    let app = Router::new()
+        .merge(gmed_server::routes::realtime::public_router())
+        .with_state(test.state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (mut client, _) = connect_async(format!("ws://{address}/events/ws?last_seq={after_seq}"))
+        .await
+        .unwrap();
+    let token = case.portal_bearer.trim_start_matches("Bearer ").to_string();
+    client
+        .send(Message::Text(
+            json!({ "type": "auth", "token": token }).to_string().into(),
+        ))
+        .await
+        .unwrap();
+    let mut received = Vec::new();
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(10), client.next())
+            .await
+            .expect("replayed realtime events up to the end of the call")
+            .unwrap()
+            .unwrap();
+        let Message::Text(text) = frame else {
+            continue;
+        };
+        let event: Value = serde_json::from_str(text.as_str()).unwrap();
+        if event["entity_id"] != json!(call_id) {
+            continue;
+        }
+        let done = event["type"] == "video_call.ended";
+        received.push(event);
+        if done {
+            break;
+        }
+    }
+    client.close(None).await.unwrap();
+    server.abort();
+    let types: Vec<&str> = received
+        .iter()
+        .map(|event| event["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "video_call.ringing",
+            "video_call.updated",
+            "video_call.ended"
+        ],
+        "{received:?}"
+    );
+    assert_eq!(received[0]["entity_type"], "video_call");
+    assert_eq!(
+        received[0]["payload"],
+        json!({ "kind": "direct", "initiator_user_id": case.manager })
+    );
+    // The bell row is written as for any patient.
+    let notices = call_notices(&test.pool, call_id).await;
+    assert!(notices.iter().all(|notice| notice.user_id == case.portal));
+}
+
+#[tokio::test]
+async fn the_invitation_email_is_sent_once_per_call() {
+    let fake = FakeMailApi::default();
+    let api_url = start_fake_mail_api(fake.clone()).await;
+    let Some(test) = video_test_with_mail(Some(api_url)).await else {
+        return;
+    };
+    let case = patient_case(&test, "video-ring-mail").await;
+    let (status, created) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    assert!(!invite_email_sent(&test.pool, call_id, case.portal).await);
+
+    let (status, joined) = join(&test.app, &case.manager_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    support::wait_until("the invitation e-mail reaches the mail API", || async {
+        !fake.received().is_empty()
+    })
+    .await;
+    assert!(invite_email_sent(&test.pool, call_id, case.portal).await);
+    // Rung again, also twice at once: still the one e-mail.
+    tokio::join!(
+        notify::ring(&test.state, call_id, case.manager),
+        notify::ring(&test.state, call_id, case.manager),
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let received = fake.received();
+    assert_eq!(received.len(), 1, "{:?}", received);
+
+    let (headers, body) = &received[0];
+    let (portal_email, first_name, last_name): (String, String, String) = sqlx::query_as(
+        "SELECT u.email, p.first_name, p.last_name FROM users u, patients p
+         WHERE u.id = $1 AND p.id = $2",
+    )
+    .bind(case.portal)
+    .bind(case.patient)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    assert_eq!(body["to"], json!(portal_email));
+    assert_eq!(
+        headers.get("idempotency-key").unwrap().to_str().unwrap(),
+        format!("video-call-invite:{call_id}:{}", case.portal)
+    );
+    // No stored language: German.
+    assert_eq!(body["subject"], "Einladung zum Videoanruf");
+    let call_url = format!("{CONSOLE_URL}/call/{call_id}");
+    let manager_name = user_name(&test.pool, case.manager).await;
+    let portal_name = user_name(&test.pool, case.portal).await;
+    for part in ["text", "html"] {
+        let content = body[part].as_str().unwrap();
+        assert!(content.contains(&call_url), "{part}: {content}");
+        assert!(content.contains(&manager_name), "{part}");
+        assert!(content.contains(&portal_name), "{part}");
+        assert!(!content.contains(&first_name), "{part}: patient name");
+        assert!(!content.contains(&last_name), "{part}: patient name");
+        assert!(!content.contains(&room_name(&test.pool, call_id).await));
+        assert!(!content.contains(joined["token"].as_str().unwrap()));
+    }
+}
+
+#[tokio::test]
+async fn a_failing_mail_api_does_not_fail_the_join() {
+    let hold = Arc::new(tokio::sync::Notify::new());
+    let fake = FakeMailApi {
+        hold: Some(hold.clone()),
+        ..FakeMailApi::default()
+    };
+    let api_url = start_fake_mail_api(fake.clone()).await;
+    let Some(test) = video_test_with_mail(Some(api_url)).await else {
+        return;
+    };
+    let case = patient_case(&test, "video-ring-mail-fail").await;
+    sqlx::query("UPDATE users SET preferred_language = 'ru' WHERE id = $1")
+        .bind(case.portal)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    let (status, created) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+
+    // The mail API answers only when the test lets it: the join must not
+    // wait for it.
+    let (status, joined) = tokio::time::timeout(
+        Duration::from_secs(5),
+        join(&test.app, &case.manager_bearer, call_id),
+    )
+    .await
+    .expect("the join answers while the mail API still holds the e-mail");
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    assert!(joined["token"].is_string());
+    support::wait_until("the invitation e-mail reaches the mail API", || async {
+        !fake.received().is_empty()
+    })
+    .await;
+    assert_eq!(
+        fake.received()[0].1["subject"],
+        "Приглашение на видеозвонок"
+    );
+    hold.notify_one();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    let events = call_events(&test.pool, call_id).await;
+    assert_eq!(events_of(&events, "video_call.ringing").len(), 1);
+    assert_eq!(call_notices(&test.pool, call_id).await.len(), 1);
+    // The patient still gets in.
+    let (status, portal_join) = join(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{portal_join}");
+    assert_eq!(fake.received().len(), 1);
+}
+
+#[tokio::test]
+async fn a_colleague_gets_the_ring_and_no_email() {
+    let fake = FakeMailApi::default();
+    let api_url = start_fake_mail_api(fake.clone()).await;
+    let Some(test) = video_test_with_mail(Some(api_url)).await else {
+        return;
+    };
+    let tag = unique_tag("video-ring-colleague");
+    let it_admin = seed_user(&test.pool, &tag, "it_admin").await;
+    let ceo = seed_user(&test.pool, &tag, "ceo").await;
+    let it_bearer = sign_in(&test.pool, it_admin, "it_admin").await;
+    let (status, created) = create(&test.app, &it_bearer, ceo, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    let (status, joined) = join(&test.app, &it_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+
+    let events = call_events(&test.pool, call_id).await;
+    let ringing = events_of(&events, "video_call.ringing");
+    assert_eq!(ringing.len(), 1, "{events:?}");
+    assert_eq!(ringing[0].targets, users(&[ceo]));
+    assert_call_payload(ringing[0], it_admin);
+    let notices = call_notices(&test.pool, call_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].user_id, ceo);
+    assert_eq!(notices[0].kind, "video_call_invite");
+    assert_eq!(notices[0].patient_id, None);
+    assert_eq!(
+        notices[0].params,
+        json!({ "caller_name": user_name(&test.pool, it_admin).await })
+    );
+    let ceo_bearer = sign_in(&test.pool, ceo, "ceo").await;
+    let listed = bell(&test.app, &ceo_bearer, None).await;
+    assert!(
+        listed
+            .iter()
+            .any(|notice| notice["entity_id"] == json!(call_id)),
+        "{listed:?}"
+    );
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(fake.received().is_empty());
+    assert!(!invite_email_sent(&test.pool, call_id, ceo).await);
+}
+
+#[tokio::test]
+async fn an_unanswered_call_leaves_one_missed_notification_and_no_invitation() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-ring-missed").await;
+    let (status, created) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    let (status, _) = join(&test.app, &case.manager_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK);
+    lifecycle::record_join(
+        &test.state,
+        call_id,
+        case.manager,
+        "PA_missedcall1",
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/leave"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+
+    let notices = call_notices(&test.pool, call_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].user_id, case.portal);
+    assert_eq!(notices[0].kind, "video_call_missed");
+    assert_eq!(notices[0].patient_id, Some(case.patient));
+    assert_eq!(
+        notices[0].params,
+        json!({ "caller_name": user_name(&test.pool, case.manager).await })
+    );
+    let events = call_events(&test.pool, call_id).await;
+    let ended = events_of(&events, "video_call.ended");
+    assert_eq!(ended.len(), 1, "{events:?}");
+    assert_eq!(ended[0].targets, users(&[case.manager, case.portal]));
+    assert_call_payload(ended[0], case.manager);
+    let listed = bell(&test.app, &case.portal_bearer, Some(case.patient)).await;
+    let of_call: Vec<&Value> = listed
+        .iter()
+        .filter(|notice| notice["entity_id"] == json!(call_id))
+        .collect();
+    assert_eq!(of_call.len(), 1, "{listed:?}");
+    assert_eq!(of_call[0]["kind"], "video_call_missed");
+
+    // A call that never rang leaves nothing when it closes as missed.
+    let (status, quiet) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{quiet}");
+    let quiet_id = call_id_of(&quiet);
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{quiet_id}/leave"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        end_state(&test.pool, quiet_id).await,
+        (true, Some("missed".to_string()))
+    );
+    assert!(call_notices(&test.pool, quiet_id).await.is_empty());
+    let events = call_events(&test.pool, quiet_id).await;
+    assert!(events_of(&events, "video_call.ringing").is_empty());
+    assert_eq!(events_of(&events, "video_call.ended").len(), 1);
 }

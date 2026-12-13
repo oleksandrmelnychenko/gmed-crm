@@ -14,6 +14,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::notify;
 use crate::audit;
 use crate::state::AppState;
 
@@ -161,28 +162,28 @@ pub fn new_room_name() -> String {
 
 /// Closes an open call: sets the end and its reason, closes every open
 /// presence row and writes `video_call_ended` (ids and the reason only).
-/// `false` when the call was already closed or does not exist; then nothing
-/// is written. The caller calls [`after_close`] once its transaction has
-/// committed, and only after `true`.
+/// Returns the call as it is after the close; `None` when it was already
+/// closed or does not exist, and then nothing is written. The caller hands
+/// the returned row to [`after_close`] once its transaction has committed.
 pub async fn close_call_in_tx(
     tx: &mut PgConnection,
     call_id: Uuid,
     reason: EndReason,
     actor: Option<Uuid>,
-) -> Result<bool, sqlx::Error> {
-    let closed = sqlx::query(
-        r#"UPDATE video_calls
-           SET ended_at = now(), end_reason = $2
-           WHERE id = $1 AND ended_at IS NULL
-           RETURNING id"#,
-    )
+) -> Result<Option<CallRow>, sqlx::Error> {
+    let closed = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE video_calls
+         SET ended_at = now(), end_reason = $2
+         WHERE id = $1 AND ended_at IS NULL
+         RETURNING {CALL_COLUMNS}"
+    )))
     .bind(call_id)
     .bind(reason.as_str())
     .fetch_optional(&mut *tx)
     .await?;
-    if closed.is_none() {
-        return Ok(false);
-    }
+    let Some(closed) = closed.as_ref().map(call_from_row) else {
+        return Ok(None);
+    };
     sqlx::query(
         r#"UPDATE video_call_presence
            SET left_at = GREATEST(now(), joined_at)
@@ -202,7 +203,7 @@ pub async fn close_call_in_tx(
         ),
     )
     .await?;
-    Ok(true)
+    Ok(Some(closed))
 }
 
 /// Closes the call in its own transaction and runs [`after_close`]; `false`
@@ -214,27 +215,26 @@ pub async fn close_call(
     actor: Option<Uuid>,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = state.db.begin().await?;
-    if !close_call_in_tx(&mut tx, call_id, reason, actor).await? {
+    let Some(call) = close_call_in_tx(&mut tx, call_id, reason, actor).await? else {
         return Ok(false);
-    }
-    let call = load_call(&mut tx, call_id).await?;
+    };
     tx.commit().await?;
-    if let Some(call) = call {
-        after_close(state, &call).await;
-    }
+    after_close(state, &call).await;
     Ok(true)
 }
 
-/// What follows a committed close: the LiveKit room is deleted, which
-/// disconnects whoever is still in it. A LiveKit failure is logged (without
-/// the room name) and does not undo the close; LiveKit removes an empty
-/// room by itself.
+/// What follows a committed close, given the call as it is after the close:
+/// the LiveKit room is deleted, which disconnects whoever is still in it,
+/// then the participants are told ([`notify::closed`]). A LiveKit failure is
+/// logged (without the room name) and does not undo the close; LiveKit
+/// removes an empty room by itself.
 pub async fn after_close(state: &AppState, call: &CallRow) {
     if let Some(video) = state.video.as_ref()
         && let Err(error) = video.delete_room(&call.room_name).await
     {
         tracing::warn!(call_id = %call.id, %error, "delete the room of a closed video call");
     }
+    notify::closed(state, call).await;
 }
 
 /// Records that `user_id` connected to the call's room with LiveKit's
@@ -357,10 +357,10 @@ pub async fn record_leave(
     };
     let closed = close_call_in_tx(&mut tx, call_id, reason, Some(user_id)).await?;
     tx.commit().await?;
-    if !closed {
+    let Some(closed) = closed else {
         return Ok(LeaveOutcome::NotOpen);
-    }
-    after_close(state, &call).await;
+    };
+    after_close(state, &closed).await;
     Ok(LeaveOutcome::Closed(reason))
 }
 

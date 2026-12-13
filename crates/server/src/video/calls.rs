@@ -21,8 +21,10 @@ use uuid::Uuid;
 use super::VideoService;
 use super::access::{self, counts_as_staff};
 use super::lifecycle::{
-    self, CALL_COLUMNS, CallRow, EndReason, call_from_row, close_call_in_tx, lock_call,
+    self, CALL_COLUMNS, CallRow, EndReason, LeaveOutcome, call_from_row, close_call_in_tx,
+    lock_call,
 };
+use super::notify;
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::mail::coded;
@@ -445,16 +447,18 @@ async fn join_call(
     let Some(call) = locked.filter(CallRow::is_open) else {
         return Err(call_ended());
     };
-    if is_staff {
-        sqlx::query(
+    // The first staff join is what rings the others.
+    let rings = is_staff
+        && sqlx::query(
             "UPDATE video_calls SET staff_joined_at = now()
              WHERE id = $1 AND staff_joined_at IS NULL",
         )
         .bind(call.id)
         .execute(&mut *tx)
         .await
-        .map_err(|error| failed(error, "record first staff join"))?;
-    }
+        .map_err(|error| failed(error, "record first staff join"))?
+        .rows_affected()
+            > 0;
     sqlx::query(
         "UPDATE video_call_participants SET declined_at = NULL
          WHERE call_id = $1 AND user_id = $2",
@@ -483,6 +487,10 @@ async fn join_call(
     tx.commit()
         .await
         .map_err(|error| failed(error, "commit video call join"))?;
+    if rings {
+        notify::ring(&state, call.id, auth.user_id).await;
+    }
+    notify::changed(&state, call.id).await;
 
     let token = video.join_token(&call.room_name, auth.user_id, Utc::now());
     let view = view_for(&state, &call, &auth).await?;
@@ -500,9 +508,13 @@ async fn leave_call(
     let call = participant_call(&state, &auth, call_id).await?;
     ensure_role_may_take_part(&auth)?;
     if call.is_open() {
-        lifecycle::record_leave(&state, call.id, auth.user_id, None, Utc::now())
+        let outcome = lifecycle::record_leave(&state, call.id, auth.user_id, None, Utc::now())
             .await
             .map_err(|error| failed(error, "leave video call"))?;
+        // A close has told everybody already (`after_close`).
+        if outcome == LeaveOutcome::StillOpen {
+            notify::changed(&state, call.id).await;
+        }
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -583,13 +595,14 @@ async fn decline_call(
         )
         .await
         .map_err(|error| failed(error, "audit video call declined"))?;
-        false
+        None
     };
     tx.commit()
         .await
         .map_err(|error| failed(error, "commit video call decline"))?;
-    if closed {
-        lifecycle::after_close(&state, &call).await;
+    match closed {
+        Some(closed) => lifecycle::after_close(&state, &closed).await,
+        None => notify::changed(&state, call.id).await,
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }

@@ -19,6 +19,7 @@ pub mod access;
 pub mod calls;
 pub mod lifecycle;
 pub mod livekit;
+pub mod notify;
 pub mod token;
 
 pub use livekit::{LiveKitError, RoomParticipant};
