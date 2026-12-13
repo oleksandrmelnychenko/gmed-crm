@@ -121,7 +121,8 @@ export interface VideoCallStore {
 
 type BaseState = Omit<VideoCallSnapshot, "incoming" | "resumable" | "tiles">;
 
-function errorCode(error: unknown): string | null {
+/** The server's code of a failed request: the video routes put it in `body.code`, the chat's own checks (e.g. 422 `patient_context_required`) only in `body.error`, which `ApiRequestError.code` carries. */
+export function errorCode(error: unknown): string | null {
   if (typeof error !== "object" || error === null) return null;
   const { body, code } = error as { body?: { code?: unknown } | null; code?: unknown };
   if (typeof body?.code === "string") return body.code;

@@ -25,6 +25,7 @@ import { useVideoCall } from "@/components/video-call/video-call-provider";
 import { toast } from "@/components/ui/toast";
 import { hasCapability } from "@/lib/permissions";
 import { videoCallTexts } from "@/lib/video-call/texts";
+import { errorCode } from "@/lib/video-call/call-store";
 import {
   chatE2EPreviewText,
   chatE2EUnavailableText,
@@ -103,8 +104,8 @@ function ChatVideoCallButton({
     try {
       await actions.startCall({ peerUserId: peerId, patientId: patientId ?? null });
     } catch (error) {
-      const code = (error as { body?: { code?: unknown } | null } | null)?.body?.code;
-      if (code === "patient_context_required") onPatientRequired();
+      // The chat's own check answers 422 `{ error: "patient_context_required" }` (no `code` in the body).
+      if (errorCode(error) === "patient_context_required") onPatientRequired();
       else toast.error(texts.connect_failed);
     } finally {
       setStarting(false);

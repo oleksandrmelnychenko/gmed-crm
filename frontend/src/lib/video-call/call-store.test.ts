@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { ApiRequestError } from "@/lib/api";
+
 import type { VideoCall, VideoCallParticipant } from "./api";
 import {
   createVideoCallStore,
+  errorCode,
   type VideoCallApi,
   type VideoCallSnapshot,
   type VideoCallStoreDeps,
@@ -903,5 +906,20 @@ describe("video call store", () => {
     const after = context.store.getSnapshot();
     expect(after).not.toBe(before);
     expect(context.store.getSnapshot()).toBe(after);
+  });
+});
+
+describe("errorCode", () => {
+  it("reads the video routes' body code and the chat's own error code", () => {
+    // Video routes: `{ error, code }` in the body.
+    expect(errorCode(apiError(409, "video_call_busy"))).toBe("video_call_busy");
+    // The chat's write check: 422 `{ error: "patient_context_required" }`, which `ApiRequestError.code` carries.
+    const chat = new ApiRequestError("Select which patient this message belongs to", {
+      status: 422,
+      code: "patient_context_required",
+      body: { error: "patient_context_required", message: "Select which patient this message belongs to" },
+    });
+    expect(errorCode(chat)).toBe("patient_context_required");
+    expect(errorCode(null)).toBeNull();
   });
 });
