@@ -9,6 +9,9 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const proxyTarget = process.env.VITE_PROXY_TARGET ?? env.VITE_PROXY_TARGET ?? 'http://localhost:3000'
+  // A remote https target (local UI against DEV) checks Origin on the refresh cookie and the
+  // WebSocket, so the proxy presents the target's own origin.
+  const proxyHeaders = proxyTarget.startsWith('https://') ? { origin: new URL(proxyTarget).origin } : undefined
   const buildTimestamp = process.env.VITE_BUILD_TIMESTAMP || env.VITE_BUILD_TIMESTAMP || new Date().toISOString()
   let buildNumber = process.env.VITE_BUILD_NUMBER || env.VITE_BUILD_NUMBER
   if (!buildNumber) {
@@ -76,10 +79,12 @@ export default defineConfig(({ mode, command }) => {
           target: proxyTarget,
           changeOrigin: true,
           ws: true,
+          ...(proxyHeaders ? { headers: proxyHeaders } : {}),
         },
         '/auth': {
           target: proxyTarget,
           changeOrigin: true,
+          ...(proxyHeaders ? { headers: proxyHeaders } : {}),
         },
       },
     },
