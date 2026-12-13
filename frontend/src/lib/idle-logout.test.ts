@@ -11,6 +11,8 @@ import {
   idlePhase,
   isIdleExpired,
   isStoredSessionIdleExpired,
+  markUserActivity,
+  registerIdleTracker,
   rememberedIdleLogoutMinutes,
   resolveIdleLogoutMinutes,
 } from "./idle-logout";
@@ -163,6 +165,29 @@ describe("idle logout", () => {
     tracker.activity();
     expect(onIdle).toHaveBeenCalledTimes(1);
     expect(storage.stamp).toBe(stampBefore);
+  });
+
+  it("mark_user_activity_resets_the_idle_clock", () => {
+    const shared = { stamp: null as number | null };
+    const { clock, onIdle, warnings, tracker } = harness(15, shared);
+    const unregister = registerIdleTracker(tracker);
+    try {
+      const start = clock.now;
+      clock.now = start + 10 * MINUTE;
+      markUserActivity(clock.now);
+      // The stamp the other tabs read moves with it.
+      expect(shared.stamp).toBe(start + 10 * MINUTE);
+      clock.now = start + 20 * MINUTE;
+      tracker.check();
+      expect(warnings).toEqual([]);
+      expect(onIdle).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
+    // An unregistered tracker no longer hears it.
+    clock.now += 4 * MINUTE;
+    markUserActivity(clock.now);
+    expect(shared.stamp).not.toBe(clock.now);
   });
 
   it("input after a sleep into the warning window opens the warning, not a fresh period", () => {

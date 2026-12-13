@@ -1,0 +1,691 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { VideoCall, VideoCallParticipant } from "./api";
+import {
+  createVideoCallStore,
+  type VideoCallApi,
+  type VideoCallSnapshot,
+  type VideoCallStoreDeps,
+} from "./call-store";
+import type { CallRoom, CallRoomEvent } from "./livekit-room";
+import type { TabClaim } from "./tab-claim";
+
+// Synthetic people only.
+const STAFF_CALLER = { id: "staff-2", name: "Anna Test" };
+const STAFF_ME = { id: "staff-1", name: "Boris Test" };
+const PATIENT = { id: "patient-1", name: "Petra Test" };
+const STORAGE_KEY = "gmed_video_call_connected";
+
+function person(
+  who: { id: string; name: string },
+  isStaff: boolean,
+  state: VideoCallParticipant["state"],
+): VideoCallParticipant {
+  return { user_id: who.id, name: who.name, role: isStaff ? "patient_manager" : "patient", is_staff: isStaff, state };
+}
+
+/** Anna calls me (Boris); she is in, I am rung. */
+function makeCall(overrides: Partial<VideoCall> = {}): VideoCall {
+  return {
+    id: "call-1",
+    kind: "direct",
+    state: "ringing",
+    end_reason: null,
+    created_at: "2026-12-13T10:00:00Z",
+    staff_joined_at: "2026-12-13T10:00:05Z",
+    ended_at: null,
+    patient_id: null,
+    initiator_user_id: STAFF_CALLER.id,
+    participants: [person(STAFF_CALLER, true, "present"), person(STAFF_ME, true, "invited")],
+    can_end: true,
+    ...overrides,
+  };
+}
+
+function apiError(status: number, code: string) {
+  // The shape of `ApiRequestError`: the server's code is in the body.
+  return Object.assign(new Error(code), { status, code: "http_error", body: { error: "Conflict", code } });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function fakeRoom() {
+  const listeners = new Set<(event: CallRoomEvent) => void>();
+  return {
+    connect: vi.fn<CallRoom["connect"]>(async () => undefined),
+    disconnect: vi.fn<CallRoom["disconnect"]>(async () => undefined),
+    setMicrophone: vi.fn<CallRoom["setMicrophone"]>(async () => undefined),
+    setCamera: vi.fn<CallRoom["setCamera"]>(async () => undefined),
+    setScreenShare: vi.fn<CallRoom["setScreenShare"]>(async () => undefined),
+    switchDevice: vi.fn<CallRoom["switchDevice"]>(async () => undefined),
+    startAudio: vi.fn<CallRoom["startAudio"]>(async () => undefined),
+    onEvent(listener: (event: CallRoomEvent) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    attach: vi.fn(() => () => undefined),
+    emit(event: CallRoomEvent) {
+      for (const listener of [...listeners]) listener(event);
+    },
+  };
+}
+type FakeRoom = ReturnType<typeof fakeRoom>;
+
+function manualClock() {
+  let now = 1_000_000;
+  let nextId = 0;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  return {
+    now: () => now,
+    setTimer: (fn: () => void, ms: number) => {
+      nextId += 1;
+      timers.set(nextId, { at: now + ms, fn });
+      return nextId;
+    },
+    clearTimer: (handle: unknown) => {
+      timers.delete(handle as number);
+    },
+    advance(ms: number) {
+      const target = now + ms;
+      for (;;) {
+        let due: [number, { at: number; fn: () => void }] | null = null;
+        for (const entry of timers) {
+          if (entry[1].at <= target && (!due || entry[1].at < due[1].at)) due = entry;
+        }
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].fn();
+      }
+      now = target;
+    },
+  };
+}
+
+/** Tabs of one browser: a claim reaches every other tab. */
+function claimBus() {
+  const tabs = new Set<Set<(callId: string) => void>>();
+  return (): TabClaim => {
+    const own = new Set<(callId: string) => void>();
+    tabs.add(own);
+    return {
+      claim(callId) {
+        for (const tab of tabs) if (tab !== own) for (const listener of tab) listener(callId);
+      },
+      release: () => undefined,
+      onClaimed(listener) {
+        own.add(listener);
+        return () => {
+          own.delete(listener);
+        };
+      },
+    };
+  };
+}
+
+function memoryStorage(entries: Record<string, string> = {}) {
+  const values = new Map(Object.entries(entries));
+  return {
+    values,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      values.set(key, value);
+    },
+    removeItem: (key: string) => {
+      values.delete(key);
+    },
+  };
+}
+
+type Setup = {
+  me?: { id: string; isStaff: boolean };
+  active?: VideoCall[];
+  calls?: VideoCall[];
+  storage?: ReturnType<typeof memoryStorage>;
+  canShareScreen?: boolean;
+  clock?: ReturnType<typeof manualClock>;
+  claim?: TabClaim;
+  server?: ReturnType<typeof fakeServer>;
+  /** Shapes each room as it is created (refused devices, a slow connect). */
+  onRoom?: (room: FakeRoom) => void;
+};
+
+function fakeServer(active: VideoCall[] = [], calls: VideoCall[] = []) {
+  const server = {
+    active,
+    calls: new Map(calls.map((call) => [call.id, call])),
+    tokens: 0,
+  };
+  const api = {
+    fetchActiveVideoCalls: vi.fn(async () => server.active),
+    fetchVideoCall: vi.fn(async (id: string) => {
+      const found = server.calls.get(id) ?? server.active.find((call) => call.id === id);
+      if (!found) throw apiError(404, "not_found");
+      return found;
+    }),
+    createVideoCall: vi.fn<VideoCallApi["createVideoCall"]>(async () => makeCall()),
+    joinVideoCall: vi.fn(async (id: string) => {
+      server.tokens += 1;
+      const found = server.calls.get(id) ?? server.active.find((call) => call.id === id) ?? makeCall({ id });
+      return { token: `token-${server.tokens}`, call: found };
+    }),
+    leaveVideoCall: vi.fn<VideoCallApi["leaveVideoCall"]>(async () => undefined),
+    declineVideoCall: vi.fn<VideoCallApi["declineVideoCall"]>(async () => undefined),
+    endVideoCall: vi.fn<VideoCallApi["endVideoCall"]>(async () => undefined),
+  };
+  return Object.assign(server, { api });
+}
+
+function setup(options: Setup = {}) {
+  const server = options.server ?? fakeServer(options.active, options.calls);
+  const clock = options.clock ?? manualClock();
+  const rooms: FakeRoom[] = [];
+  const markActivity = vi.fn();
+  const storage = options.storage ?? memoryStorage();
+  const listCallDevices = vi.fn(async () => ({
+    cameras: [
+      { id: "cam-1", label: "Front camera" },
+      { id: "cam-2", label: "USB camera" },
+    ],
+    microphones: [{ id: "mic-1", label: "Built-in microphone" }],
+  }));
+  const deps: VideoCallStoreDeps = {
+    api: server.api,
+    createRoom: async () => {
+      const room = fakeRoom();
+      options.onRoom?.(room);
+      rooms.push(room);
+      return room;
+    },
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    claim: options.claim ?? claimBus()(),
+    markActivity,
+    me: () => options.me ?? { id: STAFF_ME.id, isStaff: true },
+    listCallDevices,
+    canShareScreen: () => options.canShareScreen ?? true,
+    storage,
+    serverUrl: () => "wss://gmed.test/livekit",
+  };
+  const store = createVideoCallStore(deps);
+  const phases: VideoCallSnapshot["phase"][] = [];
+  store.subscribe(() => phases.push(store.getSnapshot().phase));
+  return { store, server, api: server.api, clock, rooms, markActivity, storage, listCallDevices, phases };
+}
+
+async function connected(context: ReturnType<typeof setup>, callId = "call-1") {
+  await context.store.openPrejoin(callId);
+  await context.store.enter({ mic: true, cam: true });
+  await flush();
+  expect(context.store.getSnapshot().phase).toBe("connected");
+  return context.rooms.at(-1)!;
+}
+
+describe("video call store", () => {
+  it("a_replayed_ring_for_an_ended_call_shows_nothing", async () => {
+    // Review Focus 2: the event comes 48 h late; the call ended long ago.
+    const ended = makeCall({ state: "ended", end_reason: "missed", ended_at: "2026-12-11T10:00:45Z" });
+    const context = setup({ active: [], calls: [ended] });
+
+    context.store.onRealtimeEvent("call-1");
+    await flush();
+
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.incoming).toEqual([]);
+    expect(snapshot.phase).toBe("idle");
+    expect(snapshot.call).toBeNull();
+    expect(snapshot.resumable).toBeNull();
+    expect(snapshot.notice).toBeNull();
+  });
+
+  it("the_ring_leaves_the_screen_after_45_seconds", async () => {
+    const context = setup({ active: [makeCall()] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["call-1"]);
+
+    context.clock.advance(44_999);
+    expect(context.store.getSnapshot().incoming).toHaveLength(1);
+    context.clock.advance(1);
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+
+    // A later refresh does not ring again: the window counts from the first sight.
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+    // Still joinable through the notification.
+    await context.store.openPrejoin("call-1");
+    expect(context.store.getSnapshot().phase).toBe("prejoin");
+  });
+
+  it("does not ring the caller nor before a staff member is in", async () => {
+    const mine = makeCall({
+      id: "call-2",
+      initiator_user_id: STAFF_ME.id,
+      participants: [person(STAFF_ME, true, "invited"), person(PATIENT, false, "invited")],
+    });
+    const notYet = makeCall({ id: "call-3", staff_joined_at: null });
+    const context = setup({ active: [mine, notYet] });
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+  });
+
+  it("answering_in_one_tab_hides_the_ring_in_the_others", async () => {
+    const server = fakeServer([makeCall()]);
+    const tab = claimBus();
+    const clock = manualClock();
+    const first = setup({ server, clock, claim: tab() });
+    const second = setup({ server, clock, claim: tab() });
+    await first.store.refresh();
+    await second.store.refresh();
+    expect(second.store.getSnapshot().incoming).toHaveLength(1);
+
+    await first.store.openPrejoin("call-1");
+
+    expect(first.store.getSnapshot().phase).toBe("prejoin");
+    expect(first.store.getSnapshot().incoming).toEqual([]);
+    expect(second.store.getSnapshot().incoming).toEqual([]);
+    await second.store.refresh();
+    expect(second.store.getSnapshot().incoming).toEqual([]);
+  });
+
+  it("a_patient_waits_and_enters_once_staff_joined", async () => {
+    const waiting = makeCall({
+      staff_joined_at: null,
+      participants: [person(STAFF_CALLER, true, "invited"), person(PATIENT, false, "invited")],
+    });
+    const context = setup({ me: { id: PATIENT.id, isStaff: false }, calls: [waiting] });
+    context.api.joinVideoCall.mockRejectedValueOnce(apiError(409, "video_call_waiting_for_staff"));
+
+    await context.store.openPrejoin("call-1");
+    await context.store.enter({ mic: true, cam: false });
+    await flush();
+
+    let snapshot = context.store.getSnapshot();
+    expect(snapshot.waitingForStaff).toBe(true);
+    expect(snapshot.phase).toBe("prejoin");
+    expect(snapshot.error).toBeNull();
+    expect(context.api.joinVideoCall).toHaveBeenCalledTimes(1);
+    // The microphone taken for the attempt is released while waiting.
+    expect(context.rooms[0].disconnect).toHaveBeenCalled();
+
+    context.server.calls.set("call-1", { ...waiting, staff_joined_at: "2026-12-13T10:01:00Z" });
+    context.store.onRealtimeEvent("call-1");
+    await flush();
+    await flush();
+
+    snapshot = context.store.getSnapshot();
+    expect(context.api.joinVideoCall).toHaveBeenCalledTimes(2);
+    expect(snapshot.phase).toBe("connected");
+    expect(snapshot.waitingForStaff).toBe(false);
+    expect(context.rooms[1].connect).toHaveBeenCalledWith("wss://gmed.test/livekit", "token-1");
+    expect(context.rooms[1].setMicrophone).toHaveBeenCalledWith(true, undefined);
+  });
+
+  it("changing_the_view_never_disconnects", async () => {
+    // Review Focus 4: the views come and go; the call goes on.
+    const context = setup({ active: [makeCall()] });
+    const room = await connected(context);
+
+    context.store.setView("expanded");
+    expect(context.store.getSnapshot().view).toBe("expanded");
+    context.store.setView("panel");
+    context.server.active = [makeCall({ state: "active" })];
+    await context.store.refresh();
+    context.store.onRealtimeEvent("call-1");
+    await flush();
+
+    expect(room.disconnect).not.toHaveBeenCalled();
+    expect(context.store.getSnapshot().phase).toBe("connected");
+    expect(context.store.getSnapshot().view).toBe("panel");
+  });
+
+  it("an_open_call_is_offered_again_after_a_reload", async () => {
+    // I was connected before the reload; the server has not seen me leave or has.
+    const open = makeCall({
+      state: "active",
+      participants: [person(STAFF_CALLER, true, "present"), person(STAFF_ME, true, "left")],
+    });
+    const reloaded = setup({ active: [open], storage: memoryStorage({ [STORAGE_KEY]: "call-1" }) });
+    await reloaded.store.refresh();
+    expect(reloaded.store.getSnapshot().resumable?.id).toBe("call-1");
+    expect(reloaded.store.getSnapshot().incoming).toEqual([]);
+
+    // Still present on the server (another tab or a crash): offered too.
+    const present = makeCall({
+      state: "active",
+      participants: [person(STAFF_CALLER, true, "present"), person(STAFF_ME, true, "present")],
+    });
+    const other = setup({ active: [present] });
+    await other.store.refresh();
+    expect(other.store.getSnapshot().resumable?.id).toBe("call-1");
+
+    // A remembered call that has ended is forgotten.
+    const storage = memoryStorage({ [STORAGE_KEY]: "call-1" });
+    const gone = setup({ active: [], calls: [makeCall({ state: "ended", end_reason: "completed" })], storage });
+    await gone.store.refresh();
+    expect(gone.store.getSnapshot().resumable).toBeNull();
+    expect(storage.values.has(STORAGE_KEY)).toBe(false);
+  });
+
+  it("leave_disconnects_and_tells_the_server", async () => {
+    const context = setup({ active: [makeCall()] });
+    const room = await connected(context);
+    expect(context.storage.values.get(STORAGE_KEY)).toBe("call-1");
+
+    const first = context.store.leave();
+    const second = context.store.leave();
+    await Promise.all([first, second]);
+    await flush();
+
+    expect(room.disconnect).toHaveBeenCalledTimes(1);
+    expect(context.api.leaveVideoCall).toHaveBeenCalledTimes(1);
+    expect(context.api.leaveVideoCall).toHaveBeenCalledWith("call-1");
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.phase).toBe("idle");
+    expect(snapshot.call).toBeNull();
+    expect(snapshot.notice).toBeNull();
+    expect(context.storage.values.has(STORAGE_KEY)).toBe(false);
+  });
+
+  it("reset_on_logout_disconnects", async () => {
+    const context = setup({ active: [makeCall(), makeCall({ id: "call-9" })] });
+    const room = await connected(context);
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["call-9"]);
+
+    context.store.reset();
+    await flush();
+
+    expect(room.disconnect).toHaveBeenCalledTimes(1);
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.phase).toBe("idle");
+    expect(snapshot.call).toBeNull();
+    expect(snapshot.incoming).toEqual([]);
+    expect(snapshot.tiles).toEqual([]);
+    expect(snapshot.resumable).toBeNull();
+    expect(context.storage.values.has(STORAGE_KEY)).toBe(false);
+    context.clock.advance(5 * 60_000);
+    expect(context.markActivity).not.toHaveBeenCalled();
+  });
+
+  it("a_connected_call_marks_activity_every_minute", async () => {
+    const context = setup({ active: [makeCall()] });
+    await connected(context);
+
+    context.clock.advance(59_999);
+    expect(context.markActivity).toHaveBeenCalledTimes(0);
+    context.clock.advance(1);
+    expect(context.markActivity).toHaveBeenCalledTimes(1);
+    context.clock.advance(60_000);
+    expect(context.markActivity).toHaveBeenCalledTimes(2);
+
+    await context.store.leave();
+    context.clock.advance(180_000);
+    expect(context.markActivity).toHaveBeenCalledTimes(2);
+  });
+
+  it("a_remote_screen_share_is_the_first_tile", async () => {
+    const context = setup({ active: [makeCall()] });
+    const room = await connected(context);
+
+    room.emit({
+      type: "tracks",
+      tiles: [
+        { key: "staff-1:camera", userId: STAFF_ME.id, isLocal: true, kind: "camera", micOn: true, camOn: true },
+        { key: "staff-2:camera", userId: STAFF_CALLER.id, isLocal: false, kind: "camera", micOn: true, camOn: false },
+        { key: "staff-2:screen", userId: STAFF_CALLER.id, isLocal: false, kind: "screen", micOn: true, camOn: true },
+      ],
+    });
+
+    const tiles = context.store.getSnapshot().tiles;
+    expect(tiles[0]).toMatchObject({ key: "staff-2:screen", kind: "screen", isLocal: false, name: "Anna Test" });
+    expect(tiles.map((tile) => tile.key)).toEqual(["staff-2:screen", "staff-2:camera", "staff-1:camera"]);
+    expect(tiles[2]).toMatchObject({ name: "Boris Test", role: "patient_manager", isLocal: true });
+  });
+
+  it("a_refused_camera_still_allows_microphone_only", async () => {
+    const context = setup({
+      active: [makeCall()],
+      onRoom: (room) => room.setCamera.mockRejectedValue(new DOMException("denied", "NotAllowedError")),
+    });
+    await context.store.openPrejoin("call-1");
+    await context.store.enter({ mic: true, cam: true, camDeviceId: "cam-1" });
+    await flush();
+
+    const snapshot = context.store.getSnapshot();
+    expect(context.rooms[0].setCamera).toHaveBeenCalledWith(true, "cam-1");
+    expect(snapshot.phase).toBe("connected");
+    expect(snapshot.micOn).toBe(true);
+    expect(snapshot.camOn).toBe(false);
+    expect(snapshot.error).toBeNull();
+  });
+
+  it("both refused devices keep the prejoin without a join", async () => {
+    const context = setup({
+      active: [makeCall()],
+      onRoom: (room) => {
+        room.setCamera.mockRejectedValue(new DOMException("denied", "NotAllowedError"));
+        room.setMicrophone.mockRejectedValue(new DOMException("denied", "NotAllowedError"));
+      },
+    });
+    await context.store.openPrejoin("call-1");
+    await context.store.enter({ mic: true, cam: true });
+    await flush();
+
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.error).toBe("device_denied");
+    expect(snapshot.phase).toBe("prejoin");
+    expect(context.api.joinVideoCall).not.toHaveBeenCalled();
+  });
+
+  it("entering with both off needs no device", async () => {
+    const context = setup({ active: [makeCall()] });
+    await context.store.openPrejoin("call-1");
+    await context.store.enter({ mic: false, cam: false });
+    await flush();
+
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.phase).toBe("connected");
+    expect(snapshot.micOn).toBe(false);
+    expect(snapshot.camOn).toBe(false);
+    expect(context.rooms[0].setMicrophone).not.toHaveBeenCalledWith(true, expect.anything());
+    expect(context.rooms[0].setCamera).not.toHaveBeenCalledWith(true, expect.anything());
+  });
+
+  it("a_decline_from_the_other_side_ends_with_a_named_notice", async () => {
+    // I (Boris) call Petra and wait in the call; she declines.
+    const mine = makeCall({
+      initiator_user_id: STAFF_ME.id,
+      staff_joined_at: null,
+      participants: [person(STAFF_ME, true, "invited"), person(PATIENT, false, "invited")],
+    });
+    const context = setup({ active: [mine] });
+    const room = await connected(context);
+
+    context.server.active = [];
+    context.server.calls.set("call-1", {
+      ...mine,
+      state: "ended",
+      end_reason: "declined",
+      ended_at: "2026-12-13T10:00:20Z",
+      participants: [person(STAFF_ME, true, "left"), person(PATIENT, false, "declined")],
+      can_end: false,
+    });
+    context.store.onRealtimeEvent("call-1");
+    await flush();
+    await flush();
+
+    const snapshot = context.store.getSnapshot();
+    expect(room.disconnect).toHaveBeenCalledTimes(1);
+    expect(snapshot.phase).toBe("idle");
+    expect(snapshot.call).toBeNull();
+    expect(snapshot.notice).toEqual({ kind: "declined", name: "Petra Test" });
+    expect(context.storage.values.has(STORAGE_KEY)).toBe(false);
+    expect(context.api.leaveVideoCall).not.toHaveBeenCalled();
+  });
+
+  it("a dropped connection offers the open call again", async () => {
+    const context = setup({ active: [makeCall()] });
+    const room = await connected(context);
+    context.server.active = [makeCall({ state: "active" })];
+
+    room.emit({ type: "connection", state: "reconnecting" });
+    expect(context.store.getSnapshot().phase).toBe("reconnecting");
+    room.emit({ type: "connection", state: "disconnected", reason: "SIGNAL_CLOSE" });
+    await flush();
+    await flush();
+
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.phase).toBe("idle");
+    expect(snapshot.resumable?.id).toBe("call-1");
+    expect(snapshot.error).toBe("connect_failed");
+    expect(snapshot.notice).toBeNull();
+    expect(room.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_full_room_is_reported_as_call_full", async () => {
+    const context = setup({ active: [makeCall()] });
+    context.api.joinVideoCall.mockRejectedValueOnce(apiError(409, "video_call_full"));
+    await context.store.openPrejoin("call-1");
+    await context.store.enter({ mic: true, cam: true });
+    await flush();
+
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.error).toBe("call_full");
+    expect(snapshot.phase).toBe("prejoin");
+    expect(context.rooms[0].connect).not.toHaveBeenCalled();
+    // Camera and microphone taken for the attempt are released.
+    expect(context.rooms[0].disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("devices_are_listed_for_the_prejoin_and_switchable_in_the_call", async () => {
+    const context = setup({ active: [makeCall()] });
+    await context.store.openPrejoin("call-1");
+    await context.store.loadDevices();
+    expect(context.store.getSnapshot().devices).toEqual({
+      cameras: [
+        { id: "cam-1", label: "Front camera" },
+        { id: "cam-2", label: "USB camera" },
+      ],
+      microphones: [{ id: "mic-1", label: "Built-in microphone" }],
+    });
+
+    await context.store.enter({ mic: true, cam: true, micDeviceId: "mic-1", camDeviceId: "cam-1" });
+    await flush();
+    const room = context.rooms[0];
+    expect(room.setMicrophone).toHaveBeenCalledWith(true, "mic-1");
+    await context.store.switchDevice("camera", "cam-2");
+    expect(room.switchDevice).toHaveBeenCalledWith("camera", "cam-2");
+
+    // The camera turned on again uses the chosen device.
+    await context.store.toggleCam();
+    expect(context.store.getSnapshot().camOn).toBe(false);
+    await context.store.toggleCam();
+    expect(room.setCamera).toHaveBeenLastCalledWith(true, "cam-2");
+    expect(context.store.getSnapshot().camOn).toBe(true);
+  });
+
+  it("blocked_audio_is_flagged_and_cleared_by_enable_audio", async () => {
+    const context = setup({ active: [makeCall()] });
+    const room = await connected(context);
+
+    room.emit({ type: "audio", blocked: true });
+    expect(context.store.getSnapshot().audioBlocked).toBe(true);
+
+    await context.store.enableAudio();
+    expect(room.startAudio).toHaveBeenCalledTimes(1);
+    expect(context.store.getSnapshot().audioBlocked).toBe(false);
+  });
+
+  it("screen_sharing_is_off_where_the_browser_has_none", async () => {
+    const context = setup({ active: [makeCall()], canShareScreen: false });
+    expect(context.store.getSnapshot().canShareScreen).toBe(false);
+    const room = await connected(context);
+
+    await context.store.toggleScreenShare();
+    expect(room.setScreenShare).not.toHaveBeenCalled();
+    expect(context.store.getSnapshot().sharing).toBe(false);
+
+    const desktop = setup({ active: [makeCall()], canShareScreen: true });
+    expect(desktop.store.getSnapshot().canShareScreen).toBe(true);
+    const desktopRoom = await connected(desktop);
+    await desktop.store.toggleScreenShare();
+    expect(desktopRoom.setScreenShare).toHaveBeenCalledWith(true);
+    expect(desktop.store.getSnapshot().sharing).toBe(true);
+  });
+
+  it("a_late_refresh_does_not_bring_a_left_call_back", async () => {
+    const context = setup({ active: [makeCall()] });
+    await connected(context);
+    const late = deferred<VideoCall[]>();
+    context.api.fetchActiveVideoCalls.mockReturnValueOnce(late.promise);
+
+    const refresh = context.store.refresh();
+    await context.store.leave();
+    // The server's answer from before the leave: I am still present.
+    late.resolve([
+      makeCall({
+        state: "active",
+        participants: [person(STAFF_CALLER, true, "present"), person(STAFF_ME, true, "present")],
+      }),
+    ]);
+    await refresh;
+    await flush();
+
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.phase).toBe("idle");
+    expect(snapshot.call).toBeNull();
+    expect(snapshot.resumable).toBeNull();
+  });
+
+  it("a_connect_that_finishes_after_leave_is_dropped", async () => {
+    const connect = deferred<undefined>();
+    const context = setup({ active: [makeCall()], onRoom: (room) => room.connect.mockReturnValueOnce(connect.promise) });
+    await context.store.openPrejoin("call-1");
+    const enter = context.store.enter({ mic: true, cam: false });
+    await flush();
+    expect(context.store.getSnapshot().phase).toBe("connecting");
+
+    await context.store.leave();
+    connect.resolve(undefined);
+    await enter;
+    await flush();
+
+    expect(context.store.getSnapshot().phase).toBe("idle");
+    expect(context.phases).not.toContain("connected");
+    expect(context.rooms[0].disconnect).toHaveBeenCalled();
+    expect(context.storage.values.has(STORAGE_KEY)).toBe(false);
+  });
+
+  it("a second enter while the first runs is ignored", async () => {
+    const context = setup({ active: [makeCall()] });
+    await context.store.openPrejoin("call-1");
+    await Promise.all([context.store.enter({ mic: true, cam: true }), context.store.enter({ mic: true, cam: true })]);
+    await flush();
+    expect(context.rooms).toHaveLength(1);
+    expect(context.api.joinVideoCall).toHaveBeenCalledTimes(1);
+    expect(context.store.getSnapshot().phase).toBe("connected");
+  });
+
+  it("the snapshot keeps its identity until something changes", async () => {
+    const context = setup({ active: [makeCall()] });
+    const before = context.store.getSnapshot();
+    expect(context.store.getSnapshot()).toBe(before);
+    await context.store.refresh();
+    const after = context.store.getSnapshot();
+    expect(after).not.toBe(before);
+    expect(context.store.getSnapshot()).toBe(after);
+  });
+});

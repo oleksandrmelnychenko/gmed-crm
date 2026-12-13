@@ -72,6 +72,8 @@ export interface User {
   patients?: PortalPatient[];
   /** Sign-out after this many minutes without input (CEO setting; 0 = off). */
   idle_logout_minutes?: number | null;
+  /** The server has a media server configured: video calls can be used. */
+  video_calls_enabled?: boolean;
 }
 
 /** Why the last session ended in this tab (null: never signed out here). */
