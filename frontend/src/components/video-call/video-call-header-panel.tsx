@@ -70,7 +70,8 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
           reconnecting ? "bg-amber-500" : inCall && !ringingOut ? "bg-emerald-500" : "bg-muted-foreground",
         )}
       />
-      <span title={name} className="max-w-[4.5rem] truncate text-[13px] font-medium text-foreground sm:max-w-[7rem] 2xl:max-w-[10rem]">
+      {/* Below `sm` read out only: shown, it pushed the portal's 360 px bar over its edge (the mini window names the person). */}
+      <span title={name} className="sr-only text-[13px] font-medium text-foreground sm:not-sr-only sm:max-w-[7rem] sm:truncate 2xl:max-w-[10rem]">
         {name}
       </span>
       {ringingOut ? (
