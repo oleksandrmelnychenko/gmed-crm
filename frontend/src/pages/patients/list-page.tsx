@@ -316,6 +316,11 @@ function PatientsPageContent() {
     if (!accessTarget) return;
     setExpandedPatientIds((current) => new Set(current).add(accessTarget.id));
   }, [accessTarget]);
+  // «Запросы пациентов» opens a fresh list: rows opened before stay closed
+  // (owner 2026-12-13: the request list came up with every login row open).
+  useEffect(() => {
+    if (openRequestsOnly) setExpandedPatientIds(new Set());
+  }, [openRequestsOnly]);
   const rowExpansion = useMemo(
     () => ({
       isExpanded: (patientId: string) => expandedPatientIds.has(patientId),

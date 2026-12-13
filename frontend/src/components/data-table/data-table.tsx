@@ -264,6 +264,13 @@ function useDataTableContent<T>({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowHeight,
+    // A measured height belongs to its row, not to a position: a new row list
+    // (filter, «Запросы пациентов») must not inherit an opened row's height,
+    // which left an empty band between rows (owner 2026-12-13).
+    getItemKey: (index) => {
+      const row = rows[index];
+      return row === undefined ? index : rowId(row);
+    },
     overscan,
   });
 

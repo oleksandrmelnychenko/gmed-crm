@@ -126,7 +126,13 @@ export function PatientsTableSurface({
         onRowClick={(patient) => onOpenPatient(patient.id)}
         loading={loading}
         emptyState={<span className="text-sm text-muted-foreground">{emptyLabel}</span>}
-        className="min-h-[400px] rounded-none border-0 shadow-none"
+        // A short list (open requests, birthdays) ends under its last row; only the
+        // split pane beside the table needs the height (owner 2026-12-13).
+        className={
+          viewMode === "split" && detailOpen
+            ? "min-h-[400px] rounded-none border-0 shadow-none"
+            : "rounded-none border-0 shadow-none"
+        }
         footer={
           <div className="flex items-center justify-between">
             <span className="tabular-nums">
