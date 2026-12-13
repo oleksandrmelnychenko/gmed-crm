@@ -104,8 +104,9 @@ impl VideoService {
         let answer = self
             .twirp("ListRooms", json!({}), json!({ "roomList": true }))
             .await?;
+        // ListRooms has no "unknown" case: a 404 is a fault, never "no rooms".
         let Answer::Body(value) = answer else {
-            return Ok(Vec::new());
+            return Err(LiveKitError::Status(404));
         };
         let Some(rooms) = array_field(&value, "rooms")? else {
             return Ok(Vec::new());
@@ -414,6 +415,12 @@ mod tests {
             video.delete_room(ROOM).await,
             Err(LiveKitError::Status(401))
         );
+        fake.answer(
+            "ListRooms",
+            404,
+            r#"{"code":"not_found","msg":"requested room does not exist"}"#,
+        );
+        assert_eq!(video.list_rooms().await, Err(LiveKitError::Status(404)));
         fake.answer("ListRooms", 500, "oops");
         assert_eq!(video.list_rooms().await, Err(LiveKitError::Status(500)));
         fake.answer("ListParticipants", 200, "not json");
