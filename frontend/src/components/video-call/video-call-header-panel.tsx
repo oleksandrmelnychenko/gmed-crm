@@ -20,9 +20,12 @@ import { useCallClock, useCallScreen } from "./video-call-provider";
 
 /**
  * The call in the top bar: who, how long, and the controls. Its footprint is
- * fixed per breakpoint so the bar never grows or wraps: below `sm` only name,
- * duration, «Развернуть» and «Выйти»; up to `2xl` icon buttons named by
- * their tooltip; from `2xl` the buttons carry their words.
+ * fixed per breakpoint so the bar never grows or wraps: below `sm` only
+ * duration, «Развернуть» and «Выйти»; the name is shown from `xl` (below it
+ * is read out, the mini window shows it); up to 1800 px
+ * icon buttons named by their tooltip; from 1800 px the buttons carry their
+ * words (at 1536 px, `2xl`, the worded panel squeezed the logo while sharing:
+ * live run 2026-12-14).
  */
 export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; now: number }) {
   const { snapshot, actions, texts } = screen;
@@ -70,8 +73,8 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
           reconnecting ? "bg-amber-500" : inCall && !ringingOut ? "bg-emerald-500" : "bg-muted-foreground",
         )}
       />
-      {/* Below `sm` read out only: shown, it pushed the portal's 360 px bar over its edge (the mini window names the person). */}
-      <span title={name} className="sr-only text-[13px] font-medium text-foreground sm:not-sr-only sm:max-w-[7rem] sm:truncate 2xl:max-w-[10rem]">
+      {/* Below `xl` read out only: shown, it squeezed the logo off the 1024 px staff bar and pushed the portal's 360 px bar over its edge (the mini window names the person). */}
+      <span title={name} className="sr-only text-[13px] font-medium text-foreground xl:not-sr-only xl:max-w-[7rem] xl:truncate min-[1800px]:max-w-[10rem]">
         {name}
       </span>
       {ringingOut ? (
@@ -79,7 +82,7 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
       ) : reconnecting ? (
         <span title={texts.reconnecting} className="flex shrink-0 items-center gap-1 text-[12px] text-muted-foreground">
           <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
-          <span className="sr-only 2xl:not-sr-only">{texts.reconnecting}</span>
+          <span className="sr-only min-[1800px]:not-sr-only">{texts.reconnecting}</span>
         </span>
       ) : snapshot.phase === "connected" ? (
         <span className="min-w-[5ch] shrink-0 font-mono text-[12px] tabular-nums text-muted-foreground">
@@ -173,10 +176,10 @@ function PanelButton({
       title={label}
       aria-label={label}
       onClick={onClick}
-      className={cn("h-8 min-w-8 px-1.5 2xl:px-2", muted && "text-muted-foreground", className)}
+      className={cn("h-8 min-w-8 px-1.5 min-[1800px]:px-2", muted && "text-muted-foreground", className)}
     >
       {icon}
-      <span className="hidden 2xl:inline">{label}</span>
+      <span className="hidden min-[1800px]:inline">{label}</span>
     </Button>
   );
 }

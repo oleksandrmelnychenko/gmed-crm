@@ -38,9 +38,12 @@ describe("VideoCallHeaderPanelView", () => {
   it("shows the other person, the duration and every control while connected", () => {
     const html = panel();
     expect(html).toContain("Probe Patientin");
-    // Below `sm` the name is read out only: shown, it pushed the 360 px portal bar over its edge (live run 2026-12-14).
-    expect(html).toMatch(/<span title="Probe Patientin" class="sr-only [^"]*sm:not-sr-only[^"]*">Probe Patientin<\/span>/);
+    // Below `xl` the name is read out only: shown, it squeezed the logo off the 1024 px staff bar (live run 2026-12-14).
+    expect(html).toMatch(/<span title="Probe Patientin" class="sr-only [^"]*xl:not-sr-only[^"]*">Probe Patientin<\/span>/);
     expect(html).toContain("01:05");
+    // Worded buttons only from 1800 px: at 1536 they squeezed the logo while sharing (live run 2026-12-14).
+    expect(html).toContain('<span class="hidden min-[1800px]:inline">Выйти</span>');
+    expect(html).not.toContain("2xl:");
     expect(buttonNames(html)).toEqual(
       expect.arrayContaining(["Микрофон", "Камера", "Экран", "Развернуть", "Выйти"]),
     );

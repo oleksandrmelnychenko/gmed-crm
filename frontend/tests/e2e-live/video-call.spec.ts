@@ -29,6 +29,8 @@ const STAFF_EMAILS = process.env.VIDEO_STAFF_EMAILS ?? "";
 const SHOTS_DIR = process.env.VIDEO_SHOTS_DIR ?? "";
 
 const DESKTOP = { width: 1280, height: 800 };
+/** The staff widths of check (d); the panel shows its words from 1800 px. */
+const BAR_WIDTHS = [1024, 1280, 1536, 1800];
 
 test.use({
   ...(process.env.E2E_CHANNEL ? { channel: process.env.E2E_CHANNEL } : {}),
@@ -152,7 +154,16 @@ async function barMetrics(page: Page) {
   return topBar(page).evaluate((header) => {
     const panelNode = header.querySelector('[data-testid="video-call-panel"]');
     const rect = panelNode?.getBoundingClientRect();
+    // The left group (menu button + GMED wordmark) may shrink (`min-w-0`): then
+    // its content spills under the right side without any scroll overflow of the bar.
+    const left = header.firstElementChild as HTMLElement | null;
+    const leftContentRight = left
+      ? Math.max(...[...left.querySelectorAll("button, svg")].map((node) => node.getBoundingClientRect().right))
+      : 0;
     return {
+      leftScrollWidth: left?.scrollWidth ?? 0,
+      leftClientWidth: left?.clientWidth ?? 0,
+      leftContentRight,
       scrollWidth: header.scrollWidth,
       clientWidth: header.clientWidth,
       height: header.getBoundingClientRect().height,
@@ -196,13 +207,31 @@ async function expectNoLiveCapture(page: Page, label: string, timeout = 15_000) 
   expect(taken, `${label}: the page did take camera and microphone`).toBeGreaterThan(0);
 }
 
-/** The manager's bar and panel at one width: no overflow, the idle height, inside the window. */
-async function expectBarFits(page: Page, width: number, idleHeight: number | undefined, label: string) {
+type BarMetrics = Awaited<ReturnType<typeof barMetrics>>;
+
+/**
+ * The bar and panel at one width during the call, against the same bar idle:
+ * no overflow, the left group (menu button + logo) squeezed no more than idle
+ * and clear of the panel, the idle height, the panel inside the window.
+ */
+async function expectBarFits(
+  page: Page,
+  width: number,
+  idle: BarMetrics | undefined,
+  label: string,
+  { leftGroup = true }: { leftGroup?: boolean } = {},
+) {
   await page.setViewportSize({ width, height: DESKTOP.height });
   await expect(panel(page)).toBeVisible();
   const metrics = await barMetrics(page);
+  await shot(page, `bar-${label.replace(/\W+/g, "-")}-${width}.png`);
+  const idleSqueeze = idle ? Math.max(0, idle.leftScrollWidth - idle.leftClientWidth) : 0;
   expect(metrics.scrollWidth, `${label} at ${width}: no overflow`).toBeLessThanOrEqual(metrics.clientWidth + 1);
-  expect(metrics.height, `${label} at ${width}: same height as idle`).toBe(idleHeight);
+  if (leftGroup) {
+    expect(metrics.leftScrollWidth - metrics.leftClientWidth, `${label} at ${width}: menu button and logo squeezed no more than idle`).toBeLessThanOrEqual(idleSqueeze + 1);
+    expect(metrics.leftContentRight, `${label} at ${width}: menu button and logo left of the panel`).toBeLessThanOrEqual(metrics.panelLeft ?? Infinity);
+  }
+  expect(metrics.height, `${label} at ${width}: same height as idle`).toBe(idle?.height);
   expect(metrics.panelLeft ?? -1, `${label} at ${width}: panel inside the window`).toBeGreaterThanOrEqual(0);
   expect(metrics.panelRight ?? Infinity, `${label} at ${width}: panel inside the window`).toBeLessThanOrEqual(metrics.viewport);
 }
@@ -270,21 +299,20 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
     expect(me.video_calls_enabled, "/me on the local backend enables video").toBe(true);
     expect(await activeCalls(pm), "no call left over from an earlier run").toEqual([]);
 
-    // Idle top-bar heights on the pages the call is measured on.
-    const idleHeights = new Map<number, number>();
-    for (const width of [1024, 1280, 1536]) {
+    // The idle top bars on the pages the call is measured on.
+    const idleBars = new Map<number, BarMetrics>();
+    for (const width of BAR_WIDTHS) {
       await pm.setViewportSize({ width, height: DESKTOP.height });
       await expect(topBar(pm)).toBeVisible();
       const idle = await barMetrics(pm);
       expect(idle.scrollWidth, `idle manager bar at ${width}: no overflow`).toBeLessThanOrEqual(idle.clientWidth + 1);
-      idleHeights.set(width, idle.height);
+      idleBars.set(width, idle);
     }
     await pm.setViewportSize(DESKTOP);
-    await pt.setViewportSize({ width: 360, height: 760 });
+    await pt.setViewportSize({ width: 360, height: DESKTOP.height });
     await expect(topBar(pt)).toBeVisible();
     const patientIdle = await barMetrics(pt);
     expect(patientIdle.scrollWidth, "idle patient bar at 360: no overflow").toBeLessThanOrEqual(patientIdle.clientWidth + 1);
-    const patientIdleHeight = patientIdle.height;
     await pt.setViewportSize(DESKTOP);
 
     await connectCall(pm, pt);
@@ -315,9 +343,11 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
     // 5. «Экран»: the patient gets a screen tile.
     await panel(pm).getByRole("button", { name: RU.screen }).click();
     await expect(panel(pm).getByRole("button", { name: RU.stop_sharing })).toBeVisible({ timeout: 20_000 });
+    // (d) The widest panels: sharing at 1536 (icons) and at 1800 (worded buttons).
+    for (const width of [1536, 1800]) {
+      await expectBarFits(pm, width, idleBars.get(width), "manager bar while sharing");
+    }
     await shot(pm, "4-manager-sharing-screen.png");
-    // (d) The widest panel: sharing at 1536.
-    await expectBarFits(pm, 1536, idleHeights.get(1536), "manager bar while sharing");
     await pm.setViewportSize(DESKTOP);
     await miniWindow(pt).getByRole("button", { name: RU.expand }).click();
     const patientOverlay = pt.getByTestId("video-call-overlay");
@@ -335,11 +365,12 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
     await expectPlaying(miniWindow(pt).locator("video"), "patient sees the manager's camera after the share");
 
     // (d) The top bar neither wraps nor overflows during the call.
-    for (const width of [1024, 1280, 1536]) {
-      await expectBarFits(pm, width, idleHeights.get(width), "manager bar");
+    for (const width of BAR_WIDTHS) {
+      await expectBarFits(pm, width, idleBars.get(width), "manager bar");
     }
     await pm.setViewportSize(DESKTOP);
-    await expectBarFits(pt, 360, patientIdleHeight, "patient bar");
+    // The portal's logo at 360 px is the open case of the fixme test at the end.
+    await expectBarFits(pt, 360, patientIdle, "patient bar", { leftGroup: false });
     await pt.setViewportSize(DESKTOP);
 
     // 6. (b) With a form dialog of the app open, the mini window's «Выйти» still works.
@@ -356,6 +387,8 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
     await expect(pt.getByText(RU.staff_left)).toBeVisible();
     await expect.poll(() => activeCalls(pm), { timeout: 30_000 }).toEqual([]);
     await expect.poll(() => activeCalls(pt), { timeout: 30_000 }).toEqual([]);
+    // Nothing to return to for the manager either.
+    await expect(panel(pm)).toHaveCount(0);
 
     expect(
       consoleErrors.filter((line) => /livekit|webrtc|RTCPeerConnection|\bICE\b/i.test(line)),
@@ -388,11 +421,32 @@ test.fixme("the staff top bar still fits a call when eight colleagues are online
     await expect
       .poll(() => topBar(manager.page).locator("[data-online-avatar]").count(), { timeout: 30_000 })
       .toBeGreaterThanOrEqual(7);
-    for (const width of [1024, 1280, 1536]) {
+    for (const width of BAR_WIDTHS) {
       await manager.page.setViewportSize({ width, height: DESKTOP.height });
       const metrics = await barMetrics(manager.page);
       expect.soft(metrics.scrollWidth, `crowded manager bar at ${width}: no overflow`).toBeLessThanOrEqual(metrics.clientWidth + 1);
     }
+  } finally {
+    await manager.context.close();
+    await patient.context.close();
+  }
+});
+
+// Open: at 360 px the portal top bar (bell, theme, DE/RU/EN/ES) leaves no room for
+// the logo next to the call panel (portal top bar, outside the video-call files).
+test.fixme("the portal top bar keeps its logo next to a call at 360 px", async ({ browser }) => {
+  test.setTimeout(240_000);
+  requireLocalStack();
+  const manager = await signIn(browser, PM_EMAIL);
+  const patient = await signIn(browser, PATIENT_EMAIL);
+  try {
+    await patient.page.goto("/");
+    await patient.page.setViewportSize({ width: 360, height: DESKTOP.height });
+    await expect(topBar(patient.page)).toBeVisible();
+    const idle = await barMetrics(patient.page);
+    await patient.page.setViewportSize(DESKTOP);
+    await connectCall(manager.page, patient.page);
+    await expectBarFits(patient.page, 360, idle, "patient bar");
   } finally {
     await manager.context.close();
     await patient.context.close();
