@@ -4,6 +4,11 @@ import { getAccessToken } from "@/lib/api";
 
 const ACCESS_TOKEN_KEY = "gmed_access_token";
 const STORAGE_PREFIX = "gmed:secure";
+/**
+ * Per-user view preferences (list filters, table columns and sort): no free
+ * text, kept across sign-out so the next sign-in finds them (owner 2026-12-13).
+ */
+const PREFERENCE_PREFIX = "gmed:prefs";
 
 type Wrapper<T> = {
   v: number;
@@ -27,8 +32,8 @@ function currentUserScope(): string {
   return decodeJwtSub(getAccessToken()) ?? "anon";
 }
 
-function buildKey(scope: string, userId: string, schemaVersion: number) {
-  return `${STORAGE_PREFIX}:${userId}:v${schemaVersion}:${scope}`;
+function buildKey(scope: string, userId: string, schemaVersion: number, prefix = STORAGE_PREFIX) {
+  return `${prefix}:${userId}:v${schemaVersion}:${scope}`;
 }
 
 function readSnapshot<T>(
@@ -67,6 +72,34 @@ function writeSnapshot<T>(storageKey: string, schemaVersion: number, value: T) {
   }
 }
 
+/** Reads the signed-in user's view preference for `scopeKey`, or null. */
+export function readUserPreference<T>(
+  scopeKey: string,
+  schemaVersion: number,
+  validate?: (value: unknown) => value is T,
+): T | null {
+  return readSnapshot<T>(
+    buildKey(scopeKey, currentUserScope(), schemaVersion, PREFERENCE_PREFIX),
+    schemaVersion,
+    validate,
+  );
+}
+
+/** Stores a view preference for `scopeKey` under the signed-in user; null removes it. */
+export function writeUserPreference<T>(scopeKey: string, schemaVersion: number, value: T | null) {
+  const storageKey = buildKey(scopeKey, currentUserScope(), schemaVersion, PREFERENCE_PREFIX);
+  if (value === null) {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.removeItem(storageKey);
+    } catch {
+      // storage disabled — silent
+    }
+    return;
+  }
+  writeSnapshot(storageKey, schemaVersion, value);
+}
+
 export type SecurePersistedOptions<T> = {
   /** Bump when the shape changes; old data is dropped. */
   schemaVersion: number;
@@ -77,6 +110,11 @@ export type SecurePersistedOptions<T> = {
   redact?: (value: T) => T;
   /** Type-guard to validate shape of stored data on read. */
   validate?: (value: unknown) => value is T;
+  /**
+   * A view preference without free text (list filters): stored under
+   * `gmed:prefs`, which sign-out keeps.
+   */
+  keepOnSignOut?: boolean;
 };
 
 /**
@@ -95,11 +133,12 @@ export function useSecurePersistedState<T>(
   initial: T,
   options: SecurePersistedOptions<T>,
 ): [T, (value: T | ((prev: T) => T)) => void] {
-  const { schemaVersion, redact, validate } = options;
+  const { schemaVersion, redact, validate, keepOnSignOut } = options;
+  const prefix = keepOnSignOut ? PREFERENCE_PREFIX : STORAGE_PREFIX;
   const [userScope, setUserScope] = useState(() => currentUserScope());
   const storageKey = useMemo(
-    () => buildKey(scopeKey, userScope, schemaVersion),
-    [scopeKey, schemaVersion, userScope],
+    () => buildKey(scopeKey, userScope, schemaVersion, prefix),
+    [prefix, scopeKey, schemaVersion, userScope],
   );
 
   const [state, setState] = useState<T>(() => {
@@ -120,13 +159,13 @@ export function useSecurePersistedState<T>(
       const nextScope = currentUserScope();
       if (nextScope === userScope) return;
       setUserScope(nextScope);
-      const nextKey = buildKey(scopeKey, nextScope, schemaVersion);
+      const nextKey = buildKey(scopeKey, nextScope, schemaVersion, prefix);
       const stored = readSnapshot<T>(nextKey, schemaVersion, validate);
       setState(stored ?? initial);
     };
     window.addEventListener("storage", handler);
     return () => window.removeEventListener("storage", handler);
-  }, [initial, scopeKey, schemaVersion, userScope, validate]);
+  }, [initial, prefix, scopeKey, schemaVersion, userScope, validate]);
 
   const update = useCallback((value: T | ((prev: T) => T)) => {
     setState((prev) => (typeof value === "function" ? (value as (p: T) => T)(prev) : value));
@@ -135,7 +174,7 @@ export function useSecurePersistedState<T>(
   return [state, update];
 }
 
-/** Wipe every securely persisted entry — call on explicit logout. */
+/** Wipe every securely persisted entry — call on explicit logout. View preferences (`gmed:prefs`) stay. */
 export function clearSecurePersistedState() {
   if (typeof window === "undefined") return;
   const keysToRemove: string[] = [];

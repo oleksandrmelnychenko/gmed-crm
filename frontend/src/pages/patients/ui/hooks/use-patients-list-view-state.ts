@@ -102,7 +102,7 @@ export function usePatientsListViewState() {
       providerId: DEFAULT_FILTERS.providerId,
       doctorId: DEFAULT_FILTERS.doctorId,
     },
-    { schemaVersion: 1, validate: isValidPersistedFilters },
+    { schemaVersion: 1, validate: isValidPersistedFilters, keepOnSignOut: true },
   );
   const [filters, setFiltersState] = useState<PatientFilters>(() =>
     resolveInitialPatientFilters(searchParams, persistedFilters),

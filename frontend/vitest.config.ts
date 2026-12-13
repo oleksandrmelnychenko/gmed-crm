@@ -11,7 +11,7 @@ export default defineConfig({
     },
   },
   test: {
-    setupFiles: ["./src/test/i18n-setup.ts"],
+    setupFiles: ["./src/test/i18n-setup.ts", "./src/test/view-preferences-setup.ts"],
     exclude: [...configDefaults.exclude, "tests/e2e/**", "tests/e2e-live/**"],
   },
 });

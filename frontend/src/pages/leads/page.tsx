@@ -537,6 +537,7 @@ function useLeadsPageContent() {
     },
     {
       schemaVersion: 2,
+      keepOnSignOut: true,
       validate: (value): value is PersistedLeadFilters =>
         Boolean(value) &&
         typeof value === "object" &&

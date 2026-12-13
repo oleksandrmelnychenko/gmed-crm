@@ -1724,6 +1724,35 @@ function providerPeopleFiltersEqual(
   );
 }
 
+
+const PERSISTED_PROVIDER_FILTER_KEYS = [
+  "providerType",
+  "activeOnly",
+  "hasContract",
+  "taxonomyNodeId",
+  "taxonomyAttributeKey",
+  "taxonomyAttributeValue",
+  "internalRatingGte",
+  "specializations",
+  "insuranceProvider",
+] as const satisfies readonly (keyof ProviderFilters)[];
+
+type PersistedProviderFilters = Pick<ProviderFilters, (typeof PERSISTED_PROVIDER_FILTER_KEYS)[number]>;
+
+function pickPersistedProviderFilters(filters: ProviderFilters): PersistedProviderFilters {
+  return {
+    providerType: filters.providerType,
+    activeOnly: filters.activeOnly,
+    hasContract: filters.hasContract,
+    taxonomyNodeId: filters.taxonomyNodeId,
+    taxonomyAttributeKey: filters.taxonomyAttributeKey,
+    taxonomyAttributeValue: filters.taxonomyAttributeValue,
+    internalRatingGte: filters.internalRatingGte,
+    specializations: filters.specializations,
+    insuranceProvider: filters.insuranceProvider,
+  };
+}
+
 function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}) {
   const { providerLoadErrorMessage } = useProviderListLabels();
   const { taxonomyAttributeLabel } = useLanguageHelpers();
@@ -1795,37 +1824,35 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
     readProviderPeopleFilters(searchParams, permissions.forceNonMedical),
   );
   const [peopleVersion, setPeopleVersion] = useState(0);
-  type PersistedProviderFilters = Pick<
-    ProviderFilters,
-    "providerType" | "activeOnly" | "hasContract"
-  >;
+  // Every toolbar choice comes back at the next visit and after signing in
+  // again (owner 2026-12-13: «вибрав медичний … щоб ці фільтра одразу і були»).
+  // The typed search is not stored.
   const persistedDefaults: PersistedProviderFilters = {
+    ...pickPersistedProviderFilters(DEFAULT_FILTERS),
     providerType: permissions.forceNonMedical ? "non_medical" : DEFAULT_FILTERS.providerType,
-    activeOnly: DEFAULT_FILTERS.activeOnly,
-    hasContract: DEFAULT_FILTERS.hasContract,
   };
   const [persistedProviderFilters, setPersistedProviderFilters] =
     useSecurePersistedState<PersistedProviderFilters>(
       "providers.filters",
       persistedDefaults,
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
+        keepOnSignOut: true,
         validate: (value): value is PersistedProviderFilters =>
           Boolean(value) &&
           typeof value === "object" &&
-          typeof (value as Record<string, unknown>).providerType === "string" &&
-          typeof (value as Record<string, unknown>).activeOnly === "string" &&
-          typeof (value as Record<string, unknown>).hasContract === "string",
+          PERSISTED_PROVIDER_FILTER_KEYS.every(
+            (key) => typeof (value as Record<string, unknown>)[key] === "string",
+          ),
       },
     );
   const [filters, setFiltersState] = useState<ProviderFilters>(() => {
     const base: ProviderFilters = {
       ...DEFAULT_FILTERS,
+      ...persistedProviderFilters,
       providerType: permissions.forceNonMedical
         ? "non_medical"
         : persistedProviderFilters.providerType,
-      activeOnly: persistedProviderFilters.activeOnly,
-      hasContract: persistedProviderFilters.hasContract,
     };
     if (typeof window === "undefined") return base;
 
@@ -1869,11 +1896,7 @@ function useProvidersPageContent({ detailRouteId = "" }: ProvidersPageProps = {}
         const next = typeof value === "function"
           ? (value as (p: ProviderFilters) => ProviderFilters)(prev)
           : value;
-        setPersistedProviderFilters({
-          providerType: next.providerType,
-          activeOnly: next.activeOnly,
-          hasContract: next.hasContract,
-        });
+        setPersistedProviderFilters(pickPersistedProviderFilters(next));
         return next;
       });
     },

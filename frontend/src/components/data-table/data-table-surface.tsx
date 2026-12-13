@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type SetStateAction } from "react";
 
 import { WritableScope } from "@/components/read-only-scope";
 import { useLang } from "@/lib/i18n";
@@ -14,6 +14,14 @@ import { applyFilters } from "./filter-logic";
 import { FilterBuilder } from "./filter-builder";
 import { applySort } from "./sort-logic";
 import { SortBuilder } from "./sort-builder";
+import {
+  isPersistableFilter,
+  readTablePreferences,
+  sameSortStack,
+  sameStringList,
+  tablePreferenceScope,
+  writeTablePreferences,
+} from "./table-preferences";
 import type {
   ColumnDef,
   DensityLevel,
@@ -136,7 +144,7 @@ export function DataTableSurface<T>({
   toolbarStart,
   ...tableProps
 }: DataTableSurfaceProps<T>) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const initialFrozenColumns = useMemo(
     () => {
       if (defaultFrozenColumns) return defaultFrozenColumns;
@@ -151,16 +159,34 @@ export function DataTableSurface<T>({
     [columns, defaultFrozenColumns],
   );
 
+  // The view comes back as the user left it, per user and table (owner
+  // 2026-12-13): columns, frozen columns, density, sort and filters.
+  const [preferenceScope] = useState(() =>
+    tablePreferenceScope(
+      tableProps.storageKey,
+      columns.map((column) => column.id),
+      typeof window === "undefined" ? "" : window.location.pathname,
+    ),
+  );
   const [surfaceState, dispatchSurfaceState] = useReducer(
     dataTableSurfaceReducer,
     undefined,
-    (): DataTableSurfaceState => ({
-      density: defaultDensity,
-      filters: [],
-      frozenColumns: initialFrozenColumns.slice(),
-      hiddenColumns: defaultHiddenColumns.slice(),
-      sortStack: defaultSort.slice(),
-    }),
+    (): DataTableSurfaceState => {
+      const stored = readTablePreferences(preferenceScope);
+      const shown = new Set(stored?.shown ?? []);
+      const hidden = defaultHiddenColumns.filter((id) => !shown.has(id));
+      for (const id of stored?.hidden ?? []) {
+        if (!hidden.includes(id)) hidden.push(id);
+      }
+      return {
+        density: stored?.density ?? defaultDensity,
+        // Enum filters hold shown labels: set in another language they match nothing.
+        filters: stored?.filters && stored.lang === lang ? stored.filters : [],
+        frozenColumns: (stored?.frozen ?? initialFrozenColumns).slice(),
+        hiddenColumns: hidden,
+        sortStack: (stored?.sort ?? defaultSort).slice(),
+      };
+    },
   );
   const {
     density,
@@ -193,8 +219,17 @@ export function DataTableSurface<T>({
   );
 
   const effectiveHiddenColumns = useMemo(
-    () => hiddenColumns.filter((id) => visibleColumnIds.has(id)),
-    [hiddenColumns, visibleColumnIds],
+    () =>
+      hiddenColumns.filter(
+        (id) => visibleColumnIds.has(id) && !columns.find((column) => column.id === id)?.required,
+      ),
+    [columns, hiddenColumns, visibleColumnIds],
+  );
+
+  // A filter on a column the table does not show (yet) is left aside.
+  const effectiveFilters = useMemo(
+    () => filters.filter((predicate) => visibleColumnIds.has(predicate.field)),
+    [filters, visibleColumnIds],
   );
 
   const enhancedColumns = useMemo<ColumnDef<T>[]>(() => {
@@ -219,6 +254,29 @@ export function DataTableSurface<T>({
     });
   }, [columns, effectiveFrozenColumns]);
 
+  // The language the filters were set in, not the one shown now.
+  const filtersLangRef = useRef({ filters, lang });
+  useEffect(() => {
+    if (filtersLangRef.current.filters !== filters) {
+      filtersLangRef.current = { filters, lang };
+    }
+    const columnById = new Map(enhancedColumns.map((column) => [column.id, column]));
+    const defaultHidden = new Set(defaultHiddenColumns);
+    const storedFilters = filters.filter((predicate) =>
+      isPersistableFilter(predicate, columnById.get(predicate.field)),
+    );
+    writeTablePreferences(preferenceScope, {
+      lang: filtersLangRef.current.lang,
+      density: density === defaultDensity ? undefined : density,
+      filters: storedFilters.length > 0 ? storedFilters : undefined,
+      frozen: sameStringList(frozenColumns, initialFrozenColumns) ? undefined : frozenColumns,
+      hidden: hiddenColumns.filter((id) => !defaultHidden.has(id)),
+      shown: defaultHiddenColumns.filter((id) => !hiddenColumns.includes(id)),
+      sort: sameSortStack(sortStack, defaultSort) ? undefined : sortStack,
+    });
+    // Columns and defaults only shape what is written; a write follows the user's changes.
+  }, [density, filters, frozenColumns, hiddenColumns, sortStack, preferenceScope]);
+
   const accessors = useMemo(() => {
     const map: Record<string, ColumnDef<T>["accessor"]> = {};
     for (const column of enhancedColumns) {
@@ -235,7 +293,7 @@ export function DataTableSurface<T>({
   }, [enhancedColumns]);
 
   const { visibleRows, filteredCount } = useMemo(() => {
-    const filtered = applyFilters(rows, filters, { accessors });
+    const filtered = applyFilters(rows, effectiveFilters, { accessors });
     const sorted = applySort(filtered, sortStack, { accessors: sortAccessors });
     // Child rows are injected after filtering/sorting so they always stay
     // attached directly under their parent row. The count names the rows
@@ -249,20 +307,20 @@ export function DataTableSurface<T>({
         : sorted,
       filteredCount: sorted.length,
     };
-  }, [accessors, expandRow, filters, rows, sortAccessors, sortStack]);
+  }, [accessors, effectiveFilters, expandRow, rows, sortAccessors, sortStack]);
 
   useEffect(() => {
     onFilteredCountChange?.(filteredCount);
   }, [filteredCount, onFilteredCountChange]);
 
   const viewSorted = sortStack.length > 0;
-  const viewFiltered = filters.length > 0;
+  const viewFiltered = effectiveFilters.length > 0;
   useEffect(() => {
     onViewStateChange?.({ sorted: viewSorted, filtered: viewFiltered });
   }, [onViewStateChange, viewFiltered, viewSorted]);
 
   const paginationResetKey = pagination
-    ? `${pagination.resetKey ?? ""}:${JSON.stringify(filters)}:${JSON.stringify(sortStack)}`
+    ? `${pagination.resetKey ?? ""}:${JSON.stringify(effectiveFilters)}:${JSON.stringify(sortStack)}`
     : "";
   const paginationState = useDataTablePagination(
     visibleRows,
@@ -325,7 +383,7 @@ export function DataTableSurface<T>({
         <FilterBuilder
           columns={enhancedColumns}
           rows={rows}
-          filters={filters}
+          filters={effectiveFilters}
           onChange={setFilters}
           groupLabels={groupLabels}
           translations={{
