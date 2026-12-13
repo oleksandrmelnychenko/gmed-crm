@@ -1,4 +1,5 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
+import { mainDiagnosesFirst } from "@/pages/patients/model/diagnosis-order";
 import { Fragment, useEffect, useState } from "react";
 import { Activity, ClipboardCheck, FlaskConical, Gauge, RefreshCw, ShieldAlert, TestTubes, Flower2, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
 
@@ -205,7 +206,8 @@ function clinicalDate(value: Text): string {
 }
 
 /** A sub-diagnosis follows the diagnosis it belongs to, as in the staff card's tree. */
-function diagnosisTree(items: Diagnosis[]): Diagnosis[] {
+function diagnosisTree(entered: Diagnosis[]): Diagnosis[] {
+  const items = mainDiagnosesFirst(entered);
   const ids = new Set(items.map((item) => item.id));
   const out: Diagnosis[] = [];
   const add = (parent: string | null) => {

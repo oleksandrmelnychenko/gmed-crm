@@ -1,4 +1,5 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
+import { diagnosisKindRank } from "@/pages/patients/model/diagnosis-order";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -1076,8 +1077,7 @@ export function DiagnosisTreeSection({
     }
     // Main diagnoses first, secondary ones below (owner 2026-12-13); the
     // entered order stays within each kind.
-    const rank = (kind: DiagnosisKind) => (kind === "main" ? 0 : kind === "secondary" ? 1 : 2);
-    for (const list of map.values()) list.sort((a, b) => rank(a.kind) - rank(b.kind));
+    for (const list of map.values()) list.sort((a, b) => diagnosisKindRank(a.kind) - diagnosisKindRank(b.kind));
     return map;
   }, [nodes]);
 
