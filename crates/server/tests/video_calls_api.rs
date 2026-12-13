@@ -1863,6 +1863,12 @@ async fn a_closed_cabinet_with_the_kept_chat_still_gets_the_ring_event() {
     let ringing = events_of(&events, "video_call.ringing");
     assert_eq!(ringing.len(), 1, "{events:?}");
     assert_eq!(ringing[0].targets, users(&[case.portal]));
+    // The bell row is written as for any patient.
+    let notices = call_notices(&test.pool, call_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].user_id, case.portal);
+    assert_eq!(notices[0].kind, "video_call_invite");
+    assert_eq!(notices[0].patient_id, Some(case.patient));
     // The call's own end is the marker that closes the replay.
     let (status, _) = call_api(
         &test.app,
@@ -1933,9 +1939,6 @@ async fn a_closed_cabinet_with_the_kept_chat_still_gets_the_ring_event() {
         received[0]["payload"],
         json!({ "kind": "direct", "initiator_user_id": case.manager })
     );
-    // The bell row is written as for any patient.
-    let notices = call_notices(&test.pool, call_id).await;
-    assert!(notices.iter().all(|notice| notice.user_id == case.portal));
 }
 
 #[tokio::test]
@@ -1997,6 +2000,45 @@ async fn the_invitation_email_is_sent_once_per_call() {
         assert!(!content.contains(&room_name(&test.pool, call_id).await));
         assert!(!content.contains(joined["token"].as_str().unwrap()));
     }
+
+    // Two first rings of a new call at the same moment: one e-mail.
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/end"),
+        &case.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, next) = create(&test.app, &case.manager_bearer, case.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{next}");
+    let next_id = call_id_of(&next);
+    tokio::join!(
+        notify::ring(&test.state, next_id, case.manager),
+        notify::ring(&test.state, next_id, case.manager),
+    );
+    let next_key = format!("video-call-invite:{next_id}:{}", case.portal);
+    let sent_for_next = || {
+        fake.received()
+            .iter()
+            .filter(|(headers, _)| {
+                headers
+                    .get("idempotency-key")
+                    .and_then(|value| value.to_str().ok())
+                    == Some(next_key.as_str())
+            })
+            .count()
+    };
+    support::wait_until("the new call's invitation e-mail", || async {
+        sent_for_next() > 0
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(sent_for_next(), 1);
+    assert_eq!(fake.received().len(), 2);
+    assert!(invite_email_sent(&test.pool, next_id, case.portal).await);
 }
 
 #[tokio::test]
