@@ -109,7 +109,7 @@ Approach: the webhook check verifies the JWT in the `Authorization` value (optio
 ### Task 4: Capability, tables, gates
 
 **Files:**
-- Create: `migrations/20261213120000_video_calls.sql`
+- Create: `migrations/20261213200000_video_calls.sql`
 - Modify: `crates/domain/src/access/capabilities.rs`, `docs/backlog/02_rbac-capability-snapshot.md` (regenerated), `docs/backlog/02_rbac-matrix_ua.md`, `frontend/src/lib/permissions.ts`, `frontend/src/lib/permissions.test.ts`, `frontend/src/lib/api/generated-contracts.ts` (regenerated), every other frontend file that pins a role's capability list (`grep -rl "chat\.use" frontend/src`: today also `role-cabinets.ts`, `staff-route-access.ts` and their tests and fixtures), `crates/server/src/auth/middleware.rs`, `crates/server/src/routes/realtime.rs`, `crates/server/src/routes/patient_portal_closure.rs`, `crates/server/src/routes/portal_subscription.rs`, `crates/server/src/audit.rs`
 
 **Migration:**
