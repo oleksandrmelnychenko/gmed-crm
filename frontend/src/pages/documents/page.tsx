@@ -476,6 +476,15 @@ function formatRoleLabel(role: string | null | undefined, lang: Lang) {
   return typeof translated === "string" ? translated : formatUnknownValue(role, tr);
 }
 
+/** Languages of an uploaded document: every ISO 639-1 language, DE/EN/RU first (owner 2026-12-13). */
+function uploadedDocumentLanguages(lang: Lang): string[] {
+  const pinned = ["de", "en", "ru"];
+  const rest = LANGUAGE_OPTIONS.map((item) => item.value)
+    .filter((code) => !pinned.includes(code))
+    .sort((a, b) => formatLanguageLabel(a, lang).localeCompare(formatLanguageLabel(b, lang), lang));
+  return [...pinned, ...rest];
+}
+
 function formatLanguageLabel(language: string | null | undefined, lang: Lang) {
   const normalized = normalizeTemplateLanguage(language) ?? language?.trim().toLowerCase();
   switch (normalized) {
@@ -5865,7 +5874,7 @@ function StaffDocumentsPage({
                         className={selectClassName}
                       >
                         <option value="">{t.common_not_set}</option>
-                        {DOCUMENT_LANGUAGE_OPTIONS.map((language) => (
+                        {uploadedDocumentLanguages(lang).map((language) => (
                           <option key={language} value={language}>
                             {formatLanguageLabel(language, lang)}
                           </option>
@@ -6767,7 +6776,7 @@ function StaffDocumentsPage({
                       missingValueLabel={(value) => formatLanguageLabel(value, lang)}
                     >
                       <option value="">{t.common_not_set}</option>
-                      {DOCUMENT_LANGUAGE_OPTIONS.map((language) => (
+                      {uploadedDocumentLanguages(lang).map((language) => (
                         <option key={language} value={language}>
                           {formatLanguageLabel(language, lang)}
                         </option>
