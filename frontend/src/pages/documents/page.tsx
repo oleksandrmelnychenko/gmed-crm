@@ -252,6 +252,7 @@ import {
   reviewEditForm,
   templateForDocument,
   withDocumentCategory,
+  withMedicalSpecialty,
 } from "./model/document-model";
 import {
   reconcileTranslationWorkspaceDraftAfterSave,
@@ -318,6 +319,7 @@ import {
 import { canManageTranslationGlossary } from "./data/translation-glossary-api";
 import { QuickGlossaryEntryDialog } from "./ui/quick-glossary-entry-dialog";
 import { TemplateImportDialog } from "./ui/template-import-dialog";
+import { categoriesWithoutSpecialties, medicalSpecialties } from "./model/medical-specialty";
 import {
   ScanBridgeError,
   fetchScanBridgeStatus,
@@ -338,6 +340,47 @@ function selectableCategories<
 ): T[] {
   return orderCategoriesAsTree(
     categories.filter((category) => category.selectable !== false || category.key === current),
+  );
+}
+
+/** The category picker: specialties are their own field (owner 2026-12-13). */
+function pickerCategories<T extends CategoryOption>(
+  categories: readonly T[],
+  current: string | null | undefined,
+): T[] {
+  return selectableCategories(categoriesWithoutSpecialties(categories), current);
+}
+
+function SpecialtySelect({
+  value,
+  categories,
+  lang,
+  onChange,
+}: {
+  value: string;
+  categories: readonly CategoryOption[];
+  lang: "de" | "ru";
+  onChange: (value: string) => void;
+}) {
+  const specialties = medicalSpecialties(categories);
+  return (
+    <Field label={lang === "de" ? "Fachgebiet" : "Специализация"}>
+      <NativeComboboxSelect
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className={selectClassName}
+      >
+        <option value="">{lang === "de" ? "Nicht angegeben" : "Не указана"}</option>
+        {value && !specialties.some((item) => item.key === value) ? (
+          <option value={value}>{value}</option>
+        ) : null}
+        {specialties.map((specialty) => (
+          <option key={specialty.key} value={specialty.key}>
+            {documentCategoryOptionLabel(specialty, lang, false)}
+          </option>
+        ))}
+      </NativeComboboxSelect>
+    </Field>
   );
 }
 
@@ -2663,6 +2706,7 @@ function StaffDocumentsPage({
         uploadForm.autoName.trim() ||
         buildStandardDocumentNameFromMetadata({
           category: uploadForm.category,
+          medicalSpecialty: uploadForm.medicalSpecialty,
           art: uploadForm.art,
           isMedical: uploadForm.isMedical,
           documentDate: uploadForm.documentDate,
@@ -2684,6 +2728,9 @@ function StaffDocumentsPage({
       }
       if (uploadForm.art.trim()) formData.append("art", uploadForm.art.trim());
       if (uploadForm.category) formData.append("category", uploadForm.category);
+      if (uploadForm.medicalSpecialty) {
+        formData.append("medical_specialty", uploadForm.medicalSpecialty);
+      }
       formData.append(
         "status",
         constrainedUpload && user?.role === "interpreter"
@@ -3515,6 +3562,7 @@ function StaffDocumentsPage({
             auto_name: editForm.autoName.trim(),
             art: editForm.art.trim(),
             category: editForm.category || null,
+            medical_specialty: editForm.medicalSpecialty || null,
             status: isManualIntakeReview ? "active" : editForm.status,
             visibility: editForm.visibility,
             is_medical: editForm.isMedical || editMedicalLocked,
@@ -3540,6 +3588,7 @@ function StaffDocumentsPage({
         : {
             art: editForm.art.trim(),
             category: editForm.category || null,
+            medical_specialty: editForm.medicalSpecialty || null,
             is_medical: editForm.isMedical || editMedicalLocked,
             status: "active",
             notes: editForm.notes.trim() || null,
@@ -5687,13 +5736,21 @@ function StaffDocumentsPage({
                         className={selectClassName}
                       >
                         <option value="">{t.documents_no_category}</option>
-                        {selectableCategories(categories, uploadForm.category).map((category) => (
+                        {pickerCategories(categories, uploadForm.category).map((category) => (
                           <option key={category.key} value={category.key}>
                             {documentCategoryOptionLabel(category, lang, true)}
                           </option>
                         ))}
                       </NativeComboboxSelect>
                     </Field>
+                    <SpecialtySelect
+                      value={uploadForm.medicalSpecialty}
+                      categories={categories}
+                      lang={lang}
+                      onChange={(value) =>
+                        setUploadForm((current) => withMedicalSpecialty(current, value))
+                      }
+                    />
                     {canManage ? (
                       <Field label={t.users_status}>
                         <NativeComboboxSelect
@@ -6555,13 +6612,23 @@ function StaffDocumentsPage({
                       className={selectClassName}
                     >
                       <option value="">{t.documents_no_category}</option>
-                      {selectableCategories(categories, editForm.category).map((category) => (
+                      {pickerCategories(categories, editForm.category).map((category) => (
                         <option key={category.key} value={category.key}>
                           {documentCategoryOptionLabel(category, lang, true)}
                         </option>
                       ))}
                     </NativeComboboxSelect>
                   </Field>
+                  <SpecialtySelect
+                    value={editForm.medicalSpecialty}
+                    categories={categories}
+                    lang={lang}
+                    onChange={(value) =>
+                      setEditForm((current) =>
+                        current ? withMedicalSpecialty(current, value) : current,
+                      )
+                    }
+                  />
                     </div>
                   </DocumentSheetSection>
 
@@ -8521,13 +8588,23 @@ function StaffDocumentsPage({
                             className={selectClassName}
                           >
                             <option value="">{t.documents_choose_category}</option>
-                            {selectableCategories(categories, editForm.category).map((category) => (
+                            {pickerCategories(categories, editForm.category).map((category) => (
                               <option key={category.key} value={category.key}>
                                 {documentCategoryOptionLabel(category, lang, true)}
                               </option>
                             ))}
                           </NativeComboboxSelect>
                         </Field>
+                        <SpecialtySelect
+                          value={editForm.medicalSpecialty}
+                          categories={categories}
+                          lang={lang}
+                          onChange={(value) =>
+                            setEditForm((current) =>
+                              current ? withMedicalSpecialty(current, value) : current,
+                            )
+                          }
+                        />
                       </div>
                       <label className="flex items-center gap-3 rounded-lg border border-border/60 bg-muted/25 px-4 py-3 text-sm text-foreground">
                         <input

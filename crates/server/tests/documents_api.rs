@@ -16023,3 +16023,112 @@ async fn signed_package_download_rechecks_every_member_document() {
     .await;
     assert_eq!(download(manager_bearer).await, StatusCode::FORBIDDEN);
 }
+
+/// Medical specialty is its own field (owner 2026-12-13): a DERMA prescription
+/// keeps «MED · Рецепт» as its category. A specialty sent as the category
+/// (older clients, classifier suggestions) moves to the specialty field.
+#[tokio::test]
+async fn medical_specialty_is_stored_apart_from_the_category() {
+    let Some((app, pool, admin_id, admin_bearer)) = test_context().await else {
+        return;
+    };
+    let tag = unique_tag("doc-specialty");
+    let patient_id = seed_patient(&pool, admin_id, &tag).await;
+
+    let (status, upload_body) = multipart_upload(
+        &app,
+        "/api/v1/documents/upload",
+        &admin_bearer,
+        &[
+            ("patient_id", patient_id.to_string()),
+            ("art", "medical_report".to_string()),
+            ("category", "medical_derma".to_string()),
+            ("status", "active".to_string()),
+            ("visibility", "internal".to_string()),
+        ],
+        &format!("derma-{tag}.pdf"),
+        "application/pdf",
+        b"%PDF-derma%",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{upload_body}");
+    let document_id = Uuid::parse_str(upload_body["id"].as_str().unwrap()).unwrap();
+
+    let detail = |app: axum::Router, bearer: String| async move {
+        let (status, body) = json_request(
+            &app,
+            "GET",
+            &format!("/api/v1/documents/{document_id}"),
+            &bearer,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        body
+    };
+    let body = detail(app.clone(), admin_bearer.clone()).await;
+    assert_eq!(body["category"], "medical");
+    assert_eq!(body["medical_specialty"], "medical_derma");
+    assert_eq!(body["is_medical"], true);
+    assert_eq!(body["access_category"], "medical");
+
+    let (status, update_body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{document_id}/update"),
+        &admin_bearer,
+        Some(json!({
+            "category": "medical_prescription",
+            "medical_specialty": "medical_derma",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{update_body}");
+    let body = detail(app.clone(), admin_bearer.clone()).await;
+    assert_eq!(body["category"], "medical_prescription");
+    assert_eq!(body["medical_specialty"], "medical_derma");
+
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{document_id}/update"),
+        &admin_bearer,
+        Some(json!({ "medical_specialty": "finance" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, list_body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/v1/documents?patient_id={patient_id}&category=medical_derma"),
+        &admin_bearer,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{list_body}");
+    let listed = list_body
+        .as_array()
+        .or_else(|| list_body["items"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        listed
+            .iter()
+            .any(|item| item["id"] == document_id.to_string()),
+        "{list_body}"
+    );
+
+    let (status, update_body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/v1/documents/{document_id}/update"),
+        &admin_bearer,
+        Some(json!({ "medical_specialty": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{update_body}");
+    let body = detail(app.clone(), admin_bearer.clone()).await;
+    assert_eq!(body["category"], "medical_prescription");
+    assert!(body["medical_specialty"].is_null());
+}

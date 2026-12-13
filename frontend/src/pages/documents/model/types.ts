@@ -71,6 +71,8 @@ export type DocumentItem = {
   document_variant: DocumentVariant | null;
   document_language: string | null;
   access_category: DocumentAccessCategory | null;
+  /** Specialty subcategory under `medical` (owner 2026-12-13), e.g. medical_derma. */
+  medical_specialty?: string | null;
   document_date: string | null;
   source_person: string | null;
   source_institution: string | null;
@@ -339,6 +341,8 @@ export type UploadFormState = {
   autoName: string;
   art: string;
   category: string;
+  /** Specialty subcategory under `medical` (owner 2026-12-13), or "". */
+  medicalSpecialty: string;
   status: DocumentStatus;
   visibility: DocumentVisibility;
   isMedical: boolean;
@@ -377,6 +381,8 @@ export type EditFormState = {
   autoName: string;
   art: string;
   category: string;
+  /** Specialty subcategory under `medical` (owner 2026-12-13), or "". */
+  medicalSpecialty: string;
   status: DocumentStatus;
   visibility: DocumentVisibility;
   isMedical: boolean;

@@ -3414,6 +3414,7 @@ async fn store_payer_file(
         ),
     };
     let input = NewStoredDocument {
+        medical_specialty: None,
         document_id: None,
         document_number: None,
         patient_id: None,

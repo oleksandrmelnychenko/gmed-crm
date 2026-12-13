@@ -7979,6 +7979,7 @@ pub(crate) async fn store_upload_document(
         return Err(not_found());
     };
     let input = NewStoredDocument {
+        medical_specialty: None,
         document_id: None,
         document_number: None,
         patient_id: None,

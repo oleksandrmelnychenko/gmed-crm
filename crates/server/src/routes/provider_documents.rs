@@ -319,6 +319,7 @@ async fn upload_provider_document(
     }
     let auto_name = title.unwrap_or_else(|| file_name.clone());
     let input = NewStoredDocument {
+        medical_specialty: None,
         document_id: None,
         document_number: None,
         patient_id,

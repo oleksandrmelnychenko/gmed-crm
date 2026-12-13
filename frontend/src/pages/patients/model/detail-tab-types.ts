@@ -128,6 +128,8 @@ export type DocumentItem = {
   document_variant?: string | null;
   document_language?: string | null;
   access_category?: string | null;
+  /** Specialty subcategory under `medical` (owner 2026-12-13). */
+  medical_specialty?: string | null;
   document_date?: string | null;
   source_person?: string | null;
   source_institution?: string | null;

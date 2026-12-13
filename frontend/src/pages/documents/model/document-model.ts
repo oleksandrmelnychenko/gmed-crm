@@ -13,6 +13,7 @@ import type {
   TemplateTextBlock,
   UploadFormState,
 } from "./types";
+import { specialtyOfCategory } from "./medical-specialty";
 import { appDateKey, appWallClock } from "@/lib/app-time-zone";
 import { formatUnknownValue, type Lang, type Translations } from "@/lib/i18n";
 import { actorRole, hasCapability, type Actor } from "@/lib/permissions";
@@ -351,6 +352,8 @@ export function patientDocumentAddresseeLabel(
 
 export type StandardDocumentNameInput = {
   category?: string | null;
+  /** Specialty subcategory (owner 2026-12-13): its code leads the name. */
+  medicalSpecialty?: string | null;
   art?: string | null;
   isMedical?: boolean | null;
   documentDate?: string | Date | null;
@@ -574,6 +577,10 @@ function formatDocumentDate(value?: string | Date | null) {
 }
 
 function medicalDocumentCode(input: StandardDocumentNameInput) {
+  const specialtyCode = MEDICAL_DOCUMENT_CATEGORY_CODES[
+    input.medicalSpecialty?.trim().toLowerCase() ?? ""
+  ];
+  if (specialtyCode) return specialtyCode;
   const categoryCode = MEDICAL_DOCUMENT_CATEGORY_CODES[
     input.category?.trim().toLowerCase() ?? ""
   ];
@@ -604,6 +611,7 @@ function standardDocumentCategoryCode(input: StandardDocumentNameInput) {
   const art = normalizeDocumentLookup(input.art);
   if (
     input.isMedical ||
+    Boolean(input.medicalSpecialty?.trim()) ||
     category.startsWith("medical") ||
     [
       "medical",
@@ -719,6 +727,7 @@ export function buildStandardDocumentNameFromMetadata(
 
   return buildStandardDocumentName({
     category: input.category,
+    medicalSpecialty: input.medicalSpecialty,
     art: input.art,
     isMedical: input.isMedical,
     documentDate: input.documentDate || input.fallbackDocumentDate,
@@ -1311,6 +1320,7 @@ export function emptyUploadForm(patientId = ""): UploadFormState {
     autoName: "",
     art: "",
     category: "",
+    medicalSpecialty: "",
     status: "active",
     visibility: "internal",
     isMedical: false,
@@ -1385,6 +1395,7 @@ export function detailToEditForm(detail: DocumentItem): EditFormState {
     autoName: detail.auto_name,
     art: detail.art,
     category: detail.category ?? "",
+    medicalSpecialty: detail.medical_specialty ?? "",
     status: (detail.status as DocumentStatus) ?? "active",
     visibility: (detail.visibility as DocumentVisibility) ?? "internal",
     isMedical: detail.is_medical,
@@ -1503,14 +1514,28 @@ export function isMedicalDocumentClassification(
 export function withDocumentCategory<T extends EditFormState | UploadFormState>(
   form: T,
   categoryKey: string,
-  categories: ReadonlyArray<Pick<CategoryOption, "key" | "is_medical">>,
+  categories: ReadonlyArray<Pick<CategoryOption, "key" | "is_medical"> & Partial<CategoryOption>>,
 ): T {
+  // A LAB or RAD type names its specialty when none is chosen yet.
+  const impliedSpecialty = specialtyOfCategory(categoryKey, categories as readonly CategoryOption[]);
+  const withSpecialty =
+    impliedSpecialty && !form.medicalSpecialty ? { ...form, medicalSpecialty: impliedSpecialty } : form;
   const medical = isMedicalDocumentClassification(categoryKey, null, categories);
-  if (!medical || (form.isMedical && form.accessCategory === "medical")) {
-    return { ...form, category: categoryKey };
+  if (!medical || (withSpecialty.isMedical && withSpecialty.accessCategory === "medical")) {
+    return { ...withSpecialty, category: categoryKey };
   }
   const accessCategory: DocumentAccessCategory = "medical";
-  return { ...form, category: categoryKey, isMedical: true, accessCategory };
+  return { ...withSpecialty, category: categoryKey, isMedical: true, accessCategory };
+}
+
+/** A chosen medical specialty (owner 2026-12-13) makes the document medical data. */
+export function withMedicalSpecialty<T extends EditFormState | UploadFormState>(
+  form: T,
+  specialtyKey: string,
+): T {
+  if (!specialtyKey) return { ...form, medicalSpecialty: "" };
+  const accessCategory: DocumentAccessCategory = "medical";
+  return { ...form, medicalSpecialty: specialtyKey, isMedical: true, accessCategory };
 }
 
 /** The translation request queue is readable by every document viewer (read-only for some). */

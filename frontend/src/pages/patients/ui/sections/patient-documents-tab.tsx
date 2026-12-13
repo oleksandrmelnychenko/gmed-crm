@@ -754,6 +754,23 @@ export function PatientDocumentsTab({
           ),
       },
       {
+        // Specialty is its own field (owner 2026-12-13).
+        id: "medical_specialty",
+        label: lang === "de" ? "Fachgebiet" : "Специализация",
+        accessor: (doc) =>
+          doc.medical_specialty ? localizeDocumentCode(doc.medical_specialty, l) : "",
+        sortable: true,
+        width: 170,
+        render: (doc) =>
+          doc.medical_specialty ? (
+            <span className="truncate text-xs text-foreground">
+              {localizeDocumentCode(doc.medical_specialty, l)}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">{commonNotSet}</span>
+          ),
+      },
+      {
         id: "parties",
         label: metaLabel("parties", lang),
         accessor: (doc) =>

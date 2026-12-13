@@ -8693,6 +8693,7 @@ async fn import_lead_attachments_internal(
 
         if !document_exists {
             let input = NewStoredDocument {
+                medical_specialty: None,
                 document_id: Some(attachment_id),
                 document_number: None,
                 patient_id: None,

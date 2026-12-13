@@ -49,6 +49,8 @@ import {
 
 type DocumentsGridItem = {
   id: string;
+  /** Specialty subcategory under `medical` (owner 2026-12-13). */
+  medical_specialty?: string | null;
   auto_name: string;
   original_filename: string | null;
   document_language?: string | null;
@@ -592,6 +594,19 @@ export function DocumentsGrid({
         ) : (
           <span className="text-xs text-muted-foreground">{unclassifiedLabel}</span>
         ),
+    },
+    {
+      // Specialty is its own field (owner 2026-12-13).
+      id: "medical_specialty",
+      label: lang === "de" ? "Fachgebiet" : "Специализация",
+      accessor: (item) => (item.medical_specialty ? localizeCode(item.medical_specialty) : ""),
+      sortable: true,
+      searchable: true,
+      width: 160,
+      render: (item) =>
+        item.medical_specialty ? (
+          <span className="truncate text-xs text-foreground">{localizeCode(item.medical_specialty)}</span>
+        ) : null,
     },
     {
       id: "status",

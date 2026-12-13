@@ -1517,6 +1517,9 @@ pub(crate) struct NewStoredDocument<'a> {
     pub(crate) document_variant: Option<&'a str>,
     pub(crate) document_language: Option<&'a str>,
     pub(crate) access_category: Option<&'a str>,
+    /// Specialty subcategory under `medical` (owner 2026-12-13); a set
+    /// specialty makes the document medical data.
+    pub(crate) medical_specialty: Option<&'a str>,
     pub(crate) document_date: Option<NaiveDate>,
     pub(crate) source_person: Option<&'a str>,
     pub(crate) source_institution: Option<&'a str>,
@@ -3263,6 +3266,8 @@ struct UpdateDocumentRequest {
     document_language: NullableJsonField,
     #[serde(default)]
     access_category: NullableJsonField,
+    #[serde(default)]
+    medical_specialty: NullableJsonField,
     #[serde(default)]
     document_date: NullableJsonField,
     #[serde(default)]
@@ -6136,6 +6141,42 @@ fn document_classification_keys(category: Option<&str>, art: &str) -> Vec<String
 /// `treatment_plan`, …). The document forms tick the medical flag for the same
 /// categories; the server is the source of truth and stores every such
 /// document as medical data (see [`enforce_medical_classification`]).
+/// A document's medical specialty is one of the specialty subcategories under
+/// `medical` in the category catalogue (owner 2026-12-13).
+async fn validate_medical_specialty(
+    state: &AppState,
+    specialty: Option<&str>,
+) -> Result<(), axum::response::Response> {
+    let Some(specialty) = specialty else {
+        return Ok(());
+    };
+    let known = sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS(
+               SELECT 1
+               FROM ref_document_categories
+               WHERE id = $1 AND parent_id = 'medical' AND level = 'subcategory'
+           )"#,
+    )
+    .bind(specialty)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| {
+        tracing::error!(error = %error, "load medical specialty");
+        err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to validate medical specialty",
+        )
+    })?;
+    if known {
+        Ok(())
+    } else {
+        Err(err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Unknown medical specialty",
+        ))
+    }
+}
+
 async fn document_classification_is_medical(
     state: &AppState,
     category: Option<&str>,
@@ -15186,6 +15227,7 @@ fn document_json(row: &sqlx::postgres::PgRow) -> serde_json::Value {
         // Source document when this row is a saved translation (tree view in lists).
         "translation_source_document_id": row.try_get::<Option<Uuid>, _>("translation_source_document_id").unwrap_or_default(),
         "access_category": row.try_get::<Option<String>, _>("access_category").unwrap_or_default(),
+        "medical_specialty": row.try_get::<Option<String>, _>("medical_specialty").unwrap_or_default(),
         "document_date": row.try_get::<Option<NaiveDate>, _>("document_date").unwrap_or_default(),
         "source_person": row.try_get::<Option<String>, _>("source_person").unwrap_or_default(),
         "source_institution": row.try_get::<Option<String>, _>("source_institution").unwrap_or_default(),
@@ -15463,7 +15505,7 @@ async fn fetch_document_row(
                     JOIN documents src ON src.id = dt.document_id
                     WHERE dt.translated_document_id = d.id
                     ORDER BY dt.created_at DESC LIMIT 1) AS translation_source_document_id,
-                  d.document_date, d.source_person, d.source_institution, d.source_provider_id,
+                  d.medical_specialty, d.document_date, d.source_person, d.source_institution, d.source_provider_id,
                   source_provider.name AS source_provider_name, d.addressee_person,
                   d.addressee_institution, d.financial_status, d.payment_due_date, d.payment_date,
                   d.payment_method, d.valid_until, d.generated_template_id, d.generated_bindings,
@@ -15910,6 +15952,7 @@ struct UploadReplacement {
     appointment_id: Option<Uuid>,
     art: String,
     category: Option<String>,
+    medical_specialty: Option<String>,
     valid_until: Option<NaiveDate>,
 }
 
@@ -15926,6 +15969,7 @@ async fn load_upload_replacement(
     ensure_no_active_signature_request(state, document_id).await?;
     let row = sqlx::query(
         r#"SELECT d.patient_id, d.lead_id, d.order_id, d.appointment_id, d.art, d.category,
+                  d.medical_specialty,
                   d.status, d.generated_template_id, d.version_root_document_id,
                   d.version_number, d.valid_until,
                   EXISTS (SELECT 1 FROM documents dv WHERE dv.replaces_document_id = d.id)
@@ -15994,6 +16038,9 @@ async fn load_upload_replacement(
         art: row.try_get::<String, _>("art").unwrap_or_default(),
         category: row
             .try_get::<Option<String>, _>("category")
+            .unwrap_or_default(),
+        medical_specialty: row
+            .try_get::<Option<String>, _>("medical_specialty")
             .unwrap_or_default(),
         valid_until: row
             .try_get::<Option<NaiveDate>, _>("valid_until")
@@ -17692,7 +17739,8 @@ pub(crate) async fn persist_document_file(
     // versions, translations, lead, interpreter and provider files), so a
     // medical category or type is stored as medical data on every path.
     let medical = enforce_medical_classification(
-        document_classification_is_medical(state, input.category, input.art).await?,
+        document_classification_is_medical(state, input.category, input.art).await?
+            || input.medical_specialty.is_some(),
         input.is_medical,
         input.access_category,
     );
@@ -17773,7 +17821,7 @@ pub(crate) async fn persist_document_file(
                 addressee_institution, financial_status, payment_due_date, payment_date,
                 payment_method, version_root_document_id, replaces_document_id,
                 version_number, uploaded_by, document_number, order_intake_context,
-                created_at
+                medical_specialty, created_at
            ) VALUES (
                 $1, $2, $3, $4, $5, $6, $7,
                 $8, $9, $10, $11, $12, $13, $14,
@@ -17783,6 +17831,7 @@ pub(crate) async fn persist_document_file(
                 $26, $27, $28, $29,
                 $30, $31, $32, $33,
                 $34, $35, $36, $37, $38, $39, $40,
+                $41,
                 -- A document generated for an order shows the order's current
                 -- terms, so it is never dated before the last change of them
                 -- (`client_terms_changed_at`, written by an earlier request's
@@ -17840,7 +17889,8 @@ pub(crate) async fn persist_document_file(
         input
             .generated_bindings
             .and_then(|bindings| bindings.get("_order_intake_context")),
-    );
+    )
+    .bind(input.medical_specialty);
     let inserted = if let Some(tx) = contract_tx.as_mut() {
         insert.execute(&mut **tx).await
     } else {
@@ -18682,6 +18732,7 @@ async fn generate_provider_document_from_template_internal(
     let metadata = normalize_generate_document_metadata(body)?;
 
     let persist_input = NewStoredDocument {
+        medical_specialty: None,
         document_id: Some(generated_document_id),
         document_number: Some(generated_document_number.as_str()),
         patient_id,
@@ -22493,6 +22544,7 @@ async fn generate_document(
     };
 
     let persist_input = NewStoredDocument {
+        medical_specialty: None,
         document_id: Some(generated_document_id),
         document_number: (!uses_business_document_number(template.id))
             .then_some(generated_document_number.as_str()),
@@ -34918,7 +34970,7 @@ const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.patient_id,
                     JOIN documents src ON src.id = dt.document_id
                     WHERE dt.translated_document_id = d.id
                     ORDER BY dt.created_at DESC LIMIT 1) AS translation_source_document_id,
-                  d.document_date, d.source_person, d.source_institution, d.source_provider_id,
+                  d.medical_specialty, d.document_date, d.source_person, d.source_institution, d.source_provider_id,
                   source_provider.name AS source_provider_name, d.addressee_person,
                   d.addressee_institution, d.financial_status, d.payment_due_date, d.payment_date,
                   d.payment_method, d.valid_until, d.generated_template_id, d.generated_bindings,
@@ -35072,7 +35124,7 @@ const DOCUMENT_LIST_SQL: &str = r#"SELECT d.id, d.document_number, d.patient_id,
              AND ($5::text IS NULL OR d.status = $5)
              AND ($6::text IS NULL OR d.visibility = $6)
              AND ($7::text IS NULL OR d.art = $7)
-             AND ($8::text IS NULL OR d.category = $8)
+             AND ($8::text IS NULL OR d.category = $8 OR d.medical_specialty = $8)
              AND ($9::date IS NULL OR d.created_at::date >= $9)
              AND ($10::date IS NULL OR d.created_at::date <= $10)
              AND ($11::text IS NULL OR COALESCE(d.klinik, '') ILIKE '%' || $11 || '%')
@@ -35507,7 +35559,7 @@ async fn list_document_intake_queue(
                     JOIN documents src ON src.id = dt.document_id
                     WHERE dt.translated_document_id = d.id
                     ORDER BY dt.created_at DESC LIMIT 1) AS translation_source_document_id,
-                  d.document_date, d.source_person, d.source_institution, d.source_provider_id,
+                  d.medical_specialty, d.document_date, d.source_person, d.source_institution, d.source_provider_id,
                   source_provider.name AS source_provider_name, d.addressee_person,
                   d.addressee_institution, d.financial_status, d.payment_due_date, d.payment_date,
                   d.payment_method, d.valid_until, d.generated_template_id, d.generated_bindings,
@@ -35918,7 +35970,7 @@ async fn list_document_versions(
                     JOIN documents src ON src.id = dt.document_id
                     WHERE dt.translated_document_id = d.id
                     ORDER BY dt.created_at DESC LIMIT 1) AS translation_source_document_id,
-                  d.document_date, d.source_person, d.source_institution, d.source_provider_id,
+                  d.medical_specialty, d.document_date, d.source_person, d.source_institution, d.source_provider_id,
                   source_provider.name AS source_provider_name, d.addressee_person,
                   d.addressee_institution, d.financial_status, d.payment_due_date, d.payment_date,
                   d.payment_method, d.valid_until, d.generated_template_id, d.generated_bindings,
@@ -38458,6 +38510,7 @@ async fn render_document_translation_pdf(
         source_document_id
     );
     let persist_input = NewStoredDocument {
+        medical_specialty: None,
         document_id: None,
         document_number: None,
         patient_id,
@@ -38724,6 +38777,7 @@ async fn create_translated_document_from_translation(
         provider
     );
     let persist_input = NewStoredDocument {
+        medical_specialty: None,
         document_id: None,
         document_number: None,
         patient_id,
@@ -38926,6 +38980,7 @@ async fn create_translated_document_from_request(
     let data = translated_text.as_bytes().to_vec();
     let notes = format!("Generated from translation request {request_id}");
     let persist_input = NewStoredDocument {
+        medical_specialty: None,
         document_id: None,
         document_number: None,
         patient_id,
@@ -39856,6 +39911,7 @@ async fn upload_my_document(
 
     let original_filename = file_name.unwrap_or_else(|| "document".to_string());
     let persist_input = NewStoredDocument {
+        medical_specialty: None,
         document_id: None,
         document_number: None,
         patient_id,
@@ -40212,6 +40268,7 @@ async fn upload_document_with_mode(
     let mut document_variant: Option<String> = None;
     let mut document_language: Option<String> = None;
     let mut access_category: Option<String> = None;
+    let mut medical_specialty: Option<String> = None;
     let mut document_date: Option<NaiveDate> = None;
     let mut source_person: Option<String> = None;
     let mut source_institution: Option<String> = None;
@@ -40349,6 +40406,12 @@ async fn upload_document_with_mode(
                     Err(resp) => return resp,
                 }
             }
+            "medical_specialty" => {
+                medical_specialty = parse_optional_text_field(field)
+                    .await
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty());
+            }
             "document_date" => {
                 document_date = match parse_optional_date_field(field).await {
                     Ok(value) => value,
@@ -40465,7 +40528,13 @@ async fn upload_document_with_mode(
         {
             category = previous.category.clone();
         }
+        if medical_specialty.is_none() {
+            medical_specialty = previous.medical_specialty.clone();
+        }
         manual_intake = false;
+    }
+    if let Err(resp) = validate_medical_specialty(&state, medical_specialty.as_deref()).await {
+        return resp;
     }
     let normalized_mime = mime_type
         .split(';')
@@ -40757,7 +40826,7 @@ async fn upload_document_with_mode(
         )
         .await
         {
-            Ok(value) => value,
+            Ok(value) => value || medical_specialty.is_some(),
             Err(response) => return response,
         },
         requested_is_medical,
@@ -40820,6 +40889,7 @@ async fn upload_document_with_mode(
         source_provider_name.as_deref(),
     );
     let persist_input = NewStoredDocument {
+        medical_specialty: medical_specialty.as_deref(),
         document_id: None,
         document_number: None,
         patient_id,
@@ -41394,6 +41464,17 @@ async fn update_document(
             .unwrap_or_default(),
         Err(resp) => return resp,
     };
+    let medical_specialty =
+        match nullable_trimmed_text(&body.medical_specialty, "Unknown medical specialty") {
+            Ok(Some(value)) => value,
+            Ok(None) => current
+                .try_get::<Option<String>, _>("medical_specialty")
+                .unwrap_or_default(),
+            Err(resp) => return resp,
+        };
+    if let Err(resp) = validate_medical_specialty(&state, medical_specialty.as_deref()).await {
+        return resp;
+    }
     let access_category = match nullable_document_enum(
         &body.access_category,
         &[
@@ -41536,7 +41617,7 @@ async fn update_document(
     let requested_access_category = access_category;
     let medical = enforce_medical_classification(
         match document_classification_is_medical(&state, category.as_deref(), art.trim()).await {
-            Ok(value) => value,
+            Ok(value) => value || medical_specialty.is_some(),
             Err(response) => return response,
         },
         requested_is_medical,
@@ -41703,7 +41784,8 @@ async fn update_document(
                payment_due_date = $24,
                payment_date = $25,
                payment_method = $26,
-               valid_until = $27
+               valid_until = $27,
+               medical_specialty = $30
            WHERE id = $1"#,
     )
     .bind(id)
@@ -41735,6 +41817,7 @@ async fn update_document(
     .bind(valid_until)
     .bind(resolved_lead_id)
     .bind(source_provider_id)
+    .bind(medical_specialty.as_deref())
     .execute(&mut *update_tx)
     .await;
     if let Ok(_) = &update_result

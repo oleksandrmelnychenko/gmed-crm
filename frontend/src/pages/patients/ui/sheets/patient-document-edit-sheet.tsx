@@ -48,6 +48,11 @@ import type {
 
 import { orderCategoryTree } from "../../model/document-category-tree";
 import {
+  categoriesWithoutSpecialties,
+  medicalSpecialties,
+  specialtyOfCategory,
+} from "@/pages/documents/model/medical-specialty";
+import {
   canOfferImmediatePortalRelease,
   formatPortalReleaseWarning,
   immediatePortalReleaseLabel,
@@ -73,6 +78,8 @@ type Copy = {
   typePlaceholder: string;
   category: string;
   noCategory: string;
+  specialty: string;
+  noSpecialty: string;
   medical: string;
   classification: string;
   status: string;
@@ -116,8 +123,10 @@ const COPY: Record<"de" | "ru", Copy> = {
     name: "Einheitlicher Dokumentname",
     type: "Dokumentart",
     typePlaceholder: "z. B. Arztbrief oder Befund",
-    category: "Kategorie / Fachgebiet",
+    category: "Kategorie",
     noCategory: "Nicht zugeordnet",
+    specialty: "Fachgebiet",
+    noSpecialty: "Nicht angegeben",
     medical: "Medizinisches Dokument",
     classification: "Klassifikation und Freigabe",
     status: "Status",
@@ -159,8 +168,10 @@ const COPY: Record<"de" | "ru", Copy> = {
     name: "Унифицированное название документа",
     type: "Тип документа",
     typePlaceholder: "Например: Arztbrief или Befund",
-    category: "Категория / специализация",
+    category: "Категория",
     noCategory: "Не назначена",
+    specialty: "Специализация",
+    noSpecialty: "Не указана",
     medical: "Медицинский документ",
     classification: "Классификация и доступ",
     status: "Статус",
@@ -388,6 +399,8 @@ type EditForm = {
   autoName: string;
   art: string;
   category: string;
+  /** Specialty subcategory under `medical` (owner 2026-12-13), or "". */
+  medicalSpecialty: string;
   status: DocumentStatus;
   visibility: DocumentVisibility;
   isMedical: boolean;
@@ -417,6 +430,7 @@ function formFromDocument(document: DocumentItem): EditForm {
     autoName: document.auto_name,
     art: document.art,
     category: document.category ?? "",
+    medicalSpecialty: document.medical_specialty ?? "",
     status: document.status as DocumentStatus,
     visibility: document.visibility as DocumentVisibility,
     isMedical: document.is_medical,
@@ -544,10 +558,24 @@ export function PatientDocumentEditSheet({
     };
   }, [canViewProviders, copy.loadFailed, activeDocumentId, open]);
 
-  const categoryOptions = useMemo(
+  const mergedCategories = useMemo(
     () => mergeCategories(categories, form?.category ?? "", lang),
     [categories, form?.category, lang],
   );
+  // Specialty is its own field (owner 2026-12-13); the category picker no
+  // longer lists the specialties.
+  const categoryOptions = useMemo(
+    () => orderCategoryTree(categoriesWithoutSpecialties(mergedCategories)),
+    [mergedCategories],
+  );
+  const specialtyOptions = useMemo(() => {
+    const specialties = medicalSpecialties(mergedCategories);
+    const current = form?.medicalSpecialty ?? "";
+    if (current && !specialties.some((item) => item.key === current)) {
+      specialties.unshift({ key: current, label: current, label_de: current, depth: 0 });
+    }
+    return specialties;
+  }, [form?.medicalSpecialty, mergedCategories]);
   // Suggestions for the type: known codes by their label, other types as
   // typed (QA 2026-10-11: no raw codes in the sheet).
   const artOptions = useMemo(() => documentTypeOptions(arts, lang), [arts, lang]);
@@ -589,6 +617,7 @@ export function PatientDocumentEditSheet({
           auto_name: form.autoName.trim(),
           art: form.art.trim(),
           category: form.category || null,
+          medical_specialty: form.medicalSpecialty || null,
           status: form.status,
           visibility: form.visibility,
           is_medical: form.isMedical,
@@ -649,13 +678,31 @@ export function PatientDocumentEditSheet({
     }
   }
 
+  function handleSpecialtyChange(value: string) {
+    setForm((current) =>
+      current
+        ? {
+            ...current,
+            medicalSpecialty: value,
+            // A document with a specialty is medical data.
+            ...(value ? { isMedical: true, accessCategory: "medical" as const } : {}),
+          }
+        : current,
+    );
+  }
+
   function handleCategoryChange(value: string) {
     const selected = categoryOptions.find((option) => option.key === value);
+    // A LAB or RAD type names its specialty when none is chosen yet.
+    const impliedSpecialty = specialtyOfCategory(value, mergedCategories);
     setForm((current) =>
       current
         ? {
             ...current,
             category: value,
+            ...(impliedSpecialty && !current.medicalSpecialty
+              ? { medicalSpecialty: impliedSpecialty }
+              : {}),
             ...(selected
               ? {
                   isMedical: selected.is_medical ?? current.isMedical,
@@ -761,6 +808,24 @@ export function PatientDocumentEditSheet({
                   {categoryOptions.map((category) => (
                     <option key={category.key} value={category.key}>
                       {categoryLabel(category, lang)}
+                    </option>
+                  ))}
+                </NativeComboboxSelect>
+              </Field>
+              <Field
+                label={copy.specialty}
+                htmlFor="patient-document-edit-specialty"
+              >
+                <NativeComboboxSelect
+                  id="patient-document-edit-specialty"
+                  value={form.medicalSpecialty}
+                  onChange={(event) => handleSpecialtyChange(event.target.value)}
+                  className={selectClass}
+                >
+                  <option value="">{copy.noSpecialty}</option>
+                  {specialtyOptions.map((specialty) => (
+                    <option key={specialty.key} value={specialty.key}>
+                      {categoryLabel({ ...specialty, depth: 0 }, lang)}
                     </option>
                   ))}
                 </NativeComboboxSelect>

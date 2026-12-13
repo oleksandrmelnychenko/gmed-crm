@@ -9562,6 +9562,7 @@ async fn list_patient_documents(
                     WHERE dt.translated_document_id = d.id
                     ORDER BY dt.created_at DESC LIMIT 1) AS translation_source_document_id,
                   d.access_category,
+                  d.medical_specialty,
                   d.document_date,
                   d.source_person,
                   d.source_institution,
@@ -9689,6 +9690,7 @@ async fn list_patient_documents(
                 "document_language": row.try_get::<Option<String>, _>("document_language").unwrap_or_default(),
                 "translation_source_document_id": row.try_get::<Option<Uuid>, _>("translation_source_document_id").unwrap_or_default(),
                 "access_category": row.try_get::<Option<String>, _>("access_category").unwrap_or_default(),
+                "medical_specialty": row.try_get::<Option<String>, _>("medical_specialty").unwrap_or_default(),
                 "document_date": row.try_get::<Option<chrono::NaiveDate>, _>("document_date").unwrap_or_default(),
                 "source_person": row.try_get::<Option<String>, _>("source_person").unwrap_or_default(),
                 "source_institution": row.try_get::<Option<String>, _>("source_institution").unwrap_or_default(),
@@ -9953,6 +9955,7 @@ async fn evaluate_patient_document_alerts(
                   COALESCE(NULLIF(btrim(d.auto_name), ''), d.original_filename, 'Document') AS filename,
                   d.art,
                   d.category,
+                  d.medical_specialty,
                   d.generated_template_id,
                   d.compliance_kind,
                   d.signed_at,
@@ -10020,6 +10023,13 @@ async fn evaluate_patient_document_alerts(
                     .unwrap_or_default()
                     .unwrap_or_default(),
             );
+            // A rule asking for a specialty (LAB, KARDIO, …) is met by its
+            // separate specialty field too (owner 2026-12-13).
+            let medical_specialty = normalized_document_code(
+                &row.try_get::<Option<String>, _>("medical_specialty")
+                    .unwrap_or_default()
+                    .unwrap_or_default(),
+            );
             let mut candidate = RequiredDocumentCandidate {
                 art: &art,
                 generated_template_id: &generated_template_id,
@@ -10037,7 +10047,16 @@ async fn evaluate_patient_document_alerts(
                 candidate.signed = signed_at.is_some_and(|signed_at| signed_at > revoked_at);
             }
 
-            if required_document_rule_matches(rule, &candidate) {
+            let matches_rule = required_document_rule_matches(rule, &candidate)
+                || (!medical_specialty.is_empty()
+                    && required_document_rule_matches(
+                        rule,
+                        &RequiredDocumentCandidate {
+                            category: &medical_specialty,
+                            ..candidate
+                        },
+                    ));
+            if matches_rule {
                 matching_documents.push(json!({
                     "id": row.try_get::<Uuid, _>("id").unwrap_or_else(|_| Uuid::nil()),
                     "filename": row.try_get::<String, _>("filename").unwrap_or_default(),
