@@ -170,6 +170,7 @@ const EMPTY_ROW_IDS: string[] = [];
 
 const DOCUMENT_META_LABELS = {
   number: { de: "Nummer", ru: "Номер" },
+  documentDate: { de: "Dokumentdatum", ru: "Дата документа" },
   source: { de: "Quelle", ru: "Источник" },
   addressee: { de: "Adressat", ru: "Адресат" },
   parties: { de: "Quelle / Adressat", ru: "Источник / адресат" },
@@ -704,6 +705,23 @@ export function PatientDocumentsTab({
             <span className="text-xs text-muted-foreground">
               {commonNotSet}
             </span>
+          ),
+      },
+      {
+        // The date the document itself carries (owner 2026-12-13), not the upload date.
+        id: "document_date",
+        label: metaLabel("documentDate", lang),
+        accessor: (doc) => doc.document_date ?? "",
+        filterType: "date",
+        sortable: true,
+        width: 130,
+        render: (doc) =>
+          doc.document_date ? (
+            <span className="text-xs tabular-nums text-foreground">
+              {doc.document_date.slice(0, 10).split("-").reverse().join(".")}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">{commonNotSet}</span>
           ),
       },
       {
