@@ -3591,3 +3591,125 @@ async fn a_call_whose_staff_never_connected_is_closed_after_two_minutes() {
         vec!["PA_manager".to_string()]
     );
 }
+
+/// Makes every presence write of a session whose id starts with
+/// `PA_unwritable` fail (this test's own database only).
+async fn refuse_presence_writes_of_unwritable_sessions(pool: &PgPool) {
+    sqlx::query(
+        r#"CREATE FUNCTION test_refuse_unwritable_presence() RETURNS trigger AS $$
+           BEGIN
+               IF NEW.session_id LIKE 'PA_unwritable%' THEN
+                   RAISE EXCEPTION 'synthetic presence write failure';
+               END IF;
+               RETURN NEW;
+           END;
+           $$ LANGUAGE plpgsql"#,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER test_refuse_unwritable_presence
+         BEFORE INSERT OR UPDATE ON video_call_presence
+         FOR EACH ROW EXECUTE FUNCTION test_refuse_unwritable_presence()",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_connected_staff_member_keeps_the_call_open_when_the_presence_write_fails() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    refuse_presence_writes_of_unwritable_sessions(&test.pool).await;
+
+    // (6) The manager left, came back on a new connection whose join
+    // webhook was lost, and the presence write of that connection fails.
+    let returned = patient_case(&test, "video-unwritable-back").await;
+    let (returned_id, returned_room) = connected_call(&test, &returned).await;
+    let left_at = Utc::now();
+    lifecycle::record_leave(
+        &test.state,
+        returned_id,
+        returned.manager,
+        Some("PA_manager"),
+        left_at,
+    )
+    .await
+    .unwrap();
+    test.livekit.set_room(
+        &returned_room,
+        &[
+            (returned.manager, "PA_unwritable_back"),
+            (returned.portal, "PA_portal"),
+        ],
+    );
+
+    // (4a) The manager is connected, but the presence write of the first
+    // connection fails: the database says staff never entered.
+    let fresh = patient_case(&test, "video-unwritable-first").await;
+    let (fresh_id, fresh_room) = rung_call(&test, &fresh).await;
+    test.livekit
+        .set_room(&fresh_room, &[(fresh.manager, "PA_unwritable_first")]);
+    let started = staff_joined_at(&test.pool, fresh_id).await;
+
+    let now = started.max(left_at) + chrono::Duration::seconds(150);
+    let outcome = reconcile::reconcile_open_calls(&test.state, now).await;
+    assert_eq!(outcome.closed_missed, 0, "{outcome:?}");
+    assert_eq!(outcome.closed_staff_left, 0, "{outcome:?}");
+    assert_eq!(outcome.failed_calls, 2, "{outcome:?}");
+    assert_eq!(end_state(&test.pool, returned_id).await, (false, None));
+    assert_eq!(end_state(&test.pool, fresh_id).await, (false, None));
+    assert!(presence(&test.pool, fresh_id).await.is_empty());
+
+    // Once LiveKit no longer lists the manager, the staff rules apply again.
+    test.livekit.set_room(&fresh_room, &[]);
+    let outcome = reconcile::reconcile_open_calls(&test.state, now).await;
+    assert!(end_state(&test.pool, fresh_id).await.0, "{outcome:?}");
+}
+
+#[tokio::test]
+async fn a_participant_with_an_unreadable_role_is_not_taken_for_a_stranger() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-odd-role").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    // The role check is a constraint of the table; lift it for this
+    // synthetic row only (this test's own database).
+    let constraints: Vec<String> = sqlx::query_scalar(
+        "SELECT conname::text FROM pg_constraint
+         WHERE conrelid = 'users'::regclass AND contype = 'c'
+           AND pg_get_constraintdef(oid) ILIKE '%role%'",
+    )
+    .fetch_all(&test.pool)
+    .await
+    .unwrap();
+    for constraint in constraints {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE users DROP CONSTRAINT \"{constraint}\""
+        )))
+        .execute(&test.pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE users SET role = 'retired_role' WHERE id = $1")
+        .bind(case.portal)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+
+    let outcome = reconcile::reconcile_open_calls(&test.state, Utc::now()).await;
+    assert_eq!(outcome.strangers_removed, 0, "{outcome:?}");
+    assert!(
+        !removed_identities(&test.livekit).contains(&case.portal),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        open_sessions(&test.pool, call_id, case.portal).await,
+        vec!["PA_portal".to_string()]
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+}

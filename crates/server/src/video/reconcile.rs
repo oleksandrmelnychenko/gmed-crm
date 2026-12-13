@@ -288,6 +288,9 @@ struct Progress {
     changed: bool,
     /// A step for one person failed (logged); the others went on.
     failed: bool,
+    /// A step of the presence sync (rule 4) failed: the presence rows may
+    /// not show who is connected, so rules (4a) and (6) wait a tick.
+    sync_failed: bool,
 }
 
 impl Progress {
@@ -295,6 +298,35 @@ impl Progress {
         self.failed = true;
         tracing::warn!(%call_id, step, %error, "reconcile a video call");
     }
+
+    fn sync_failed(&mut self, call_id: Uuid, step: &'static str, error: &CallError) {
+        self.sync_failed = true;
+        self.failed(call_id, step, error);
+    }
+}
+
+/// Whether rules (4a) and (6) may judge the staff side from the presence
+/// rows this tick: not when LiveKit listed a staff participant right now
+/// (whatever the presence write did), nor after a failed presence sync.
+fn staff_rows_are_trusted(listed_staff: bool, sync_failed: bool) -> bool {
+    !listed_staff && !sync_failed
+}
+
+/// Rule (4a): started at least 2 min before `now` and no staff member was
+/// ever connected.
+fn staff_never_entered(
+    staff_joined_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+    trusted: bool,
+    staff: &StaffPresence,
+) -> bool {
+    trusted && now - staff_joined_at >= room_grace() && !staff.ever
+}
+
+/// Rule (6): staff were in the call, none is connected and the last one left
+/// at least 60 s before `now`.
+fn staff_left_for_good(now: DateTime<Utc>, trusted: bool, staff: &StaffPresence) -> bool {
+    trusted && staff.gone_since(now)
 }
 
 /// Rules (4)–(6). A failure that concerns one person (one join or leave to
@@ -321,11 +353,13 @@ async fn sync_call(
         .collect();
     let mut strangers = BTreeSet::new();
     let mut connected = BTreeSet::new();
+    let mut listed_staff = false;
     for connection in &in_room {
-        if !participants.contains_key(&connection.user_id) {
+        let Some(role) = participants.get(&connection.user_id) else {
             strangers.insert(connection.user_id);
             continue;
-        }
+        };
+        listed_staff |= role.is_some_and(counts_as_staff);
         connected.insert(connection.user_id);
         if open_sessions.contains(connection.session_id.as_str()) {
             continue;
@@ -358,16 +392,16 @@ async fn sync_call(
                 }
                 Ok(false) => {}
                 Err(error) => {
-                    progress.failed(call.id, "reopen a presence", &CallError::from(error));
+                    progress.sync_failed(call.id, "reopen a presence", &CallError::from(error));
                 }
             },
-            Err(error) => progress.failed(call.id, "record a join", &CallError::from(error)),
+            Err(error) => progress.sync_failed(call.id, "record a join", &CallError::from(error)),
         }
     }
     for stranger in strangers {
         match video.remove_participant(&call.room_name, stranger).await {
             Ok(()) => outcome.strangers_removed += 1,
-            Err(error) => progress.failed(
+            Err(error) => progress.sync_failed(
                 call.id,
                 "disconnect a non-participant",
                 &CallError::from(error),
@@ -385,15 +419,21 @@ async fn sync_call(
             }
             // Closed meanwhile (a webhook or a request): nothing left to do.
             Ok(LeaveOutcome::NotOpen | LeaveOutcome::Closed(_)) => return Ok(None),
-            Err(error) => progress.failed(call.id, "record a leave", &CallError::from(error)),
+            Err(error) => progress.sync_failed(call.id, "record a leave", &CallError::from(error)),
         }
     }
 
     // (4a) A staff member took a token but never connected: whoever waits in
     // the room would wait for nobody until the 4 h limit.
+    let trusted = staff_rows_are_trusted(listed_staff, progress.sync_failed);
     if let Some(staff_joined_at) = call.staff_joined_at
-        && now - staff_joined_at >= room_grace()
-        && !staff_presence(state, call.id).await?.ever
+        && trusted
+        && staff_never_entered(
+            staff_joined_at,
+            now,
+            trusted,
+            &staff_presence(state, call.id).await?,
+        )
     {
         return close(state, call.id, EndReason::Missed).await;
     }
@@ -408,7 +448,8 @@ async fn sync_call(
             .map(|(user_id, _)| user_id),
     );
     for user_id in connected {
-        let Some(role) = participants.get(&user_id).copied() else {
+        let Some(role) = participants.get(&user_id).copied().flatten() else {
+            // Unreadable role: the access rule cannot be run for it.
             continue;
         };
         match access::participant_may_stay(state, call, user_id, role).await {
@@ -440,7 +481,10 @@ async fn sync_call(
     }
 
     // (6) The last staff member left and did not come back.
-    if call.staff_joined_at.is_some() && staff_presence(state, call.id).await?.gone_since(now) {
+    if call.staff_joined_at.is_some()
+        && trusted
+        && staff_left_for_good(now, trusted, &staff_presence(state, call.id).await?)
+    {
         return close(state, call.id, EndReason::StaffLeft).await;
     }
     Ok(None)
@@ -466,15 +510,17 @@ async fn open_calls(state: &AppState) -> Result<Vec<CallRow>, sqlx::Error> {
     Ok(rows.iter().map(call_from_row).collect())
 }
 
-/// Every participant of the call with the role of their account.
+/// Every participant of the call (membership from the participants table
+/// alone) with the role of their account; `None` for a role that does not
+/// parse, which then counts as not staff.
 async fn participant_roles(
     state: &AppState,
     call_id: Uuid,
-) -> Result<HashMap<Uuid, Role>, sqlx::Error> {
+) -> Result<HashMap<Uuid, Option<Role>>, sqlx::Error> {
     let rows = sqlx::query(
         r#"SELECT p.user_id, u.role
            FROM video_call_participants p
-           JOIN users u ON u.id = p.user_id
+           LEFT JOIN users u ON u.id = p.user_id
            WHERE p.call_id = $1"#,
     )
     .bind(call_id)
@@ -482,9 +528,16 @@ async fn participant_roles(
     .await?;
     Ok(rows
         .iter()
-        .filter_map(|row| {
-            let role: String = row.get("role");
-            Some((row.get("user_id"), Role::parse(&role)?))
+        .map(|row| {
+            let user_id: Uuid = row.get("user_id");
+            let role = row
+                .get::<Option<String>, _>("role")
+                .as_deref()
+                .and_then(Role::parse);
+            if role.is_none() {
+                tracing::warn!(%user_id, "video call participant with an unreadable role");
+            }
+            (user_id, role)
         })
         .collect())
 }
@@ -647,6 +700,46 @@ mod tests {
             ..ReconcileOutcome::default()
         };
         assert!(outcome.changed());
+    }
+
+    #[test]
+    fn a_listed_staff_member_or_a_failed_sync_keeps_the_staff_rules_from_closing() {
+        let now = Utc::now();
+        let started = now - chrono::Duration::minutes(10);
+        let never = StaffPresence {
+            ever: false,
+            connected: false,
+            last_left: None,
+        };
+        let left_long_ago = StaffPresence {
+            ever: true,
+            connected: false,
+            last_left: Some(now - chrono::Duration::minutes(5)),
+        };
+        // The database alone would close both calls.
+        assert!(staff_rows_are_trusted(false, false));
+        assert!(staff_never_entered(started, now, true, &never));
+        assert!(staff_left_for_good(now, true, &left_long_ago));
+        for (listed_staff, sync_failed) in [(true, false), (false, true), (true, true)] {
+            let trusted = staff_rows_are_trusted(listed_staff, sync_failed);
+            assert!(!trusted, "{listed_staff} {sync_failed}");
+            assert!(!staff_never_entered(started, now, trusted, &never));
+            assert!(!staff_left_for_good(now, trusted, &left_long_ago));
+        }
+        // The limits themselves.
+        assert!(!staff_never_entered(
+            now - chrono::Duration::seconds(119),
+            now,
+            true,
+            &never
+        ));
+        assert!(staff_never_entered(
+            now - chrono::Duration::seconds(120),
+            now,
+            true,
+            &never
+        ));
+        assert!(!staff_never_entered(started, now, true, &left_long_ago));
     }
 
     #[test]
