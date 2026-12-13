@@ -13,7 +13,7 @@ import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKeyOf, appWallClock, parseDateKey } from "@/lib/app-time-zone";
 import { formatCount, type PluralWords } from "@/lib/i18n/plural";
 import { portalText, usePortalLang, type PortalLang } from "@/lib/portal-i18n";
-import type { PortalRecommendationItem } from "./model/portal-shared";
+import { portalRecommendationDoctor, type PortalRecommendationItem } from "./model/portal-shared";
 import type { PortalVitalPoint } from "./ui/portal-vitals-trends";
 import { cn } from "@/lib/utils";
 import { NO_KNOWN_ALLERGIES_TEXT, allergyCategoryLabel, splitAllergiesByPriority, withoutNoKnownAllergies } from "./model/allergy-categories";
@@ -590,7 +590,7 @@ export function PatientMedicalRecordPage() {
                               {item.due_at ? <StatusChip>{clinicalDate(item.due_at)}</StatusChip> : null}
                             </div>
                             <ul className="mt-0.5 ml-3.5 list-disc text-xs leading-snug text-muted-foreground marker:text-muted-foreground/40 sm:text-[11px]">
-                              {item.source_doctor_name ? <li>{ptx({ ru: "Назначил", de: "Verordnet von", en: "Recommended by", es: "Indicado por" })}: {item.source_doctor_name}</li> : null}
+                              {item.source_doctor_name ? <li>{ptx({ ru: "Назначил", de: "Verordnet von", en: "Recommended by", es: "Indicado por" })}: {portalRecommendationDoctor(item)}</li> : null}
                               {item.description?.trim() ? <li className="whitespace-pre-line">{tr(item.description)}</li> : null}
                             </ul>
                           </li>
