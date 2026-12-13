@@ -3520,8 +3520,8 @@ fn nullable_document_language(
     let Some(raw_language) = value else {
         return Ok(Some(None));
     };
-    match normalize_document_language(Some(raw_language.as_str())) {
-        Some(language) => Ok(Some(Some(language.to_string()))),
+    match normalize_stored_document_language(Some(raw_language.as_str())) {
+        Some(language) => Ok(Some(Some(language))),
         None => Err(err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Unknown document language",
@@ -7342,6 +7342,39 @@ fn normalize_document_language(value: Option<&str>) -> Option<&'static str> {
     }
 }
 
+/// ISO 639-1 codes offered as the language of an uploaded document (same list
+/// as the UI's LANGUAGE_CODES).
+const ISO_639_1_LANGUAGE_CODES: &[&str] = &[
+    "aa", "ab", "ae", "af", "ak", "am", "an", "ar", "as", "av", "ay", "az", "ba", "be", "bg", "bh",
+    "bi", "bm", "bn", "bo", "br", "bs", "ca", "ce", "ch", "co", "cr", "cs", "cu", "cv", "cy", "da",
+    "de", "dv", "dz", "ee", "el", "en", "eo", "es", "et", "eu", "fa", "ff", "fi", "fj", "fo", "fr",
+    "fy", "ga", "gd", "gl", "gn", "gu", "gv", "ha", "he", "hi", "ho", "hr", "ht", "hu", "hy", "hz",
+    "ia", "id", "ie", "ig", "ii", "ik", "io", "is", "it", "iu", "ja", "jv", "ka", "kg", "ki", "kj",
+    "kk", "kl", "km", "kn", "ko", "kr", "ks", "ku", "kv", "kw", "ky", "la", "lb", "lg", "li", "ln",
+    "lo", "lt", "lu", "lv", "mg", "mh", "mi", "mk", "ml", "mn", "mr", "ms", "mt", "my", "na", "nb",
+    "nd", "ne", "ng", "nl", "nn", "no", "nr", "nv", "ny", "oc", "oj", "om", "or", "os", "pa", "pi",
+    "pl", "ps", "pt", "qu", "rm", "rn", "ro", "ru", "rw", "sa", "sc", "sd", "se", "sg", "si", "sk",
+    "sl", "sm", "sn", "so", "sq", "sr", "ss", "st", "su", "sv", "sw", "ta", "te", "tg", "th", "ti",
+    "tk", "tl", "tn", "to", "tr", "ts", "tt", "tw", "ty", "ug", "uk", "ur", "uz", "ve", "vi", "vo",
+    "wa", "wo", "xh", "yi", "yo", "za", "zh", "zu",
+];
+
+/// Language of an uploaded or edited document: the known document languages
+/// (with their aliases) or any ISO 639-1 code (owner 2026-12-13: «всі мови»).
+/// Generated documents keep [`normalize_document_language`] (template languages).
+fn normalize_stored_document_language(value: Option<&str>) -> Option<String> {
+    if let Some(language) = normalize_document_language(value) {
+        return Some(language.to_string());
+    }
+    let normalized = value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_lowercase)?;
+    ISO_639_1_LANGUAGE_CODES
+        .contains(&normalized.as_str())
+        .then_some(normalized)
+}
+
 /// Source language of an uploaded document for the translation workspace. Wider
 /// than the document/template language: it accepts every language offered in the
 /// UI source-language picker (LANGUAGE_OPTIONS), since a document can arrive in
@@ -8664,6 +8697,30 @@ fn treatment_plan_label(key: &str, second_language: Option<&str>) -> String {
         _ => return german.to_string(),
     };
     format!("{german}/{second}")
+}
+
+#[cfg(test)]
+mod stored_document_language_tests {
+    use super::{normalize_document_language, normalize_stored_document_language};
+
+    #[test]
+    fn uploaded_documents_take_any_iso_language_generated_ones_do_not() {
+        assert_eq!(
+            normalize_stored_document_language(Some(" PL ")).as_deref(),
+            Some("pl")
+        );
+        assert_eq!(
+            normalize_stored_document_language(Some("ja")).as_deref(),
+            Some("ja")
+        );
+        assert_eq!(
+            normalize_stored_document_language(Some("de-DE")).as_deref(),
+            Some("de")
+        );
+        assert_eq!(normalize_stored_document_language(Some("xx")), None);
+        assert_eq!(normalize_stored_document_language(Some("")), None);
+        assert_eq!(normalize_document_language(Some("ja")), None);
+    }
 }
 
 #[cfg(test)]
@@ -40386,8 +40443,8 @@ async fn upload_document_with_mode(
             }
             "document_language" => {
                 document_language = match parse_optional_text_field(field).await {
-                    Some(value) => match normalize_document_language(Some(value.as_str())) {
-                        Some(language) => Some(language.to_string()),
+                    Some(value) => match normalize_stored_document_language(Some(value.as_str())) {
+                        Some(language) => Some(language),
                         None => {
                             return err(
                                 StatusCode::UNPROCESSABLE_ENTITY,

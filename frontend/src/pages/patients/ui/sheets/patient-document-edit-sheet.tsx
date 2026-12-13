@@ -17,6 +17,7 @@ import { apiFetch, clearApiCache } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDocumentSourceLabel } from "@/lib/document-source-labels";
 import { uiText, useLang } from "@/lib/i18n";
+import { LANGUAGE_OPTIONS } from "@/components/ui/language-multi-select";
 import { hasCapability } from "@/lib/permissions";
 import {
   localizeDocumentCategory,
@@ -929,7 +930,7 @@ export function PatientDocumentEditSheet({
                   className={selectClass}
                 >
                   <option value="">{copy.notSet}</option>
-                  {languageOptions(form.documentLanguage).map(
+                  {languageOptions(form.documentLanguage, lang).map(
                     ([value, label]) => (
                       <option key={value} value={value}>
                         {label}
@@ -1267,18 +1268,18 @@ function paymentMethodOptions(
   ];
 }
 
-function languageOptions(current: string): Array<[string, string]> {
+/** Every ISO 639-1 language, DE/EN/RU first (owner 2026-12-13: «всі мови»). */
+function languageOptions(current: string, lang: string): Array<[string, string]> {
+  const pinned = ["de", "en", "ru"];
+  const label = (item: (typeof LANGUAGE_OPTIONS)[number]) => (lang === "de" ? item.labelDe : item.labelRu);
   const options: Array<[string, string]> = [
-    ["de", "Deutsch"],
-    ["en", "English"],
-    ["uk", "Українська"],
-    ["ru", "Русский"],
-    ["pl", "Polski"],
-    ["tr", "Türkçe"],
-    ["ar", "العربية"],
-    ["fr", "Français"],
-    ["es", "Español"],
-    ["it", "Italiano"],
+    ...pinned.flatMap((code) => {
+      const item = LANGUAGE_OPTIONS.find((option) => option.value === code);
+      return item ? [[code, label(item)] as [string, string]] : [];
+    }),
+    ...LANGUAGE_OPTIONS.filter((item) => !pinned.includes(item.value))
+      .map((item) => [item.value, label(item)] as [string, string])
+      .sort((a, b) => a[1].localeCompare(b[1], lang)),
   ];
   return current && !options.some(([value]) => value === current)
     ? [[current, current], ...options]
