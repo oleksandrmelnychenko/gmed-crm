@@ -111,6 +111,7 @@ async fn main() {
     gmed_server::auth::tokens::spawn_session_sweeper(app_state.clone());
     spawn_message_rewrap_sweeper(app_state.clone());
     spawn_document_blob_sweeper(app_state.clone());
+    spawn_document_hash_backfill(app_state.clone());
     spawn_expired_message_sweeper(app_state.clone());
     gmed_server::realtime::spawn_realtime_events_purger(app_state.clone());
     spawn_lead_purger(app_state.clone());
@@ -259,6 +260,27 @@ async fn main() {
 
     audit_writer_handle.shutdown().await;
     tracing::info!("Server shut down gracefully");
+}
+
+fn spawn_document_hash_backfill(state: state::AppState) {
+    // Hashes the files stored before `documents.content_sha256` existed
+    // (duplicate warning, owner 2026-12-13), 200 per pass until none is left.
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(90)).await;
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(120));
+        loop {
+            ticker.tick().await;
+            match gmed_server::routes::documents::backfill_document_content_hashes(&state.db, 200)
+                .await
+            {
+                Ok((0, _)) => break,
+                Ok((scanned, filled)) => {
+                    tracing::info!(scanned, filled, "Document content hash backfill")
+                }
+                Err(e) => tracing::warn!(error = %e, "Document content hash backfill failed"),
+            }
+        }
+    });
 }
 
 fn spawn_document_blob_sweeper(state: state::AppState) {
