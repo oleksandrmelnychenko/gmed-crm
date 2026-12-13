@@ -46,6 +46,7 @@ import {
   FileText,
   FileUp,
   FolderInput,
+  UserRoundCheck,
   FolderPlus,
   Languages,
   Layers2,
@@ -1301,6 +1302,12 @@ function StaffDocumentsPage({
   const [intakeError, setIntakeError] = useState("");
   const [notice, setNotice] = useState("");
   const [version, setVersion] = useState(0);
+  // Selected documents filed with one patient at once (owner 2026-12-13:
+  // uploaded lab letters «використати для пацієнта Anna»).
+  const [assignPatientOpen, setAssignPatientOpen] = useState(false);
+  const [assignPatientId, setAssignPatientId] = useState("");
+  const [assignPatientBusy, setAssignPatientBusy] = useState(false);
+  const [assignPatientError, setAssignPatientError] = useState("");
   // The next list load keeps the list on screen instead of the loader (reloadQuietly).
   const quietReloadRef = useRef(false);
   const [intakeActionId, setIntakeActionId] = useState("");
@@ -2752,6 +2759,48 @@ function StaffDocumentsPage({
     } finally {
       setUploadBusy(false);
     }
+  }
+
+  async function handleAssignSelectedToPatient(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!assignPatientId || assignPatientBusy || selectedDocumentIds.length === 0) return;
+    setAssignPatientBusy(true);
+    setAssignPatientError("");
+    const failedIds: string[] = [];
+    let firstError = "";
+    let filed = 0;
+    // One request per document: each keeps the server's access checks and audit row.
+    for (const documentId of selectedDocumentIds) {
+      try {
+        await updateDocument(documentId, { patient_id: assignPatientId });
+        filed += 1;
+      } catch (assignError) {
+        failedIds.push(documentId);
+        if (!firstError) {
+          firstError = assignError instanceof Error ? assignError.message : String(assignError);
+        }
+      }
+    }
+    setAssignPatientBusy(false);
+    setSelectedDocumentIds(failedIds);
+    startTransition(() => setVersion((current) => current + 1));
+    const patient = patients.find((item) => item.id === assignPatientId);
+    const patientName = patient ? patientOptionLabel(patient) : "";
+    if (failedIds.length === 0) {
+      setAssignPatientOpen(false);
+      setAssignPatientId("");
+      setNotice(
+        lang === "de"
+          ? `${filed} Dokumente ${patientName} zugeordnet`
+          : `Привязано к пациенту ${patientName}: ${filed}`,
+      );
+      return;
+    }
+    setAssignPatientError(
+      lang === "de"
+        ? `Zugeordnet: ${filed}, nicht zugeordnet: ${failedIds.length}. ${firstError}`
+        : `Привязано: ${filed}, не привязано: ${failedIds.length}. ${firstError}`,
+    );
   }
 
   async function handleApplyClassificationSuggestion(item: DocumentItem) {
@@ -4293,7 +4342,21 @@ function StaffDocumentsPage({
         {selectedDocumentIds.length > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/50 bg-muted/25 px-4 py-3 text-sm text-foreground">
             <span>{text.selectedDocuments(selectedDocumentIds.length)}</span>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              {canManage ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 gap-1.5 rounded-lg"
+                  onClick={() => {
+                    setAssignPatientError("");
+                    setAssignPatientOpen(true);
+                  }}
+                >
+                  <UserRoundCheck className="size-3.5" />
+                  {lang === "de" ? "Patient zuordnen" : "Привязать к пациенту"}
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="outline"
@@ -4351,7 +4414,7 @@ function StaffDocumentsPage({
             translateLabel={documentTranslationActionLabel(lang)}
             documents={documents}
             paginated
-            showSelection={false}
+            showSelection={canManage}
             paginationResetKey={documentsPath}
             selectedDocumentIds={selectedDocumentIds}
             selectedId={selectedId}
@@ -5208,6 +5271,60 @@ function StaffDocumentsPage({
           </form>
         </DialogContent>
       </Dialog>
+
+      {canManage ? (
+        <Dialog
+          open={assignPatientOpen}
+          onOpenChange={(open) => {
+            if (assignPatientBusy) return;
+            setAssignPatientOpen(open);
+            if (!open) setAssignPatientError("");
+          }}
+        >
+          <AdminDialogScaffold
+            icon={UserRoundCheck}
+            title={lang === "de" ? "Patient zuordnen" : "Привязать к пациенту"}
+            description={text.selectedDocuments(selectedDocumentIds.length)}
+            onSubmit={(event) => void handleAssignSelectedToPatient(event)}
+            maxWidthClassName="sm:max-w-md"
+            footer={
+              <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={assignPatientBusy}
+                  onClick={() => setAssignPatientOpen(false)}
+                >
+                  {t.common_close}
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={assignPatientBusy || !assignPatientId || selectedDocumentIds.length === 0}
+                >
+                  {assignPatientBusy ? <LoaderCircle className="size-4 animate-spin" /> : <UserRoundCheck className="size-4" />}
+                  {lang === "de" ? "Zuordnen" : "Привязать"}
+                </Button>
+              </div>
+            }
+          >
+            <Field label={t.orders_patient}>
+              <NativeComboboxSelect
+                value={assignPatientId}
+                onChange={(event) => setAssignPatientId(event.target.value)}
+                className={selectClassName}
+              >
+                <option value="">{t.documents_no_patient}</option>
+                {patients.map((patient) => (
+                  <option key={patient.id} value={patient.id}>
+                    {patientOptionLabel(patient)}
+                  </option>
+                ))}
+              </NativeComboboxSelect>
+            </Field>
+            {assignPatientError ? <Banner tone="error">{assignPatientError}</Banner> : null}
+          </AdminDialogScaffold>
+        </Dialog>
+      ) : null}
 
       {canManage ? (
         <Dialog
