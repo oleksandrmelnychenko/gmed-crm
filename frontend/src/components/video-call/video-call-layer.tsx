@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { toast } from "@/components/ui/toast";
 import type { VideoCallNotice, VideoCallPhase } from "@/lib/video-call/call-store";
@@ -9,6 +10,30 @@ import { VideoCallMiniWindow } from "./video-call-mini-window";
 import { VideoCallOverlay } from "./video-call-overlay";
 import { VideoCallPrejoin } from "./video-call-prejoin";
 import { useCallScreen } from "./video-call-provider";
+
+/**
+ * The root of the incoming card and the mini window, a direct child of
+ * `<body>`. A modal kit dialog (base-ui) puts `aria-hidden` on every other
+ * child of `<body>` except live regions (`[aria-live]`, any value), and its
+ * backdrops (z-50, plus an unstyled full-screen `data-base-ui-inert` layer)
+ * cover the page. `aria-live="off"` keeps this root out of `aria-hidden`
+ * without announcing anything, and its children sit at z-[60], above every
+ * dialog layer: a ring can be answered and a call left while a form dialog
+ * is open. A press here is no press on the dialog's backdrop, so the dialog
+ * stays open.
+ */
+export const VIDEO_CALL_FLOATING_ROOT_PROPS = {
+  "aria-live": "off",
+  "data-video-call-floating": "",
+} as const;
+
+/** Above the kit's dialog and sheet layers (z-50); below the toasts (z-[100]). */
+export const VIDEO_CALL_FLOATING_Z_INDEX = 60;
+
+export function VideoCallFloatingRoot({ children }: { children: ReactNode }) {
+  const root = <div {...VIDEO_CALL_FLOATING_ROOT_PROPS}>{children}</div>;
+  return typeof document === "undefined" ? root : createPortal(root, document.body);
+}
 
 /** Below Tailwind's `sm`: a call opens expanded. */
 const PHONE_QUERY = "(max-width: 639.98px)";
@@ -70,10 +95,12 @@ export function VideoCallLayer() {
   if (!screen) return null;
   return (
     <>
-      <IncomingVideoCall />
       <VideoCallPrejoin />
       <VideoCallOverlay />
-      <VideoCallMiniWindow />
+      <VideoCallFloatingRoot>
+        <IncomingVideoCall />
+        <VideoCallMiniWindow />
+      </VideoCallFloatingRoot>
     </>
   );
 }

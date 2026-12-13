@@ -29,7 +29,7 @@ export function IncomingVideoCallView({ screen }: { screen: CallScreen }) {
       aria-labelledby={titleId}
       aria-describedby={callerId}
       data-testid="incoming-video-call"
-      className="fixed right-[max(0.75rem,var(--safe-area-right))] top-[calc(4rem+var(--safe-area-top))] z-50 w-[min(22rem,calc(100vw-1.5rem))] rounded-xl border border-border bg-card p-4 text-card-foreground shadow-lg"
+      className="fixed right-[max(0.75rem,var(--safe-area-right))] top-[calc(4rem+var(--safe-area-top))] z-[60] w-[min(22rem,calc(100vw-1.5rem))] rounded-xl border border-border bg-card p-4 text-card-foreground shadow-lg"
     >
       <p id={titleId} className="flex items-center gap-2 text-sm font-semibold text-foreground">
         <Video aria-hidden="true" className="size-4 shrink-0" />

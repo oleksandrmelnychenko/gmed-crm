@@ -24,7 +24,7 @@ export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
     <section
       aria-label={texts.call}
       data-testid="video-call-mini-window"
-      className="fixed bottom-[calc(5rem+var(--safe-area-bottom))] right-[max(0.75rem,var(--safe-area-right))] z-40 h-[135px] w-[240px] overflow-hidden rounded-xl border border-border bg-card shadow-lg lg:bottom-[max(1rem,var(--safe-area-bottom))]"
+      className="fixed bottom-[calc(5rem+var(--safe-area-bottom))] right-[max(0.75rem,var(--safe-area-right))] z-[60] h-[135px] w-[240px] overflow-hidden rounded-xl border border-border bg-card shadow-lg lg:bottom-[max(1rem,var(--safe-area-bottom))]"
     >
       <TrackView
         trackKey={tile?.key ?? ""}
