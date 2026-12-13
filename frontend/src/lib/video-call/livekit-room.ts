@@ -237,6 +237,10 @@ function wrapRoom(lk: LivekitModule, room: Room): CallRoom {
       heldMic = null;
       heldCam = null;
       for (const track of held) {
+        if (closed) {
+          track.stop();
+          continue;
+        }
         try {
           await room.localParticipant.publishTrack(track);
         } catch {

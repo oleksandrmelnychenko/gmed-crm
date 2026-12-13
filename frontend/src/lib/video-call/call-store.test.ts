@@ -223,7 +223,7 @@ function setup(options: Setup = {}) {
   const store = createVideoCallStore(deps);
   const phases: VideoCallSnapshot["phase"][] = [];
   store.subscribe(() => phases.push(store.getSnapshot().phase));
-  return { store, server, api: server.api, clock, rooms, markActivity, storage, listCallDevices, phases };
+  return { store, deps, server, api: server.api, clock, rooms, markActivity, storage, listCallDevices, phases };
 }
 
 async function connected(context: ReturnType<typeof setup>, callId = "call-1") {
@@ -279,6 +279,83 @@ describe("video call store", () => {
     const context = setup({ active: [mine, notYet] });
     await context.store.refresh();
     expect(context.store.getSnapshot().incoming).toEqual([]);
+
+    // The caller sits in the pre-join for a while; the 45 s start when she is in.
+    context.clock.advance(50_000);
+    context.server.active = [mine, { ...notYet, staff_joined_at: "2026-12-13T10:00:50Z" }];
+    await context.store.refresh();
+    expect(context.store.getSnapshot().incoming.map((call) => call.id)).toEqual(["call-3"]);
+    context.clock.advance(44_999);
+    expect(context.store.getSnapshot().incoming).toHaveLength(1);
+    context.clock.advance(1);
+    expect(context.store.getSnapshot().incoming).toEqual([]);
+  });
+
+  it("a leave answered late does not cut off the next call", async () => {
+    const leaveAnswer = deferred<undefined>();
+    const connect = deferred<undefined>();
+    let made = 0;
+    const context = setup({
+      active: [makeCall(), makeCall({ id: "call-9" })],
+      onRoom: (room) => {
+        made += 1;
+        if (made === 2) room.connect.mockReturnValueOnce(connect.promise);
+      },
+    });
+    await connected(context);
+    context.api.leaveVideoCall.mockReturnValueOnce(leaveAnswer.promise);
+
+    const leaving = context.store.leave();
+    await flush();
+    await context.store.openPrejoin("call-9");
+    const roomsBefore = context.rooms.length;
+    const entering = context.store.enter({ mic: true, cam: false });
+    await flush();
+    expect(context.store.getSnapshot().phase).toBe("connecting");
+    leaveAnswer.resolve(undefined);
+    await leaving;
+    connect.resolve(undefined);
+    await entering;
+    await flush();
+
+    const snapshot = context.store.getSnapshot();
+    expect(snapshot.phase).toBe("connected");
+    expect(snapshot.call?.id).toBe("call-9");
+    expect(context.rooms[roomsBefore].disconnect).not.toHaveBeenCalled();
+  });
+
+  it("a leave while the join is in flight tells the server", async () => {
+    const context = setup({ active: [makeCall()] });
+    const join = deferred<{ token: string; call: VideoCall }>();
+    context.api.joinVideoCall.mockReturnValueOnce(join.promise);
+    await context.store.openPrejoin("call-1");
+    const entering = context.store.enter({ mic: false, cam: false });
+    await flush();
+    expect(context.store.getSnapshot().phase).toBe("connecting");
+
+    await context.store.leave();
+    join.resolve({ token: "token-late", call: makeCall() });
+    await entering;
+    await flush();
+
+    expect(context.api.leaveVideoCall).toHaveBeenCalledWith("call-1");
+    expect(context.rooms[0].connect).not.toHaveBeenCalled();
+    expect(context.store.getSnapshot().phase).toBe("idle");
+  });
+
+  it("a room that cannot load keeps the prejoin with connect_failed", async () => {
+    const context = setup({ active: [makeCall()] });
+    const store = createVideoCallStore({
+      ...context.deps,
+      createRoom: () => Promise.reject(new TypeError("Failed to fetch dynamically imported module")),
+    });
+    await store.openPrejoin("call-1");
+    await store.enter({ mic: true, cam: true });
+    await flush();
+
+    expect(store.getSnapshot().phase).toBe("prejoin");
+    expect(store.getSnapshot().error).toBe("connect_failed");
+    expect(context.api.joinVideoCall).not.toHaveBeenCalled();
   });
 
   it("answering_in_one_tab_hides_the_ring_in_the_others", async () => {

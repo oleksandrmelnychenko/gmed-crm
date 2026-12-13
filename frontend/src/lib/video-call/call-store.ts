@@ -404,8 +404,11 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     entering = false;
     stopActivity();
     void releaseRoom();
-    // `remember`ed stays: an open call is offered again (`resumable`).
-    publish({ ...outOfCall, error: "connect_failed", notice: null });
+    // Neither a resume offer nor an error until the server said whether the
+    // call still runs (the media server often closes the room before the
+    // realtime event of a hang-up arrives). `remember`ed stays.
+    leaving.add(call.id);
+    publish({ ...outOfCall, error: null, notice: null });
     let fresh: VideoCall | null = null;
     let gone = false;
     try {
@@ -413,12 +416,15 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     } catch (error) {
       gone = isGone(error);
     }
+    leaving.delete(call.id);
     if (at !== epoch) return;
     if (gone || fresh?.state === "ended") {
       joined = false;
       forget();
       handled.add(call.id);
-      publish({ error: null, notice: noticeFor(fresh, deps.me()?.id ?? null) });
+      publish({ notice: noticeFor(fresh, deps.me()?.id ?? null) });
+    } else {
+      publish({ error: "connect_failed" });
     }
     await refresh();
   };
@@ -459,7 +465,12 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     const now = deps.now();
     active = calls;
     for (const id of [...firstSeen.keys()]) if (!calls.some((call) => call.id === id)) firstSeen.delete(id);
-    for (const call of calls) if (call.state === "ringing" && !firstSeen.has(call.id)) firstSeen.set(call.id, now);
+    // The window starts when the call can ring here: once a staff member is in.
+    for (const call of calls) {
+      if (call.state === "ringing" && call.staff_joined_at !== null && !firstSeen.has(call.id)) {
+        firstSeen.set(call.id, now);
+      }
+    }
 
     const stored = remembered();
     const storedDetail = stored ? details.find((d) => d.id === stored) : undefined;
@@ -493,7 +504,14 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     const at = ++epoch;
     try {
       publish({ error: null, notice: null });
-      const created = await deps.createRoom();
+      let created: CallRoom;
+      try {
+        created = await deps.createRoom();
+      } catch {
+        // `livekit-client` did not load (an old chunk after a deploy, offline).
+        if (at === epoch) publish({ phase: "prejoin", error: "connect_failed" });
+        return;
+      }
       if (at !== epoch) {
         void created.disconnect().catch(() => undefined);
         return;
@@ -531,14 +549,17 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       publish({ phase: "connecting", micOn, camOn });
 
       let token: string;
+      // Set before the answer: a leave while the join is in flight must tell
+      // the server, which may already have rung the other side.
+      joined = true;
       try {
         const answer = await deps.api.joinVideoCall(call.id);
         if (at !== epoch) return;
         token = answer.token;
-        joined = true;
         base = { ...base, call: answer.call };
       } catch (error) {
         if (at !== epoch) return;
+        joined = false;
         void releaseRoom();
         const back: Partial<BaseState> = { phase: "prejoin", micOn: false, camOn: false };
         const code = errorCode(error);
@@ -597,9 +618,11 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
     } catch {
       /* The server closes a call nobody is in on its own (webhook, reconciler). */
     }
-    leaving.delete(call.id);
-    epoch += 1;
+    // A refresh begun before the POST answered is dropped by its sequence
+    // number; the epoch stays, so a call entered meanwhile is not cut off.
     await refresh();
+    leaving.delete(call.id);
+    publish();
   };
 
   deps.claim.onClaimed((callId) => {
