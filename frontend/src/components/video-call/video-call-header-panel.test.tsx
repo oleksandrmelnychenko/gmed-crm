@@ -35,6 +35,20 @@ describe("VideoCallHeaderPanelView", () => {
     expect(de).toContain("Mikrofon aus");
   });
 
+  it("an off microphone, an off camera and a running share look different, not only by glyph", () => {
+    const variantOf = (html: string, name: string) =>
+      new RegExp(`<button[^>]*data-variant="([a-z]+)"[^>]*aria-label="${name}"`).exec(html)?.[1] ??
+      new RegExp(`<button[^>]*aria-label="${name}"[^>]*data-variant="([a-z]+)"`).exec(html)?.[1];
+    const normal = panel(makeScreen({ micOn: true, camOn: true, sharing: false }));
+    expect(variantOf(normal, "Микрофон")).toBe("ghost");
+    expect(variantOf(normal, "Камера")).toBe("ghost");
+    expect(variantOf(normal, "Экран")).toBe("ghost");
+    const off = panel(makeScreen({ micOn: false, camOn: false, sharing: true }));
+    expect(variantOf(off, "Микрофон выключен")).toBe("destructive");
+    expect(variantOf(off, "Камера выключена")).toBe("destructive");
+    expect(variantOf(off, "Остановить показ")).toBe("default");
+  });
+
   it("shows the other person, the duration and every control while connected", () => {
     const html = panel();
     expect(html).toContain("Probe Patientin");

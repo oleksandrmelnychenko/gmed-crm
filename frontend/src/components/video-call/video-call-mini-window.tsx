@@ -19,6 +19,13 @@ export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
   // A remote screen first, then a remote camera (the store sorts them); never the own picture.
   const tile = snapshot.tiles.find((candidate) => !candidate.isLocal);
   const name = tile?.name || otherPartyLabel(call, screen.meId);
+  // The own states in words: the header shows them as icons only below 1800 px.
+  const states = [
+    snapshot.phase === "reconnecting" ? texts.reconnecting : null,
+    snapshot.micOn ? null : texts.mic_off,
+    snapshot.camOn ? null : texts.camera_off,
+    snapshot.sharing ? texts.sharing : null,
+  ].filter((state): state is string => state !== null);
 
   return (
     <section
@@ -36,7 +43,11 @@ export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
       />
       <div className="absolute inset-x-0 top-0 flex min-w-0 flex-col gap-0.5 bg-gradient-to-b from-black/55 to-transparent px-2 pt-1.5 pb-3 text-white">
         <span className="truncate text-[12px] font-medium">{name}</span>
-        {snapshot.phase === "reconnecting" ? <span className="truncate text-[11px]">{texts.reconnecting}</span> : null}
+        {states.map((state) => (
+          <span key={state} data-call-state className="truncate text-[11px] leading-tight">
+            {state}
+          </span>
+        ))}
       </div>
       <div className="absolute inset-x-0 bottom-0 flex flex-col gap-1 p-1.5">
         {snapshot.audioBlocked ? (

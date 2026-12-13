@@ -47,4 +47,17 @@ describe("VideoCallMiniWindowView", () => {
   it("names a reconnect in words", () => {
     expect(mini({ phase: "reconnecting" })).toContain("Соединение восстанавливается");
   });
+
+  it("names the own states in words, only those that apply", () => {
+    const states = (html: string) => [...html.matchAll(/data-call-state="[^"]*"[^>]*>([^<]*)</g)].map((match) => match[1]);
+    expect(states(mini({}))).toEqual([]);
+    expect(states(mini({ micOn: false }))).toEqual(["Микрофон выключен"]);
+    expect(states(mini({ phase: "reconnecting", micOn: false, camOn: false, sharing: true }))).toEqual([
+      "Соединение восстанавливается",
+      "Микрофон выключен",
+      "Камера выключена",
+      "Вы показываете экран",
+    ]);
+    expect(states(mini({ camOn: false }, "de"))).toEqual(["Kamera aus"]);
+  });
 });

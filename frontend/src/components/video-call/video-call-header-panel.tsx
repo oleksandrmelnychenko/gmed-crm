@@ -95,14 +95,14 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
           <PanelButton
             label={snapshot.micOn ? texts.mic : texts.mic_off}
             icon={snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
-            muted={!snapshot.micOn}
+            variant={snapshot.micOn ? "ghost" : "destructive"}
             onClick={() => void actions.toggleMic()}
             className="hidden sm:inline-flex"
           />
           <PanelButton
             label={snapshot.camOn ? texts.camera : texts.camera_off}
             icon={snapshot.camOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}
-            muted={!snapshot.camOn}
+            variant={snapshot.camOn ? "ghost" : "destructive"}
             onClick={() => void actions.toggleCam()}
             className="hidden sm:inline-flex"
           />
@@ -114,6 +114,7 @@ export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; 
                 <PanelButton
                   label={texts.stop_sharing}
                   icon={<MonitorOff aria-hidden="true" />}
+                  variant="default"
                   onClick={() => void actions.toggleScreenShare()}
                   className="hidden sm:inline-flex"
                 />
@@ -157,15 +158,13 @@ function PanelButton({
   label,
   icon,
   onClick,
-  muted = false,
   variant = "ghost",
   className,
 }: {
   label: string;
   icon: ReactNode;
   onClick: () => void;
-  muted?: boolean;
-  variant?: "ghost" | "outline" | "secondary";
+  variant?: "ghost" | "outline" | "secondary" | "destructive" | "default";
   className?: string;
 }) {
   return (
@@ -176,7 +175,7 @@ function PanelButton({
       title={label}
       aria-label={label}
       onClick={onClick}
-      className={cn("h-8 min-w-8 px-1.5 min-[1800px]:px-2", muted && "text-muted-foreground", className)}
+      className={cn("h-8 min-w-8 px-1.5 min-[1800px]:px-2", className)}
     >
       {icon}
       <span className="hidden min-[1800px]:inline">{label}</span>
