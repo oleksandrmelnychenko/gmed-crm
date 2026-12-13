@@ -2764,13 +2764,20 @@ function StaffDocumentsPage({
   async function handleAssignSelectedToPatient(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!assignPatientId || assignPatientBusy || selectedDocumentIds.length === 0) return;
+    // Only unfiled documents move: one already with a patient or a lead is
+    // never re-filed from this bulk action.
+    const selectedSet = new Set(selectedDocumentIds);
+    const unfiledIds = documents
+      .filter((item) => selectedSet.has(item.id) && !item.patient_id && !item.lead_id)
+      .map((item) => item.id);
+    const skipped = selectedDocumentIds.length - unfiledIds.length;
     setAssignPatientBusy(true);
     setAssignPatientError("");
     const failedIds: string[] = [];
     let firstError = "";
     let filed = 0;
     // One request per document: each keeps the server's access checks and audit row.
-    for (const documentId of selectedDocumentIds) {
+    for (const documentId of unfiledIds) {
       try {
         await updateDocument(documentId, { patient_id: assignPatientId });
         filed += 1;
@@ -2786,20 +2793,26 @@ function StaffDocumentsPage({
     startTransition(() => setVersion((current) => current + 1));
     const patient = patients.find((item) => item.id === assignPatientId);
     const patientName = patient ? patientOptionLabel(patient) : "";
+    const skippedText =
+      skipped > 0
+        ? lang === "de"
+          ? ` Übersprungen (schon zugeordnet): ${skipped}.`
+          : ` Пропущено (уже привязаны): ${skipped}.`
+        : "";
     if (failedIds.length === 0) {
       setAssignPatientOpen(false);
       setAssignPatientId("");
       setNotice(
-        lang === "de"
-          ? `${filed} Dokumente ${patientName} zugeordnet`
-          : `Привязано к пациенту ${patientName}: ${filed}`,
+        (lang === "de"
+          ? `${filed} Dokumente ${patientName} zugeordnet.`
+          : `Привязано к пациенту ${patientName}: ${filed}.`) + skippedText,
       );
       return;
     }
     setAssignPatientError(
-      lang === "de"
+      (lang === "de"
         ? `Zugeordnet: ${filed}, nicht zugeordnet: ${failedIds.length}. ${firstError}`
-        : `Привязано: ${filed}, не привязано: ${failedIds.length}. ${firstError}`,
+        : `Привязано: ${filed}, не привязано: ${failedIds.length}. ${firstError}`) + skippedText,
     );
   }
 
