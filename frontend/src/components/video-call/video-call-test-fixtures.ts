@@ -1,0 +1,116 @@
+import { vi } from "vitest";
+
+import type { VideoCall } from "@/lib/video-call/api";
+import type { CallTile, VideoCallSnapshot, VideoCallStore } from "@/lib/video-call/call-store";
+import { videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
+import type { CallScreen } from "@/lib/video-call/view-model";
+
+/** Synthetic people only. */
+export const ME = "u-staff-1";
+export const PEER = "u-patient-1";
+
+export function makeCall(overrides: Partial<VideoCall> = {}): VideoCall {
+  return {
+    id: "call-1",
+    kind: "direct",
+    state: "active",
+    end_reason: null,
+    created_at: "2026-12-13T10:00:00Z",
+    staff_joined_at: "2026-12-13T10:00:05Z",
+    ended_at: null,
+    patient_id: "p-1",
+    initiator_user_id: ME,
+    participants: [
+      { user_id: ME, name: "Testa Muster", role: "patient_manager", is_staff: true, state: "present" },
+      { user_id: PEER, name: "Probe Patientin", role: "patient", is_staff: false, state: "present" },
+    ],
+    can_end: false,
+    ...overrides,
+  };
+}
+
+export function makeTile(overrides: Partial<CallTile> = {}): CallTile {
+  return {
+    key: `${PEER}:camera`,
+    userId: PEER,
+    name: "Probe Patientin",
+    role: "patient",
+    isLocal: false,
+    kind: "camera",
+    micOn: true,
+    camOn: true,
+    ...overrides,
+  };
+}
+
+export function makeSnapshot(overrides: Partial<VideoCallSnapshot> = {}): VideoCallSnapshot {
+  return {
+    phase: "connected",
+    view: "panel",
+    call: makeCall(),
+    waitingForStaff: false,
+    incoming: [],
+    resumable: null,
+    micOn: true,
+    camOn: true,
+    sharing: false,
+    canShareScreen: true,
+    audioBlocked: false,
+    devices: { cameras: [], microphones: [] },
+    tiles: [makeTile(), makeTile({ key: `${ME}:camera`, userId: ME, name: "Testa Muster", role: "patient_manager", isLocal: true })],
+    connectedAt: 1_000,
+    error: null,
+    notice: null,
+    ...overrides,
+  };
+}
+
+export function makeActions(): VideoCallStore {
+  const done = () => Promise.resolve();
+  return {
+    getSnapshot: vi.fn(() => makeSnapshot()),
+    subscribe: vi.fn(() => () => undefined),
+    refresh: vi.fn(done),
+    onRealtimeEvent: vi.fn(),
+    startCall: vi.fn(done),
+    openPrejoin: vi.fn(done),
+    enter: vi.fn(done),
+    decline: vi.fn(done),
+    toggleMic: vi.fn(done),
+    toggleCam: vi.fn(done),
+    toggleScreenShare: vi.fn(done),
+    loadDevices: vi.fn(done),
+    switchDevice: vi.fn(done),
+    enableAudio: vi.fn(done),
+    setView: vi.fn(),
+    leave: vi.fn(done),
+    endForAll: vi.fn(done),
+    reset: vi.fn(),
+  };
+}
+
+export function makeScreen(
+  snapshot: Partial<VideoCallSnapshot> = {},
+  options: { lang?: VideoCallLang; portal?: boolean; isStaff?: boolean; meId?: string } = {},
+): CallScreen {
+  const lang = options.lang ?? "ru";
+  return {
+    snapshot: makeSnapshot(snapshot),
+    actions: makeActions(),
+    texts: videoCallTexts(lang),
+    lang,
+    portal: options.portal ?? false,
+    meId: options.meId ?? ME,
+    isStaff: options.isStaff ?? true,
+    attach: () => () => undefined,
+  };
+}
+
+/** The accessible names of every button in the markup. */
+export function buttonNames(html: string): string[] {
+  return [...html.matchAll(/<button\b[^>]*?aria-label="([^"]*)"/g)].map((match) => decode(match[1] ?? ""));
+}
+
+function decode(value: string): string {
+  return value.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+}

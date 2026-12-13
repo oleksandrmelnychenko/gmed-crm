@@ -29,6 +29,9 @@ import { InAppNavigationBlockerProvider } from "@/lib/use-unsaved-guard";
 import { installVisualViewportCssVars } from "@/lib/mobile/runtime";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
+import { VideoCallProvider } from "@/components/video-call/video-call-provider";
+import { VideoCallLayer } from "@/components/video-call/video-call-layer";
+import { CallLinkPage } from "@/components/video-call/call-link-page";
 
 const DashboardPage = lazy(() =>
   import("@/pages/dashboard").then((module) => ({
@@ -503,13 +506,18 @@ function AppRootLayout() {
     <AuthProvider>
       <InAppNavigationBlockerProvider>
         <RealtimeProvider>
-          <TooltipProvider>
-            <RouteErrorBoundary resetKey={location.pathname}>
-              <Suspense fallback={<div className="min-h-screen bg-background" />}>
-                <Outlet />
-              </Suspense>
-            </RouteErrorBoundary>
-          </TooltipProvider>
+          {/* The call lives outside every page and outside the error boundary:
+              moving between sections or a crashing page never ends it. */}
+          <VideoCallProvider>
+            <TooltipProvider>
+              <RouteErrorBoundary resetKey={location.pathname}>
+                <Suspense fallback={<div className="min-h-screen bg-background" />}>
+                  <Outlet />
+                </Suspense>
+              </RouteErrorBoundary>
+              <VideoCallLayer />
+            </TooltipProvider>
+          </VideoCallProvider>
         </RealtimeProvider>
       </InAppNavigationBlockerProvider>
     </AuthProvider>
@@ -533,6 +541,7 @@ const appRoutes = createRoutesFromElements(
       <Route path="request" element={<LeadRequestPage />} />
       <Route path="trusted-persons" element={<LeadTrustedPersonsPage />} />
       <Route path="chat" element={<ChatPage />} />
+      <Route path="call/:id" element={<CallLinkPage />} />
       <Route path="notes" element={<InternalNotesPage />} />
       <Route path="reports" element={<ReportsPage />} />
       <Route path="hotels" element={<HotelStatisticsPage />} />

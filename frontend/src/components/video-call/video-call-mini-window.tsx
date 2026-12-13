@@ -1,0 +1,90 @@
+import { Maximize2, PhoneOff, Volume2 } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { isInCall, otherPartyLabel, type CallScreen } from "@/lib/video-call/view-model";
+
+import { TrackView } from "./track-view";
+import { useCallScreen } from "./video-call-provider";
+
+/**
+ * The picture of a running call, bottom right above the portal's tab bar.
+ * It is there on every page (also where no top bar is), so «Выйти» is always
+ * within reach; hidden only while the call is expanded.
+ */
+export function VideoCallMiniWindowView({ screen }: { screen: CallScreen }) {
+  const { snapshot, actions, texts } = screen;
+  const call = snapshot.call;
+  if (!call || !isInCall(snapshot) || snapshot.view === "expanded") return null;
+
+  // A remote screen first, then a remote camera (the store sorts them); never the own picture.
+  const tile = snapshot.tiles.find((candidate) => !candidate.isLocal);
+  const name = tile?.name || otherPartyLabel(call, screen.meId);
+
+  return (
+    <section
+      aria-label={texts.call}
+      data-testid="video-call-mini-window"
+      className="fixed bottom-[calc(5rem+var(--safe-area-bottom))] right-[max(0.75rem,var(--safe-area-right))] z-40 h-[135px] w-[240px] overflow-hidden rounded-xl border border-border bg-card shadow-lg lg:bottom-[max(1rem,var(--safe-area-bottom))]"
+    >
+      <TrackView
+        trackKey={tile?.key ?? ""}
+        bindKey={`${tile?.key ?? ""}:${snapshot.connectedAt ?? 0}`}
+        showVideo={Boolean(tile && (tile.kind === "screen" || tile.camOn))}
+        name={name}
+        attach={screen.attach}
+        fit={tile?.kind === "screen" ? "contain" : "cover"}
+      />
+      <div className="absolute inset-x-0 top-0 flex min-w-0 flex-col gap-0.5 bg-gradient-to-b from-black/55 to-transparent px-2 pt-1.5 pb-3 text-white">
+        <span className="truncate text-[12px] font-medium">{name}</span>
+        {snapshot.phase === "reconnecting" ? <span className="truncate text-[11px]">{texts.reconnecting}</span> : null}
+      </div>
+      <div className="absolute inset-x-0 bottom-0 flex flex-col gap-1 p-1.5">
+        {snapshot.audioBlocked ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="secondary"
+            title={texts.enable_audio}
+            aria-label={texts.enable_audio}
+            onClick={() => void actions.enableAudio()}
+            className="w-full"
+          >
+            <Volume2 aria-hidden="true" />
+            {texts.enable_audio}
+          </Button>
+        ) : null}
+        <div className="flex justify-end gap-1">
+          <Button
+            type="button"
+            size="xs"
+            variant="secondary"
+            title={texts.expand}
+            aria-label={texts.expand}
+            onClick={() => actions.setView("expanded")}
+          >
+            <Maximize2 aria-hidden="true" />
+            {texts.expand}
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="secondary"
+            title={texts.leave}
+            aria-label={texts.leave}
+            onClick={() => void actions.leave()}
+            className="text-destructive hover:text-destructive"
+          >
+            <PhoneOff aria-hidden="true" />
+            {texts.leave}
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function VideoCallMiniWindow() {
+  const screen = useCallScreen();
+  if (!screen) return null;
+  return <VideoCallMiniWindowView screen={screen} />;
+}

@@ -1,0 +1,108 @@
+import type { ComponentProps, ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import { VideoCallHeaderPanelView } from "./video-call-header-panel";
+import { VideoCallMiniWindowView } from "./video-call-mini-window";
+import { VideoCallOverlayView } from "./video-call-overlay";
+import { buttonNames, makeCall, makeScreen } from "./video-call-test-fixtures";
+
+vi.mock("@/components/ui/dialog", () => ({
+  Dialog: ({ open, children }: { open?: boolean; children?: ReactNode }) => (open ? <div data-dialog-open="true">{children}</div> : null),
+  DialogContent: ({ children, className }: ComponentProps<"div">) => <div className={className}>{children}</div>,
+  DialogTitle: ({ children, className }: { children?: ReactNode; className?: string }) => <h2 className={className}>{children}</h2>,
+  DialogDescription: ({ children }: { children?: ReactNode }) => <p>{children}</p>,
+}));
+
+const NOW = 1_000 + 65_000;
+
+function panel(screen = makeScreen()) {
+  return renderToStaticMarkup(<VideoCallHeaderPanelView screen={screen} now={NOW} />);
+}
+
+describe("VideoCallHeaderPanelView", () => {
+  it("the_header_panel_names_a_muted_microphone_in_words", () => {
+    const muted = buttonNames(panel(makeScreen({ micOn: false, camOn: false })));
+    expect(muted).toContain("Микрофон выключен");
+    expect(muted).toContain("Камера выключена");
+    expect(muted).not.toContain("Микрофон");
+
+    const live = buttonNames(panel(makeScreen({ micOn: true })));
+    expect(live).toContain("Микрофон");
+    expect(live).not.toContain("Микрофон выключен");
+
+    const de = buttonNames(panel(makeScreen({ micOn: false }, { lang: "de" })));
+    expect(de).toContain("Mikrofon aus");
+  });
+
+  it("shows the other person, the duration and every control while connected", () => {
+    const html = panel();
+    expect(html).toContain("Probe Patientin");
+    expect(html).toContain("01:05");
+    expect(buttonNames(html)).toEqual(
+      expect.arrayContaining(["Микрофон", "Камера", "Экран", "Развернуть", "Выйти"]),
+    );
+  });
+
+  it("offers only leave while ringing out", () => {
+    const html = panel(makeScreen({ call: makeCall({ state: "ringing" }) }));
+    expect(html).toContain("Вызов…");
+    expect(buttonNames(html)).toEqual(["Выйти"]);
+  });
+
+  it("names the screen share in words and offers to stop it", () => {
+    const html = panel(makeScreen({ sharing: true }));
+    expect(html).toContain("Вы показываете экран");
+    expect(buttonNames(html)).toContain("Остановить показ");
+    expect(buttonNames(html)).not.toContain("Экран");
+  });
+
+  it("the_header_panel_offers_return_for_a_resumable_call", () => {
+    const html = panel(makeScreen({ phase: "idle", call: null, tiles: [], connectedAt: null, resumable: makeCall() }));
+    expect(buttonNames(html)).toEqual(["Вернуться в звонок"]);
+  });
+
+  it("renders nothing while idle without a call to return to", () => {
+    expect(panel(makeScreen({ phase: "idle", call: null, tiles: [], connectedAt: null }))).toBe("");
+  });
+
+  it("names the second and further people as +N", () => {
+    const call = makeCall({
+      kind: "group",
+      participants: [
+        ...makeCall().participants,
+        { user_id: "u-3", name: "Dritte Person", role: "interpreter", is_staff: true, state: "present" },
+      ],
+    });
+    expect(panel(makeScreen({ call }))).toContain("Probe Patientin +1");
+  });
+
+  it("blocked_audio_shows_enable_audio_in_panel_and_mini_window", () => {
+    const screen = makeScreen({ audioBlocked: true });
+    expect(buttonNames(panel(screen))).toContain("Включить звук");
+    expect(buttonNames(renderToStaticMarkup(<VideoCallMiniWindowView screen={screen} />))).toContain("Включить звук");
+    const expanded = makeScreen({ audioBlocked: true, view: "expanded" });
+    expect(buttonNames(renderToStaticMarkup(<VideoCallOverlayView screen={expanded} now={NOW} />))).toContain("Включить звук");
+
+    const unblocked = makeScreen({ audioBlocked: false });
+    expect(buttonNames(panel(unblocked))).not.toContain("Включить звук");
+    expect(buttonNames(renderToStaticMarkup(<VideoCallMiniWindowView screen={unblocked} />))).not.toContain("Включить звук");
+  });
+
+  it("there_is_no_screen_button_without_screen_capture", () => {
+    const screen = makeScreen({ canShareScreen: false });
+    const expanded = makeScreen({ canShareScreen: false, view: "expanded" });
+    const views = [
+      panel(screen),
+      renderToStaticMarkup(<VideoCallMiniWindowView screen={screen} />),
+      renderToStaticMarkup(<VideoCallOverlayView screen={expanded} now={NOW} />),
+    ];
+    for (const html of views) {
+      expect(buttonNames(html)).not.toContain("Экран");
+      expect(buttonNames(html)).not.toContain("Остановить показ");
+    }
+    // With screen capture both the panel and the overlay offer it.
+    expect(buttonNames(panel(makeScreen()))).toContain("Экран");
+    expect(buttonNames(renderToStaticMarkup(<VideoCallOverlayView screen={makeScreen({ view: "expanded" })} now={NOW} />))).toContain("Экран");
+  });
+});

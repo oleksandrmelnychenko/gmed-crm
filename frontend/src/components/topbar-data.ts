@@ -7,6 +7,7 @@ import { formatUiText, t as translationsFor, uiText, useLanguageBound } from "@/
 import { notificationCopyFromFacts } from "@/lib/notification-copy";
 import { patientEventHref, patientEventNotificationCopy } from "@/lib/patient-event-notifications";
 import { localizeTaskTitle } from "@/lib/task-labels";
+import { fillVideoCallText, videoCallTexts } from "@/lib/video-call/texts";
 
 export interface Notification {
   id: string;
@@ -29,6 +30,17 @@ export function localizedNotificationCopy(
   /** The viewer's role: the patient's portal words visit, service and money notices itself. */
   viewerRole?: string,
 ): Pick<Notification, "title" | "body"> {
+  if (item.kind === "video_call_invite" || item.kind === "video_call_missed") {
+    // The caller's name is a fact of the notice; without one (as in the
+    // server's e-mail) the call came from GMED. The portal's EN/ES come from
+    // its screen translation of the German wording.
+    const caller = typeof item.params?.caller_name === "string" && item.params.caller_name.trim()
+      ? item.params.caller_name.trim()
+      : "GMED";
+    const texts = videoCallTexts(lang);
+    const template = item.kind === "video_call_invite" ? texts.notif_invite : texts.notif_missed;
+    return { title: fillVideoCallText(template, { caller }), body: null };
+  }
   if (item.kind === "mollie_payment_attention") {
     const params = item.params ?? {};
     const number = typeof params.invoice_number === "string" && params.invoice_number ? params.invoice_number : "";
@@ -985,6 +997,10 @@ export async function fetchOldestNewLead() {
 }
 
 export function notificationHrefForRole(item: Notification, role: string) {
+  // An invitation or a missed call opens the call link for every role.
+  if (item.entity_type === "video_call") {
+    return item.entity_id ? `/call/${encodeURIComponent(item.entity_id)}` : null;
+  }
   if (role === "patient") {
     switch (item.entity_type ?? "") {
       case "message_peer":

@@ -82,6 +82,7 @@ import { APPEARANCE_MENU_TEXT, AppearanceMenu } from "@/components/appearance-me
 import { BirthdaysHeaderPill } from "@/components/birthdays-header-pill";
 import { openCommandPalette } from "@/components/command-palette";
 import { PortalRequestsHeaderPill } from "@/components/portal-requests-header-pill";
+import { VideoCallHeaderPanel } from "@/components/video-call/video-call-header-panel";
 import { AiMark } from "@/components/ui/ai-mark";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { countryNameForDisplay } from "@/components/ui/country-select";
@@ -630,6 +631,9 @@ export function Topbar() {
         />
 
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5 lg:gap-2">
+          {/* A running call stays here while the person moves through the app. */}
+          <VideoCallHeaderPanel />
+
           {!isPatientPortal ? (
             <BuildReleaseWidget
               open={releaseOpen && !navDrawerOpen}

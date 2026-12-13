@@ -666,3 +666,39 @@ describe("lead retention notifications", () => {
     expect(notificationHrefForRole(cameOfAge, "patient_manager")).toBe("/leads?lead=lead-1");
   });
 });
+
+describe("video call notices", () => {
+  const notice = (kind: string, params: Record<string, unknown> | null) =>
+    ({
+      id: "n-video",
+      kind,
+      title: "Video call",
+      body: null,
+      params,
+      entity_type: "video_call",
+      entity_id: "call-7",
+      is_read: false,
+      created_at: "2026-12-13T10:00:00Z",
+    }) as Notification;
+
+  it("a_video_call_notice_opens_the_call_link_for_staff_and_patient", () => {
+    const invite = notice("video_call_invite", { caller_name: "Testa Muster" });
+    expect(notificationHrefForRole(invite, "patient")).toBe("/call/call-7");
+    expect(notificationHrefForRole(invite, "patient_manager")).toBe("/call/call-7");
+    expect(notificationHrefForRole(invite, "ceo")).toBe("/call/call-7");
+    expect(notificationHrefForRole(notice("video_call_missed", null), "patient")).toBe("/call/call-7");
+  });
+
+  it("video_call_notices_are_worded_from_the_caller_name", () => {
+    const invite = notice("video_call_invite", { caller_name: "Testa Muster" });
+    expect(localizedNotificationCopy(invite, "ru")).toEqual({ title: "Приглашение на видеозвонок: Testa Muster", body: null });
+    expect(localizedNotificationCopy(invite, "de", "patient")).toEqual({ title: "Einladung zum Videoanruf: Testa Muster", body: null });
+    const missed = notice("video_call_missed", { caller_name: "Testa Muster" });
+    expect(localizedNotificationCopy(missed, "ru").title).toBe("Пропущенный видеозвонок от Testa Muster");
+    expect(localizedNotificationCopy(missed, "de").title).toBe("Verpasster Videoanruf von Testa Muster");
+    // A caller without a name (as in the server's e-mail) is GMED.
+    expect(localizedNotificationCopy(notice("video_call_missed", { caller_name: null }), "de").title).toBe(
+      "Verpasster Videoanruf von GMED",
+    );
+  });
+});

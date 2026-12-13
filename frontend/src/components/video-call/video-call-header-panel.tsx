@@ -1,0 +1,189 @@
+import type { ReactNode } from "react";
+import {
+  LoaderCircle,
+  Maximize2,
+  Mic,
+  MicOff,
+  MonitorOff,
+  MonitorUp,
+  PhoneOff,
+  Video,
+  VideoOff,
+  Volume2,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { formatCallDuration, otherPartyLabel, type CallScreen } from "@/lib/video-call/view-model";
+
+import { useCallClock, useCallScreen } from "./video-call-provider";
+
+/**
+ * The call in the top bar: who, how long, and the controls. Its footprint is
+ * fixed per breakpoint so the bar never grows or wraps: below `sm` only name,
+ * duration, «Развернуть» and «Выйти»; up to `2xl` icon buttons named by
+ * their tooltip; from `2xl` the buttons carry their words.
+ */
+export function VideoCallHeaderPanelView({ screen, now }: { screen: CallScreen; now: number }) {
+  const { snapshot, actions, texts } = screen;
+
+  if (snapshot.phase === "idle") {
+    const resumable = snapshot.resumable;
+    if (!resumable) return null;
+    return (
+      <div data-testid="video-call-panel" className="flex shrink-0 items-center">
+        <Button
+          type="button"
+          size="sm"
+          title={texts.return}
+          aria-label={texts.return}
+          onClick={() => void actions.openPrejoin(resumable.id)}
+          className="h-8 px-2"
+        >
+          <Video aria-hidden="true" />
+          <span className="hidden max-w-[10rem] truncate sm:inline">{texts.return}</span>
+        </Button>
+      </div>
+    );
+  }
+
+  const call = snapshot.call;
+  const inCall = snapshot.phase === "connected" || snapshot.phase === "reconnecting";
+  if (!call || (!inCall && snapshot.phase !== "connecting")) return null;
+
+  const name = otherPartyLabel(call, screen.meId);
+  const ringingOut = snapshot.phase === "connected" && call.state === "ringing";
+  const reconnecting = snapshot.phase === "reconnecting";
+  const controls = inCall && !ringingOut;
+
+  return (
+    <div
+      role="group"
+      aria-label={texts.call}
+      data-testid="video-call-panel"
+      className="flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-border bg-background pl-2 pr-0.5 sm:gap-1"
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "size-2 shrink-0 rounded-full",
+          reconnecting ? "bg-amber-500" : inCall && !ringingOut ? "bg-emerald-500" : "bg-muted-foreground",
+        )}
+      />
+      <span title={name} className="max-w-[4.5rem] truncate text-[13px] font-medium text-foreground sm:max-w-[7rem] 2xl:max-w-[10rem]">
+        {name}
+      </span>
+      {ringingOut ? (
+        <span className="max-w-[6rem] truncate text-[12px] text-muted-foreground sm:max-w-none">{texts.calling}</span>
+      ) : reconnecting ? (
+        <span title={texts.reconnecting} className="flex shrink-0 items-center gap-1 text-[12px] text-muted-foreground">
+          <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+          <span className="sr-only 2xl:not-sr-only">{texts.reconnecting}</span>
+        </span>
+      ) : snapshot.phase === "connected" ? (
+        <span className="min-w-[5ch] shrink-0 font-mono text-[12px] tabular-nums text-muted-foreground">
+          {formatCallDuration(snapshot.connectedAt, now)}
+        </span>
+      ) : null}
+
+      {controls ? (
+        <>
+          <PanelButton
+            label={snapshot.micOn ? texts.mic : texts.mic_off}
+            icon={snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
+            muted={!snapshot.micOn}
+            onClick={() => void actions.toggleMic()}
+            className="hidden sm:inline-flex"
+          />
+          <PanelButton
+            label={snapshot.camOn ? texts.camera : texts.camera_off}
+            icon={snapshot.camOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}
+            muted={!snapshot.camOn}
+            onClick={() => void actions.toggleCam()}
+            className="hidden sm:inline-flex"
+          />
+          {snapshot.canShareScreen ? (
+            snapshot.sharing ? (
+              <>
+                <span className="sr-only 2xl:not-sr-only 2xl:whitespace-nowrap 2xl:px-1 2xl:text-[12px] 2xl:text-muted-foreground">
+                  {texts.sharing}
+                </span>
+                <PanelButton
+                  label={texts.stop_sharing}
+                  icon={<MonitorOff aria-hidden="true" />}
+                  onClick={() => void actions.toggleScreenShare()}
+                  className="hidden sm:inline-flex"
+                />
+              </>
+            ) : (
+              <PanelButton
+                label={texts.screen}
+                icon={<MonitorUp aria-hidden="true" />}
+                onClick={() => void actions.toggleScreenShare()}
+                className="hidden sm:inline-flex"
+              />
+            )
+          ) : null}
+          {snapshot.audioBlocked ? (
+            <PanelButton
+              label={texts.enable_audio}
+              icon={<Volume2 aria-hidden="true" />}
+              variant="secondary"
+              onClick={() => void actions.enableAudio()}
+            />
+          ) : null}
+          <PanelButton
+            label={texts.expand}
+            icon={<Maximize2 aria-hidden="true" />}
+            onClick={() => actions.setView("expanded")}
+          />
+        </>
+      ) : null}
+      <PanelButton
+        label={texts.leave}
+        icon={<PhoneOff aria-hidden="true" />}
+        variant="outline"
+        onClick={() => void actions.leave()}
+        className="text-destructive hover:text-destructive"
+      />
+    </div>
+  );
+}
+
+function PanelButton({
+  label,
+  icon,
+  onClick,
+  muted = false,
+  variant = "ghost",
+  className,
+}: {
+  label: string;
+  icon: ReactNode;
+  onClick: () => void;
+  muted?: boolean;
+  variant?: "ghost" | "outline" | "secondary";
+  className?: string;
+}) {
+  return (
+    <Button
+      type="button"
+      variant={variant}
+      size="sm"
+      title={label}
+      aria-label={label}
+      onClick={onClick}
+      className={cn("h-8 min-w-8 px-1.5 2xl:px-2", muted && "text-muted-foreground", className)}
+    >
+      {icon}
+      <span className="hidden 2xl:inline">{label}</span>
+    </Button>
+  );
+}
+
+export function VideoCallHeaderPanel() {
+  const screen = useCallScreen();
+  const now = useCallClock(screen?.snapshot.phase === "connected");
+  if (!screen) return null;
+  return <VideoCallHeaderPanelView screen={screen} now={now} />;
+}

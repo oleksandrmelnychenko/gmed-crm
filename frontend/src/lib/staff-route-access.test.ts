@@ -518,6 +518,19 @@ describe("staff route access by capability", () => {
   });
 });
 
+describe("video call link", () => {
+  it("opens /call/:id to every signed-in role", () => {
+    for (const role of ALL_STAFF_ROLES) {
+      expect(canAccessStaffRoute(role, "/call/call-1")).toBe(true);
+    }
+    expect(canAccessPatientPortalRoute("/call/call-1")).toBe(true);
+    expect(canAccessLeadPortalRoute("/call/call-1")).toBe(true);
+    expect(canAccessPatientPortalRoute("/call")).toBe(false);
+    expect(canAccessPatientPortalRoute("/call/call-1/extra")).toBe(false);
+    expect(nav("ceo")).not.toContain("/call");
+  });
+});
+
 describe("patient portal routes", () => {
   it("keeps the existing patient portal whitelist", () => {
     expect(canAccessPatientPortalRoute("/")).toBe(true);
