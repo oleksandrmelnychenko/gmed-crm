@@ -41,7 +41,10 @@ use super::{
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::money::CommercialRounding;
-use crate::pdf_text::{add_unicode_pdf_fonts, pdf_text_save_options, unicode_show_text_op};
+use crate::pdf_text::{
+    add_unicode_pdf_fonts, pdf_text_save_options, unicode_cap_height_mm, unicode_descender_mm,
+    unicode_show_text_op, unicode_text_width_mm, wrap_unicode_text,
+};
 use crate::routes::me::resolve_self_patient_id;
 use crate::services::patient_pdf_brand::{PatientPdfBrand, append_company_chrome};
 use crate::state::AppState;
@@ -51,12 +54,16 @@ const PAGE_WIDTH_MM: f32 = 210.0;
 const PAGE_HEIGHT_MM: f32 = 297.0;
 const LEFT_MM: f32 = 18.0;
 const RIGHT_MM: f32 = 18.0;
-const TOP_MM: f32 = 36.5;
-const CONTENT_BOTTOM_MM: f32 = 34.0;
+const TOP_MM: f32 = 34.5;
+const CONTENT_BOTTOM_MM: f32 = 30.0;
 const HEADER_REFERENCE_Y_MM: f32 = 278.0;
+const HEADER_PAGE_COUNTER_Y_MM: f32 = 282.5;
+const HEADER_LOGO_TOP_MM: f32 = 284.5;
+const HEADER_LOGO_HEIGHT_MM: f32 = 7.0;
 const HEADER_RULE_Y_MM: f32 = 274.5;
 const FOOTER_RULE_Y_MM: f32 = 21.5;
 const FOOTER_CONTENT_TOP_MM: f32 = 18.5;
+const CELL_PAD_X_MM: f32 = 1.5;
 const CONTENT_WIDTH_MM: f32 = PAGE_WIDTH_MM - LEFT_MM - RIGHT_MM;
 
 /// `transaction_type` of a cancellation document (Stornorechnung).
@@ -699,9 +706,9 @@ enum Tone {
 
 fn color(tone: Tone) -> Color {
     match tone {
-        Tone::Accent => Color::Rgb(Rgb::new(0.95, 0.35, 0.06, None)),
-        Tone::Muted => Color::Rgb(Rgb::new(0.46, 0.44, 0.42, None)),
-        Tone::Body => Color::Rgb(Rgb::new(0.12, 0.11, 0.10, None)),
+        Tone::Accent => Color::Rgb(Rgb::new(0.32, 0.34, 0.37, None)),
+        Tone::Muted => Color::Rgb(Rgb::new(0.45, 0.46, 0.48, None)),
+        Tone::Body => Color::Rgb(Rgb::new(0.11, 0.12, 0.13, None)),
     }
 }
 
@@ -709,55 +716,12 @@ fn pt_to_mm(value: f32) -> f32 {
     value * 0.352_778
 }
 
-fn text_width_mm(text: &str, size_pt: f32) -> f32 {
-    let em: f32 = text
-        .chars()
-        .map(|character| match character {
-            ' ' | '.' | ',' | ':' | ';' | '!' | '|' | 'i' | 'j' | 'l' => 0.28,
-            '-' | '/' | '(' | ')' | 'f' | 't' | 'r' | 'I' => 0.36,
-            '0'..='9' => 0.556,
-            'm' | 'w' | 'M' | 'W' => 0.86,
-            'A'..='Z' | 'Ä' | 'Ö' | 'Ü' => 0.70,
-            'a'..='z' | 'ä' | 'ö' | 'ü' | 'ß' => 0.52,
-            _ => 0.58,
-        })
-        .sum();
-    pt_to_mm(size_pt) * em
+fn text_width_mm(text: &str, size_pt: f32, bold: bool) -> f32 {
+    unicode_text_width_mm(text, size_pt, bold)
 }
 
-fn wrap(text: &str, size_pt: f32, width_mm: f32) -> Vec<String> {
-    let max_chars = ((width_mm / (pt_to_mm(size_pt) * 0.54)).floor() as usize).max(12);
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in text.split_whitespace() {
-        let projected = if current.is_empty() {
-            word.chars().count()
-        } else {
-            current.chars().count() + 1 + word.chars().count()
-        };
-        if projected <= max_chars {
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
-            continue;
-        }
-        if !current.is_empty() {
-            lines.push(std::mem::take(&mut current));
-        }
-        let mut chunk = String::new();
-        for character in word.chars() {
-            chunk.push(character);
-            if chunk.chars().count() >= max_chars {
-                lines.push(std::mem::take(&mut chunk));
-            }
-        }
-        current = chunk;
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-    lines
+fn wrap(text: &str, size_pt: f32, width_mm: f32, bold: bool) -> Vec<String> {
+    wrap_unicode_text(text, size_pt, width_mm, bold)
 }
 
 #[derive(Clone, Copy)]
@@ -795,13 +759,13 @@ impl Layout {
         self.ops.push(Op::EndTextSection);
     }
 
-    fn rule(&mut self, y_mm: f32, height_mm: f32, tone: Tone) {
-        self.ops.push(Op::SetFillColor { col: color(tone) });
+    fn fill_rect(&mut self, x_mm: f32, y_mm: f32, width_mm: f32, height_mm: f32, col: Color) {
+        self.ops.push(Op::SetFillColor { col });
         self.ops.push(Op::DrawPolygon {
             polygon: Rect {
-                x: Mm(LEFT_MM).into(),
+                x: Mm(x_mm).into(),
                 y: Mm(y_mm).into(),
-                width: Mm(CONTENT_WIDTH_MM).into(),
+                width: Mm(width_mm).into(),
                 height: Mm(height_mm).into(),
                 mode: Some(PaintMode::Fill),
                 winding_order: Some(WindingOrder::NonZero),
@@ -815,7 +779,7 @@ impl Layout {
             return;
         }
         let reference = self.reference.clone();
-        let x_mm = (PAGE_WIDTH_MM - RIGHT_MM - text_width_mm(&reference, 8.5)).max(LEFT_MM);
+        let x_mm = (PAGE_WIDTH_MM - RIGHT_MM - text_width_mm(&reference, 8.5, false)).max(LEFT_MM);
         self.text(
             &reference,
             x_mm,
@@ -824,6 +788,12 @@ impl Layout {
             false,
             Tone::Body,
         );
+        self.ops.extend(crate::pdf_logo::gmed_logo_ops(
+            LEFT_MM,
+            HEADER_LOGO_TOP_MM,
+            HEADER_LOGO_HEIGHT_MM,
+            Color::Rgb(Rgb::new(0.0, 0.0, 0.0, None)),
+        ));
         append_company_chrome(
             &mut self.ops,
             &self.brand,
@@ -854,35 +824,136 @@ impl Layout {
     }
 
     fn paragraph(&mut self, text: &str, size_pt: f32, bold: bool, tone: Tone) {
-        let height = pt_to_mm(size_pt * 1.4);
-        for line in wrap(text, size_pt, CONTENT_WIDTH_MM) {
+        let height = pt_to_mm(size_pt * 1.38);
+        let cap = unicode_cap_height_mm(size_pt, bold);
+        for line in wrap(text, size_pt, CONTENT_WIDTH_MM, bold) {
             self.ensure(height);
-            self.text(&line, LEFT_MM, self.y_mm, size_pt, bold, tone);
+            self.text(&line, LEFT_MM, self.y_mm - cap, size_pt, bold, tone);
             self.y_mm -= height;
         }
     }
 
-    /// Label/value pairs in two columns.
+    /// Framed two-column card of label/value pairs with full multi-line wrapping.
     fn meta(&mut self, cells: &[(&str, String)]) {
-        let column_mm = CONTENT_WIDTH_MM / 2.0;
-        for pair in cells.chunks(2) {
-            self.ensure(9.0);
-            for (column, (name, value)) in pair.iter().enumerate() {
-                let x_mm = LEFT_MM + column as f32 * column_mm;
-                self.text(name, x_mm, self.y_mm, 7.0, false, Tone::Muted);
-                let value = wrap(value, 9.5, column_mm - 4.0)
-                    .into_iter()
-                    .next()
-                    .unwrap_or_default();
-                self.text(&value, x_mm, self.y_mm - 4.0, 9.5, true, Tone::Body);
-            }
-            self.y_mm -= 9.0;
+        if cells.is_empty() {
+            return;
         }
+        const COLUMN_GAP_MM: f32 = 8.0;
+        const CARD_PADDING_X_MM: f32 = 4.5;
+        const CARD_PADDING_Y_MM: f32 = 3.5;
+        const ROW_GAP_MM: f32 = 2.6;
+        const LABEL_VALUE_GAP_MM: f32 = 1.2;
+        const LABEL_SIZE_PT: f32 = 7.0;
+        const VALUE_SIZE_PT: f32 = 9.5;
+
+        let label_cap = unicode_cap_height_mm(LABEL_SIZE_PT, false);
+        let value_cap = unicode_cap_height_mm(VALUE_SIZE_PT, true);
+        let value_desc = unicode_descender_mm(VALUE_SIZE_PT, true);
+        let value_line_height = pt_to_mm(VALUE_SIZE_PT * 1.3);
+        let column_mm = (CONTENT_WIDTH_MM - CARD_PADDING_X_MM * 2.0 - COLUMN_GAP_MM) / 2.0;
+
+        let wrapped = cells
+            .iter()
+            .map(|(_, value)| {
+                let lines = wrap(value, VALUE_SIZE_PT, column_mm, true);
+                if lines.is_empty() {
+                    vec!["—".to_string()]
+                } else {
+                    lines
+                }
+            })
+            .collect::<Vec<_>>();
+        let row_heights = wrapped
+            .chunks(2)
+            .map(|pair| {
+                let lines = pair.iter().map(Vec::len).max().unwrap_or(1);
+                label_cap
+                    + LABEL_VALUE_GAP_MM
+                    + (lines.saturating_sub(1) as f32) * value_line_height
+                    + value_cap
+                    + value_desc
+            })
+            .collect::<Vec<_>>();
+        let card_height = CARD_PADDING_Y_MM * 2.0
+            + row_heights.iter().sum::<f32>()
+            + ROW_GAP_MM * (row_heights.len().saturating_sub(1)) as f32;
+
+        self.ensure(card_height);
+        let top = self.y_mm;
+        let bottom = top - card_height;
+        self.fill_rect(
+            LEFT_MM,
+            bottom,
+            CONTENT_WIDTH_MM,
+            card_height,
+            Color::Rgb(Rgb::new(0.968, 0.970, 0.973, None)),
+        );
+        let border = Color::Rgb(Rgb::new(0.86, 0.87, 0.88, None));
+        self.fill_rect(LEFT_MM, top - 0.2, CONTENT_WIDTH_MM, 0.2, border.clone());
+        self.fill_rect(LEFT_MM, bottom, CONTENT_WIDTH_MM, 0.2, border.clone());
+        self.fill_rect(LEFT_MM, bottom, 0.2, card_height, border.clone());
+        self.fill_rect(
+            LEFT_MM + CONTENT_WIDTH_MM - 0.2,
+            bottom,
+            0.2,
+            card_height,
+            border,
+        );
+
+        let mut row_top = top - CARD_PADDING_Y_MM;
+        for (row_index, row_height) in row_heights.iter().enumerate() {
+            for column in 0..2 {
+                let index = row_index * 2 + column;
+                let (Some((name, _)), Some(lines)) = (cells.get(index), wrapped.get(index)) else {
+                    continue;
+                };
+                let x_mm =
+                    LEFT_MM + CARD_PADDING_X_MM + column as f32 * (column_mm + COLUMN_GAP_MM);
+                self.text(
+                    name,
+                    x_mm,
+                    row_top - label_cap,
+                    LABEL_SIZE_PT,
+                    false,
+                    Tone::Muted,
+                );
+                let first_baseline = row_top - label_cap - LABEL_VALUE_GAP_MM - value_cap;
+                for (line_index, line) in lines.iter().enumerate() {
+                    self.text(
+                        line,
+                        x_mm,
+                        first_baseline - line_index as f32 * value_line_height,
+                        VALUE_SIZE_PT,
+                        true,
+                        Tone::Body,
+                    );
+                }
+            }
+            row_top -= row_height + ROW_GAP_MM;
+        }
+        self.y_mm = bottom - 3.0;
     }
 
     fn row(&mut self, cells: &[(&str, f32, Align)], header: bool, bold: bool) {
+        self.row_styled(cells, header, bold, false);
+    }
+
+    fn row_styled(
+        &mut self,
+        cells: &[(&str, f32, Align)],
+        header: bool,
+        bold: bool,
+        emphasized: bool,
+    ) {
         let size_pt = if header { 7.2 } else { 9.2 };
-        let line_height = pt_to_mm(size_pt * 1.25);
+        let effective_bold = header || bold;
+        let line_height = pt_to_mm(size_pt * 1.28);
+        let cap = unicode_cap_height_mm(size_pt, effective_bold);
+        let desc = if header {
+            0.25
+        } else {
+            unicode_descender_mm(size_pt, effective_bold)
+        };
         let total: f32 = cells.iter().map(|(_, width, _)| width).sum();
         let scale = CONTENT_WIDTH_MM / total.max(1.0);
         let wrapped = cells
@@ -893,40 +964,97 @@ impl Layout {
                 } else {
                     (*text).to_string()
                 };
-                wrap(&text, size_pt, (width * scale - 3.0).max(10.0))
+                wrap(
+                    &text,
+                    size_pt,
+                    (width * scale - CELL_PAD_X_MM * 2.0).max(6.0),
+                    effective_bold,
+                )
             })
             .collect::<Vec<_>>();
         let lines = wrapped.iter().map(Vec::len).max().unwrap_or(1).max(1);
-        let height = lines as f32 * line_height + 3.6;
+        let pad_y = if emphasized { 2.6 } else { 2.1 };
+        let top_rule = if emphasized { 0.5 } else { 0.0 };
+        let bottom_rule = if header {
+            0.4
+        } else if emphasized {
+            0.45
+        } else {
+            0.2
+        };
+        let text_block = (lines.saturating_sub(1) as f32) * line_height + cap + desc;
+        let height = top_rule + pad_y + text_block + pad_y + bottom_rule;
         self.ensure(height + 0.4);
         let top = self.y_mm;
+        let bottom = top - height;
+        if emphasized {
+            self.fill_rect(
+                LEFT_MM,
+                bottom,
+                CONTENT_WIDTH_MM,
+                height,
+                Color::Rgb(Rgb::new(0.952, 0.954, 0.958, None)),
+            );
+            self.fill_rect(
+                LEFT_MM,
+                top - top_rule,
+                CONTENT_WIDTH_MM,
+                top_rule,
+                color(Tone::Body),
+            );
+            self.fill_rect(
+                LEFT_MM,
+                bottom,
+                CONTENT_WIDTH_MM,
+                bottom_rule,
+                color(Tone::Body),
+            );
+        } else {
+            if header {
+                self.fill_rect(
+                    LEFT_MM,
+                    bottom,
+                    CONTENT_WIDTH_MM,
+                    height,
+                    Color::Rgb(Rgb::new(0.955, 0.957, 0.961, None)),
+                );
+            }
+            self.fill_rect(
+                LEFT_MM,
+                bottom,
+                CONTENT_WIDTH_MM,
+                bottom_rule,
+                if header {
+                    color(Tone::Body)
+                } else {
+                    Color::Rgb(Rgb::new(0.85, 0.86, 0.88, None))
+                },
+            );
+        }
+        let first_baseline = top - top_rule - pad_y - cap;
         let mut x_mm = LEFT_MM;
         for ((_, width, align), lines) in cells.iter().zip(wrapped) {
             let width = width * scale;
             for (index, line) in lines.iter().enumerate() {
                 let text_x = match align {
-                    Align::Left => x_mm + 1.5,
-                    Align::Right => {
-                        (x_mm + width - 1.5 - text_width_mm(line, size_pt)).max(x_mm + 1.5)
-                    }
+                    Align::Left => x_mm + CELL_PAD_X_MM,
+                    Align::Right => (x_mm + width
+                        - CELL_PAD_X_MM
+                        - text_width_mm(line, size_pt, effective_bold))
+                    .max(x_mm + CELL_PAD_X_MM),
                 };
                 self.text(
                     line,
                     text_x,
-                    top - 3.4 - index as f32 * line_height,
+                    first_baseline - index as f32 * line_height,
                     size_pt,
-                    bold,
+                    effective_bold,
                     if header { Tone::Muted } else { Tone::Body },
                 );
             }
             x_mm += width;
         }
-        self.y_mm = top - height;
-        self.rule(
-            self.y_mm,
-            if header { 0.35 } else { 0.18 },
-            if header { Tone::Body } else { Tone::Muted },
-        );
+        self.y_mm = bottom - 3.0;
     }
 
     fn finish(mut self, language: &str) -> Vec<PdfPage> {
@@ -935,14 +1063,14 @@ impl Layout {
         let regular = self.regular.clone();
         for (index, page) in self.pages.iter_mut().enumerate() {
             let text = format!("{}: {}/{}", label(language, "page"), index + 1, total);
-            let x_mm = (PAGE_WIDTH_MM - RIGHT_MM - text_width_mm(&text, 7.0)).max(LEFT_MM);
+            let x_mm = (PAGE_WIDTH_MM - RIGHT_MM - text_width_mm(&text, 7.0, false)).max(LEFT_MM);
             page.ops.push(Op::SetFont {
                 font: regular.clone(),
                 size: Pt(7.0),
             });
             page.ops.push(Op::StartTextSection);
             page.ops.push(Op::SetTextCursor {
-                pos: Point::new(Mm(x_mm), Mm(16.8)),
+                pos: Point::new(Mm(x_mm), Mm(HEADER_PAGE_COUNTER_Y_MM)),
             });
             page.ops.push(Op::SetFillColor {
                 col: color(Tone::Muted),
@@ -1007,6 +1135,14 @@ fn render_released_advances(layout: &mut Layout, context: &CreditNotePdfContext,
             bold,
         );
     };
+    let advance_row_count: usize = 2
+        + context
+            .deducted_advances
+            .iter()
+            .map(|advance| 1 + advance.rows.len())
+            .sum::<usize>()
+        + usize::from(context.deducted_advances.len() > 1);
+    layout.ensure((3.0 + advance_row_count as f32 * 8.2).min(140.0));
     layout.space(3.0);
     layout.row(
         &[
@@ -1209,10 +1345,10 @@ pub(crate) fn build_credit_note_pdf(
     layout.space(1.5);
     layout.row(
         &[
-            (label(language, "item"), 84.0, Align::Left),
-            (label(language, "quantity"), 16.0, Align::Right),
-            (label(language, "unit_price"), 26.0, Align::Right),
-            (label(language, "vat_rate"), 16.0, Align::Right),
+            (label(language, "item"), 78.0, Align::Left),
+            (label(language, "quantity"), 20.0, Align::Right),
+            (label(language, "unit_price"), 27.0, Align::Right),
+            (label(language, "vat_rate"), 19.0, Align::Right),
             (label(language, "amount"), 30.0, Align::Right),
         ],
         true,
@@ -1245,10 +1381,10 @@ pub(crate) fn build_credit_note_pdf(
         let amount = format_money(sign * line.gross, &context.currency);
         layout.row(
             &[
-                (description.as_str(), 84.0, Align::Left),
-                (quantity.as_str(), 16.0, Align::Right),
-                (unit_price.as_str(), 26.0, Align::Right),
-                (rate.as_str(), 16.0, Align::Right),
+                (description.as_str(), 78.0, Align::Left),
+                (quantity.as_str(), 20.0, Align::Right),
+                (unit_price.as_str(), 27.0, Align::Right),
+                (rate.as_str(), 19.0, Align::Right),
                 (amount.as_str(), 30.0, Align::Right),
             ],
             false,
@@ -1282,10 +1418,10 @@ pub(crate) fn build_credit_note_pdf(
             );
             layout.row(
                 &[
-                    (text.as_str(), 84.0, Align::Left),
-                    ("", 16.0, Align::Right),
-                    ("", 26.0, Align::Right),
-                    ("", 16.0, Align::Right),
+                    (text.as_str(), 78.0, Align::Left),
+                    ("", 20.0, Align::Right),
+                    ("", 27.0, Align::Right),
+                    ("", 19.0, Align::Right),
                     ("", 30.0, Align::Right),
                 ],
                 false,
@@ -1349,13 +1485,14 @@ pub(crate) fn build_credit_note_pdf(
         ),
     ] {
         let value = format_money(sign * amount, &context.currency);
-        layout.row(
+        layout.row_styled(
             &[
-                ("", 96.0, Align::Left),
-                (label(language, key), 46.0, Align::Right),
-                (value.as_str(), 30.0, Align::Right),
+                ("", 74.0, Align::Left),
+                (label(language, key), 66.0, Align::Right),
+                (value.as_str(), 34.0, Align::Right),
             ],
             false,
+            emphasized,
             emphasized,
         );
     }

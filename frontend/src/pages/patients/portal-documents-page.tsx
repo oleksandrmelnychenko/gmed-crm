@@ -266,7 +266,7 @@ export function PortalDocumentTranslationNotice({
       <div
         role="note"
         data-testid="portal-document-preview-translation-disclaimer"
-        className="flex flex-col gap-2 border-b border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs leading-relaxed text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:px-5 dark:border-amber-900/70 dark:bg-amber-950/35 dark:text-amber-100"
+        className="flex shrink-0 flex-col gap-2 border-b border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs leading-relaxed text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:px-5 dark:border-amber-900/70 dark:bg-amber-950/35 dark:text-amber-100"
       >
         <div className="flex min-w-0 items-start gap-2">
           <TriangleAlert
@@ -297,7 +297,7 @@ export function PortalDocumentTranslationNotice({
       <div
         role="status"
         data-testid="portal-document-preview-original-bar"
-        className="flex flex-col gap-2 border-b border-sky-200 bg-sky-50/80 px-4 py-2 text-xs text-sky-950 sm:flex-row sm:items-center sm:justify-between sm:px-5 dark:border-sky-900/70 dark:bg-sky-950/35 dark:text-sky-100"
+        className="flex shrink-0 flex-col gap-2 border-b border-sky-200 bg-sky-50/80 px-4 py-2 text-xs text-sky-950 sm:flex-row sm:items-center sm:justify-between sm:px-5 dark:border-sky-900/70 dark:bg-sky-950/35 dark:text-sky-100"
       >
         <span className="inline-flex items-center gap-1.5 font-medium">
           <FileText aria-hidden="true" className="size-3.5 shrink-0" />
@@ -1033,7 +1033,7 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
   }
 
   return (
-    <TabShell className="mt-0 w-full min-w-0 max-w-none space-y-3">
+    <TabShell className="mt-0 w-full min-h-0 min-w-0 max-w-none space-y-3">
       <PageHeader
         pageAction={
           <Button className="h-auto min-h-11 whitespace-normal text-center sm:min-h-9 pointer-coarse:min-h-11" onClick={() => dispatchDocumentsState({ uploadOpen: true })}>
@@ -1045,7 +1045,7 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
         actions={
           <>
             {pending > 0 || uploads.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5 max-lg:col-span-2">
+              <div className="flex flex-wrap items-center gap-1.5 max-lg:col-span-full">
                 {pending > 0 ? (
                   <CountBadge>
                     {t.portal_documents_pending_confirmations}: {pending}
@@ -1634,7 +1634,7 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
           data-testid="portal-document-preview-dialog"
           className="flex h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] w-auto max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1200px]"
         >
-          <DialogHeader className="border-b border-border/70 px-4 py-3 sm:px-5 sm:py-4">
+          <DialogHeader className="shrink-0 border-b border-border/70 px-4 py-3 sm:px-5 sm:py-4">
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 pr-10">
               <div className="min-w-0">
                 <DialogTitle className="truncate text-base">
@@ -1720,7 +1720,7 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
               void openPreview({ kind: "released", item: translation })
             }
           />
-          <div className="min-h-0 flex-1 bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]">
+          <div className="min-h-0 flex-1 overflow-hidden bg-muted p-3">
             {previewBusy ? (
               <div className="flex h-full min-h-72 items-center justify-center rounded-lg border border-border bg-card text-sm text-muted-foreground">
                 <LoaderCircle className="mr-2 size-4 animate-spin" />
@@ -1751,7 +1751,7 @@ function usePatientDocumentsPageContent({ initialWorkspace }: PatientDocumentsPa
               <DocumentPreviewSurface
                 preview={preview}
                 title={preview.title || t.documents_preview}
-                className="h-full min-h-0 w-full lg:min-h-[560px]"
+                className="h-full min-h-0 w-full"
               />
             ) : preview?.url ? (
               <div

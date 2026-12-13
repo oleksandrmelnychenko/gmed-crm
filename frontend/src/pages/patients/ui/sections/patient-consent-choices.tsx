@@ -267,7 +267,7 @@ export function PatientConsentChoicesDialog({
         title={text.change}
         // A fixed height on sm+: removing a person never shrinks and re-centres the
         // dialog under the pointer (QA verify2 C S3-5); on mobile, max-h keeps the footer reachable when the virtual keyboard opens.
-        maxWidthClassName="max-h-[min(46rem,calc(100dvh-2rem))] sm:h-[min(46rem,calc(100dvh-2rem))] sm:max-w-3xl"
+        maxWidthClassName="max-h-[min(46rem,calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom)))] sm:h-[min(46rem,calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom)))] sm:max-w-3xl"
         testId="patient-consent-dialog"
         footer={(
           <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3" data-testid="patient-consent-footer">

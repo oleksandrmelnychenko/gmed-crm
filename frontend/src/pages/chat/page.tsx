@@ -367,14 +367,8 @@ function useChatPageContent() {
     const node = workspaceRef.current;
     const main = node?.closest("main");
     if (!node || !main || typeof window.matchMedia !== "function") return;
-    const narrowMedia = window.matchMedia("(max-width: 767px)");
     const touchViewportMedia = window.matchMedia("(max-width: 767px), (pointer: coarse)");
     const fit = () => {
-      if (narrowMedia.matches && !activePeer) {
-        setPhoneWorkspaceHeight(null);
-        setComposerNeedsSafeArea(false);
-        return;
-      }
       if (main.clientHeight <= 0) return;
       const mainRect = main.getBoundingClientRect();
       const nodeRect = node.getBoundingClientRect();
@@ -415,14 +409,12 @@ function useChatPageContent() {
     window.addEventListener("resize", fit);
     vv?.addEventListener("resize", fit);
     vv?.addEventListener("scroll", fit);
-    narrowMedia.addEventListener?.("change", fit);
     touchViewportMedia.addEventListener?.("change", fit);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", fit);
       vv?.removeEventListener("resize", fit);
       vv?.removeEventListener("scroll", fit);
-      narrowMedia.removeEventListener?.("change", fit);
       touchViewportMedia.removeEventListener?.("change", fit);
     };
   }, [activePeer]);
@@ -1511,14 +1503,14 @@ function useChatPageContent() {
         "flex overflow-hidden rounded-xl border bg-card shadow-sm sm:rounded-2xl",
         phoneWorkspaceHeight
           ? "min-h-0"
-          : "h-[calc(100dvh-5.5rem)] min-h-[240px] sm:h-[calc(100dvh-8rem)] sm:min-h-[320px]",
+          : "h-[calc(var(--vvh,100dvh)-5.5rem-var(--safe-area-top)-var(--safe-area-bottom))] min-h-[240px] sm:h-[calc(var(--vvh,100dvh)-8rem)] sm:min-h-[320px]",
       )}
       data-testid="chat-workspace"
     >
       {/* ── Left: Conversations ── */}
       <div
         className={cn(
-          "w-full min-w-0 flex-col md:w-80 md:min-w-[280px] md:border-r",
+          "min-h-0 w-full min-w-0 flex-col md:w-80 md:min-w-[280px] md:border-r",
           activePeer ? "hidden md:flex" : "flex",
         )}
       >
@@ -1568,7 +1560,7 @@ function useChatPageContent() {
               className="h-11 rounded-lg text-base md:h-8 md:text-sm pointer-coarse:h-11 pointer-coarse:text-base"
             />
             <div
-              className="max-h-56 space-y-0.5 overflow-y-auto [-webkit-overflow-scrolling:touch] sm:max-h-40"
+              className="max-h-[min(14rem,35vh)] space-y-0.5 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] sm:max-h-40"
               role="listbox"
               aria-label={t.chat_search_users}
             >
@@ -1613,7 +1605,7 @@ function useChatPageContent() {
         ) : null}
 
         {/* Conversation list */}
-        <div className="flex-1 overflow-y-auto [-webkit-overflow-scrolling:touch]">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]">
           {loading ? (
             <div className="space-y-3 p-4" aria-label={t.common_loading} aria-busy="true">
               {[0, 1, 2, 3].map((item) => (
@@ -1696,7 +1688,7 @@ function useChatPageContent() {
         }}
         data-testid="chat-message-panel"
         className={cn(
-          "relative min-w-0 flex-1 flex-col",
+          "relative min-h-0 min-w-0 flex-1 flex-col",
           activePeer ? "flex" : "hidden md:flex",
         )}
       >
@@ -2025,7 +2017,7 @@ function useChatPageContent() {
             {pendingFiles.length > 0 ? (
               <div data-testid="chat-attachment-queue" className="shrink-0 border-t bg-muted/30 px-3 py-2 sm:px-5">
                 {attachmentUpload?.peerId === activePeer ? <p role="status" className="mb-2 flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle className="size-3.5 shrink-0 animate-spin" />{t.chat_attachments_uploading.replace("{index}", String(attachmentUpload.index)).replace("{total}", String(attachmentUpload.total)).replace("{name}", attachmentUpload.name)}</p> : null}
-                <div role="list" aria-label={t.chat_attachments_queue} className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
+                <div role="list" aria-label={t.chat_attachments_queue} className="grid max-h-40 gap-2 overflow-y-auto overscroll-y-contain sm:grid-cols-2">
                   {pendingFiles.map((entry) => <div role="listitem" key={entry.id}><PendingAttachment file={entry.file} busy={sending} onRemove={() => {
                     uploadAttemptRef.current.delete(entry.id);
                     setPendingFiles((current) => current.filter((item) => item.id !== entry.id));

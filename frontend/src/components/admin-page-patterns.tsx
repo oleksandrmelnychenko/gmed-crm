@@ -277,6 +277,7 @@ export function AdminSheetScaffold({
         </SheetHeader>
       )}
       <div
+        data-slot="sheet-body"
         className={cn(
           "min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] space-y-3 px-4 py-3",
           !footer && "pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]",

@@ -206,7 +206,9 @@ pub(crate) async fn portal_clinical_view(
             "SELECT jsonb_build_object('id', lr.id, 'measured_at', lr.measured_at,
                  'panel', lr.panel, 'laboratory_name', lr.laboratory_name,
                  'analyte_name', lr.analyte_name, 'result_text', lr.result_text,
+                 'numeric_result', lr.numeric_result, 'comparator', lr.comparator,
                  'unit', lr.unit, 'reference_text', lr.reference_text,
+                 'reference_low', lr.reference_low, 'reference_high', lr.reference_high,
                  'abnormal_flag', lr.abnormal_flag)
              FROM patient_lab_results lr
              WHERE lr.patient_id = $1 AND lr.deleted_at IS NULL

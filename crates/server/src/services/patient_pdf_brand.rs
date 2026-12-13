@@ -6,7 +6,11 @@
 
 use printpdf::{Color, Mm, Op, PaintMode, PdfFontHandle, Point, Pt, Rect, Rgb, WindingOrder};
 
-use crate::pdf_text::unicode_show_text_op;
+use crate::pdf_text::{
+    truncate_unicode_text_mm, unicode_show_text_op, unicode_text_width_mm, wrap_unicode_text,
+};
+
+const FOOTER_FONT_SIZE_PT: f32 = 6.3;
 
 #[derive(Clone, Debug, Default)]
 pub struct PatientPdfBrand {
@@ -146,29 +150,26 @@ fn text(ops: &mut Vec<Op>, font: &PdfFontHandle, x: f32, y: f32, value: &str) {
 }
 
 fn truncate_to_approx_width(value: &str, max_width_mm: f32) -> String {
-    // Footer copy is small (6.3 pt). This conservative approximation keeps
-    // configured company data away from the page counter without needing a
-    // second font-metrics dependency in the shared chrome.
-    let max_chars = (max_width_mm / 1.2).floor().max(8.0) as usize;
-    if value.chars().count() <= max_chars {
-        return value.to_string();
-    }
-    let mut result = value
-        .chars()
-        .take(max_chars.saturating_sub(1))
-        .collect::<String>();
-    result.push('…');
-    result
+    truncate_unicode_text_mm(value, FOOTER_FONT_SIZE_PT, max_width_mm, false)
 }
 
-/// Breaks a « · »-joined footer line into lines that fit `max_width_mm`
-/// (same approximation as `truncate_to_approx_width`).
+/// Breaks a « · »-joined footer line into lines that fit `max_width_mm` using
+/// real Arial glyph metrics, keeping « · » separators intact when splitting
+/// fails or falls back to word wrapping so mandatory details are never cut off.
 fn split_at_separators(line: &str, max_width_mm: f32) -> Vec<String> {
-    let max_chars = (max_width_mm / 1.2).floor().max(8.0) as usize;
+    if unicode_text_width_mm(line, FOOTER_FONT_SIZE_PT, false) <= max_width_mm {
+        return vec![line.to_string()];
+    }
     let mut lines: Vec<String> = Vec::new();
     for part in line.split(" · ") {
         match lines.last_mut() {
-            Some(current) if current.chars().count() + 3 + part.chars().count() <= max_chars => {
+            Some(current)
+                if unicode_text_width_mm(
+                    &format!("{current} · {part}"),
+                    FOOTER_FONT_SIZE_PT,
+                    false,
+                ) <= max_width_mm =>
+            {
                 current.push_str(" · ");
                 current.push_str(part);
             }
@@ -177,6 +178,53 @@ fn split_at_separators(line: &str, max_width_mm: f32) -> Vec<String> {
     }
     lines
 }
+
+/// Wraps a right-column footer line (e.g. bank details or tax numbers) to fit
+/// `max_width_mm` without dropping characters: splits cleanly at ` · `
+/// boundaries without leaving a dangling middot at the start of wrapped lines.
+fn wrap_side_footer_line(line: &str, max_width_mm: f32) -> Vec<String> {
+    if unicode_text_width_mm(line, FOOTER_FONT_SIZE_PT, false) <= max_width_mm {
+        return vec![line.to_string()];
+    }
+    let parts = line.split(" · ").collect::<Vec<_>>();
+    if parts.len() > 1 {
+        let mut lines: Vec<String> = Vec::new();
+        for part in parts {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            match lines.last_mut() {
+                Some(current)
+                    if unicode_text_width_mm(
+                        &format!("{current} · {trimmed}"),
+                        FOOTER_FONT_SIZE_PT,
+                        false,
+                    ) <= max_width_mm =>
+                {
+                    current.push_str(" · ");
+                    current.push_str(trimmed);
+                }
+                _ => {
+                    if unicode_text_width_mm(trimmed, FOOTER_FONT_SIZE_PT, false) <= max_width_mm {
+                        lines.push(trimmed.to_string());
+                    } else {
+                        lines.extend(wrap_unicode_text(
+                            trimmed,
+                            FOOTER_FONT_SIZE_PT,
+                            max_width_mm,
+                            false,
+                        ));
+                    }
+                }
+            }
+        }
+        return lines;
+    }
+    wrap_unicode_text(line, FOOTER_FONT_SIZE_PT, max_width_mm, false)
+}
+
+const CHROME_RULE_GRAY: (f32, f32, f32) = (0.76, 0.77, 0.79);
 
 #[allow(clippy::too_many_arguments)]
 pub fn append_company_chrome(
@@ -195,7 +243,7 @@ pub fn append_company_chrome(
         header_rule_y_mm,
         right_mm - left_mm,
         0.25,
-        rgb(1.0, 0.43, 0.06),
+        rgb(CHROME_RULE_GRAY.0, CHROME_RULE_GRAY.1, CHROME_RULE_GRAY.2),
     );
     append_company_footer(
         ops,
@@ -223,14 +271,14 @@ pub fn append_company_chrome_with_side_column(
     side_x_mm: f32,
     side_lines: &[String],
 ) {
-    let orange = rgb(1.0, 0.43, 0.06);
+    let rule_color = rgb(CHROME_RULE_GRAY.0, CHROME_RULE_GRAY.1, CHROME_RULE_GRAY.2);
     rect(
         ops,
         left_mm,
         header_rule_y_mm,
         right_mm - left_mm,
         0.25,
-        orange.clone(),
+        rule_color.clone(),
     );
     rect(
         ops,
@@ -238,7 +286,7 @@ pub fn append_company_chrome_with_side_column(
         footer_rule_y_mm,
         right_mm - left_mm,
         0.25,
-        orange,
+        rule_color,
     );
 
     let logo_height_mm = 8.5;
@@ -249,29 +297,39 @@ pub fn append_company_chrome_with_side_column(
         rgb(0.0, 0.0, 0.0),
     ));
     let text_x_mm = left_mm + logo_height_mm * crate::pdf_logo::GMED_LOGO_ASPECT + 4.0;
-    // Four rows: a contact line too long for its column breaks at « · ».
-    let company_width_mm = (side_x_mm - text_x_mm - 3.0).max(30.0);
+    // Left company column + right bank/tax column separated by a clean 4 mm gutter.
+    let company_width_mm = (side_x_mm - text_x_mm - 4.0).max(30.0);
     let company_lines = brand
         .footer_lines()
         .iter()
         .flat_map(|line| split_at_separators(line, company_width_mm))
         .collect::<Vec<_>>();
-    for (index, line) in company_lines.iter().take(4).enumerate() {
+    let side_width_mm = (right_mm - side_x_mm).max(30.0);
+    let wrapped_side_lines = side_lines
+        .iter()
+        .flat_map(|line| wrap_side_footer_line(line, side_width_mm))
+        .collect::<Vec<_>>();
+    let max_rows = company_lines
+        .len()
+        .min(5)
+        .max(wrapped_side_lines.len().min(5));
+    let line_step_mm = if max_rows >= 5 { 2.95 } else { 3.25 };
+    let first_baseline_mm = footer_content_top_mm - 1.65;
+    for (index, line) in company_lines.iter().take(5).enumerate() {
         text(
             ops,
             font,
             text_x_mm,
-            footer_content_top_mm - 1.7 - index as f32 * 3.35,
+            first_baseline_mm - index as f32 * line_step_mm,
             &truncate_to_approx_width(line, company_width_mm),
         );
     }
-    let side_width_mm = (right_mm - side_x_mm).max(30.0);
-    for (index, line) in side_lines.iter().take(4).enumerate() {
+    for (index, line) in wrapped_side_lines.iter().take(5).enumerate() {
         text(
             ops,
             font,
             side_x_mm,
-            footer_content_top_mm - 1.7 - index as f32 * 3.35,
+            first_baseline_mm - index as f32 * line_step_mm,
             &truncate_to_approx_width(line, side_width_mm),
         );
     }
@@ -293,7 +351,7 @@ pub fn append_company_footer(
         footer_rule_y_mm,
         right_mm - left_mm,
         0.25,
-        rgb(1.0, 0.43, 0.06),
+        rgb(CHROME_RULE_GRAY.0, CHROME_RULE_GRAY.1, CHROME_RULE_GRAY.2),
     );
 
     let logo_height_mm = 8.5;

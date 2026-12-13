@@ -329,7 +329,7 @@ export function PatientNotificationsPage() {
         actions={
           <>
             <ScreenTranslateButton translation={translation} lang={portalLang} />
-            <span className="self-center max-lg:col-span-2 max-lg:justify-self-start"><CountBadge>{copy.unread}: {unreadCount}</CountBadge></span>
+            <span className="self-center max-lg:col-span-full max-lg:justify-self-start"><CountBadge>{copy.unread}: {unreadCount}</CountBadge></span>
             <Button
               type="button"
               variant="outline"

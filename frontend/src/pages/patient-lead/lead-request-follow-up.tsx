@@ -382,6 +382,19 @@ export function FollowUpStep({
       {error ? <Banner tone="error">{error}</Banner> : null}
       {!inquiryConsent ? <Banner tone="warning">{text.inquiryConsentMissing}</Banner> : null}
 
+      {staffMode && recordOpen && !beforeSubmit && !answered ? (
+        <StaffConsentRecordFields
+          lang={lang}
+          testId="lead-request-follow-up-submit"
+          busy={sending}
+          howLabel={cabinetStaffText(lang).sendHint}
+          actionLabel={cabinetStaffText(lang).sendForClient}
+          actionDisabled={!inquiryConsent || Object.values(states).some((state) => state === "saving")}
+          onRecord={(recorded) => void send(recorded)}
+          onCancel={() => setRecordOpen(false)}
+        />
+      ) : null}
+
       <StepFooter
         status={<SaveIndicator state={combinedSaveState(Object.values(states))} text={text} />}
       >
@@ -415,18 +428,6 @@ export function FollowUpStep({
           </Button> : null}
         </div>
       </StepFooter>
-      {staffMode && recordOpen && !beforeSubmit && !answered ? (
-        <StaffConsentRecordFields
-          lang={lang}
-          testId="lead-request-follow-up-submit"
-          busy={sending}
-          howLabel={cabinetStaffText(lang).sendHint}
-          actionLabel={cabinetStaffText(lang).sendForClient}
-          actionDisabled={!inquiryConsent || Object.values(states).some((state) => state === "saving")}
-          onRecord={(recorded) => void send(recorded)}
-          onCancel={() => setRecordOpen(false)}
-        />
-      ) : null}
     </section>
     </IdentificationSubjectContext.Provider>
   );

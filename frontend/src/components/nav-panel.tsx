@@ -241,7 +241,7 @@ export function NavPanel() {
       aria-label={navAriaLabel}
       inert={compactViewport && collapsed}
       className={cn(
-        "app-navigation relative z-40 flex min-h-0 shrink-0 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] bg-sidebar transition-[width,transform] duration-200 ease-out motion-reduce:transition-none lg:relative lg:inset-auto lg:translate-x-0 max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-50 max-lg:w-[min(20rem,86vw)] max-lg:border-r max-lg:border-sidebar-border max-lg:pt-[var(--safe-area-top)] max-lg:pl-[var(--safe-area-left)] max-lg:shadow-2xl",
+        "app-navigation relative z-40 flex min-h-0 shrink-0 flex-col overflow-hidden bg-sidebar transition-[width,transform] duration-200 ease-out motion-reduce:transition-none lg:relative lg:inset-auto lg:translate-x-0 max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-50 max-lg:w-[min(20rem,86vw)] max-lg:border-r max-lg:border-sidebar-border max-lg:pt-[var(--safe-area-top)] max-lg:pl-[var(--safe-area-left)] max-lg:shadow-2xl",
         collapsed
           ? "w-14 items-center max-lg:pointer-events-none max-lg:-translate-x-full"
           : "w-60 max-lg:translate-x-0",
@@ -306,7 +306,7 @@ export function NavPanel() {
           ) : null}
         </div>
       )}
-      <div className={cn("flex-1 py-4", collapsed ? "px-2" : "px-3")}>
+      <div className={cn("min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] py-4", collapsed ? "w-full px-2" : "px-3")}>
         {shellPending ? (
           <NavSkeleton collapsed={collapsed} />
         ) : isPatientPortal ? (

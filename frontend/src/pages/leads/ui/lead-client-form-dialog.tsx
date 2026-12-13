@@ -56,7 +56,7 @@ export function LeadClientFormCloseBlockedBar({
     <div
       role="alert"
       data-testid="lead-client-form-close-blocked"
-      className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-300/80 bg-amber-50/90 px-4 py-2.5 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100 sm:px-5"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-amber-300/80 bg-amber-50/90 px-4 py-2.5 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100 sm:px-5"
     >
       <div className="flex min-w-0 items-start gap-2">
         <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -152,7 +152,7 @@ export function LeadClientFormDialog({
         className="flex max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col gap-0 overflow-hidden p-0 sm:max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:max-w-6xl"
         data-testid="lead-client-form-dialog"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-4 py-3 sm:px-5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/70 px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <DialogTitle>{tx("Анкета клиента", "Formular des Kunden")}</DialogTitle>
           </div>
@@ -174,7 +174,7 @@ export function LeadClientFormDialog({
         {/* The padding sits inside the scroll box, not on it: a sticky step footer keeps to the
             scroll box's padding edge, and the form showed through the strip below the footer
             (DEV QA 2026-10-30: a consent checkbox under «Назад / Далее»). */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-muted/20" data-testid="lead-client-form-scroll">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pb-32 sm:scroll-pb-28 bg-muted/20 [-webkit-overflow-scrolling:touch]" data-testid="lead-client-form-scroll">
           <div className="p-3 sm:p-5">
           <Suspense
             fallback={(

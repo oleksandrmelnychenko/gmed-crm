@@ -79,6 +79,7 @@ export const de = {
   nav_my_feedback: "Mein Feedback",
   nav_portal_overview: "Übersicht",
   nav_my_medical_record: "Medizinische Akte",
+  nav_my_lab_results: "Laborwerte",
   nav_portal_group_patient: "Patient",
   nav_portal_group_coordination: "Betreuung",
   nav_portal_group_finance: "Finanzen",

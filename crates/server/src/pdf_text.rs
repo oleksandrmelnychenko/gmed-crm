@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use printpdf::{
     DictItem, FontMetrics, Op, ParsedFont, PdfDocument, PdfFontHandle, PdfSaveOptions, TextItem,
@@ -6,6 +7,7 @@ use printpdf::{
 
 const PDF_ARIAL_REGULAR_BYTES: &[u8] = include_bytes!("../../../docs/comparison/fonts/arial.ttf");
 const PDF_ARIAL_BOLD_BYTES: &[u8] = include_bytes!("../../../docs/comparison/fonts/arialbd.ttf");
+const PT_TO_MM: f32 = 25.4 / 72.0;
 
 pub(crate) fn unicode_pdf_font_face(bold: bool) -> Result<ttf_parser::Face<'static>, &'static str> {
     ttf_parser::Face::parse(
@@ -17,6 +19,166 @@ pub(crate) fn unicode_pdf_font_face(bold: bool) -> Result<ttf_parser::Face<'stat
         0,
     )
     .map_err(|_| "Failed to load PDF font metrics")
+}
+
+fn cached_arial_face(bold: bool) -> &'static ttf_parser::Face<'static> {
+    static REGULAR: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
+    static BOLD: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
+    if bold {
+        BOLD.get_or_init(|| {
+            ttf_parser::Face::parse(PDF_ARIAL_BOLD_BYTES, 0)
+                .expect("bundled Arial Bold font must parse")
+        })
+    } else {
+        REGULAR.get_or_init(|| {
+            ttf_parser::Face::parse(PDF_ARIAL_REGULAR_BYTES, 0)
+                .expect("bundled Arial Regular font must parse")
+        })
+    }
+}
+
+/// Exact horizontal advance width of `text` in millimetres using the bundled
+/// Arial Regular or Arial Bold TrueType glyph metrics.
+pub(crate) fn unicode_text_width_mm(text: &str, size_pt: f32, bold: bool) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let face = cached_arial_face(bold);
+    let upem = face.units_per_em().max(1) as f32;
+    let fallback = (face.units_per_em() / 2) as u32;
+    let units: u32 = text
+        .chars()
+        .map(|character| {
+            face.glyph_index(character)
+                .and_then(|glyph| face.glyph_hor_advance(glyph))
+                .map(u32::from)
+                .unwrap_or(fallback)
+        })
+        .sum();
+    (units as f32 / upem) * size_pt * PT_TO_MM
+}
+
+/// Capital letter height above the baseline in millimetres for the bundled Arial face.
+pub(crate) fn unicode_cap_height_mm(size_pt: f32, bold: bool) -> f32 {
+    let face = cached_arial_face(bold);
+    let upem = face.units_per_em().max(1) as f32;
+    let cap_units = face.capital_height().map(f32::from).unwrap_or(upem * 0.716);
+    (cap_units / upem) * size_pt * PT_TO_MM
+}
+
+/// Descender depth below the baseline in millimetres (positive value) for the bundled Arial face.
+pub(crate) fn unicode_descender_mm(size_pt: f32, bold: bool) -> f32 {
+    let face = cached_arial_face(bold);
+    let upem = face.units_per_em().max(1) as f32;
+    let desc_units = (-face.descender()).max(0) as f32;
+    (desc_units / upem) * size_pt * PT_TO_MM
+}
+
+/// Wraps `text` cleanly into lines that fit `max_width_mm` using exact Arial
+/// Regular or Bold glyph advances. Explicit newlines start a new wrapped line.
+pub(crate) fn wrap_unicode_text(
+    text: &str,
+    size_pt: f32,
+    max_width_mm: f32,
+    bold: bool,
+) -> Vec<String> {
+    let normalized = text.trim();
+    if normalized.is_empty() {
+        return Vec::new();
+    }
+    let limit_mm = max_width_mm.max(2.0);
+    let mut lines = Vec::new();
+
+    for paragraph in normalized.lines() {
+        let paragraph = paragraph.trim();
+        if paragraph.is_empty() {
+            continue;
+        }
+        let mut current = String::new();
+        for word in paragraph.split_whitespace() {
+            let candidate = if current.is_empty() {
+                word.to_string()
+            } else {
+                format!("{current} {word}")
+            };
+            if unicode_text_width_mm(&candidate, size_pt, bold) <= limit_mm {
+                current = candidate;
+                continue;
+            }
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
+            if unicode_text_width_mm(word, size_pt, bold) <= limit_mm {
+                current.push_str(word);
+                continue;
+            }
+            // A single token wider than the column: prefer breaking after a hyphen or slash
+            // if that keeps segments cleaner, otherwise break cleanly by character width.
+            for ch in word.chars() {
+                let mut next = current.clone();
+                next.push(ch);
+                if !current.is_empty() && unicode_text_width_mm(&next, size_pt, bold) > limit_mm {
+                    lines.push(std::mem::take(&mut current));
+                }
+                current.push(ch);
+            }
+        }
+        if !current.is_empty() {
+            lines.push(current);
+        }
+    }
+
+    lines
+}
+
+/// Splits a long spaceless token (e.g. a payment URL) into lines fitting `max_width_mm`.
+pub(crate) fn wrap_unicode_chars(
+    text: &str,
+    size_pt: f32,
+    max_width_mm: f32,
+    bold: bool,
+) -> Vec<String> {
+    let limit_mm = max_width_mm.max(4.0);
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        let mut candidate = current.clone();
+        candidate.push(ch);
+        if !current.is_empty() && unicode_text_width_mm(&candidate, size_pt, bold) > limit_mm {
+            lines.push(std::mem::take(&mut current));
+        }
+        current.push(ch);
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
+/// Truncates `text` with `…` only when its exact Arial width exceeds `max_width_mm`.
+pub(crate) fn truncate_unicode_text_mm(
+    text: &str,
+    size_pt: f32,
+    max_width_mm: f32,
+    bold: bool,
+) -> String {
+    if unicode_text_width_mm(text, size_pt, bold) <= max_width_mm {
+        return text.to_string();
+    }
+    let ellipsis = "…";
+    let ellipsis_mm = unicode_text_width_mm(ellipsis, size_pt, bold);
+    let budget_mm = (max_width_mm - ellipsis_mm).max(0.0);
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut next = out.clone();
+        next.push(ch);
+        if unicode_text_width_mm(&next, size_pt, bold) > budget_mm {
+            break;
+        }
+        out = next;
+    }
+    out.push('…');
+    out
 }
 
 pub(crate) fn pdf_text_save_options() -> PdfSaveOptions {
@@ -165,6 +327,28 @@ mod tests {
             let font = parsed_unicode_pdf_font(bytes, name).expect("bundled Arial should parse");
             assert!(font.codepoint_to_glyph.contains_key(&('Ж' as u32)));
             assert!(font.codepoint_to_glyph.contains_key(&('ї' as u32)));
+        }
+    }
+
+    #[test]
+    fn arial_glyph_metrics_wrap_narrow_headers_and_distinguish_bold() {
+        let regular_mm = super::unicode_text_width_mm("Gesamtbetrag 145,00 €", 9.3, false);
+        let bold_mm = super::unicode_text_width_mm("Gesamtbetrag 145,00 €", 9.3, true);
+        assert!(
+            bold_mm > regular_mm,
+            "bold ({bold_mm}) should be wider than regular ({regular_mm})"
+        );
+        assert!(super::unicode_text_width_mm("145,00 €", 9.3, false) > 10.0);
+
+        // A narrow column (16 mm usable width) must wrap uppercase headers cleanly
+        // instead of overflowing under a hardcoded minimum character floor.
+        let wrapped = super::wrap_unicode_text("EINZELPREIS NETTO", 7.2, 16.0, true);
+        assert!(wrapped.len() >= 2, "expected wrapped header: {wrapped:?}");
+        for line in &wrapped {
+            assert!(
+                super::unicode_text_width_mm(line, 7.2, true) <= 16.05,
+                "wrapped line {line:?} exceeded 16 mm"
+            );
         }
     }
 }

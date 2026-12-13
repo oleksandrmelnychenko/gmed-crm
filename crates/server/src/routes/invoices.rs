@@ -23,7 +23,10 @@ use uuid::Uuid;
 use crate::audit;
 use crate::auth::middleware::AuthUser;
 use crate::money::{self, CommercialRounding};
-use crate::pdf_text::{add_unicode_pdf_fonts, pdf_text_save_options, unicode_show_text_op};
+use crate::pdf_text::{
+    add_unicode_pdf_fonts, pdf_text_save_options, unicode_cap_height_mm, unicode_descender_mm,
+    unicode_show_text_op, unicode_text_width_mm, wrap_unicode_chars, wrap_unicode_text,
+};
 use crate::routes::me::resolve_self_patient_id;
 use crate::services::patient_pdf_brand::{PatientPdfBrand, append_company_chrome};
 use crate::state::AppState;
@@ -79,19 +82,20 @@ const INVOICE_PDF_PAGE_WIDTH_MM: f32 = 210.0;
 const INVOICE_PDF_PAGE_HEIGHT_MM: f32 = 297.0;
 const INVOICE_PDF_LEFT_MARGIN_MM: f32 = 18.0;
 const INVOICE_PDF_RIGHT_MARGIN_MM: f32 = 18.0;
-const INVOICE_PDF_TOP_MARGIN_MM: f32 = 36.5;
-const INVOICE_PDF_CONTENT_BOTTOM_MM: f32 = 34.0;
+const INVOICE_PDF_TOP_MARGIN_MM: f32 = 34.5;
+const INVOICE_PDF_CONTENT_BOTTOM_MM: f32 = 31.5;
 const INVOICE_PDF_HEADER_REFERENCE_Y_MM: f32 = 278.0;
 const INVOICE_PDF_HEADER_RULE_Y_MM: f32 = 274.5;
 const INVOICE_PDF_FOOTER_RULE_Y_MM: f32 = 21.5;
-const INVOICE_PDF_FOOTER_CONTENT_TOP_MM: f32 = 18.5;
+const INVOICE_PDF_FOOTER_CONTENT_TOP_MM: f32 = 18.8;
 /// Bank details and tax registration: the right footer column.
-const INVOICE_PDF_FOOTER_SIDE_X_MM: f32 = 122.0;
+const INVOICE_PDF_FOOTER_SIDE_X_MM: f32 = 118.0;
 /// The page counter sits in the header above «Dokument-Nr.», leaving the
-/// footer its four rows.
-const INVOICE_PDF_PAGE_COUNTER_Y_MM: f32 = 282.0;
-const INVOICE_PDF_HEADER_LOGO_TOP_MM: f32 = 284.0;
+/// footer its rows.
+const INVOICE_PDF_PAGE_COUNTER_Y_MM: f32 = 282.5;
+const INVOICE_PDF_HEADER_LOGO_TOP_MM: f32 = 284.5;
 const INVOICE_PDF_HEADER_LOGO_HEIGHT_MM: f32 = 7.0;
+const INVOICE_PDF_CELL_PAD_X_MM: f32 = 1.5;
 const INVOICE_PDF_CONTENT_WIDTH_MM: f32 =
     INVOICE_PDF_PAGE_WIDTH_MM - INVOICE_PDF_LEFT_MARGIN_MM - INVOICE_PDF_RIGHT_MARGIN_MM;
 const AUTO_DUNNING_CHECK_INTERVAL_SECS: u64 = 60 * 60;
@@ -1053,6 +1057,10 @@ struct InvoicePdfLayout {
     /// Right footer column (bank details, tax registration); empty keeps the
     /// plain company footer.
     footer_side_lines: Vec<String>,
+    /// Repeated automatically at the top of continuation pages when a table
+    /// breaks across pages.
+    active_table_header: Option<Vec<(String, f32, InvoicePdfCellAlign)>>,
+    is_probe: bool,
 }
 
 fn err(status: StatusCode, message: &str) -> axum::response::Response {
@@ -2988,9 +2996,9 @@ pub fn spawn_auto_dunning_scheduler(state: AppState) {
 
 fn invoice_pdf_color(kind: InvoicePdfColor) -> Color {
     match kind {
-        InvoicePdfColor::Primary => Color::Rgb(Rgb::new(0.95, 0.35, 0.06, None)),
-        InvoicePdfColor::Muted => Color::Rgb(Rgb::new(0.46, 0.44, 0.42, None)),
-        InvoicePdfColor::Body => Color::Rgb(Rgb::new(0.12, 0.11, 0.10, None)),
+        InvoicePdfColor::Primary => Color::Rgb(Rgb::new(0.24, 0.26, 0.29, None)),
+        InvoicePdfColor::Muted => Color::Rgb(Rgb::new(0.45, 0.46, 0.48, None)),
+        InvoicePdfColor::Body => Color::Rgb(Rgb::new(0.11, 0.12, 0.13, None)),
     }
 }
 
@@ -3007,7 +3015,7 @@ fn invoice_pdf_line_height_mm(size_pt: f32, multiplier: f32) -> f32 {
 /// payment details on one page: an IBAN alone on the next page is easy to
 /// miss when paying.
 fn invoice_pdf_heading_with_rows_height_mm(heading_pt: f32, before_mm: f32, rows: usize) -> f32 {
-    let row_mm = invoice_pdf_line_height_mm(9.3, 1.25) + 4.0 + 0.4;
+    let row_mm = unicode_cap_height_mm(9.3, false) + unicode_descender_mm(9.3, false) + 4.4 + 0.4;
     before_mm + invoice_pdf_line_height_mm(heading_pt, 1.35) + rows as f32 * row_mm
 }
 
@@ -3037,75 +3045,18 @@ fn append_invoice_pdf_filled_rect(
     });
 }
 
+#[cfg(test)]
 fn invoice_pdf_text_width_mm(text: &str, font_size_pt: f32) -> f32 {
-    let em_total: f32 = text
-        .chars()
-        .map(|character| match character {
-            ' ' => 0.28,
-            '.' | ',' | ':' | ';' | '!' | '|' | 'i' | 'j' | 'l' => 0.28,
-            '-' | '/' | '(' | ')' | 'f' | 't' | 'r' | 'I' => 0.36,
-            '0'..='9' => 0.556,
-            'm' | 'w' | 'M' | 'W' => 0.86,
-            'A'..='Z' | 'Ä' | 'Ö' | 'Ü' => 0.70,
-            'a'..='z' | 'ä' | 'ö' | 'ü' | 'ß' => 0.52,
-            _ => 0.58,
-        })
-        .sum();
-    pt_to_mm(font_size_pt) * em_total
+    unicode_text_width_mm(text, font_size_pt, false)
 }
 
-fn wrap_invoice_text(text: &str, font_size_pt: f32, available_width_mm: f32) -> Vec<String> {
-    let normalized = text.trim();
-    if normalized.is_empty() {
-        return Vec::new();
-    }
-
-    let average_char_width_mm = pt_to_mm(font_size_pt) * 0.54;
-    let max_chars = ((available_width_mm / average_char_width_mm).floor() as usize).max(18);
-    let mut lines = Vec::new();
-    let mut current = String::new();
-
-    for word in normalized.split_whitespace() {
-        let projected_len = if current.is_empty() {
-            word.chars().count()
-        } else {
-            current.chars().count() + 1 + word.chars().count()
-        };
-
-        if projected_len <= max_chars {
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
-            continue;
-        }
-
-        if !current.is_empty() {
-            lines.push(current);
-            current = String::new();
-        }
-
-        if word.chars().count() <= max_chars {
-            current.push_str(word);
-            continue;
-        }
-
-        let mut chunk = String::new();
-        for ch in word.chars() {
-            chunk.push(ch);
-            if chunk.chars().count() >= max_chars {
-                lines.push(chunk.clone());
-                chunk.clear();
-            }
-        }
-        current = chunk;
-    }
-
-    if !current.is_empty() {
-        lines.push(current);
-    }
-
-    lines
+fn wrap_invoice_text(
+    text: &str,
+    font_size_pt: f32,
+    available_width_mm: f32,
+    bold: bool,
+) -> Vec<String> {
+    wrap_unicode_text(text, font_size_pt, available_width_mm, bold)
 }
 
 fn append_invoice_pdf_text_line(
@@ -3154,11 +3105,26 @@ impl InvoicePdfLayout {
             regular_font,
             bold_font,
             footer_side_lines: Vec::new(),
+            active_table_header: None,
+            is_probe: false,
         }
     }
 
     fn set_footer_side_lines(&mut self, lines: Vec<String>) {
         self.footer_side_lines = lines;
+    }
+
+    fn set_active_table_header(&mut self, cells: &[(&str, f32, InvoicePdfCellAlign)]) {
+        self.active_table_header = Some(
+            cells
+                .iter()
+                .map(|(text, width, align)| ((*text).to_string(), *width, *align))
+                .collect(),
+        );
+    }
+
+    fn clear_active_table_header(&mut self) {
+        self.active_table_header = None;
     }
 
     fn available_width(&self, indent_mm: f32) -> f32 {
@@ -3174,7 +3140,7 @@ impl InvoicePdfLayout {
         let reference_size_pt = 8.5;
         let reference_x_mm = (INVOICE_PDF_PAGE_WIDTH_MM
             - INVOICE_PDF_RIGHT_MARGIN_MM
-            - invoice_pdf_text_width_mm(&reference, reference_size_pt))
+            - unicode_text_width_mm(&reference, reference_size_pt, false))
         .max(INVOICE_PDF_LEFT_MARGIN_MM);
         append_invoice_pdf_text_line(
             &mut self.page_ops,
@@ -3226,10 +3192,12 @@ impl InvoicePdfLayout {
         self.y_mm = INVOICE_PDF_PAGE_HEIGHT_MM - INVOICE_PDF_TOP_MARGIN_MM;
     }
 
-    fn ensure_space(&mut self, needed_mm: f32) {
+    fn ensure_space(&mut self, needed_mm: f32) -> bool {
         if self.y_mm - needed_mm < INVOICE_PDF_CONTENT_BOTTOM_MM {
             self.finish_page();
+            return true;
         }
+        false
     }
 
     fn spacer(&mut self, amount_mm: f32) {
@@ -3253,6 +3221,8 @@ impl InvoicePdfLayout {
             regular_font: self.regular_font.clone(),
             bold_font: self.bold_font.clone(),
             footer_side_lines: Vec::new(),
+            active_table_header: None,
+            is_probe: true,
         };
         render(&mut probe);
         PROBE_TOP_MM - probe.y_mm
@@ -3283,7 +3253,7 @@ impl InvoicePdfLayout {
         before_mm: f32,
         after_mm: f32,
     ) {
-        let lines = wrap_invoice_text(text, size_pt, self.available_width(indent_mm));
+        let lines = wrap_invoice_text(text, size_pt, self.available_width(indent_mm), bold);
         if lines.is_empty() {
             return;
         }
@@ -3293,6 +3263,7 @@ impl InvoicePdfLayout {
         }
 
         let line_height_mm = invoice_pdf_line_height_mm(size_pt, 1.35);
+        let cap_mm = unicode_cap_height_mm(size_pt, bold);
         let x_mm = INVOICE_PDF_LEFT_MARGIN_MM + indent_mm;
         let font = if bold {
             self.bold_font.clone()
@@ -3306,7 +3277,7 @@ impl InvoicePdfLayout {
                 &mut self.page_ops,
                 &line,
                 x_mm,
-                self.y_mm,
+                self.y_mm - cap_mm,
                 size_pt,
                 &font,
                 color,
@@ -3322,27 +3293,35 @@ impl InvoicePdfLayout {
     /// A line set at the bottom of the last page, right above the footer
     /// (owner 2026-12-13); on a full page it moves to the next one.
     fn text_above_footer(&mut self, text: &str, size_pt: f32, color: InvoicePdfColor) {
-        let lines = wrap_invoice_text(text, size_pt, self.available_width(0.0));
+        let lines = wrap_invoice_text(text, size_pt, self.available_width(0.0), false);
         if lines.is_empty() {
             return;
         }
         let line_height_mm = invoice_pdf_line_height_mm(size_pt, 1.35);
-        let height_mm = line_height_mm * lines.len() as f32;
-        self.ensure_space(height_mm + 3.0);
-        self.y_mm = self.y_mm.min(INVOICE_PDF_CONTENT_BOTTOM_MM + height_mm);
+        let cap_mm = unicode_cap_height_mm(size_pt, false);
+        let desc_mm = unicode_descender_mm(size_pt, false);
+        let visual_height_mm =
+            (lines.len().saturating_sub(1) as f32) * line_height_mm + cap_mm + desc_mm;
+        // Seat the note directly above the footer divider rule.
+        let anchor_top_mm = INVOICE_PDF_FOOTER_RULE_Y_MM + 2.0 + visual_height_mm;
+        if self.y_mm - 3.5 < anchor_top_mm {
+            self.finish_page();
+        }
+        let mut cursor_top_mm = self.y_mm.min(anchor_top_mm);
         let font = self.regular_font.clone();
         for line in lines {
             append_invoice_pdf_text_line(
                 &mut self.page_ops,
                 &line,
                 INVOICE_PDF_LEFT_MARGIN_MM,
-                self.y_mm,
+                cursor_top_mm - cap_mm,
                 size_pt,
                 &font,
                 color,
             );
-            self.y_mm -= line_height_mm;
+            cursor_top_mm -= line_height_mm;
         }
+        self.y_mm = cursor_top_mm;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3355,14 +3334,15 @@ impl InvoicePdfLayout {
         before_mm: f32,
         after_mm: f32,
     ) {
-        let lines = wrap_invoice_text(text, size_pt, self.available_width(0.0));
+        let lines = wrap_invoice_text(text, size_pt, self.available_width(0.0), bold);
         if lines.is_empty() {
             return;
         }
         if before_mm > 0.0 {
             self.spacer(before_mm);
         }
-        let line_height_mm = invoice_pdf_line_height_mm(size_pt, 1.45);
+        let line_height_mm = invoice_pdf_line_height_mm(size_pt, 1.35);
+        let cap_mm = unicode_cap_height_mm(size_pt, bold);
         let font = if bold {
             self.bold_font.clone()
         } else {
@@ -3371,14 +3351,14 @@ impl InvoicePdfLayout {
         for line in lines {
             self.ensure_space(line_height_mm);
             let x_mm = INVOICE_PDF_LEFT_MARGIN_MM
-                + ((INVOICE_PDF_CONTENT_WIDTH_MM - invoice_pdf_text_width_mm(&line, size_pt))
+                + ((INVOICE_PDF_CONTENT_WIDTH_MM - unicode_text_width_mm(&line, size_pt, bold))
                     / 2.0)
                     .max(0.0);
             append_invoice_pdf_text_line(
                 &mut self.page_ops,
                 &line,
                 x_mm,
-                self.y_mm,
+                self.y_mm - cap_mm,
                 size_pt,
                 &font,
                 color,
@@ -3397,21 +3377,24 @@ impl InvoicePdfLayout {
         if cells.is_empty() {
             return;
         }
-        const COLUMN_GAP_MM: f32 = 10.0;
-        const CARD_PADDING_X_MM: f32 = 5.0;
+        const COLUMN_GAP_MM: f32 = 8.0;
+        const CARD_PADDING_X_MM: f32 = 4.5;
         const CARD_PADDING_Y_MM: f32 = 3.5;
-        const ROW_GAP_MM: f32 = 2.4;
+        const ROW_GAP_MM: f32 = 2.6;
+        const LABEL_VALUE_GAP_MM: f32 = 1.2;
         const LABEL_SIZE_PT: f32 = 7.0;
         const VALUE_SIZE_PT: f32 = 9.5;
 
-        let label_height_mm = invoice_pdf_line_height_mm(LABEL_SIZE_PT, 1.3);
+        let label_cap_mm = unicode_cap_height_mm(LABEL_SIZE_PT, false);
+        let value_cap_mm = unicode_cap_height_mm(VALUE_SIZE_PT, true);
+        let value_desc_mm = unicode_descender_mm(VALUE_SIZE_PT, true);
         let value_line_height_mm = invoice_pdf_line_height_mm(VALUE_SIZE_PT, 1.3);
-        let column_width_mm = (INVOICE_PDF_CONTENT_WIDTH_MM - COLUMN_GAP_MM) / 2.0;
-        let text_width_mm = column_width_mm - CARD_PADDING_X_MM * 2.0;
+        let column_width_mm =
+            (INVOICE_PDF_CONTENT_WIDTH_MM - CARD_PADDING_X_MM * 2.0 - COLUMN_GAP_MM) / 2.0;
         let wrapped = cells
             .iter()
             .map(|(_, value)| {
-                let lines = wrap_invoice_text(value, VALUE_SIZE_PT, text_width_mm);
+                let lines = wrap_invoice_text(value, VALUE_SIZE_PT, column_width_mm, true);
                 if lines.is_empty() {
                     vec!["—".to_string()]
                 } else {
@@ -3422,8 +3405,12 @@ impl InvoicePdfLayout {
         let row_heights = wrapped
             .chunks(2)
             .map(|row| {
-                let lines = row.iter().map(Vec::len).max().unwrap_or(1) as f32;
-                label_height_mm + lines * value_line_height_mm
+                let lines = row.iter().map(Vec::len).max().unwrap_or(1);
+                label_cap_mm
+                    + LABEL_VALUE_GAP_MM
+                    + (lines.saturating_sub(1) as f32) * value_line_height_mm
+                    + value_cap_mm
+                    + value_desc_mm
             })
             .collect::<Vec<_>>();
         let card_height_mm = CARD_PADDING_Y_MM * 2.0
@@ -3440,9 +3427,9 @@ impl InvoicePdfLayout {
             card_bottom_mm,
             INVOICE_PDF_CONTENT_WIDTH_MM,
             card_height_mm,
-            Color::Rgb(Rgb::new(0.98, 0.976, 0.973, None)),
+            Color::Rgb(Rgb::new(0.968, 0.970, 0.973, None)),
         );
-        let border = Color::Rgb(Rgb::new(0.91, 0.90, 0.89, None));
+        let border = Color::Rgb(Rgb::new(0.86, 0.87, 0.88, None));
         for (x_mm, y_mm, width_mm, height_mm) in [
             (
                 INVOICE_PDF_LEFT_MARGIN_MM,
@@ -3487,26 +3474,25 @@ impl InvoicePdfLayout {
                     continue;
                 };
                 let text_x_mm = INVOICE_PDF_LEFT_MARGIN_MM
-                    + column as f32 * (column_width_mm + COLUMN_GAP_MM)
-                    + CARD_PADDING_X_MM;
+                    + CARD_PADDING_X_MM
+                    + column as f32 * (column_width_mm + COLUMN_GAP_MM);
                 append_invoice_pdf_text_line(
                     &mut self.page_ops,
                     label,
                     text_x_mm,
-                    row_top_mm - pt_to_mm(LABEL_SIZE_PT),
+                    row_top_mm - label_cap_mm,
                     LABEL_SIZE_PT,
                     &self.regular_font,
                     InvoicePdfColor::Muted,
                 );
+                let first_value_baseline_mm =
+                    row_top_mm - label_cap_mm - LABEL_VALUE_GAP_MM - value_cap_mm;
                 for (line_index, line) in lines.iter().enumerate() {
                     append_invoice_pdf_text_line(
                         &mut self.page_ops,
                         line,
                         text_x_mm,
-                        row_top_mm
-                            - label_height_mm
-                            - pt_to_mm(VALUE_SIZE_PT)
-                            - line_index as f32 * value_line_height_mm,
+                        first_value_baseline_mm - line_index as f32 * value_line_height_mm,
                         VALUE_SIZE_PT,
                         &self.bold_font,
                         InvoicePdfColor::Body,
@@ -3516,7 +3502,7 @@ impl InvoicePdfLayout {
             row_top_mm -= row_height_mm + ROW_GAP_MM;
         }
         self.y_mm = card_bottom_mm;
-        self.spacer(6.0);
+        self.spacer(5.5);
     }
 
     fn table_row(
@@ -3525,6 +3511,17 @@ impl InvoicePdfLayout {
         bold: bool,
         header: bool,
         emphasized: bool,
+    ) {
+        self.draw_table_row(cells, bold, header, emphasized, true);
+    }
+
+    fn draw_table_row(
+        &mut self,
+        cells: &[(&str, f32, InvoicePdfCellAlign)],
+        bold: bool,
+        header: bool,
+        emphasized: bool,
+        allow_repeat_header: bool,
     ) {
         if cells.is_empty() {
             return;
@@ -3540,7 +3537,13 @@ impl InvoicePdfLayout {
             .map(|(text, width_mm, align)| (*text, width_mm * width_scale, *align))
             .collect::<Vec<_>>();
         let font_size_pt = if header { 7.2 } else { 9.3 };
-        let line_height_mm = invoice_pdf_line_height_mm(font_size_pt, 1.25);
+        let line_height_mm = invoice_pdf_line_height_mm(font_size_pt, 1.28);
+        let cap_mm = unicode_cap_height_mm(font_size_pt, bold);
+        let desc_mm = if header {
+            0.25
+        } else {
+            unicode_descender_mm(font_size_pt, bold)
+        };
         let wrapped = normalized
             .iter()
             .map(|(text, width_mm, _)| {
@@ -3549,17 +3552,49 @@ impl InvoicePdfLayout {
                 } else {
                     (*text).to_string()
                 };
+                let inner_width_mm = (width_mm - INVOICE_PDF_CELL_PAD_X_MM * 2.0).max(6.0);
                 // A line break in a cell starts a new wrapped paragraph.
                 text.lines()
                     .flat_map(|paragraph| {
-                        wrap_invoice_text(paragraph, font_size_pt, (width_mm - 4.0).max(12.0))
+                        wrap_invoice_text(paragraph, font_size_pt, inner_width_mm, bold)
                     })
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
         let line_count = wrapped.iter().map(Vec::len).max().unwrap_or(1).max(1);
-        let row_height_mm = line_count as f32 * line_height_mm + 4.0;
-        self.ensure_space(row_height_mm + 0.4);
+        let pad_y_mm = if header {
+            2.1
+        } else if emphasized {
+            2.6
+        } else {
+            2.1
+        };
+        let top_rule_mm = if emphasized { 0.5 } else { 0.0 };
+        let bottom_rule_mm = if header {
+            0.4
+        } else if emphasized {
+            0.45
+        } else {
+            0.2
+        };
+        let text_block_mm =
+            (line_count.saturating_sub(1) as f32) * line_height_mm + cap_mm + desc_mm;
+        let row_height_mm = top_rule_mm + pad_y_mm + text_block_mm + pad_y_mm + bottom_rule_mm;
+
+        let broke_page = self.ensure_space(row_height_mm + 0.4);
+        if broke_page
+            && !header
+            && allow_repeat_header
+            && !self.is_probe
+            && let Some(repeat) = self.active_table_header.clone()
+        {
+            let repeat_refs = repeat
+                .iter()
+                .map(|(text, width, align)| (text.as_str(), *width, *align))
+                .collect::<Vec<_>>();
+            self.draw_table_row(&repeat_refs, true, true, false, false);
+        }
+
         let row_top_mm = self.y_mm;
         let row_bottom_mm = row_top_mm - row_height_mm;
         if emphasized {
@@ -3569,27 +3604,45 @@ impl InvoicePdfLayout {
                 row_bottom_mm,
                 INVOICE_PDF_CONTENT_WIDTH_MM,
                 row_height_mm,
-                Color::Rgb(Rgb::new(1.0, 0.957, 0.929, None)),
+                Color::Rgb(Rgb::new(0.952, 0.954, 0.958, None)),
             );
             append_invoice_pdf_filled_rect(
                 &mut self.page_ops,
                 INVOICE_PDF_LEFT_MARGIN_MM,
-                row_top_mm - 0.4,
+                row_top_mm - top_rule_mm,
                 INVOICE_PDF_CONTENT_WIDTH_MM,
-                0.4,
-                invoice_pdf_color(InvoicePdfColor::Primary),
+                top_rule_mm,
+                invoice_pdf_color(InvoicePdfColor::Body),
             );
-        } else {
             append_invoice_pdf_filled_rect(
                 &mut self.page_ops,
                 INVOICE_PDF_LEFT_MARGIN_MM,
                 row_bottom_mm,
                 INVOICE_PDF_CONTENT_WIDTH_MM,
-                if header { 0.4 } else { 0.2 },
+                bottom_rule_mm,
+                invoice_pdf_color(InvoicePdfColor::Body),
+            );
+        } else {
+            if header {
+                append_invoice_pdf_filled_rect(
+                    &mut self.page_ops,
+                    INVOICE_PDF_LEFT_MARGIN_MM,
+                    row_bottom_mm,
+                    INVOICE_PDF_CONTENT_WIDTH_MM,
+                    row_height_mm,
+                    Color::Rgb(Rgb::new(0.955, 0.957, 0.961, None)),
+                );
+            }
+            append_invoice_pdf_filled_rect(
+                &mut self.page_ops,
+                INVOICE_PDF_LEFT_MARGIN_MM,
+                row_bottom_mm,
+                INVOICE_PDF_CONTENT_WIDTH_MM,
+                bottom_rule_mm,
                 if header {
                     invoice_pdf_color(InvoicePdfColor::Body)
                 } else {
-                    Color::Rgb(Rgb::new(0.84, 0.83, 0.82, None))
+                    Color::Rgb(Rgb::new(0.85, 0.86, 0.88, None))
                 },
             );
         }
@@ -3598,21 +3651,22 @@ impl InvoicePdfLayout {
         } else {
             self.regular_font.clone()
         };
+        let first_baseline_mm = row_top_mm - top_rule_mm - pad_y_mm - cap_mm;
         let mut x_mm = INVOICE_PDF_LEFT_MARGIN_MM;
         for ((_, width_mm, align), lines) in normalized.iter().zip(wrapped.iter()) {
             for (line_index, line) in lines.iter().enumerate() {
                 let text_x_mm = match align {
-                    InvoicePdfCellAlign::Left => x_mm + 2.0,
-                    InvoicePdfCellAlign::Right => {
-                        (x_mm + width_mm - 2.0 - invoice_pdf_text_width_mm(line, font_size_pt))
-                            .max(x_mm + 2.0)
-                    }
+                    InvoicePdfCellAlign::Left => x_mm + INVOICE_PDF_CELL_PAD_X_MM,
+                    InvoicePdfCellAlign::Right => (x_mm + width_mm
+                        - INVOICE_PDF_CELL_PAD_X_MM
+                        - unicode_text_width_mm(line, font_size_pt, bold))
+                    .max(x_mm + INVOICE_PDF_CELL_PAD_X_MM),
                 };
                 append_invoice_pdf_text_line(
                     &mut self.page_ops,
                     line,
                     text_x_mm,
-                    row_top_mm - 3.6 - line_index as f32 * line_height_mm,
+                    first_baseline_mm - line_index as f32 * line_height_mm,
                     font_size_pt,
                     &font,
                     if header {
@@ -3628,13 +3682,13 @@ impl InvoicePdfLayout {
     }
 
     fn summary_row(&mut self, label: &str, value: &str, bold: bool, emphasized: bool) {
-        // Labels are right-aligned against the amount; the label column is
-        // wide enough for "Verbleibender Zahlbetrag" on one line.
+        // Labels are right-aligned against the amount; the value column aligns
+        // directly under the 34 mm gross column of the VAT breakdown above.
         self.table_row(
             &[
-                ("", 84.0, InvoicePdfCellAlign::Left),
-                (label, 54.0, InvoicePdfCellAlign::Right),
-                (value, 36.0, InvoicePdfCellAlign::Right),
+                ("", 74.0, InvoicePdfCellAlign::Left),
+                (label, 66.0, InvoicePdfCellAlign::Right),
+                (value, 34.0, InvoicePdfCellAlign::Right),
             ],
             bold,
             false,
@@ -3651,7 +3705,7 @@ impl InvoicePdfLayout {
             let label = invoice_pdf_footer_line(&page_label, index + 1, total_pages);
             let label_x_mm = (INVOICE_PDF_PAGE_WIDTH_MM
                 - INVOICE_PDF_RIGHT_MARGIN_MM
-                - invoice_pdf_text_width_mm(&label, 7.0))
+                - unicode_text_width_mm(&label, 7.0, false))
             .max(INVOICE_PDF_LEFT_MARGIN_MM);
             append_invoice_pdf_text_line(
                 &mut page.ops,
@@ -8586,23 +8640,7 @@ fn invoice_pdf_issue_and_due_dates(context: &InvoicePdfContext) -> (NaiveDate, O
 
 /// Splits a long URL (no spaces) into lines that fit within `max_width_mm`.
 fn wrap_invoice_url_lines(url: &str, font_size_pt: f32, max_width_mm: f32) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for ch in url.chars() {
-        let mut candidate = current.clone();
-        candidate.push(ch);
-        if !current.is_empty() && invoice_pdf_text_width_mm(&candidate, font_size_pt) > max_width_mm
-        {
-            lines.push(current);
-            current = ch.to_string();
-        } else {
-            current = candidate;
-        }
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-    lines
+    wrap_unicode_chars(url, font_size_pt, max_width_mm, false)
 }
 
 /// The Mollie pay link as a QR code with the link beside it (owner
@@ -8614,18 +8652,33 @@ fn render_invoice_pdf_pay_qr(layout: &mut InvoicePdfLayout, language: &str, url:
         return;
     };
     const SIZE_MM: f32 = 25.0;
-    const GAP_MM: f32 = 4.0;
+    const GAP_MM: f32 = 4.5;
+    const TITLE_FONT_PT: f32 = 10.5;
+    const HINT_FONT_PT: f32 = 8.5;
     const URL_FONT_PT: f32 = 7.5;
+    const HINT_LINE_STEP_MM: f32 = 3.8;
     const URL_LINE_STEP_MM: f32 = 3.5;
     let text_width_mm = (INVOICE_PDF_CONTENT_WIDTH_MM - SIZE_MM - GAP_MM).max(60.0);
+    let hint_lines = wrap_invoice_text(
+        invoice_pdf_label(language, "pay_online_hint"),
+        HINT_FONT_PT,
+        text_width_mm,
+        false,
+    );
     let url_lines = wrap_invoice_url_lines(url, URL_FONT_PT, text_width_mm);
-    let text_bottom_mm = 17.5 + (url_lines.len().saturating_sub(1) as f32) * URL_LINE_STEP_MM + 2.5;
+    let title_y_offset_mm = 5.2;
+    let hint_start_offset_mm = title_y_offset_mm + 4.8;
+    let url_start_offset_mm =
+        hint_start_offset_mm + (hint_lines.len().max(1) as f32) * HINT_LINE_STEP_MM + 1.0;
+    let text_bottom_mm =
+        url_start_offset_mm + (url_lines.len().saturating_sub(1) as f32) * URL_LINE_STEP_MM + 2.5;
     let block_height_mm = SIZE_MM.max(text_bottom_mm);
 
     // The quiet zone the scanners need: two modules each side.
     let modules = code.width();
     let module_mm = SIZE_MM / (modules as f32 + 4.0);
-    layout.ensure_space(block_height_mm + 4.0);
+    layout.spacer(4.5);
+    layout.ensure_space(block_height_mm + 2.0);
     let top_mm = layout.y_mm;
     let left_mm = INVOICE_PDF_LEFT_MARGIN_MM;
     // Pure black on white: scanners need the contrast.
@@ -8652,36 +8705,38 @@ fn render_invoice_pdf_pay_qr(layout: &mut InvoicePdfLayout, language: &str, url:
         &mut layout.page_ops,
         invoice_pdf_label(language, "pay_online"),
         text_left_mm,
-        top_mm - 7.0,
-        11.0,
+        top_mm - title_y_offset_mm,
+        TITLE_FONT_PT,
         &bold,
         InvoicePdfColor::Body,
     );
-    append_invoice_pdf_text_line(
-        &mut layout.page_ops,
-        invoice_pdf_label(language, "pay_online_hint"),
-        text_left_mm,
-        top_mm - 12.5,
-        8.5,
-        &regular,
-        InvoicePdfColor::Muted,
-    );
+    for (index, line) in hint_lines.iter().enumerate() {
+        append_invoice_pdf_text_line(
+            &mut layout.page_ops,
+            line,
+            text_left_mm,
+            top_mm - hint_start_offset_mm - (index as f32) * HINT_LINE_STEP_MM,
+            HINT_FONT_PT,
+            &regular,
+            InvoicePdfColor::Muted,
+        );
+    }
     for (index, line) in url_lines.iter().enumerate() {
         append_invoice_pdf_text_line(
             &mut layout.page_ops,
             line,
             text_left_mm,
-            top_mm - 17.5 - (index as f32) * URL_LINE_STEP_MM,
+            top_mm - url_start_offset_mm - (index as f32) * URL_LINE_STEP_MM,
             URL_FONT_PT,
             &regular,
             InvoicePdfColor::Body,
         );
     }
-    layout.y_mm = top_mm - block_height_mm - 4.0;
+    layout.y_mm = top_mm - block_height_mm - 3.0;
 }
 
-/// Width of «Datum» in the positions table: `dd.mm.yyyy` on one line.
-const INVOICE_PDF_DATE_COLUMN_MM: f32 = 21.0;
+/// Width of «Datum» in the positions table: `dd.mm.yyyy` and `dd.mm.yyyy –` on one line.
+const INVOICE_PDF_DATE_COLUMN_MM: f32 = 22.0;
 
 /// The VAT summary per rate, the credited advances and the amount to pay.
 fn render_invoice_pdf_totals(layout: &mut InvoicePdfLayout, context: &InvoicePdfContext) {
@@ -8848,7 +8903,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
         0.0,
         InvoicePdfColor::Muted,
         0.0,
-        1.5,
+        2.0,
     );
     layout.text_block(
         invoice_pdf_label(language, "recipient_heading"),
@@ -8857,7 +8912,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
         0.0,
         InvoicePdfColor::Muted,
         0.0,
-        0.5,
+        0.8,
     );
     let recipient_name = if context.recipient.name.trim().is_empty() {
         patient_line.clone()
@@ -8871,10 +8926,10 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
         0.0,
         InvoicePdfColor::Body,
         0.0,
-        0.0,
+        0.4,
     );
     for line in context.recipient.address_lines() {
-        layout.text_block(&line, 10.0, false, 0.0, InvoicePdfColor::Body, 0.0, 0.0);
+        layout.text_block(&line, 9.8, false, 0.0, InvoicePdfColor::Body, 0.0, 0.0);
     }
     // The recipient's USt-IdNr. when known (from the payer declaration):
     // required only for reverse charge and intra-EU supplies, harmless
@@ -8886,31 +8941,31 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             false,
             0.0,
             InvoicePdfColor::Body,
-            0.0,
+            0.6,
             0.0,
         );
     }
-    layout.spacer(4.0);
+    layout.spacer(5.0);
 
     if let Some(type_label) = invoice_pdf_type_label(language, &context.invoice_type) {
-        layout.text_block_centered(type_label, 10.5, true, InvoicePdfColor::Primary, 0.0, 1.0);
+        layout.text_block_centered(type_label, 10.0, true, InvoicePdfColor::Primary, 0.0, 1.0);
     }
     layout.text_block_centered(
         &invoice_pdf_label(language, "invoice_title").to_uppercase(),
-        16.0,
+        15.5,
         true,
         InvoicePdfColor::Body,
         0.0,
-        0.0,
+        1.5,
     );
     if !context.released {
         layout.text_block_centered(
             invoice_pdf_label(language, "draft_notice"),
-            10.0,
+            9.5,
             true,
             InvoicePdfColor::Primary,
-            0.0,
-            2.0,
+            0.5,
+            1.5,
         );
     }
 
@@ -9083,27 +9138,27 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
 
     layout.text_block(
         invoice_pdf_label(language, "items_heading"),
-        14.0,
+        12.5,
         true,
         0.0,
         InvoicePdfColor::Body,
         0.0,
-        2.0,
+        1.5,
     );
     layout.text_block(
         invoice_pdf_label(language, "items_intro"),
-        10.5,
+        9.5,
         false,
         0.0,
         InvoicePdfColor::Body,
         0.0,
-        3.0,
+        2.5,
     );
 
     if context.line_items.is_empty() {
         layout.text_block(
             invoice_pdf_label(language, "no_items"),
-            11.0,
+            10.0,
             false,
             0.0,
             InvoicePdfColor::Muted,
@@ -9118,8 +9173,13 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             .line_items
             .iter()
             .any(|item| item.service_day.is_some());
-        // The date takes its width from the description and the quantity.
-        let (description_width, quantity_width) = if dated { (65.0, 14.0) } else { (82.0, 18.0) };
+        // Balanced column widths summing to 174 mm so neither German nor
+        // Russian headers or quantities with units collide or overflow.
+        let (description_width, quantity_width, vat_width) = if dated {
+            (57.0, 18.0, 21.0)
+        } else {
+            (78.0, 20.0, 20.0)
+        };
         let mut header = Vec::with_capacity(6);
         if dated {
             header.push((
@@ -9146,7 +9206,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             ),
             (
                 invoice_pdf_label(language, "item_vat_rate"),
-                18.0,
+                vat_width,
                 InvoicePdfCellAlign::Right,
             ),
             (
@@ -9156,6 +9216,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             ),
         ]);
         layout.table_row(&header, true, true, false);
+        layout.set_active_table_header(&header);
         for item in &context.line_items {
             let mut description = item.description.trim().to_string();
             if item.is_cost_passthrough {
@@ -9205,7 +9266,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
                 ),
                 (quantity, quantity_width, InvoicePdfCellAlign::Right),
                 (unit_price.as_str(), 27.0, InvoicePdfCellAlign::Right),
-                (vat_rate.as_str(), 18.0, InvoicePdfCellAlign::Right),
+                (vat_rate.as_str(), vat_width, InvoicePdfCellAlign::Right),
                 (total.as_str(), 29.0, InvoicePdfCellAlign::Right),
             ]);
             layout.table_row(&cells, false, false, false);
@@ -9221,13 +9282,14 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
                     (text.as_str(), description_width, InvoicePdfCellAlign::Left),
                     ("", quantity_width, InvoicePdfCellAlign::Right),
                     ("", 27.0, InvoicePdfCellAlign::Right),
-                    ("", 18.0, InvoicePdfCellAlign::Right),
+                    ("", vat_width, InvoicePdfCellAlign::Right),
                     ("", 29.0, InvoicePdfCellAlign::Right),
                 ]);
                 layout.table_row(&cells, false, false, false);
             }
         }
-        layout.spacer(6.0);
+        layout.clear_active_table_header();
+        layout.spacer(5.5);
     }
 
     // The VAT summary and the amount to pay stay on one page: a total alone
@@ -9239,7 +9301,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
     if let Some(text) =
         previous_interims_text(language, &context.previous_interims, &context.currency)
     {
-        layout.text_block(&text, 8.5, false, 0.0, InvoicePdfColor::Muted, 3.0, 0.0);
+        layout.text_block(&text, 8.5, false, 0.0, InvoicePdfColor::Muted, 3.5, 0.0);
     }
     if !context.advance_cover_numbers.is_empty() {
         let numbers = context.advance_cover_numbers.join(", ");
@@ -9251,7 +9313,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
                 "Die geleistete Anzahlung ({numbers}) wird mit der Schlussrechnung verrechnet."
             ),
         };
-        layout.text_block(&text, 8.5, false, 0.0, InvoicePdfColor::Muted, 3.0, 0.0);
+        layout.text_block(&text, 8.5, false, 0.0, InvoicePdfColor::Muted, 3.5, 0.0);
     }
 
     if let Some(reason) = document::zero_rate_exemption_note(&context.line_items) {
@@ -9264,7 +9326,7 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
             false,
             0.0,
             InvoicePdfColor::Muted,
-            3.0,
+            3.5,
             0.0,
         );
     }
@@ -9276,14 +9338,14 @@ fn build_invoice_pdf(context: &InvoicePdfContext) -> Result<Vec<u8>, &'static st
     if let Some(notes) = &context.notes {
         layout.text_block(
             invoice_pdf_label(language, "notes_heading"),
-            14.0,
+            12.0,
             true,
             0.0,
             InvoicePdfColor::Body,
-            6.0,
-            3.0,
+            5.5,
+            2.0,
         );
-        layout.text_block(notes, 10.5, false, 0.0, InvoicePdfColor::Body, 0.0, 0.0);
+        layout.text_block(notes, 9.8, false, 0.0, InvoicePdfColor::Body, 0.0, 0.0);
     }
 
     layout.text_above_footer(

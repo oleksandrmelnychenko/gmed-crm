@@ -13,7 +13,7 @@ import {
 } from "@/lib/lead-portal-plan-requests";
 import { cn } from "@/lib/utils";
 import { fetchMyLeadRequests } from "@/pages/patient-lead/lead-request-api";
-import type { LeadCabinetLang } from "@/pages/patient-lead/lead-request-text";
+import type { LeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-lang-helpers";
 import { leadShellText } from "@/pages/patient-lead/lead-shell-text";
 
 type RequestChoice = { id: string; name: string };
@@ -146,7 +146,7 @@ export function LeadPortalPlanDialog({ lang, moduleId, moduleLabel, features, on
         title={<span className="flex items-center gap-2.5"><PackageCheck aria-hidden="true" className="size-4 shrink-0 text-[var(--brand)]" />{features ? moduleLabel : `${text.title}: ${moduleLabel}`}</span>}
         maxWidthClassName="sm:max-w-[760px]"
         bodyClassName="space-y-3 bg-muted"
-        footer={<div className="flex flex-col-reverse gap-2 px-4 pt-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:pt-2.5">
+        footer={<div className="flex flex-col-reverse gap-2 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:py-2.5">
           {pickError ? <p role="alert" className="order-last text-sm leading-5 text-destructive sm:order-first sm:basis-full sm:text-right sm:text-xs" data-testid="lead-portal-plan-pick-error">
             {pickError === "request" ? text.request : text.packages}
           </p> : null}

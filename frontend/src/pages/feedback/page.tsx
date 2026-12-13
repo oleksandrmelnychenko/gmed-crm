@@ -695,7 +695,7 @@ function PatientScoreGrid({
 
   return (
     <div className="space-y-3">
-      <div className="grid gap-x-5 gap-y-2 rounded-xl border border-border/70 bg-card p-3 lg:pointer-fine:grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)]">
+      <div className="grid gap-x-5 gap-y-2 rounded-xl border border-border/70 bg-card p-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)]">
         <PatientRatingScale
           prominent
           id={FEEDBACK_SCALE_IDS.overall}

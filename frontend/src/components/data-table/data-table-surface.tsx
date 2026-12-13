@@ -365,7 +365,7 @@ export function DataTableSurface<T>({
     <div
       data-slot="data-table-surface"
       className={cn(
-        "space-y-0 overflow-hidden rounded-lg border border-border/70 bg-card shadow-sm",
+        "flex min-h-0 flex-col space-y-0 overflow-hidden rounded-lg border border-border/70 bg-card shadow-sm",
         surfaceClassName,
       )}
     >

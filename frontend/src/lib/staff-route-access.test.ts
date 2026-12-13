@@ -535,6 +535,7 @@ describe("patient portal routes", () => {
       "/documents",
       "/account",
       "/medical-record",
+      "/lab-results",
       "/appointments",
       "/services",
       "/chat",
@@ -550,7 +551,7 @@ describe("patient portal routes", () => {
     // The groups of the staff patient card; the legal notice stands below them.
     expect(listPatientPortalNavItems().map((item) => item.group ?? null)).toEqual([
       "patient", "patient", "patient",
-      "medicine", "medicine",
+      "medicine", "medicine", "medicine",
       "coordination", "coordination", "coordination",
       "finance",
     ]);

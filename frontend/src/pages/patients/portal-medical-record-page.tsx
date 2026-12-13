@@ -1,6 +1,6 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
 import { Fragment, useEffect, useState } from "react";
-import { Activity, ClipboardCheck, FlaskConical, Gauge, RefreshCw, ShieldAlert, TestTubes, Flower2, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
+import { Activity, ArrowUpRight, ClipboardCheck, FlaskConical, Gauge, RefreshCw, ShieldAlert, TestTubes, Flower2, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
 
 import { ScreenTranslateButton, ScreenTranslationDisclaimer, useScreenTranslation } from "@/components/screen-translation";
 import { StaffLink } from "@/components/staff-link";
@@ -14,6 +14,12 @@ import { appDateKeyOf, appWallClock, parseDateKey } from "@/lib/app-time-zone";
 import { formatCount, type PluralWords } from "@/lib/i18n/plural";
 import { portalText, usePortalLang, type PortalLang } from "@/lib/portal-i18n";
 import { portalRecommendationDoctor, type PortalRecommendationItem } from "./model/portal-shared";
+import {
+  buildLabCategoryGroups,
+  formatLabDate,
+  isAbnormalLabFlag,
+  type PortalLabResult,
+} from "./model/portal-lab-results-model";
 import type { PortalVitalPoint } from "./ui/portal-vitals-trends";
 import { cn } from "@/lib/utils";
 import { NO_KNOWN_ALLERGIES_TEXT, allergyCategoryLabel, splitAllergiesByPriority, withoutNoKnownAllergies } from "./model/allergy-categories";
@@ -48,10 +54,6 @@ type Medication = {
 type Procedure = { id: string; label: Text; performed_on: Text; provider_name: Text; doctor_name: Text; doctor_title: Text };
 type Examination = Procedure & { kind: Text; title: Text; status: Text; result: Text };
 type MedicationState = Medication & { category: Text; status: Text; on_hold: boolean; hold_from: Text; hold_until: Text };
-type LabResult = {
-  id: string; measured_at: string; panel: Text; laboratory_name: Text; analyte_name: string;
-  result_text: string; unit: Text; reference_text: Text; abnormal_flag: string;
-};
 type VaccinationOverviewItem = {
   disease: string; disease_other: Text; status: string; primary_done: number; required_doses: number;
   seasonal: boolean; last_vaccinated_on: Text; next_booster_due: Text;
@@ -66,7 +68,7 @@ type MedicalRecord = {
   patient?: { birth_date: Text; gender: Text; phone: Text; email: Text } | null;
   doctors?: Doctor[];
   medication_list?: MedicationState[];
-  lab_results?: LabResult[];
+  lab_results?: PortalLabResult[];
   vitals_history?: PortalVitalPoint[];
   vaccination_overview?: VaccinationOverviewItem[];
   vaccination_updated_at?: Text;
@@ -169,6 +171,18 @@ export function portalMedicalRecordText(lang: PortalLang) {
       de: "Laborwerte",
       en: "Lab results",
       es: "Análisis de laboratorio",
+    }),
+    openLabs: portalText(lang, {
+      ru: "Перейти к анализам",
+      de: "Zu den Laborwerten",
+      en: "Open lab results",
+      es: "Abrir análisis",
+    }),
+    labsSummaryHint: portalText(lang, {
+      ru: "Все показатели сгруппированы по категориям с графиками динамики и референсами в разделе «Анализы».",
+      de: "Alle Werte sind nach Kategorien sortiert sowie mit Verlaufsdiagrammen und Referenzbereichen im Bereich „Laborwerte“ verfügbar.",
+      en: "All parameters are grouped by category with reference-range trend charts in the Lab results section.",
+      es: "Todos los parámetros están agrupados por categoría con gráficos de tendencia y rangos de referencia en Análisis.",
     }),
     vitals: portalText(lang, {
       ru: "Показатели",
@@ -369,9 +383,15 @@ export function PatientMedicalRecordPage() {
     },
     // Finished medications are not shown to the patient (owner 2026-12-13).
   ].filter((group) => group.rows.length > 0);
-  const labFlagClass = (flag: string) => flag === "normal" ? "text-emerald-700 dark:text-emerald-400" : ["low", "high", "abnormal"].includes(flag) ? "text-rose-700 dark:text-rose-400" : "text-foreground";
   const splitAllergies = splitAllergiesByPriority(record?.allergies ?? []);
   const labs = record?.lab_results ?? [];
+  const labGroups = buildLabCategoryGroups(labs, portalLang);
+  const abnormalLabCount = labs.filter((item) => isAbnormalLabFlag(item.abnormal_flag)).length;
+  const latestLabDate = labs.reduce<string | null>((latest, item) => {
+    const key = appDateKeyOf(item.measured_at);
+    if (!key) return latest;
+    return !latest || key > latest ? key : latest;
+  }, null);
   const vaccinations = record?.vaccination_overview ?? [];
   const vitals = [...(record?.vitals_history ?? [])].reverse();
   const hasClinicalEntries = Boolean(
@@ -453,8 +473,8 @@ export function PatientMedicalRecordPage() {
             </div>
             <div className="grid gap-x-5 gap-y-3 lg:grid-cols-[minmax(0,1fr)_14rem]">
               <div className="min-w-0 space-y-4">
-                <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2 lg:grid-cols-[0.8fr_1.3fr_1.3fr]">
-                  <div className="min-w-0" data-testid="portal-medical-allergies">
+                <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.3fr)_minmax(0,1.3fr)]">
+                  <div className="min-w-0 [overflow-wrap:anywhere]" data-testid="portal-medical-allergies">
                     {columnTitle(
                       splitAllergies.critical.length > 0 ? ShieldAlert : Flower2,
                       copy.allergies,
@@ -545,7 +565,7 @@ export function PatientMedicalRecordPage() {
                       </div>
                     )}
                   </div>
-                  <div className="min-w-0" data-testid="portal-medical-diagnoses">
+                  <div className="min-w-0 [overflow-wrap:anywhere]" data-testid="portal-medical-diagnoses">
                     {columnTitle(Stethoscope, copy.diagnoses, diagnoses.length)}
                     {diagnoses.length === 0 ? dash : (
                       <ul className="relative space-y-1.5 border-l border-border/70 pl-3 sm:space-y-1">
@@ -576,22 +596,27 @@ export function PatientMedicalRecordPage() {
                       </ul>
                     )}
                   </div>
-                  <div className="min-w-0" data-testid="portal-medical-recommendations">
+                  <div className="min-w-0 [overflow-wrap:anywhere] sm:col-span-2 lg:col-span-1" data-testid="portal-medical-recommendations">
                     {columnTitle(ClipboardCheck, copy.recommendations, activeRecommendations.length)}
                     {activeRecommendations.length === 0 ? dash : (
-                      <ul className="list-disc space-y-1.5 pl-4 marker:text-muted-foreground/50 sm:space-y-1 sm:pl-3.5">
-                        {activeRecommendations.map((item) => (
-                          <li key={item.recommendation_id || item.id} className="leading-snug">
-                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                              <StaffLink to="/recommendations" className="inline-flex min-h-11 items-center py-1 text-sm font-medium text-foreground hover:underline sm:min-h-0 sm:py-0 sm:text-[13px] pointer-coarse:min-h-11 pointer-coarse:py-1">{tr(item.title)}</StaffLink>
-                              {item.due_at ? <StatusChip>{clinicalDate(item.due_at)}</StatusChip> : null}
-                            </div>
-                            <ul className="mt-0.5 ml-3.5 list-disc text-xs leading-snug text-muted-foreground marker:text-muted-foreground/40 sm:text-[11px]">
-                              {item.source_doctor_name ? <li>{ptx({ ru: "Назначил", de: "Verordnet von", en: "Recommended by", es: "Indicado por" })}: {portalRecommendationDoctor(item)}</li> : null}
-                              {item.description?.trim() ? <li className="whitespace-pre-line">{tr(item.description)}</li> : null}
-                            </ul>
-                          </li>
-                        ))}
+                      <ul className="space-y-2 sm:space-y-1.5">
+                        {activeRecommendations.map((item) => {
+                          const hasMeta = Boolean(item.source_doctor_name || item.description?.trim());
+                          return (
+                            <li key={item.recommendation_id || item.id} className="relative pl-3 leading-snug before:absolute before:top-2 before:left-0 before:size-1.5 before:rounded-full before:bg-muted-foreground/45">
+                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                <StaffLink to="/recommendations" className="inline-flex items-center text-sm font-medium text-foreground hover:underline sm:text-[13px] pointer-coarse:min-h-10 pointer-coarse:py-1">{tr(item.title)}</StaffLink>
+                                {item.due_at ? <StatusChip>{clinicalDate(item.due_at)}</StatusChip> : null}
+                              </div>
+                              {hasMeta ? (
+                                <ul className="mt-0.5 ml-3 list-disc text-xs leading-snug text-muted-foreground marker:text-muted-foreground/40 sm:text-[11px]">
+                                  {item.source_doctor_name ? <li>{ptx({ ru: "Назначил", de: "Verordnet von", en: "Recommended by", es: "Indicado por" })}: {portalRecommendationDoctor(item)}</li> : null}
+                                  {item.description?.trim() ? <li className="whitespace-pre-line">{tr(item.description)}</li> : null}
+                                </ul>
+                              ) : null}
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                   </div>
@@ -761,7 +786,7 @@ export function PatientMedicalRecordPage() {
                   )}
                 </div>
               </div>
-              <aside data-testid="portal-medical-doctors" className="min-w-0 border-t border-border/60 pt-3 lg:-my-3 lg:-mr-3 lg:self-stretch lg:rounded-r-2xl lg:border-l lg:border-t-0 lg:bg-muted/30 lg:p-3">
+              <aside data-testid="portal-medical-doctors" className="min-w-0 border-t border-border/60 pt-3 [overflow-wrap:anywhere] lg:-my-3 lg:-mr-3 lg:self-stretch lg:rounded-r-2xl lg:border-l lg:border-t-0 lg:bg-muted/30 lg:p-3">
                 {columnTitle(UsersRound, copy.doctors, doctors.length)}
                 {doctors.length === 0 ? dash : (
                   <ul className="space-y-2 sm:space-y-1.5">
@@ -813,57 +838,62 @@ export function PatientMedicalRecordPage() {
           ))) : null}
 
           {labs.length > 0 ? section(TestTubes, copy.labs, "portal-medical-labs", labs.length, (
-            <>
-              <div className="space-y-2 p-3 lg:hidden" data-testid="portal-medical-labs-mobile">
-                {labs.map((item) => (
-                  <article key={item.id} className="min-w-0 space-y-1.5 rounded-xl border border-border/50 bg-background p-3 [overflow-wrap:anywhere]">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold leading-snug text-foreground">{item.analyte_name}</p>
-                        {item.panel ? <p className="mt-0.5 text-xs text-muted-foreground">{item.panel}</p> : null}
-                      </div>
-                      <span className={cn("shrink-0 font-mono text-sm font-bold tabular-nums", labFlagClass(item.abnormal_flag))}>
-                        {item.result_text}{item.unit ? ` ${item.unit}` : ""}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <span>{clinicalDate(appDateKeyOf(item.measured_at))}</span>
-                      {item.reference_text ? <span>{ptx({ ru: "Референс", de: "Referenz", en: "Reference", es: "Referencia" })}: {item.reference_text}</span> : null}
-                      {item.laboratory_name ? <span>{item.laboratory_name}</span> : null}
-                    </div>
-                  </article>
-                ))}
+            <div className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3.5">
+              <div className="min-w-0 flex-1 space-y-2">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {copy.labsSummaryHint}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {abnormalLabCount > 0 ? (
+                    <Badge
+                      variant="outline"
+                      className="rounded-full border-rose-300/70 bg-rose-50/70 text-[11px] font-semibold text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+                    >
+                      {ptx({
+                        ru: `Отклонения: ${abnormalLabCount}`,
+                        de: `Auffällig: ${abnormalLabCount}`,
+                        en: `Out of range: ${abnormalLabCount}`,
+                        es: `Fuera de rango: ${abnormalLabCount}`,
+                      })}
+                    </Badge>
+                  ) : null}
+                  {latestLabDate ? (
+                    <Badge variant="outline" className="rounded-full text-[11px] text-muted-foreground">
+                      {ptx({ ru: "Последний анализ", de: "Letzter Wert", en: "Latest", es: "Último" })}: {formatLabDate(latestLabDate)}
+                    </Badge>
+                  ) : null}
+                  {labGroups.slice(0, 6).map((group) => (
+                    <span
+                      key={group.key}
+                      className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/35 px-2 py-0.5 text-[11px] text-foreground"
+                    >
+                      <span className="truncate max-w-[14rem]">{group.label}</span>
+                      <span className="font-mono text-[10px] text-muted-foreground">{group.rows.length}</span>
+                    </span>
+                  ))}
+                  {labGroups.length > 6 ? (
+                    <span className="text-[11px] text-muted-foreground">
+                      +{labGroups.length - 6}
+                    </span>
+                  ) : null}
+                </div>
               </div>
-              <div className="hidden overflow-x-auto lg:block">
-                <table className="w-full min-w-[640px] border-collapse text-left text-xs">
-                  <thead className="border-b border-border/40">
-                    <tr>
-                      <th scope="col" className={headCell}>{ptx({ ru: "Дата", de: "Datum", en: "Date", es: "Fecha" })}</th>
-                      <th scope="col" className={headCell}>{ptx({ ru: "Показатель", de: "Parameter", en: "Parameter", es: "Parámetro" })}</th>
-                      <th scope="col" className={headCell}>{ptx({ ru: "Результат", de: "Ergebnis", en: "Result", es: "Resultado" })}</th>
-                      <th scope="col" className={headCell}>{ptx({ ru: "Референс", de: "Referenz", en: "Reference", es: "Referencia" })}</th>
-                      <th scope="col" className={headCell}>{ptx({ ru: "Лаборатория", de: "Labor", en: "Laboratory", es: "Laboratorio" })}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/30">
-                    {labs.map((item) => (
-                      <tr key={item.id} className="even:bg-muted/20">
-                        <td className={cn(bodyCell, "whitespace-nowrap")}>{clinicalDate(appDateKeyOf(item.measured_at))}</td>
-                        <td className={cn(bodyCell, "font-medium")}>{item.analyte_name}{item.panel ? <span className="block text-[10px] font-normal text-muted-foreground">{item.panel}</span> : null}</td>
-                        <td className={cn(bodyCell, "font-mono font-semibold", labFlagClass(item.abnormal_flag))}>{item.result_text}{item.unit ? ` ${item.unit}` : ""}</td>
-                        <td className={cn(bodyCell, "text-muted-foreground")}>{cell(item.reference_text)}</td>
-                        <td className={cn(bodyCell, "text-muted-foreground")}>{cell(item.laboratory_name)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="flex w-full shrink-0 sm:w-auto sm:justify-end">
+                <StaffLink
+                  to="/lab-results"
+                  data-testid="portal-medical-labs-link"
+                  className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-9 sm:w-auto pointer-coarse:min-h-11"
+                >
+                  {copy.openLabs}
+                  <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" />
+                </StaffLink>
               </div>
-            </>
+            </div>
           )) : null}
 
           {vitals.length > 0 ? section(Gauge, copy.vitals, "portal-medical-vitals", vitals.length, (
-            <>
-              <div className="space-y-2 p-3 lg:hidden" data-testid="portal-medical-vitals-mobile">
+            <div className="@container min-w-0">
+              <div className="space-y-2 p-3 @2xl:hidden" data-testid="portal-medical-vitals-mobile">
                 {vitals.map((item, index) => {
                   const bpValue = item.bp_systolic != null || item.bp_diastolic != null
                     ? `${item.bp_systolic ?? "—"}/${item.bp_diastolic ?? "—"}`
@@ -891,7 +921,7 @@ export function PatientMedicalRecordPage() {
                   );
                 })}
               </div>
-              <div className="hidden overflow-x-auto lg:block">
+              <div className="hidden overflow-x-auto @2xl:block">
                 <table className="w-full min-w-[640px] border-collapse text-left text-xs">
                   <thead className="border-b border-border/40">
                     <tr>
@@ -923,7 +953,7 @@ export function PatientMedicalRecordPage() {
                   </tbody>
                 </table>
               </div>
-            </>
+            </div>
           )) : null}
 
           {vaccinations.length > 0 ? section(Syringe, copy.vaccination, "portal-medical-vaccination", vaccinations.length, (

@@ -959,9 +959,13 @@ function LeadRequestView({
       }
       // A long step was left at its bottom: the next one starts at its top.
       const top = topRef.current;
-      if (top && top.getBoundingClientRect().top < 0) {
-        const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-        top.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
+      if (top) {
+        const scrollParent = top.closest("#main-content, [data-testid='lead-client-form-scroll']");
+        const visibleTop = scrollParent ? scrollParent.getBoundingClientRect().top : 0;
+        if (top.getBoundingClientRect().top < visibleTop) {
+          const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+          top.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
+        }
       }
     }, () => {
       // An incomplete local draft may never reach server validation. Next must
@@ -1114,7 +1118,7 @@ function LeadRequestView({
             // A refused change of the sent request starts the step's forms anew from what GMED has.
             key={`${step}:${formEpoch}`}
             ref={stepRef}
-            className="flex min-w-0 flex-1 flex-col scroll-pb-28 bg-background px-2.5 pt-2.5 sm:px-5 sm:pt-3 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200 [&>section]:flex [&>section]:flex-1 [&>section]:flex-col"
+            className="flex min-w-0 flex-1 flex-col bg-background px-2.5 pt-2.5 sm:px-5 sm:pt-3 [&>section]:flex [&>section]:flex-1 [&>section]:flex-col"
             data-testid="lead-request-step"
             data-current-step={step}
           >

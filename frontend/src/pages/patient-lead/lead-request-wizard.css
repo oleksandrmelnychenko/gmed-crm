@@ -115,6 +115,16 @@
   scroll-margin-bottom: calc(7rem + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
+@media (max-width: 639px) {
+  :is(.patient-portal-theme, html) #main-content:has(.patient-request-wizard) {
+    scroll-padding-bottom: calc(8.5rem + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+
+  .patient-request-wizard :is(input, textarea, select, [role="combobox"], [data-cabinet-section], [data-field]) {
+    scroll-margin-bottom: calc(9rem + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+}
+
 /* Prevent iOS Safari auto-zoom on all form inputs inside the lead cabinet below md (768px)
    and on coarse-pointer touchscreens (phone landscape >=768px, tablets). */
 @media (max-width: 767px), (pointer: coarse) and (hover: none) {
