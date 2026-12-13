@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { useAuth, useOptionalAuthUser } from "@/lib/auth";
+import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { markUserActivity } from "@/lib/idle-logout";
 import { isNativeRuntime } from "@/lib/mobile/runtime";
@@ -226,18 +226,18 @@ export function useVideoCall(): VideoCallContextValue {
 }
 
 /** The language of the call's words: the console's ru/de, the portal's de/ru/en/es. */
-function useVideoCallLang(): { lang: VideoCallLang; portal: boolean } {
-  const user = useOptionalAuthUser();
+function useVideoCallLang(portal: boolean): VideoCallLang {
   const { lang } = useLang();
   const { portalLang } = usePortalLang();
-  const portal = user?.role === "patient";
-  return { lang: portal ? portalLang : lang, portal };
+  return portal ? portalLang : lang;
 }
 
 /** Props for the call views, or `null` while video calls are off. */
 export function useCallScreen(): CallScreen | null {
   const call = useVideoCall();
-  const { lang, portal } = useVideoCallLang();
+  // Only a patient login is not staff; the lead cabinet never has calls.
+  const portal = call.enabled && !call.isStaff;
+  const lang = useVideoCallLang(portal);
   return useMemo(
     () =>
       call.enabled

@@ -34,6 +34,7 @@ function prejoin(
       onEnter={() => undefined}
       onRetry={() => undefined}
       onCancel={() => undefined}
+      onLeave={() => undefined}
     />,
   );
 }
@@ -84,8 +85,12 @@ describe("VideoCallPrejoinView", () => {
     expect(prejoin({ error: "connect_failed" })).toContain("Не удалось подключиться к звонку");
   });
 
-  it("keeps the enter button disabled while connecting", () => {
+  it("keeps the enter button disabled while connecting and offers leave", () => {
     const html = prejoin({ phase: "connecting", call: makeCall() });
     expect(isDisabled(html, "Войти в звонок")).toBe(true);
+    // The way out while joining is the call's «Выйти», inside the dialog.
+    expect(buttonNames(html)).toContain("Выйти");
+    expect(isDisabled(html, "Выйти")).toBe(false);
+    expect(buttonNames(prejoin({}))).not.toContain("Выйти");
   });
 });

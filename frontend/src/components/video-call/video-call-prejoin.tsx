@@ -55,6 +55,7 @@ export function VideoCallPrejoinView({
   onEnter,
   onRetry,
   onCancel,
+  onLeave,
 }: {
   screen: CallScreen;
   choice: PrejoinChoice;
@@ -64,6 +65,7 @@ export function VideoCallPrejoinView({
   onEnter: () => void;
   onRetry: () => void;
   onCancel: () => void;
+  onLeave: () => void;
 }) {
   const { snapshot, texts } = screen;
   const call = snapshot.call;
@@ -90,8 +92,15 @@ export function VideoCallPrejoinView({
     <Dialog
       open={open}
       allowImplicitDismissal
-      onOpenChange={(next) => {
-        if (!next && !connecting) onCancel();
+      onOpenChange={(next, details) => {
+        // The X and Escape cancel; a stray click beside the dialog does not
+        // (an answered call would stop ringing here).
+        if (next || connecting) return;
+        if (details?.reason === "outside-press") {
+          details.cancel();
+          return;
+        }
+        onCancel();
       }}
     >
       <DialogContent
@@ -150,6 +159,12 @@ export function VideoCallPrejoinView({
         ) : null}
 
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          {connecting ? (
+            // The join is under way: the call's own «Выйти» is the way out.
+            <Button type="button" variant="outline" size="lg" aria-label={texts.leave} onClick={onLeave}>
+              {texts.leave}
+            </Button>
+          ) : null}
           {denied ? (
             <Button type="button" variant="outline" size="lg" aria-label={texts.retry} onClick={onRetry} disabled={connecting}>
               {texts.retry}
@@ -257,6 +272,7 @@ export function VideoCallPrejoin() {
         setAttempt((value) => value + 1);
         if (snapshot.error === "device_denied") enter();
       }}
+      onLeave={() => void actions.leave()}
       onCancel={() => {
         // Before entering, «leave» only drops the pre-join here: no join was
         // sent, so the server hears nothing (the store's pre-join cancel).
