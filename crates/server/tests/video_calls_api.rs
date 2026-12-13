@@ -3484,3 +3484,110 @@ async fn a_failed_disconnect_keeps_the_rest_of_the_call_going_and_still_tells_th
     assert_eq!(updates_after, updates_before + 1);
     assert_eq!(end_state(&test.pool, call_id).await, (false, None));
 }
+
+async fn staff_joined_at(pool: &PgPool, call_id: Uuid) -> DateTime<Utc> {
+    sqlx::query_scalar("SELECT staff_joined_at FROM video_calls WHERE id = $1")
+        .bind(call_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_presence_row_closed_by_mistake_is_reopened_when_livekit_still_lists_the_session() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-reopen").await;
+    let (call_id, _room) = connected_call(&test, &case).await;
+    // GMED closed the manager's connection although LiveKit still has it
+    // (both are still listed in the room).
+    let closed_at = Utc::now();
+    lifecycle::record_leave(
+        &test.state,
+        call_id,
+        case.manager,
+        Some("PA_manager"),
+        closed_at,
+    )
+    .await
+    .unwrap();
+    assert!(
+        open_sessions(&test.pool, call_id, case.manager)
+            .await
+            .is_empty()
+    );
+
+    // Long past the staff grace: without the reopen this tick would close
+    // the call as `staff_left`.
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, closed_at + chrono::Duration::seconds(90))
+            .await;
+    assert_eq!(outcome.presence_reopened, 1, "{outcome:?}");
+    assert_eq!(outcome.closed_staff_left, 0, "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert_eq!(
+        open_sessions(&test.pool, call_id, case.manager).await,
+        vec!["PA_manager".to_string()]
+    );
+    assert_eq!(presence(&test.pool, call_id).await.len(), 2);
+    let view = view_of(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(participant_state(&view, case.manager), "present");
+
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, closed_at + chrono::Duration::seconds(150))
+            .await;
+    assert!(!outcome.changed(), "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+}
+
+#[tokio::test]
+async fn a_call_whose_staff_never_connected_is_closed_after_two_minutes() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    // A call whose staff member did connect: untouched.
+    let healthy = patient_case(&test, "video-staff-entered").await;
+    let (healthy_id, _) = connected_call(&test, &healthy).await;
+    // The manager took a token and never connected; the patient waits alone.
+    let case = patient_case(&test, "video-staff-never").await;
+    let (call_id, room) = rung_call(&test, &case).await;
+    let (status, joined) = join(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    test.livekit
+        .set_room(&room, &[(case.portal, "PA_waitingalone")]);
+    let started = staff_joined_at(&test.pool, call_id).await;
+
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, started + chrono::Duration::seconds(119))
+            .await;
+    assert_eq!(outcome.closed_missed, 0, "{outcome:?}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    assert_eq!(
+        open_sessions(&test.pool, call_id, case.portal).await,
+        vec!["PA_waitingalone".to_string()]
+    );
+
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, started + chrono::Duration::seconds(120))
+            .await;
+    assert_eq!(outcome.closed_missed, 1, "{outcome:?}");
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+    // Deleting the room disconnects the patient.
+    assert!(
+        test.livekit
+            .calls("DeleteRoom")
+            .contains(&json!({ "room": room }))
+    );
+    assert!(!test.livekit.rooms().contains(&room));
+    let view = view_of(&test.app, &case.portal_bearer, call_id).await;
+    assert_eq!(view["state"], "ended");
+    assert_eq!(end_state(&test.pool, healthy_id).await, (false, None));
+    assert_eq!(
+        open_sessions(&test.pool, healthy_id, healthy.manager).await,
+        vec!["PA_manager".to_string()]
+    );
+}

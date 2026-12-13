@@ -355,6 +355,41 @@ pub async fn record_join(
     Ok(inserted)
 }
 
+/// Reopens the closed presence row of `session_id` when LiveKit's
+/// participant list shows that connection is still there (the reconciler
+/// only: a webhook could be a late duplicate join of a connection that
+/// really left). `true` when a row was reopened; nothing changes for a
+/// closed call.
+pub async fn reopen_presence(
+    state: &AppState,
+    call_id: Uuid,
+    user_id: Uuid,
+    session_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = state.db.begin().await?;
+    let open = lock_call(&mut tx, call_id)
+        .await?
+        .is_some_and(|call| call.is_open());
+    if !open {
+        return Ok(false);
+    }
+    let reopened = sqlx::query(
+        r#"UPDATE video_call_presence
+           SET left_at = NULL
+           WHERE call_id = $1 AND user_id = $2 AND session_id = $3
+             AND left_at IS NOT NULL"#,
+    )
+    .bind(call_id)
+    .bind(user_id)
+    .bind(session_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    tx.commit().await?;
+    Ok(reopened)
+}
+
 /// What [`record_leave`] did to the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeaveOutcome {

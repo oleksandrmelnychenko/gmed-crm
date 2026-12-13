@@ -10,8 +10,12 @@
 //!    never rang, so nobody gets a missed notice);
 //! 3. started more than 2 min ago and its room is gone → `completed` when two
 //!    people were ever in it, otherwise `missed`;
-//! 4. presence rows made equal to LiveKit's participants, by session;
-//!    a connected identity that is not a participant is disconnected;
+//! 4. presence rows made equal to LiveKit's participants, by session (a
+//!    closed row of a session LiveKit still lists is reopened); a connected
+//!    identity that is not a participant is disconnected; then (4a) a call
+//!    started 2 min ago or more in which no staff member was ever connected
+//!    (took a token, never entered) → `missed`, and deleting the room
+//!    disconnects whoever waits there;
 //! 5. a connected participant who may no longer take part is disconnected,
 //!    their presence closed and `video_call_participant_removed` written;
 //! 6. started, no staff member connected and the last one left 60 s ago or
@@ -77,6 +81,8 @@ pub struct ReconcileOutcome {
     pub closed_completed: usize,
     pub closed_staff_left: usize,
     pub presence_added: usize,
+    /// Closed rows of sessions LiveKit still listed, reopened.
+    pub presence_reopened: usize,
     pub presence_closed: usize,
     /// Participants disconnected because they may no longer take part.
     pub participants_removed: usize,
@@ -95,6 +101,7 @@ impl ReconcileOutcome {
             + self.closed_completed
             + self.closed_staff_left
             + self.presence_added
+            + self.presence_reopened
             + self.presence_closed
             + self.participants_removed
             + self.strangers_removed
@@ -336,7 +343,24 @@ async fn sync_call(
                 outcome.presence_added += 1;
                 progress.changed = true;
             }
-            Ok(false) => {}
+            // The session has a row, closed: LiveKit's list is the truth.
+            Ok(false) => match lifecycle::reopen_presence(
+                state,
+                call.id,
+                connection.user_id,
+                &connection.session_id,
+            )
+            .await
+            {
+                Ok(true) => {
+                    outcome.presence_reopened += 1;
+                    progress.changed = true;
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    progress.failed(call.id, "reopen a presence", &CallError::from(error));
+                }
+            },
             Err(error) => progress.failed(call.id, "record a join", &CallError::from(error)),
         }
     }
@@ -363,6 +387,15 @@ async fn sync_call(
             Ok(LeaveOutcome::NotOpen | LeaveOutcome::Closed(_)) => return Ok(None),
             Err(error) => progress.failed(call.id, "record a leave", &CallError::from(error)),
         }
+    }
+
+    // (4a) A staff member took a token but never connected: whoever waits in
+    // the room would wait for nobody until the 4 h limit.
+    if let Some(staff_joined_at) = call.staff_joined_at
+        && now - staff_joined_at >= room_grace()
+        && !staff_presence(state, call.id).await?.ever
+    {
+        return close(state, call.id, EndReason::Missed).await;
     }
 
     // (5) Everybody connected must still have the right to the call. A
@@ -407,7 +440,7 @@ async fn sync_call(
     }
 
     // (6) The last staff member left and did not come back.
-    if call.staff_joined_at.is_some() && staff_gone_since(state, call.id, now).await? {
+    if call.staff_joined_at.is_some() && staff_presence(state, call.id).await?.gone_since(now) {
         return close(state, call.id, EndReason::StaffLeft).await;
     }
     Ok(None)
@@ -470,13 +503,29 @@ async fn open_presence(
     .await
 }
 
-/// Whether staff were in the call, none is connected now and the last one
-/// left at least 60 s before `now`.
-async fn staff_gone_since(
-    state: &AppState,
-    call_id: Uuid,
-    now: DateTime<Utc>,
-) -> Result<bool, sqlx::Error> {
+/// The staff side of a call's presence rows.
+struct StaffPresence {
+    /// A staff member has had a presence row.
+    ever: bool,
+    /// A staff member is connected now.
+    connected: bool,
+    /// When the last staff member left (rows that are closed).
+    last_left: Option<DateTime<Utc>>,
+}
+
+impl StaffPresence {
+    /// Staff were in the call, none is connected and the last one left at
+    /// least 60 s before `now`.
+    fn gone_since(&self, now: DateTime<Utc>) -> bool {
+        self.ever
+            && !self.connected
+            && self
+                .last_left
+                .is_some_and(|left_at| now - left_at >= staff_grace())
+    }
+}
+
+async fn staff_presence(state: &AppState, call_id: Uuid) -> Result<StaffPresence, sqlx::Error> {
     let rows: Vec<(String, Option<DateTime<Utc>>)> = sqlx::query_as(
         r#"SELECT u.role, pr.left_at
            FROM video_call_presence pr
@@ -486,17 +535,22 @@ async fn staff_gone_since(
     .bind(call_id)
     .fetch_all(&state.db)
     .await?;
-    let mut last_left = None;
+    let mut staff = StaffPresence {
+        ever: false,
+        connected: false,
+        last_left: None,
+    };
     for (role, left_at) in rows {
         if !Role::parse(&role).is_some_and(counts_as_staff) {
             continue;
         }
-        let Some(left_at) = left_at else {
-            return Ok(false);
-        };
-        last_left = last_left.max(Some(left_at));
+        staff.ever = true;
+        match left_at {
+            None => staff.connected = true,
+            Some(left_at) => staff.last_left = staff.last_left.max(Some(left_at)),
+        }
     }
-    Ok(last_left.is_some_and(|left_at| now - left_at >= staff_grace()))
+    Ok(staff)
 }
 
 /// Deletes the `gmed-` rooms that belong to no open call. The open calls are
