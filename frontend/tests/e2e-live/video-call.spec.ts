@@ -112,6 +112,29 @@ async function activeCalls(page: Page): Promise<unknown[]> {
   });
 }
 
+/**
+ * Cleanup for `finally`: ends (staff) or leaves (anyone) every call this
+ * session still has open, so a failed run does not leave a call behind for
+ * the next run's "no active call" check. Errors are ignored.
+ */
+async function endOpenCalls(session: { page: Page }) {
+  await session.page
+    .evaluate(async () => {
+      const headers = { authorization: `Bearer ${window.localStorage.getItem("gmed_access_token")}` };
+      const response = await fetch("/api/v1/video-calls/active", { headers, cache: "no-store" });
+      if (!response.ok) return;
+      const { calls } = (await response.json()) as { calls: { id: string }[] };
+      for (const call of calls) {
+        for (const action of ["end", "leave"]) {
+          await fetch(`/api/v1/video-calls/${encodeURIComponent(call.id)}/${action}`, { method: "POST", headers }).catch(
+            () => undefined,
+          );
+        }
+      }
+    })
+    .catch(() => undefined);
+}
+
 /** The picture of a `<video>`: its decoded width and how many frames it has shown. */
 async function videoState(video: Locator): Promise<{ width: number; frames: number }> {
   return video.evaluate((element) => {
@@ -395,6 +418,8 @@ test("a patient manager calls the assigned patient from the chat", async ({ brow
       "call errors in the console",
     ).toEqual([]);
   } finally {
+    await endOpenCalls(manager);
+    await endOpenCalls(patient);
     await manager.context.close();
     await patient.context.close();
   }
@@ -441,6 +466,8 @@ test.fixme("the staff top bar still fits a call when eight colleagues are online
         .toBeLessThanOrEqual(idleSqueeze + 1);
     }
   } finally {
+    await endOpenCalls(manager);
+    await endOpenCalls(patient);
     await manager.context.close();
     await patient.context.close();
   }
@@ -462,6 +489,8 @@ test.fixme("the portal top bar keeps its logo next to a call at 360 px", async (
     await connectCall(manager.page, patient.page);
     await expectBarFits(patient.page, 360, idle, "patient bar");
   } finally {
+    await endOpenCalls(manager);
+    await endOpenCalls(patient);
     await manager.context.close();
     await patient.context.close();
   }
