@@ -938,6 +938,9 @@ export function PatientDocumentsTab({
           onSelectedIdsChange={setSelectedRowIds}
           rowId={(doc) => (isPreviousVersionRow(doc) ? `${doc.previous_version_of}:${doc.id}` : doc.id)}
           defaultDensity="compact"
+          // Status chips that wrap to a second line make their row taller instead of
+          // spilling over the rows below (owner 2026-12-13).
+          rowsGrowWithContent
           expandRow={(doc) =>
             isPreviousVersionRow(doc) ? null : previousVersionRows(doc, expandedVersions)
           }
