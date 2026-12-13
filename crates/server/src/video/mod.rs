@@ -20,6 +20,7 @@ pub mod calls;
 pub mod lifecycle;
 pub mod livekit;
 pub mod notify;
+pub mod privacy;
 pub mod reconcile;
 pub mod token;
 pub mod webhook;

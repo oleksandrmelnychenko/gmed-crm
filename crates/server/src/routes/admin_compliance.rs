@@ -636,7 +636,7 @@ fn portal_export_documents_sql() -> String {
 /// (`access_policies`) are not listed; nor is the staff clinical record: the
 /// patient's download gets the medical record as the portal shows it instead
 /// (`medical_record`, QA T6-07).
-const PORTAL_EXPORT_FIELDS: [(&str, &[&str]); 14] = [
+const PORTAL_EXPORT_FIELDS: [(&str, &[&str]); 15] = [
     // As the portal's privacy page shows it (no staff names or notes; built
     // so by `export_history`).
     (
@@ -863,6 +863,17 @@ const PORTAL_EXPORT_FIELDS: [(&str, &[&str]); 14] = [
             "improvement_notes",
             "submitted_at",
             "reviewed_at",
+        ],
+    ),
+    // Roles and times of the call records only: no names, ids or room.
+    (
+        "video_calls",
+        &[
+            "created_at",
+            "staff_joined_at",
+            "ended_at",
+            "end_reason",
+            "participants",
         ],
     ),
 ];
@@ -1500,6 +1511,12 @@ pub(crate) async fn build_patient_export_payload(
         "consent_choice_history",
     )?;
 
+    // Roles and times only, never the room, a name or an id (both copies).
+    let video_calls = require_patient_export_section(
+        crate::video::privacy::export_patient_calls(&state.db, patient_id).await,
+        "video_calls",
+    )?;
+
     let mut export = serde_json::json!({
         "export_type": "DSGVO Art. 15 - Right of Access",
         "exported_at": chrono::Utc::now(),
@@ -1705,6 +1722,7 @@ pub(crate) async fn build_patient_export_payload(
         "medication_ai_analyses": medication_ai_analyses,
         "medication_ai_analysis_events": medication_ai_analysis_events,
         "consent_choice_history": consent_choice_history,
+        "video_calls": video_calls,
     });
     if let (Some(fields), Value::Object(residence)) = (
         export.get_mut("patient").and_then(Value::as_object_mut),
@@ -6159,6 +6177,10 @@ async fn anonymize_patient_record_in_tx(
     .await
     .map_err(|e| failed(e, "remove patient notifications"))?
     .rows_affected();
+    // The calls about the patient: rows, participants, presence, notifications.
+    let removed_video_calls = crate::video::privacy::delete_patient_calls_in_tx(tx, patient_id)
+        .await
+        .map_err(|e| failed(e, "remove video calls"))?;
 
     let disabled_portal_accounts =
         disable_patient_portal_accounts_in_tx(tx, patient_id, &source_lead_ids)
@@ -6197,6 +6219,7 @@ async fn anonymize_patient_record_in_tx(
             "removed_contacts": removed_contacts,
             "removed_medication_plan_imports": removed_medication_plan_imports,
             "removed_notifications": removed_notifications,
+            "removed_video_calls": removed_video_calls,
             "disabled_portal_accounts": disabled_portal_accounts.len(),
             "anonymized_source_leads": source_lead_ids.len(),
         }),
@@ -6222,6 +6245,7 @@ async fn anonymize_patient_record_in_tx(
             "removed_contacts": removed_contacts,
             "removed_medication_plan_imports": removed_medication_plan_imports,
             "removed_notifications": removed_notifications,
+            "removed_video_calls": removed_video_calls,
             "disabled_portal_accounts": disabled_portal_accounts.len(),
             "anonymized_source_leads": source_lead_ids.len(),
         }),
