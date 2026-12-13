@@ -7,6 +7,10 @@ use printpdf::{
 
 const PDF_ARIAL_REGULAR_BYTES: &[u8] = include_bytes!("../../../docs/comparison/fonts/arial.ttf");
 const PDF_ARIAL_BOLD_BYTES: &[u8] = include_bytes!("../../../docs/comparison/fonts/arialbd.ttf");
+const PDF_ONEST_REGULAR_BYTES: &[u8] =
+    include_bytes!("../../../docs/comparison/fonts/Onest-Regular.ttf");
+const PDF_ONEST_SEMIBOLD_BYTES: &[u8] =
+    include_bytes!("../../../docs/comparison/fonts/Onest-SemiBold.ttf");
 const PT_TO_MM: f32 = 25.4 / 72.0;
 
 pub(crate) fn unicode_pdf_font_face(bold: bool) -> Result<ttf_parser::Face<'static>, &'static str> {
@@ -37,13 +41,26 @@ fn cached_arial_face(bold: bool) -> &'static ttf_parser::Face<'static> {
     }
 }
 
-/// Exact horizontal advance width of `text` in millimetres using the bundled
-/// Arial Regular or Arial Bold TrueType glyph metrics.
-pub(crate) fn unicode_text_width_mm(text: &str, size_pt: f32, bold: bool) -> f32 {
+fn cached_onest_face(bold: bool) -> &'static ttf_parser::Face<'static> {
+    static REGULAR: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
+    static SEMIBOLD: OnceLock<ttf_parser::Face<'static>> = OnceLock::new();
+    if bold {
+        SEMIBOLD.get_or_init(|| {
+            ttf_parser::Face::parse(PDF_ONEST_SEMIBOLD_BYTES, 0)
+                .expect("bundled Onest SemiBold font must parse")
+        })
+    } else {
+        REGULAR.get_or_init(|| {
+            ttf_parser::Face::parse(PDF_ONEST_REGULAR_BYTES, 0)
+                .expect("bundled Onest Regular font must parse")
+        })
+    }
+}
+
+fn face_text_width_mm(face: &ttf_parser::Face<'static>, text: &str, size_pt: f32) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
-    let face = cached_arial_face(bold);
     let upem = face.units_per_em().max(1) as f32;
     let fallback = (face.units_per_em() / 2) as u32;
     let units: u32 = text
@@ -58,29 +75,23 @@ pub(crate) fn unicode_text_width_mm(text: &str, size_pt: f32, bold: bool) -> f32
     (units as f32 / upem) * size_pt * PT_TO_MM
 }
 
-/// Capital letter height above the baseline in millimetres for the bundled Arial face.
-pub(crate) fn unicode_cap_height_mm(size_pt: f32, bold: bool) -> f32 {
-    let face = cached_arial_face(bold);
+fn face_cap_height_mm(face: &ttf_parser::Face<'static>, size_pt: f32) -> f32 {
     let upem = face.units_per_em().max(1) as f32;
     let cap_units = face.capital_height().map(f32::from).unwrap_or(upem * 0.716);
     (cap_units / upem) * size_pt * PT_TO_MM
 }
 
-/// Descender depth below the baseline in millimetres (positive value) for the bundled Arial face.
-pub(crate) fn unicode_descender_mm(size_pt: f32, bold: bool) -> f32 {
-    let face = cached_arial_face(bold);
+fn face_descender_mm(face: &ttf_parser::Face<'static>, size_pt: f32) -> f32 {
     let upem = face.units_per_em().max(1) as f32;
     let desc_units = (-face.descender()).max(0) as f32;
     (desc_units / upem) * size_pt * PT_TO_MM
 }
 
-/// Wraps `text` cleanly into lines that fit `max_width_mm` using exact Arial
-/// Regular or Bold glyph advances. Explicit newlines start a new wrapped line.
-pub(crate) fn wrap_unicode_text(
+fn wrap_face_text(
+    face: &ttf_parser::Face<'static>,
     text: &str,
     size_pt: f32,
     max_width_mm: f32,
-    bold: bool,
 ) -> Vec<String> {
     let normalized = text.trim();
     if normalized.is_empty() {
@@ -101,23 +112,21 @@ pub(crate) fn wrap_unicode_text(
             } else {
                 format!("{current} {word}")
             };
-            if unicode_text_width_mm(&candidate, size_pt, bold) <= limit_mm {
+            if face_text_width_mm(face, &candidate, size_pt) <= limit_mm {
                 current = candidate;
                 continue;
             }
             if !current.is_empty() {
                 lines.push(std::mem::take(&mut current));
             }
-            if unicode_text_width_mm(word, size_pt, bold) <= limit_mm {
+            if face_text_width_mm(face, word, size_pt) <= limit_mm {
                 current.push_str(word);
                 continue;
             }
-            // A single token wider than the column: prefer breaking after a hyphen or slash
-            // if that keeps segments cleaner, otherwise break cleanly by character width.
             for ch in word.chars() {
                 let mut next = current.clone();
                 next.push(ch);
-                if !current.is_empty() && unicode_text_width_mm(&next, size_pt, bold) > limit_mm {
+                if !current.is_empty() && face_text_width_mm(face, &next, size_pt) > limit_mm {
                     lines.push(std::mem::take(&mut current));
                 }
                 current.push(ch);
@@ -131,12 +140,11 @@ pub(crate) fn wrap_unicode_text(
     lines
 }
 
-/// Splits a long spaceless token (e.g. a payment URL) into lines fitting `max_width_mm`.
-pub(crate) fn wrap_unicode_chars(
+fn wrap_face_chars(
+    face: &ttf_parser::Face<'static>,
     text: &str,
     size_pt: f32,
     max_width_mm: f32,
-    bold: bool,
 ) -> Vec<String> {
     let limit_mm = max_width_mm.max(4.0);
     let mut lines = Vec::new();
@@ -144,7 +152,7 @@ pub(crate) fn wrap_unicode_chars(
     for ch in text.chars() {
         let mut candidate = current.clone();
         candidate.push(ch);
-        if !current.is_empty() && unicode_text_width_mm(&candidate, size_pt, bold) > limit_mm {
+        if !current.is_empty() && face_text_width_mm(face, &candidate, size_pt) > limit_mm {
             lines.push(std::mem::take(&mut current));
         }
         current.push(ch);
@@ -155,6 +163,58 @@ pub(crate) fn wrap_unicode_chars(
     lines
 }
 
+fn truncate_face_text_mm(
+    face: &ttf_parser::Face<'static>,
+    text: &str,
+    size_pt: f32,
+    max_width_mm: f32,
+) -> String {
+    if face_text_width_mm(face, text, size_pt) <= max_width_mm {
+        return text.to_string();
+    }
+    let ellipsis = "…";
+    let ellipsis_mm = face_text_width_mm(face, ellipsis, size_pt);
+    let budget_mm = (max_width_mm - ellipsis_mm).max(0.0);
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut next = out.clone();
+        next.push(ch);
+        if face_text_width_mm(face, &next, size_pt) > budget_mm {
+            break;
+        }
+        out = next;
+    }
+    out.push('…');
+    out
+}
+
+/// Exact horizontal advance width of `text` in millimetres using the bundled
+/// Arial Regular or Arial Bold TrueType glyph metrics.
+pub(crate) fn unicode_text_width_mm(text: &str, size_pt: f32, bold: bool) -> f32 {
+    face_text_width_mm(cached_arial_face(bold), text, size_pt)
+}
+
+/// Capital letter height above the baseline in millimetres for the bundled Arial face.
+pub(crate) fn unicode_cap_height_mm(size_pt: f32, bold: bool) -> f32 {
+    face_cap_height_mm(cached_arial_face(bold), size_pt)
+}
+
+/// Descender depth below the baseline in millimetres (positive value) for the bundled Arial face.
+pub(crate) fn unicode_descender_mm(size_pt: f32, bold: bool) -> f32 {
+    face_descender_mm(cached_arial_face(bold), size_pt)
+}
+
+/// Wraps `text` cleanly into lines that fit `max_width_mm` using exact Arial
+/// Regular or Bold glyph advances. Explicit newlines start a new wrapped line.
+pub(crate) fn wrap_unicode_text(
+    text: &str,
+    size_pt: f32,
+    max_width_mm: f32,
+    bold: bool,
+) -> Vec<String> {
+    wrap_face_text(cached_arial_face(bold), text, size_pt, max_width_mm)
+}
+
 /// Truncates `text` with `…` only when its exact Arial width exceeds `max_width_mm`.
 pub(crate) fn truncate_unicode_text_mm(
     text: &str,
@@ -162,23 +222,48 @@ pub(crate) fn truncate_unicode_text_mm(
     max_width_mm: f32,
     bold: bool,
 ) -> String {
-    if unicode_text_width_mm(text, size_pt, bold) <= max_width_mm {
-        return text.to_string();
-    }
-    let ellipsis = "…";
-    let ellipsis_mm = unicode_text_width_mm(ellipsis, size_pt, bold);
-    let budget_mm = (max_width_mm - ellipsis_mm).max(0.0);
-    let mut out = String::new();
-    for ch in text.chars() {
-        let mut next = out.clone();
-        next.push(ch);
-        if unicode_text_width_mm(&next, size_pt, bold) > budget_mm {
-            break;
-        }
-        out = next;
-    }
-    out.push('…');
-    out
+    truncate_face_text_mm(cached_arial_face(bold), text, size_pt, max_width_mm)
+}
+
+/// Exact horizontal advance width of `text` in millimetres using the bundled
+/// Onest Regular or Onest SemiBold TrueType glyph metrics.
+pub(crate) fn onest_text_width_mm(text: &str, size_pt: f32, bold: bool) -> f32 {
+    face_text_width_mm(cached_onest_face(bold), text, size_pt)
+}
+
+pub(crate) fn onest_cap_height_mm(size_pt: f32, bold: bool) -> f32 {
+    face_cap_height_mm(cached_onest_face(bold), size_pt)
+}
+
+pub(crate) fn onest_descender_mm(size_pt: f32, bold: bool) -> f32 {
+    face_descender_mm(cached_onest_face(bold), size_pt)
+}
+
+pub(crate) fn wrap_onest_text(
+    text: &str,
+    size_pt: f32,
+    max_width_mm: f32,
+    bold: bool,
+) -> Vec<String> {
+    wrap_face_text(cached_onest_face(bold), text, size_pt, max_width_mm)
+}
+
+pub(crate) fn wrap_onest_chars(
+    text: &str,
+    size_pt: f32,
+    max_width_mm: f32,
+    bold: bool,
+) -> Vec<String> {
+    wrap_face_chars(cached_onest_face(bold), text, size_pt, max_width_mm)
+}
+
+pub(crate) fn truncate_onest_text_mm(
+    text: &str,
+    size_pt: f32,
+    max_width_mm: f32,
+    bold: bool,
+) -> String {
+    truncate_face_text_mm(cached_onest_face(bold), text, size_pt, max_width_mm)
 }
 
 pub(crate) fn pdf_text_save_options() -> PdfSaveOptions {
@@ -214,6 +299,20 @@ pub(crate) fn add_unicode_pdf_fonts(
         .ok_or("Failed to load PDF regular font")?;
     let bold_font = parsed_unicode_pdf_font(PDF_ARIAL_BOLD_BYTES, "Arial Bold")
         .ok_or("Failed to load PDF bold font")?;
+    let regular = PdfFontHandle::External(document.add_font(&regular_font));
+    let bold = PdfFontHandle::External(document.add_font(&bold_font));
+    Ok((regular, bold))
+}
+
+/// Embeds GMED's brand Onest Regular and SemiBold TrueType fonts for invoice
+/// and correction PDFs (Munich DIN 5008 style).
+pub(crate) fn add_onest_pdf_fonts(
+    document: &mut PdfDocument,
+) -> Result<(PdfFontHandle, PdfFontHandle), &'static str> {
+    let regular_font = parsed_unicode_pdf_font(PDF_ONEST_REGULAR_BYTES, "Onest")
+        .ok_or("Failed to load Onest Regular PDF font")?;
+    let bold_font = parsed_unicode_pdf_font(PDF_ONEST_SEMIBOLD_BYTES, "Onest SemiBold")
+        .ok_or("Failed to load Onest SemiBold PDF font")?;
     let regular = PdfFontHandle::External(document.add_font(&regular_font));
     let bold = PdfFontHandle::External(document.add_font(&bold_font));
     Ok((regular, bold))
@@ -319,14 +418,20 @@ mod tests {
     }
 
     #[test]
-    fn bundled_arial_fonts_include_cyrillic_glyphs() {
+    fn bundled_arial_and_onest_fonts_include_cyrillic_and_german_glyphs() {
         for (bytes, name) in [
             (PDF_ARIAL_REGULAR_BYTES, "Arial"),
             (PDF_ARIAL_BOLD_BYTES, "Arial Bold"),
+            (super::PDF_ONEST_REGULAR_BYTES, "Onest"),
+            (super::PDF_ONEST_SEMIBOLD_BYTES, "Onest SemiBold"),
         ] {
-            let font = parsed_unicode_pdf_font(bytes, name).expect("bundled Arial should parse");
-            assert!(font.codepoint_to_glyph.contains_key(&('Ж' as u32)));
-            assert!(font.codepoint_to_glyph.contains_key(&('ї' as u32)));
+            let font = parsed_unicode_pdf_font(bytes, name).expect("bundled font should parse");
+            for ch in ['Ж', 'ї', 'є', 'і', 'ґ', 'ä', 'ö', 'ü', 'ß', '€', '§'] {
+                assert!(
+                    font.codepoint_to_glyph.contains_key(&(ch as u32)),
+                    "{name} missing glyph {ch:?}"
+                );
+            }
         }
     }
 
