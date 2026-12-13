@@ -5253,7 +5253,7 @@ async fn approved_interpreter_report_without_order_exposes_missing_order_billing
 }
 
 #[tokio::test]
-async fn patient_portal_account_activation_requires_membership_and_links_account() {
+async fn patient_portal_account_activation_without_package_links_account() {
     let Some((app, pool, admin_id, bearer)) = test_context().await else {
         return;
     };
@@ -5262,46 +5262,7 @@ async fn patient_portal_account_activation_requires_membership_and_links_account
     let patient_id = seed_patient(&pool, admin_id, &tag).await;
     let email = format!("{tag}@portal.example");
 
-    let (status, body) = json_request(
-        &app,
-        "POST",
-        &format!("/api/v1/patients/{patient_id}/portal-account/activate"),
-        &bearer,
-        Some(json!({
-            "email": email,
-            "password": "Portal!1234",
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(
-        body["message"],
-        "Assign a service package before activating the patient account"
-    );
-
-    let package_id = sqlx::query_scalar::<_, Uuid>(
-        r#"INSERT INTO service_packages (package_key, name, created_by)
-           VALUES ($1, $2, $3)
-           RETURNING id"#,
-    )
-    .bind(format!("PKG-{tag}"))
-    .bind(format!("Membership {tag}"))
-    .bind(admin_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        r#"INSERT INTO patient_service_packages (
-               patient_id, package_id, status, assigned_by
-           ) VALUES ($1, $2, 'active', $3)"#,
-    )
-    .bind(patient_id)
-    .bind(package_id)
-    .bind(admin_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-
+    // No service package is needed for a patient account (owner 2026-12-13).
     let (status, body) = json_request(
         &app,
         "POST",

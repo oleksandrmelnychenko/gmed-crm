@@ -8696,32 +8696,7 @@ async fn activate_patient_portal_account(
         ));
     }
 
-    let has_package = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(
-               SELECT 1
-               FROM patient_service_packages
-               WHERE patient_id = $1
-                 AND status IN ('draft', 'active', 'paused')
-           )"#,
-    )
-    .bind(patient_uuid)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|error| {
-        tracing::error!(%error, patient_id = %patient_uuid, "check patient membership before portal activation");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to activate patient account",
-        )
-    })?;
-
-    if !has_package {
-        return Err(err(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Assign a service package before activating the patient account",
-        ));
-    }
-
+    // A patient account needs no service package (owner 2026-12-13).
     let first_name = patient
         .try_get::<String, _>("first_name")
         .unwrap_or_default();
