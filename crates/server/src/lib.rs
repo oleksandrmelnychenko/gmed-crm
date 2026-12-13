@@ -44,6 +44,7 @@ pub mod state;
 pub(crate) mod subprocess;
 pub mod tax_exemptions;
 pub mod telemetry;
+pub mod video;
 mod websocket;
 
 use axum::{Json, Router, http::StatusCode, middleware, response::IntoResponse};

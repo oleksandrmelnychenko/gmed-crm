@@ -7,7 +7,7 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 
 use crate::audit::AuditSender;
-use crate::config::{MachineTranslationConfig, MailConfig, MedicationAiConfig};
+use crate::config::{MachineTranslationConfig, MailConfig, MedicationAiConfig, VideoConfig};
 use crate::crypto::KeyRegistry;
 use crate::mail::Mailer;
 use crate::realtime::RealtimeEvent;
@@ -44,6 +44,8 @@ pub struct AppState {
     pub cors_origin: Arc<String>,
     pub dev_demo_onboarding: bool,
     pub keyed_locks: Arc<KeyedAsyncLocks>,
+    /// Video calls; `None` while the `GMED_LIVEKIT_*` values are not set.
+    pub video: Option<Arc<crate::video::VideoService>>,
 }
 
 impl AppState {
@@ -95,6 +97,7 @@ impl AppState {
             ),
             dev_demo_onboarding: false,
             keyed_locks: Arc::new(KeyedAsyncLocks::default()),
+            video: None,
         }
     }
 
@@ -151,6 +154,12 @@ impl AppState {
         provider: Option<crate::document_signatures::provider::Provider>,
     ) -> Self {
         self.document_signatures = provider.map(Arc::new);
+        self
+    }
+
+    /// Turns video calls on with a LiveKit server; `None` keeps them off.
+    pub fn with_video(mut self, config: Option<VideoConfig>) -> Self {
+        self.video = config.map(|config| Arc::new(crate::video::VideoService::new(config)));
         self
     }
 }

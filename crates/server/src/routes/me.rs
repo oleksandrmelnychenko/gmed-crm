@@ -173,6 +173,8 @@ async fn get_me(
                 // Minutes without input before the browser signs out (CEO
                 // setting, 0 = off); every signed-in role reads it here.
                 "idle_logout_minutes": settings.idle_logout_minutes,
+                // Off until the LiveKit server is configured; no call button then.
+                "video_calls_enabled": state.video.is_some(),
             }))
             .into_response()
         }

@@ -47,6 +47,53 @@ pub struct Config {
     /// DEV only (`GMED_DEV_SKIP_TOTP`): sign-in without a second factor;
     /// refused behind the PROD console (`auth::mfa_policy::dev_skip_totp_allowed`).
     pub dev_skip_totp: bool,
+    /// Video calls through the self-hosted LiveKit server; `None` (all three
+    /// `GMED_LIVEKIT_*` values unset or blank) keeps the feature off.
+    pub video: Option<VideoConfig>,
+}
+
+/// LiveKit server of the video calls. `Debug` shows the secret redacted.
+#[derive(Clone, Debug)]
+pub struct VideoConfig {
+    /// Base URL of the LiveKit server for the room API, e.g.
+    /// `http://livekit:7880`, without a trailing slash.
+    pub livekit_url: String,
+    pub api_key: String,
+    pub api_secret: SecretString,
+}
+
+const VIDEO_CONFIG_INCOMPLETE: &str = "GMED_LIVEKIT_URL, GMED_LIVEKIT_API_KEY and GMED_LIVEKIT_API_SECRET must be set together or all left empty";
+const LIVEKIT_MIN_SECRET_CHARS: usize = 32;
+
+/// All three LiveKit values or none: a blank value counts as not set. The
+/// error names the variables, never a value.
+pub fn video_config_from(
+    url: Option<String>,
+    key: Option<String>,
+    secret: Option<String>,
+) -> Result<Option<VideoConfig>, &'static str> {
+    let present = |value: Option<String>| {
+        value
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    match (present(url), present(key), present(secret)) {
+        (None, None, None) => Ok(None),
+        (Some(url), Some(api_key), Some(secret)) => {
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err("GMED_LIVEKIT_URL must be an http(s):// URL");
+            }
+            if secret.chars().count() < LIVEKIT_MIN_SECRET_CHARS {
+                return Err("GMED_LIVEKIT_API_SECRET must be at least 32 characters");
+            }
+            Ok(Some(VideoConfig {
+                livekit_url: url.trim_end_matches('/').to_string(),
+                api_key,
+                api_secret: SecretString::from(secret),
+            }))
+        }
+        _ => Err(VIDEO_CONFIG_INCOMPLETE),
+    }
 }
 
 /// Base URL of the e-mail API: eusend (API in Nuremberg, mail servers in
@@ -342,6 +389,12 @@ impl Config {
             reply_to: env_text("GMED_MAIL_REPLY_TO"),
             console_url,
         };
+        let video = video_config_from(
+            env_text("GMED_LIVEKIT_URL"),
+            env_text("GMED_LIVEKIT_API_KEY"),
+            env_text("GMED_LIVEKIT_API_SECRET"),
+        )
+        .unwrap_or_else(|problem| panic!("{problem}"));
 
         Self {
             database_url: std::env::var("DATABASE_URL").expect("DATABASE_URL must be set"),
@@ -366,6 +419,7 @@ impl Config {
             mail,
             dev_demo_onboarding: env_flag("GMED_DEV_DEMO_ONBOARDING").0,
             dev_skip_totp,
+            video,
         }
     }
 }
@@ -393,5 +447,97 @@ mod tests {
             Some("https://console-dev.gmed-health.com")
         );
         assert_eq!(console_url_from(None, "http://localhost:8080"), None);
+    }
+
+    const FAKE_LIVEKIT_SECRET: &str = "fake-livekit-secret-for-unit-tests-only-0000";
+
+    fn some(value: &str) -> Option<String> {
+        Some(value.to_string())
+    }
+
+    #[test]
+    fn video_config_needs_all_three_values_or_none() {
+        assert!(video_config_from(None, None, None).unwrap().is_none());
+
+        let config = video_config_from(
+            some("https://video-dev.example.test/"),
+            some("test-key"),
+            some(FAKE_LIVEKIT_SECRET),
+        )
+        .unwrap()
+        .expect("all three values turn video on");
+        assert_eq!(config.livekit_url, "https://video-dev.example.test");
+        assert_eq!(config.api_key, "test-key");
+        assert_eq!(config.api_secret.expose_secret(), FAKE_LIVEKIT_SECRET);
+        assert!(!format!("{config:?}").contains(FAKE_LIVEKIT_SECRET));
+
+        for (url, key, secret) in [
+            (some("http://127.0.0.1:7880"), None, None),
+            (None, some("test-key"), None),
+            (None, None, some(FAKE_LIVEKIT_SECRET)),
+            (some("http://127.0.0.1:7880"), some("test-key"), None),
+            (None, some("test-key"), some(FAKE_LIVEKIT_SECRET)),
+            (
+                some("http://127.0.0.1:7880"),
+                None,
+                some(FAKE_LIVEKIT_SECRET),
+            ),
+        ] {
+            let problem = video_config_from(url, key, secret).unwrap_err();
+            assert!(problem.contains("GMED_LIVEKIT_URL"), "{problem}");
+            assert!(problem.contains("GMED_LIVEKIT_API_KEY"), "{problem}");
+            assert!(problem.contains("GMED_LIVEKIT_API_SECRET"), "{problem}");
+            assert!(!problem.contains(FAKE_LIVEKIT_SECRET), "{problem}");
+        }
+
+        let problem = video_config_from(
+            some("ws://127.0.0.1:7880"),
+            some("test-key"),
+            some(FAKE_LIVEKIT_SECRET),
+        )
+        .unwrap_err();
+        assert!(problem.contains("GMED_LIVEKIT_URL"), "{problem}");
+    }
+
+    #[test]
+    fn blank_livekit_values_mean_video_off() {
+        assert!(
+            video_config_from(some(""), some("  "), some("\t\n"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            video_config_from(some(" "), None, some(""))
+                .unwrap()
+                .is_none()
+        );
+        // A blank value next to real ones is a partial set, not "off".
+        assert!(
+            video_config_from(
+                some("http://127.0.0.1:7880"),
+                some(" "),
+                some(FAKE_LIVEKIT_SECRET)
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_short_livekit_secret_is_refused() {
+        let short = "x".repeat(31);
+        let problem =
+            video_config_from(some("http://127.0.0.1:7880"), some("test-key"), Some(short))
+                .unwrap_err();
+        assert!(problem.contains("GMED_LIVEKIT_API_SECRET"), "{problem}");
+        assert!(problem.contains("32"), "{problem}");
+
+        let config = video_config_from(
+            some("http://127.0.0.1:7880"),
+            some("test-key"),
+            Some(format!("  {}  ", "x".repeat(32))),
+        )
+        .unwrap()
+        .expect("32 characters are enough");
+        assert_eq!(config.api_secret.expose_secret(), "x".repeat(32));
     }
 }
