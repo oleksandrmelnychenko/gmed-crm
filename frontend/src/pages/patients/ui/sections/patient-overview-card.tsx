@@ -1,4 +1,5 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
+import { mainDiagnosesFirst } from "@/pages/patients/model/diagnosis-order";
 import {
   ClipboardCheck,
   Flower2,
@@ -417,7 +418,7 @@ export function PatientOverviewCard({
       if (!active) return;
       setAllergien(clinical?.allergien ?? []);
       setCave(clinical?.cave ?? []);
-      setDiagnoses(clinical?.diagnoses ?? []);
+      setDiagnoses(mainDiagnosesFirst(clinical?.diagnoses ?? []));
       setMedications(clinical?.medications ?? []);
       setExaminations(clinical?.examinations ?? []);
       setProcedures(clinical?.procedures ?? []);
