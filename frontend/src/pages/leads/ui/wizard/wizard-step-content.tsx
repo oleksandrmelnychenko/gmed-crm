@@ -4,20 +4,17 @@ import { LoaderCircle } from "lucide-react";
 import { runWithFinally } from "../../model/async-runner";
 import { CONFIDENTIALITY_RELEASE_ID, type Tx } from "../../model/lead-wizard-types";
 import { StepClient } from "./step-client";
+import { StepPayerCompliance } from "./step-payer-compliance";
 import type { LeadWizardController } from "./use-lead-wizard-state";
 import { OrderPeriodWarningBanner } from "./wizard-banners";
 import {
   loadStepOrderDocs,
-  loadStepPayerCompliance,
   loadStepRequest,
   loadStepSigningRelease,
 } from "./wizard-step-loaders";
 
 const LazyStepRequest = lazy(() =>
   loadStepRequest().then((module) => ({ default: module.StepRequest })),
-);
-const LazyStepPayerCompliance = lazy(() =>
-  loadStepPayerCompliance().then((module) => ({ default: module.StepPayerCompliance })),
 );
 const LazyStepOrderDocs = lazy(() =>
   loadStepOrderDocs().then((module) => ({ default: module.StepOrderDocs })),
@@ -342,49 +339,47 @@ export function WizardStepContent({
       ) : null}
 
       {draft && step === "payer_compliance" ? (
-        <Suspense fallback={<WizardStepFallback tx={tx} />}>
-          <LazyStepPayerCompliance
-            leadId={leadId}
-            lang={lang}
-            tx={tx}
-            busy={busy}
-            isBusy={isBusy}
-            canReviewPortalUploads={portalSync.canReviewPortalUploads}
-            payer={payer}
-            payerLink={payerLink}
-            payerDeclarationProps={payerDeclarationProps}
-            risk={portalSync.risk}
-            riskAskedBlocks={portalSync.riskAskedBlocks}
-            identification={portalSync.identification}
-            portalIntake={portalSync.step1Portal.intake}
-            amlRequired={derived.amlRequired}
-            amlSigned={derived.amlSigned}
-            amlRequiredText={derived.amlRequiredText}
-            amlHints={derived.amlHints}
-            wizardDocuments={derived.wizardDocuments}
-            onOpenAmlSheet={amlActions.openAmlSheet}
-            onOpenDocument={(document) =>
-              void documentActions.openOrDownloadDocument(document)
-            }
-            onDownloadDocument={(document) =>
-              void documentActions.downloadDocument(document)
-            }
-            onSignDocument={(documentId, kind) =>
-              void documentActions.signDocument(documentId, kind)
-            }
-            onDeleteDocument={(document) => {
-              setDeleteError("");
-              setDeleteReason("");
-              setDeleteDocument(document);
-            }}
-            onRefreshDocuments={() => {
-              void loaders.refreshDocumentsState();
-            }}
-            onReloadStep1Portal={portalSync.reloadStep1PortalState}
-            onClearError={() => setError("")}
-            onShowError={showWizardError}
-          />
-        </Suspense>
+        <StepPayerCompliance
+          leadId={leadId}
+          lang={lang}
+          tx={tx}
+          busy={busy}
+          isBusy={isBusy}
+          canReviewPortalUploads={portalSync.canReviewPortalUploads}
+          payer={payer}
+          payerLink={payerLink}
+          payerDeclarationProps={payerDeclarationProps}
+          risk={portalSync.risk}
+          riskAskedBlocks={portalSync.riskAskedBlocks}
+          identification={portalSync.identification}
+          portalIntake={portalSync.step1Portal.intake}
+          amlRequired={derived.amlRequired}
+          amlSigned={derived.amlSigned}
+          amlRequiredText={derived.amlRequiredText}
+          amlHints={derived.amlHints}
+          wizardDocuments={derived.wizardDocuments}
+          onOpenAmlSheet={amlActions.openAmlSheet}
+          onOpenDocument={(document) =>
+            void documentActions.openOrDownloadDocument(document)
+          }
+          onDownloadDocument={(document) =>
+            void documentActions.downloadDocument(document)
+          }
+          onSignDocument={(documentId, kind) =>
+            void documentActions.signDocument(documentId, kind)
+          }
+          onDeleteDocument={(document) => {
+            setDeleteError("");
+            setDeleteReason("");
+            setDeleteDocument(document);
+          }}
+          onRefreshDocuments={() => {
+            void loaders.refreshDocumentsState();
+          }}
+          onReloadStep1Portal={portalSync.reloadStep1PortalState}
+          onClearError={() => setError("")}
+          onShowError={showWizardError}
+        />
       ) : null}
 
       {draft && step === "order_docs" ? (

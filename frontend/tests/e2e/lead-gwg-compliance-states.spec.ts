@@ -1,4 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+
+const previewPdf = readFileSync(new URL("./fixtures/signature-preview.pdf", import.meta.url));
 
 // The compliance part of the staff wizard's documents step as a staff user
 // meets it (QA 2026-10-22): the voluntary enhanced check (GMED is no obliged
@@ -120,7 +123,7 @@ async function mount(page: Page, mock: Mock) {
     } else if (path === "/documents" && url.searchParams.get("lead_id") === leadId) {
       response = mock.documents ?? [];
     } else if (/^\/documents\/[^/]+\/download$/.test(path)) {
-      await route.fulfill({ contentType: "application/pdf", body: "%PDF-1.4\n%%EOF\n" });
+      await route.fulfill({ contentType: "application/pdf", body: previewPdf });
       return;
     } else if (/^\/documents\/[^/]+\/mark-signed$/.test(path) && mock.markSigned) {
       await route.fulfill({ status: mock.markSigned.status, contentType: "application/json", body: JSON.stringify(mock.markSigned.body) });

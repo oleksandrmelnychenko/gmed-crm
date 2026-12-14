@@ -8,7 +8,7 @@ import { preferredLanguageOptions } from "@/pages/leads/model/lead-wizard.model"
 
 import { saveLeadPersonalData, type LeadRequest } from "./lead-request-api";
 import { actsAsGuardian } from "./lead-request-access";
-import { mergeSavedDraft, queuedDraftFields, scopedDraftPatch } from "./lead-request-autosave";
+import { mergeSavedDraft, queuedDraftFields, sameDraftValue, scopedDraftPatch } from "./lead-request-autosave";
 import { invalidFieldsIn, missingFieldKeys, missingListKeys, recipientIsPayer, revealCabinetTarget, type InvalidField } from "./lead-request-field-target";
 import {
   combinedSaveState,
@@ -245,9 +245,15 @@ export function usePersonalForm({
   const savedRef = useRef<PersonalDraft>(draft);
   const queuedDraftRef = useRef<PersonalDraft>(draft);
   const rejectedRef = useRef<RejectedPersonal>({});
+  const [rejectedState, setRejectedState] = useState<RejectedPersonal>({});
   const zipFormatRef = useRef<string | null>(null);
   const failedRef = useRef(false);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<PersonalField, string>>>({});
+
+  const syncRejected = useCallback((next: RejectedPersonal) => {
+    rejectedRef.current = next;
+    setRejectedState((current) => (sameDraftValue(current, next) ? current : next));
+  }, []);
 
   const save = useCallback(
     (snapshot: PersonalDraft) => {
@@ -270,6 +276,7 @@ export function usePersonalForm({
           const zip = rejectedValue("zip_code", snapshot)?.value ?? "";
           rejected.zip_code = zip;
           zipFormatRef.current = zip;
+          syncRejected({ ...rejected });
           setFieldErrors((current) => ({ ...current, zip_code: text.invalidGermanZip }));
         }
         let failed = false;
@@ -294,6 +301,7 @@ export function usePersonalForm({
             const refused = field in patch ? rejectedValue(field, snapshot) : null;
             if (!refused) { failed = true; break; }
             rejected[refused.field] = refused.value;
+            syncRejected({ ...rejected });
             setFieldErrors((current) => ({ ...current, [field]:
               body?.code === "minor_needs_guardian" ? text.minorNeedsGuardian :
               body?.code === "dob_staff_only" ? text.dobStaffOnly :
@@ -301,7 +309,7 @@ export function usePersonalForm({
             }));
           }
         }
-        rejectedRef.current = rejected;
+        syncRejected({ ...rejected });
         const wasFailed = failedRef.current;
         const clearedName = (["first_name", "last_name"] as const).some(
           (field) => Boolean(savedRef.current[field].trim()) && !snapshot[field].trim(),
@@ -312,7 +320,7 @@ export function usePersonalForm({
         return !failedRef.current;
       });
     },
-    [enqueue, onChange, onSaveState, request.lead_id, text],
+    [enqueue, onChange, onSaveState, request.lead_id, syncRejected, text],
   );
 
   useAutosave(draft, save);
@@ -332,7 +340,7 @@ export function usePersonalForm({
   const requiredMissing = (field: PersonalField) =>
     (field === "first_name" || field === "last_name") && !draft[field].trim();
   const errorFor = (field: PersonalField) =>
-    requiredMissing(field) ? text.required : rejectedRef.current[field] === rejectedValue(field, draft)?.value
+    requiredMissing(field) ? text.required : rejectedState[field] === rejectedValue(field, draft)?.value
       ? fieldErrors[field] : undefined;
   const fieldProps = (field: PersonalField) => ({
     id: `lead-request-${field}`,

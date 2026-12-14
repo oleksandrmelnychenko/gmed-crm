@@ -2,7 +2,7 @@ import { portalTabTone } from "@/components/ui/portal-tab-style";
 import { HeadingMarker, SectionHeading } from "@/components/ui/section-heading";
 import { LeadRequestSwitcher, flushAndSwitchRequest } from "./lead-request-switcher";
 import "./lead-request-wizard.css";
-import { Suspense, createContext, lazy, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Suspense, createContext, lazy, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import {
   ArrowRight,
   Check,
@@ -118,6 +118,38 @@ type LeadSession = {
 const LEAD_PORTAL_ACCESS_ENDED_EVENTS = [LEAD_PORTAL_ACCESS_ENDED_EVENT] as const;
 const LEAD_PORTAL_UPDATED_EVENTS = ["lead.portal_updated"] as const;
 
+function createDeferredStep<Props extends object>(
+  load: () => Promise<(props: Props) => ReactNode>,
+) {
+  let loaded: ComponentType<Props> | null = null;
+  let pending: Promise<void> | null = null;
+  const loadOnce = (): Promise<{ default: ComponentType<Props> }> => {
+    if (loaded) return Promise.resolve({ default: loaded });
+    return load().then((component) => {
+      loaded = component;
+      return { default: component };
+    });
+  };
+  const LazyComponent = lazy(loadOnce);
+  const preload = (): Promise<void> | null => {
+    if (loaded) return null;
+    if (!pending) {
+      pending = loadOnce().then(
+        () => undefined,
+        () => {
+          pending = null;
+        },
+      );
+    }
+    return pending;
+  };
+  function DeferredStep(props: Props) {
+    const [Component] = useState<ComponentType<Props>>(() => loaded ?? LazyComponent);
+    return <Component {...props} />;
+  }
+  return { Component: DeferredStep, preload };
+}
+
 const loadIdentityStep = () => import("./lead-request-identity-step");
 const loadBillingStep = () => import("./lead-request-billing-step");
 const loadDocumentsStep = () => import("./lead-request-documents-step");
@@ -126,30 +158,39 @@ const loadDisclosureStep = () => import("./lead-request-disclosure-step");
 const loadFollowUpStep = () => import("./lead-request-follow-up");
 const loadSendStep = () => import("./lead-request-send-step");
 
-const LazyIdentityStep = lazy(() => loadIdentityStep().then((module) => ({ default: module.IdentityStep })));
-const LazyBillingStep = lazy(() => loadBillingStep().then((module) => ({ default: module.BillingStep })));
-const LazyDeclarationsStep = lazy(() => loadDocumentsStep().then((module) => ({ default: module.DeclarationsStep })));
-const LazyDocumentsStep = lazy(() => loadDocumentsStep().then((module) => ({ default: module.DocumentsStep })));
-const LazyServicesStep = lazy(() => loadServicesStep().then((module) => ({ default: module.ServicesStep })));
-const LazyDisclosureStep = lazy(() => loadDisclosureStep().then((module) => ({ default: module.DisclosureStep })));
-const LazyFollowUpStep = lazy(() => loadFollowUpStep().then((module) => ({ default: module.FollowUpStep })));
-const LazySendStep = lazy(() => loadSendStep().then((module) => ({ default: module.SendStep })));
+const IdentityStepLoader = createDeferredStep(async () => (await loadIdentityStep()).IdentityStep);
+const BillingStepLoader = createDeferredStep(async () => (await loadBillingStep()).BillingStep);
+const DeclarationsStepLoader = createDeferredStep(async () => (await loadDocumentsStep()).DeclarationsStep);
+const DocumentsStepLoader = createDeferredStep(async () => (await loadDocumentsStep()).DocumentsStep);
+const ServicesStepLoader = createDeferredStep(async () => (await loadServicesStep()).ServicesStep);
+const DisclosureStepLoader = createDeferredStep(async () => (await loadDisclosureStep()).DisclosureStep);
+const FollowUpStepLoader = createDeferredStep(async () => (await loadFollowUpStep()).FollowUpStep);
+const SendStepLoader = createDeferredStep(async () => (await loadSendStep()).SendStep);
 
-const STEP_PRELOADERS: Partial<Record<StepId, () => Promise<unknown>>> = {
-  identity: loadIdentityStep,
-  billing: loadBillingStep,
-  declarations: loadDocumentsStep,
-  documents: loadDocumentsStep,
-  services: loadServicesStep,
-  disclosure: loadDisclosureStep,
-  follow_up: loadFollowUpStep,
-  send: loadSendStep,
+const LazyIdentityStep = IdentityStepLoader.Component;
+const LazyBillingStep = BillingStepLoader.Component;
+const LazyDeclarationsStep = DeclarationsStepLoader.Component;
+const LazyDocumentsStep = DocumentsStepLoader.Component;
+const LazyServicesStep = ServicesStepLoader.Component;
+const LazyDisclosureStep = DisclosureStepLoader.Component;
+const LazyFollowUpStep = FollowUpStepLoader.Component;
+const LazySendStep = SendStepLoader.Component;
+
+const STEP_PRELOADERS: Partial<Record<StepId, () => Promise<void> | null>> = {
+  identity: IdentityStepLoader.preload,
+  billing: BillingStepLoader.preload,
+  declarations: DeclarationsStepLoader.preload,
+  documents: DocumentsStepLoader.preload,
+  services: ServicesStepLoader.preload,
+  disclosure: DisclosureStepLoader.preload,
+  follow_up: FollowUpStepLoader.preload,
+  send: SendStepLoader.preload,
 };
 
-function preloadStep(stepId: StepId | null | undefined): void {
-  if (!stepId) return;
+function preloadStep(stepId: StepId | null | undefined): Promise<void> | null {
+  if (!stepId) return null;
   const loader = STEP_PRELOADERS[stepId];
-  if (loader) void loader().catch(() => undefined);
+  return loader ? loader() : null;
 }
 
 function StepLoadingFallback() {
@@ -214,11 +255,21 @@ type LoadedLeadRequests =
   | { kind: "staff"; leadId: string; request: LeadRequest }
   | { kind: "list"; result: Awaited<ReturnType<typeof fetchMyLeadRequestList>> };
 
-async function fetchInitialLeadRequests(staffLeadId: string | null): Promise<LoadedLeadRequests> {
-  if (staffLeadId) {
-    return { kind: "staff", leadId: staffLeadId, request: await fetchMyLeadRequest(staffLeadId) };
+async function fetchInitialLeadRequests(
+  staffLeadId: string | null,
+  hintStep: string | null = null,
+): Promise<LoadedLeadRequests> {
+  const hintPreload = hintStep && hintStep in STEP_PRELOADERS ? preloadStep(hintStep as StepId) : null;
+  const outcome: LoadedLeadRequests = staffLeadId
+    ? { kind: "staff", leadId: staffLeadId, request: await fetchMyLeadRequest(staffLeadId) }
+    : { kind: "list", result: await fetchMyLeadRequestList() };
+  if (hintPreload) await hintPreload;
+  const firstRequest = outcome.kind === "staff" ? outcome.request : outcome.result.requests[0];
+  if (firstRequest) {
+    const defaultPreload = preloadStep(initialStep(firstRequest));
+    if (defaultPreload) await defaultPreload;
   }
-  return { kind: "list", result: await fetchMyLeadRequestList() };
+  return outcome;
 }
 
 export function LeadRequestPage(pageProps?: LeadRequestPageProps) {
@@ -232,9 +283,12 @@ export function LeadRequestPage(pageProps?: LeadRequestPageProps) {
   const linkedChild = location.state?.childQuestionnaireId;
   const addressLead = embedded ? null : searchParams.get("lead");
   const addressLeadRef = useRef(addressLead);
+  const initialStepHint = startStep ?? (embedded ? null : searchParams.get("step"));
+  const initialStepHintRef = useRef(initialStepHint);
   useLayoutEffect(() => {
     addressLeadRef.current = addressLead;
-  }, [addressLead]);
+    initialStepHintRef.current = initialStepHint;
+  }, [addressLead, initialStepHint]);
   const [seenAddressLead, setSeenAddressLead] = useState(addressLead);
   const { staffGo } = useStaffNavigate();
   const { lang: portalLang, setLang: setPortalLang } = useLang();
@@ -317,7 +371,7 @@ export function LeadRequestPage(pageProps?: LeadRequestPageProps) {
       setSessionsByLead(next);
     }
   }, [savedAfterBlock]);
-  const switchAfterSave = useCallback(async (leadId: string, action: () => void, onBlocked?: () => void) => {
+  const switchAfterSave = useCallback(async (leadId: string, action: () => void | Promise<void>, onBlocked?: () => void) => {
     if (leaving.current) return;
     leaving.current = true;
     await runWithCleanup(async () => {
@@ -332,7 +386,7 @@ export function LeadRequestPage(pageProps?: LeadRequestPageProps) {
           // would never work. The step is left; the page says that the change was not saved.
           if (sentRefusals.current !== refusedBefore) {
             setSaveBlocked(false);
-            action();
+            await action();
             break;
           }
           // A part that only held the step (nothing sent, the missing entry marked at its field)
@@ -351,7 +405,7 @@ export function LeadRequestPage(pageProps?: LeadRequestPageProps) {
         // Include it (and newly mounted sections) before unmounting the step.
         if (Array.from(flushers).some((flush) => !versions.has(flush) || versions.get(flush) !== flush.version())) continue;
         setSaveBlocked(false);
-        action();
+        await action();
         break;
       }
     }, () => {
@@ -375,7 +429,6 @@ export function LeadRequestPage(pageProps?: LeadRequestPageProps) {
           setSaveBlocked(false);
           setSelected(targetLeadId);
           if (embedded) return;
-          setSeenAddressLead(targetLeadId);
           setSearchParams((current) => {
             const params = new URLSearchParams(current);
             params.set("lead", targetLeadId);
@@ -499,9 +552,11 @@ export function LeadRequestPage(pageProps?: LeadRequestPageProps) {
     [ensureSessions, refreshUser],
   );
 
+  const initialLoadRef = useRef<{ key: string; promise: Promise<LoadedLeadRequests> } | null>(null);
+
   const load = useCallback(async () => {
     try {
-      const outcome = await fetchInitialLeadRequests(staffLeadId);
+      const outcome = await fetchInitialLeadRequests(staffLeadId, initialStepHintRef.current);
       applyLoadedRequests(outcome);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -511,7 +566,19 @@ export function LeadRequestPage(pageProps?: LeadRequestPageProps) {
   // Loaded again when the account changes between the cabinet and the patient portal.
   useEffect(() => {
     let active = true;
-    void fetchInitialLeadRequests(staffLeadId).then(
+    const key = `${staffLeadId ?? ""}:${leadMode ? "lead" : "portal"}`;
+    let pending = initialLoadRef.current;
+    if (!pending || pending.key !== key) {
+      const promise = fetchInitialLeadRequests(staffLeadId, initialStepHintRef.current);
+      const entry = { key, promise };
+      initialLoadRef.current = entry;
+      const clear = () => {
+        if (initialLoadRef.current === entry) initialLoadRef.current = null;
+      };
+      void promise.then(clear, clear);
+      pending = entry;
+    }
+    void pending.promise.then(
       (outcome) => {
         if (active) applyLoadedRequests(outcome);
       },
@@ -526,7 +593,7 @@ export function LeadRequestPage(pageProps?: LeadRequestPageProps) {
   // Keep selection in sync when `?lead=` changes via link navigation or browser history.
   if (!embedded && requests && seenAddressLead !== addressLead) {
     setSeenAddressLead(addressLead);
-    if (addressLead && requests.some((item) => item.lead_id === addressLead)) {
+    if (addressLead && addressLead !== selected && requests.some((item) => item.lead_id === addressLead)) {
       setSaveBlocked(false);
       setSelected(addressLead);
     }
@@ -809,7 +876,7 @@ function LeadRequestView({
   onChange: (request: LeadRequest) => void;
   onAccessLost: () => Promise<void>;
   enqueue: RequestQueue;
-  switchAfterSave: (leadId: string, action: () => void, onBlocked?: () => void) => Promise<void>;
+  switchAfterSave: (leadId: string, action: () => void | Promise<void>, onBlocked?: () => void) => Promise<void>;
   /** The step asked for by the caller; the address's `?step=` otherwise. */
   startStep?: StepId | null;
   /** Whether the step is kept in the address (`?lead=` / `?step=`); not inside the wizard's dialog. */
@@ -1023,15 +1090,22 @@ function LeadRequestView({
   }, [staffMode]);
   // The step the address named when the page last looked at it, or last wrote itself.
   const seenAddressStep = useRef(addressStep);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const go = useCallback((next: StepId, validateCurrent = false, target?: CabinetTarget) => {
-    preloadStep(next);
+    void preloadStep(next);
     if (validateCurrent) setNextPressed(true);
     // A link into the step on screen needs no saving and no step change: it only shows the field.
     if (next === step && target) {
       setPendingTarget({ ...target });
       return;
     }
-    void switchAfterSave(request.lead_id, () => {
+    void switchAfterSave(request.lead_id, async () => {
       // All sections have now saved: the fresh answer says what the step still misses. "Next"
       // does not leave a step while a required field of it is empty (owner 2026-11-11, replacing
       // the rule of 2026-10-09): every press shows the list, leads to the first field and stays.
@@ -1087,6 +1161,9 @@ function LeadRequestView({
         setNextPressed(true);
         showMissingOf("documents");
       }
+      const pendingStep = preloadStep(next);
+      if (pendingStep) await pendingStep;
+      if (!mountedRef.current) return;
       // The step is left: opened again, its first "Next" shows what is missing again.
       if (next !== step) warned.current = null;
       setChosenStep(next);
@@ -1149,7 +1226,8 @@ function LeadRequestView({
     const current = latestRequest.current;
     const target = addressNow ? visibleSteps(current).find((id) => id === addressNow) : initialStep(current);
     if (!target || target === chosenStepRef.current) return;
-    void switchAfterSave(current.lead_id, () => {
+    void preloadStep(target);
+    void switchAfterSave(current.lead_id, async () => {
       // Forward is "Next" by another button: it does not pass a step with an empty required
       // field either. Back, and Forward over a complete step, follow the address.
       const order = visibleSteps(latestRequest.current);
@@ -1169,6 +1247,9 @@ function LeadRequestView({
       }
       // Forward into a step the missing health consent closes: its box, the address names "documents".
       if (!staffMode && closedByHealthConsent(latestRequest.current, target)) {
+        const pendingDocuments = preloadStep("documents");
+        if (pendingDocuments) await pendingDocuments;
+        if (!mountedRef.current) return;
         setNextPressed(true);
         showMissingOf("documents");
         setChosenStep("documents");
@@ -1181,6 +1262,9 @@ function LeadRequestView({
         }, { replace: true });
         return;
       }
+      const pendingStep = preloadStep(target);
+      if (pendingStep) await pendingStep;
+      if (!mountedRef.current) return;
       warned.current = null;
       setChosenStep(target);
       setSentRefused((notice) => (notice === "fresh" ? "seen" : null));
@@ -1224,6 +1308,9 @@ function LeadRequestView({
   }), [handleBack, handleNext, handleShowMissing, missingShownForStep, nextStep, position, prevStep, steps.length]);
   const props: StepProps = { request, text, lang, enqueue, onChange: updateRequest, missing: missing[step], nav };
   const goTo = useCallback<CabinetGoTo>((next, target) => go(next, false, target), [go]);
+  const handlePreloadStep = useCallback((stepId: StepId) => {
+    void preloadStep(stepId);
+  }, []);
 
   return (
     <ServerConflictContext.Provider value={conflictRegistry}>
@@ -1280,7 +1367,7 @@ function LeadRequestView({
             missing={missing}
             badgesFor={badgesFor}
             onSelect={go}
-            onPreload={preloadStep}
+            onPreload={handlePreloadStep}
           />
           {/* A short step keeps its footer at the bottom of the column; a new step fades in instead of jumping. */}
           <CabinetGoToContext.Provider value={goTo}>

@@ -62,7 +62,7 @@ class ReleaseImageCoverageTests(unittest.TestCase):
     def test_fast_dev_profile_preserves_production_optimizations(self):
         cargo = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
         self.assertEqual(cargo["profile"]["release"], {
-            "opt-level": "s", "lto": True, "codegen-units": 1, "strip": "symbols",
+            "opt-level": "s", "lto": "thin", "codegen-units": 16, "strip": "symbols",
         })
         self.assertEqual(cargo["profile"]["dev-fast"], {
             "inherits": "release", "opt-level": 1, "lto": "off",

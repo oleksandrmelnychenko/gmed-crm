@@ -28,8 +28,8 @@ members = [
 
 [profile.release]
 opt-level = "s"
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 strip = "symbols"
 
 # Only the source-built DEV deployment selects this memory-bounded profile.

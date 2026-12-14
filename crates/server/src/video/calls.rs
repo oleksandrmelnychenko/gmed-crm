@@ -1250,23 +1250,28 @@ async fn check_add_participant_invariants<'e, E>(
 where
     E: sqlx::PgExecutor<'e>,
 {
-    let (present, already, taken, participant_ids): (bool, bool, i64, Vec<Uuid>) = sqlx::query_as(
-        r#"SELECT
-               EXISTS (SELECT 1 FROM video_call_presence
-                       WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL),
-               EXISTS (SELECT 1 FROM video_call_participants
-                       WHERE call_id = $1 AND user_id = $3),
-               (SELECT count(*) FROM video_call_participants
-                WHERE call_id = $1 AND declined_at IS NULL),
-               ARRAY(SELECT user_id FROM video_call_participants
-                     WHERE call_id = $1 ORDER BY user_id)"#,
-    )
-    .bind(call_id)
-    .bind(caller_id)
-    .bind(target_id)
-    .fetch_one(executor)
-    .await
-    .map_err(|error| failed(error, "check video call add"))?;
+    let (is_open, present, already, taken, participant_ids): (bool, bool, bool, i64, Vec<Uuid>) =
+        sqlx::query_as(
+            r#"SELECT
+                   COALESCE((SELECT ended_at IS NULL FROM video_calls WHERE id = $1), false),
+                   EXISTS (SELECT 1 FROM video_call_presence
+                           WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL),
+                   EXISTS (SELECT 1 FROM video_call_participants
+                           WHERE call_id = $1 AND user_id = $3),
+                   (SELECT count(*) FROM video_call_participants
+                    WHERE call_id = $1 AND declined_at IS NULL),
+                   ARRAY(SELECT user_id FROM video_call_participants
+                         WHERE call_id = $1 ORDER BY user_id)"#,
+        )
+        .bind(call_id)
+        .bind(caller_id)
+        .bind(target_id)
+        .fetch_one(executor)
+        .await
+        .map_err(|error| failed(error, "check video call add"))?;
+    if !is_open {
+        return Err(call_ended());
+    }
     if !present {
         return Err(coded(
             StatusCode::FORBIDDEN,
@@ -1438,6 +1443,7 @@ where
 {
     let row = sqlx::query(
         r#"SELECT
+               COALESCE((SELECT ended_at IS NULL FROM video_calls WHERE id = $1), false) AS is_open,
                EXISTS (SELECT 1 FROM video_call_presence
                        WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL) AS caller_present,
                p.user_id IS NOT NULL AS listed,
@@ -1465,6 +1471,9 @@ where
     .fetch_one(executor)
     .await
     .map_err(|error| failed(error, "check video call ring again"))?;
+    if !row.get::<bool, _>("is_open") {
+        return Err(call_ended());
+    }
     if !row.get::<bool, _>("caller_present") {
         return Err(coded(
             StatusCode::FORBIDDEN,

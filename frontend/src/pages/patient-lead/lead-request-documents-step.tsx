@@ -164,7 +164,8 @@ const DocumentsUploadSection = memo(function DocumentsUploadSection({
           type="file"
           multiple
           accept={LEAD_UPLOAD_ACCEPT}
-          aria-label={sent ? text.addDocumentsAfterSend : text.uploadButton}
+          aria-hidden="true"
+          tabIndex={-1}
           className="sr-only"
           disabled={!consentReady || uploading || full}
           onChange={(event) => {

@@ -300,7 +300,10 @@ describe("patient-lead render isolation and memoization boundaries", () => {
       />,
     );
     expect(spy).toHaveBeenCalledTimes(0);
-    expect(docsHtmlNoReason).toContain(`aria-label="${text.uploadButton}"`);
+    expect(docsHtmlNoReason).toContain('id="lead-request-files"');
+    expect(docsHtmlNoReason).toContain('aria-hidden="true"');
+    expect(docsHtmlNoReason).not.toContain(`aria-label="${text.uploadButton}"`);
+    expect(docsHtmlNoReason).toContain(text.uploadButton);
 
     wrap(
       <DocumentsStep

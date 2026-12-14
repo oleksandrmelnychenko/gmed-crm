@@ -125,6 +125,7 @@ function useLeadsPageContent() {
   const [newLeadWizardOpen, setNewLeadWizardOpen] = useState(false);
   const [newLeadWizardSession, setNewLeadWizardSession] = useState(0);
   const [newLeadSourcePerson, setNewLeadSourcePerson] = useState<LeadSourcePerson | null>(null);
+  const [pendingWizardLeadId, setPendingWizardLeadId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
   const [pendingConvertLead, setPendingConvertLead] = useState<LeadListItem | null>(null);
@@ -184,6 +185,7 @@ function useLeadsPageContent() {
   if (sourcePersonFromParams && sourcePersonParamKey !== handledSourcePersonKey) {
     setHandledSourcePersonKey(sourcePersonParamKey);
     if (permissions.canCreate && permissions.canConvert) {
+      setPendingWizardLeadId(null);
       setNewLeadSourcePerson(sourcePersonFromParams);
       setNewLeadWizardSession((session) => session + 1);
       setNewLeadWizardOpen(true);
@@ -226,7 +228,11 @@ function useLeadsPageContent() {
   const leadParam = permissions.canOpen ? (searchParams.get("lead") ?? "") : "";
   const isWizardView =
     Boolean(leadParam) && searchParams.get("view") === "wizard" && permissions.canConvert;
-  const wizardLeadId = isWizardView ? leadParam : null;
+  const urlWizardLeadId = isWizardView ? leadParam : null;
+  if (pendingWizardLeadId && urlWizardLeadId === pendingWizardLeadId) {
+    setPendingWizardLeadId(null);
+  }
+  const wizardLeadId = urlWizardLeadId ?? pendingWizardLeadId;
   const selectedLeadId = leadParam && !isWizardView ? leadParam : "";
   const detailOpen = Boolean(selectedLeadId);
 
@@ -384,6 +390,7 @@ function useLeadsPageContent() {
 
   const openLeadDetail = useCallback(
     (leadId: string) => {
+      setPendingWizardLeadId(null);
       setNewLeadWizardOpen(false);
       syncLeadQuery(leadId, { replace: false });
     },
@@ -393,6 +400,7 @@ function useLeadsPageContent() {
   const openLeadWizard = useCallback(
     (leadId: string) => {
       preloadLeadWizard();
+      setPendingWizardLeadId(null);
       setNewLeadWizardOpen(false);
       syncLeadQuery(leadId, { replace: false, view: "wizard" });
     },
@@ -687,16 +695,19 @@ function useLeadsPageContent() {
             }
             onContactsSaved={reload}
             onCreated={(leadId) => {
+              setPendingWizardLeadId(leadId);
               setNewLeadWizardOpen(false);
               syncLeadQuery(leadId, { replace: true, view: "wizard" });
             }}
             onOpenChange={(open) => {
               if (open) return;
+              setPendingWizardLeadId(null);
               setNewLeadWizardOpen(false);
               syncLeadQuery(undefined, { replace: false });
               reload();
             }}
             onArchived={() => {
+              setPendingWizardLeadId(null);
               setNewLeadWizardOpen(false);
               syncLeadQuery(undefined, { replace: false });
               setSuccessMessage(lang === "de" ? "Lead archiviert." : "Лид архивирован.");
@@ -712,10 +723,12 @@ function useLeadsPageContent() {
               }
               clearApiCache("/leads");
               clearApiCache("/patients");
+              setPendingWizardLeadId(null);
               setNewLeadWizardOpen(false);
               staffGo(`/patients/${patientId}`);
             }}
             onOrderCreated={(orderId) => {
+              setPendingWizardLeadId(null);
               setNewLeadWizardOpen(false);
               staffGo(`/orders/${orderId}`);
             }}
