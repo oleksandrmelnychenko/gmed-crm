@@ -196,12 +196,17 @@ describe("withoutStaleCountryFindings", () => {
   it("uses the words the server ignores on the GwG sheet", () => {
     const routesDir = new URL("../../../../../crates/server/src/routes/", import.meta.url);
     const documentsDir = new URL("documents/", routesDir);
+    const docPdfsDir = new URL("../../../../../crates/doc-pdfs/src/documents/", import.meta.url);
     const documents = [
       readFileSync(new URL("documents.rs", routesDir), "utf8"),
       ...readdirSync(documentsDir)
         .filter((name) => name.endsWith(".rs") && name !== "tests.rs")
         .sort()
         .map((name) => readFileSync(new URL(name, documentsDir), "utf8")),
+      ...readdirSync(docPdfsDir)
+        .filter((name) => name.endsWith(".rs") && name !== "tests.rs")
+        .sort()
+        .map((name) => readFileSync(new URL(name, docPdfsDir), "utf8")),
     ].join("\n");
     expect(documents).toContain(`"${AUTOMATIC_BLACKLIST_RISK_REASON}"`);
   });
