@@ -1,11 +1,16 @@
-//! Who may talk to whom on video: exactly the people who may already chat
-//! with each other (spec decisions 11 and 12). The rule is the chat's own
-//! code ([`crate::routes::messages::ensure_message_peer_write_access`]), run
-//! again before every token, so a call never outlives the right to it.
+//! Who may be in a call (spec addendum of 14.12.2026, «Хто може бути в
+//! розмові»): one rule for create, join and every reconcile tick.
+//! Colleagues call any colleague who holds `video_calls.use` (owner's
+//! decision of 14.12.2026: the chat's role pairs do not apply to calls);
+//! everything involving a patient keeps the chat's own rule
+//! ([`crate::routes::messages::ensure_message_peer_write_access`]) between
+//! each staff participant and that patient, run again before every token,
+//! so a call never outlives the right to it.
 
 use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::Utc;
+use sqlx::Row;
 use uuid::Uuid;
 
 use super::lifecycle::CallRow;
@@ -13,20 +18,79 @@ use crate::auth::middleware::AuthUser;
 use crate::mail::coded;
 use crate::routes::{messages, patient_portal_closure};
 use crate::state::AppState;
+use gmed_domain::access::capabilities::Capability;
 use gmed_domain::role::Role;
 
 /// People in one call, the caller included.
 pub const MAX_PEOPLE_PER_CALL: usize = 6;
+
+/// People one request may invite: everybody but the caller.
+pub const MAX_INVITEES: usize = MAX_PEOPLE_PER_CALL - 1;
 
 /// Every login that is not a portal login counts as staff (decision 12).
 pub fn counts_as_staff(role: Role) -> bool {
     role != Role::Patient
 }
 
+/// Whether a staff account of `role` may be in a call at all: a non-portal
+/// role holding `video_calls.use` (`can` answers the capability question;
+/// production passes [`Role::can`]). Towards colleagues this is the whole
+/// rule (owner's decision of 14.12.2026).
+pub fn staff_role_may_take_part(role: Role, can: impl Fn(Role, Capability) -> bool) -> bool {
+    counts_as_staff(role) && can(role, Capability::VideoCallsUse)
+}
+
 /// Whether one more person fits next to `present_others` people already in
 /// the room.
 pub fn room_has_space(present_others: usize) -> bool {
     present_others < MAX_PEOPLE_PER_CALL
+}
+
+/// The people of one call, as the access rule needs them. Built from the
+/// participant rows ([`load_parties`]) or, before a call exists, from the
+/// create request.
+#[derive(Debug, Clone, Default)]
+pub struct CallParties {
+    /// The call's patient.
+    pub patient_id: Option<Uuid>,
+    /// The call's one portal login, if any.
+    pub portal_user_id: Option<Uuid>,
+    /// Who started the call.
+    pub initiator: Option<Uuid>,
+    /// Every staff participant, in invitation order.
+    pub staff: Vec<Uuid>,
+}
+
+/// The parties of `call` from its participant rows. A participant whose
+/// role cannot be read is neither staff nor the portal login.
+pub async fn load_parties(state: &AppState, call: &CallRow) -> Result<CallParties, Response> {
+    let rows = sqlx::query(
+        r#"SELECT p.user_id, u.role
+           FROM video_call_participants p
+           JOIN users u ON u.id = p.user_id
+           WHERE p.call_id = $1
+           ORDER BY p.invited_at, p.user_id"#,
+    )
+    .bind(call.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load video call parties"))?;
+    let mut parties = CallParties {
+        patient_id: call.patient_id,
+        initiator: call.created_by,
+        ..CallParties::default()
+    };
+    for row in &rows {
+        let user_id: Uuid = row.get("user_id");
+        match Role::parse(row.get::<&str, _>("role")) {
+            Some(Role::Patient) => {
+                parties.portal_user_id.get_or_insert(user_id);
+            }
+            Some(_) => parties.staff.push(user_id),
+            None => {}
+        }
+    }
+    Ok(parties)
 }
 
 /// Whether the patient's cabinet lets `staff_user_id` talk with the portal
@@ -41,23 +105,112 @@ pub async fn cabinet_allows_direct_call(
     Ok(gate.allows_id("chat", staff_user_id))
 }
 
+/// The chat rule of `user_id` (as `role`) towards `peer_id` about
+/// `patient_id`, without a request: a synthetic login whose selected patient
+/// is the call's patient, never the one the person happens to have selected
+/// in the portal. `true` only when the rule resolves exactly `patient_id`; a
+/// refusal (4xx) is `false`, only a failure (5xx) an error.
+async fn chat_rule_resolves(
+    state: &AppState,
+    user_id: Uuid,
+    role: Role,
+    peer_id: Uuid,
+    patient_id: Uuid,
+) -> Result<bool, Response> {
+    let auth = AuthUser {
+        user_id,
+        role,
+        selected_patient_id: Some(patient_id),
+        family_id: Uuid::nil(),
+        access_token_jti: Uuid::nil(),
+        access_token_expires_at: Utc::now(),
+    };
+    match messages::ensure_message_peer_write_access(state, &auth, peer_id, Some(patient_id)).await
+    {
+        Ok(resolved) => Ok(resolved == Some(patient_id)),
+        Err(response) if response.status().is_client_error() => Ok(false),
+        Err(response) => Err(response),
+    }
+}
+
+/// Whether `user_id` (as `role`) may be in a call with `parties`; the one
+/// rule of create, join and the reconciler. Neither the live session nor
+/// the account state of a participant is checked here beyond what the rule
+/// needs ([`participant_may_stay`] adds the session check).
+///
+/// - Staff: an active non-portal account holding `video_calls.use`, nothing
+///   towards the other staff (owner's decision of 14.12.2026). With a
+///   patient in the call, the chat rule towards the call's portal login must
+///   resolve exactly the call's patient and the patient's cabinet must keep
+///   the chat with this person, so a role without patient chat (Billing,
+///   Sales, CEO Assistant, IT admin) never sits in a call with a patient.
+/// - Portal login: the chat rule towards at least one staff participant
+///   (`inviter` first) resolves the call's patient; that rule includes the
+///   closed cabinet.
+pub async fn person_may_take_part(
+    state: &AppState,
+    parties: &CallParties,
+    user_id: Uuid,
+    role: Role,
+    inviter: Option<Uuid>,
+) -> Result<bool, Response> {
+    if messages::load_active_peer(state, user_id).await?.is_none() {
+        return Ok(false);
+    }
+    if counts_as_staff(role) {
+        if !staff_role_may_take_part(role, Role::can) {
+            return Ok(false);
+        }
+        let Some(patient_id) = parties.patient_id else {
+            return Ok(true);
+        };
+        // A call about a patient without the patient's login is not one this
+        // rule can vouch for.
+        let Some(portal_user_id) = parties.portal_user_id else {
+            return Ok(false);
+        };
+        if !chat_rule_resolves(state, user_id, role, portal_user_id, patient_id).await? {
+            return Ok(false);
+        }
+        return cabinet_allows_direct_call(state, patient_id, user_id).await;
+    }
+
+    let Some(patient_id) = parties.patient_id else {
+        return Ok(false);
+    };
+    let mut staff: Vec<Uuid> = inviter
+        .filter(|id| parties.staff.contains(id))
+        .into_iter()
+        .collect();
+    staff.extend(
+        parties
+            .staff
+            .iter()
+            .copied()
+            .filter(|id| Some(*id) != inviter),
+    );
+    for staff_id in staff {
+        if chat_rule_resolves(state, user_id, role, staff_id, patient_id).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether `user_id` may (still) take part in `call`: an active account with
 /// a live session (an unrevoked token family holding an unused, unexpired
 /// refresh token, as the `active_sessions` view of migration
 /// `20260407000002_auth_tokens` defines it; a family has no expiry of its
-/// own), the chat rule towards the other party for
-/// the call's own patient, and the cabinet of that patient for the staff
-/// side. Runs without a request (the reconciler calls it), so the chat rule
-/// sees a synthetic login whose selected patient is the call's patient —
-/// never the patient the person happens to have selected in the portal.
-/// A refusal of the chat rule is `false`; only a failure is an error.
+/// own), then [`person_may_take_part`] with the person's own `invited_by`.
+/// Runs without a request (the reconciler calls it). A refusal is `false`;
+/// only a failure is an error.
 pub async fn participant_may_stay(
     state: &AppState,
     call: &CallRow,
     user_id: Uuid,
     role: Role,
 ) -> Result<bool, Response> {
-    let signed_in: Option<bool> = sqlx::query_scalar(
+    let row = sqlx::query(
         r#"SELECT u.is_active
                   AND EXISTS (
                       SELECT 1 FROM token_families tf
@@ -69,60 +222,26 @@ pub async fn participant_may_stay(
                               AND NOT rt.is_used
                               AND rt.expires_at > now()
                         )
-                  )
+                  ) AS signed_in,
+                  (SELECT p.invited_by FROM video_call_participants p
+                   WHERE p.call_id = $2 AND p.user_id = u.id) AS invited_by
            FROM users u
            WHERE u.id = $1"#,
     )
     .bind(user_id)
+    .bind(call.id)
     .fetch_optional(&state.db)
     .await
     .map_err(|error| failed(error, "check video call participant account"))?;
-    if signed_in != Some(true) {
-        return Ok(false);
-    }
-
-    let others: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT user_id FROM video_call_participants WHERE call_id = $1 AND user_id <> $2",
-    )
-    .bind(call.id)
-    .bind(user_id)
-    .fetch_all(&state.db)
-    .await
-    .map_err(|error| failed(error, "load video call participants"))?;
-    // A direct call is between two people; anything else is not a call this
-    // rule can vouch for.
-    let [other] = others.as_slice() else {
+    let Some(row) = row else {
         return Ok(false);
     };
-    let other = *other;
-
-    let auth = AuthUser {
-        user_id,
-        role,
-        selected_patient_id: call.patient_id,
-        family_id: Uuid::nil(),
-        access_token_jti: Uuid::nil(),
-        access_token_expires_at: Utc::now(),
-    };
-    match messages::ensure_message_peer_write_access(state, &auth, other, call.patient_id).await {
-        Ok(resolved) if resolved == call.patient_id => {}
-        Ok(_) => return Ok(false),
-        Err(response) if response.status().is_client_error() => return Ok(false),
-        Err(response) => return Err(response),
+    if row.get::<Option<bool>, _>("signed_in") != Some(true) {
+        return Ok(false);
     }
-
-    let Some(patient_id) = call.patient_id else {
-        return Ok(true);
-    };
-    let staff_user_id = if counts_as_staff(role) {
-        user_id
-    } else {
-        match messages::load_active_peer(state, other).await? {
-            Some((_, other_role)) if counts_as_staff(other_role) => other,
-            _ => return Ok(false),
-        }
-    };
-    cabinet_allows_direct_call(state, patient_id, staff_user_id).await
+    let inviter: Option<Uuid> = row.get("invited_by");
+    let parties = load_parties(state, call).await?;
+    person_may_take_part(state, &parties, user_id, role, inviter).await
 }
 
 fn failed(error: sqlx::Error, step: &'static str) -> Response {
@@ -141,6 +260,21 @@ mod tests {
         }
         assert!(!room_has_space(6));
         assert!(!room_has_space(7));
+    }
+
+    #[test]
+    fn a_staff_role_without_video_calls_use_may_not_take_part() {
+        let without_video =
+            |_: Role, capability: Capability| capability != Capability::VideoCallsUse;
+        for role in gmed_domain::access::capabilities::STAFF_ROLES {
+            // Today every staff role holds the capability (snapshot) ...
+            assert!(staff_role_may_take_part(*role, Role::can), "{role:?}");
+            // ... and the capability is the gate.
+            assert!(!staff_role_may_take_part(*role, without_video), "{role:?}");
+        }
+        // A portal login is never staff, whatever its capabilities.
+        assert!(!staff_role_may_take_part(Role::Patient, |_, _| true));
+        assert!(!staff_role_may_take_part(Role::Patient, Role::can));
     }
 
     #[test]
