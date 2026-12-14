@@ -8,6 +8,7 @@ import {
   callerOf,
   callResetNeeded,
   canAddParticipant,
+  canRingAgain,
   otherPartyLabel,
   stillRinging,
 } from "./view-model";
@@ -145,6 +146,45 @@ describe("conference view model", () => {
       participants: [...conference.participants, person("u-gerd", "Gerd Test", "invited")],
     });
     expect(canAddParticipant(makeSnapshot({ phase: "connected", call: full }), ME, true)).toBe(false);
+  });
+
+  it("ring_again_is_offered_for_declined_and_unanswered_people_only", () => {
+    // Invited at 09:00 (INVITED), rung by the staff join at 10:00:05.
+    const joined = Date.parse(conference.staff_joined_at!);
+    const connected = makeSnapshot({ phase: "connected", call: conference });
+    const absent = absentParticipants(conference, ME);
+    const dora = absent.find((p) => p.userId === "u-dora")!;
+    const emil = absent.find((p) => p.userId === "u-emil")!;
+    const later = joined + 121_000;
+
+    // Emil declined: at once (his invitation is older than 30 s). Dora: once «Без ответа».
+    expect(canRingAgain(connected, ME, true, emil, joined + 1_000)).toBe(true);
+    expect(canRingAgain(connected, ME, true, dora, joined + 1_000)).toBe(false);
+    expect(canRingAgain(connected, ME, true, dora, later)).toBe(true);
+
+    // Only staff who are in the call themselves.
+    expect(canRingAgain(connected, ME, false, emil, later)).toBe(false);
+    expect(canRingAgain(makeSnapshot({ phase: "reconnecting", call: conference }), ME, true, emil, later)).toBe(false);
+    expect(canRingAgain(connected, "u-dora", true, emil, later)).toBe(false);
+    expect(canRingAgain(connected, null, true, emil, later)).toBe(false);
+
+    // Never within 30 s of the last invitation.
+    const fresh = { ...emil, invitedAt: new Date(later - 29_000).toISOString() };
+    expect(canRingAgain(connected, ME, true, fresh, later)).toBe(false);
+    expect(canRingAgain(connected, ME, true, { ...fresh, invitedAt: new Date(later - 30_000).toISOString() }, later)).toBe(
+      true,
+    );
+
+    // Never the initiator (the server never rings them).
+    const anna = { userId: "u-anna", name: "Anna Test", state: "invited" as const, invitedAt: INVITED };
+    expect(canRingAgain(connected, ME, true, anna, later)).toBe(false);
+
+    // A decliner back would make a seventh person: not while six have not declined.
+    const full = makeCall({
+      ...conference,
+      participants: [...conference.participants, person("u-gerd", "Gerd Test", "invited")],
+    });
+    expect(canRingAgain(makeSnapshot({ phase: "connected", call: full }), ME, true, emil, later)).toBe(false);
   });
 
   it("a_conference_label_is_the_first_present_person_and_the_count", () => {

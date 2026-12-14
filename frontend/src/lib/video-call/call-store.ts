@@ -88,6 +88,7 @@ export interface VideoCallApi {
   fetchVideoCall(id: string): Promise<VideoCall>;
   createVideoCall(input: { userIds: string[]; patientId?: string | null }): Promise<VideoCall>;
   addVideoCallParticipant(callId: string, input: { userId: string; patientId?: string | null }): Promise<VideoCall>;
+  ringVideoCallParticipant(callId: string, userId: string): Promise<VideoCall>;
   joinVideoCall(id: string): Promise<{ token: string; call: VideoCall }>;
   leaveVideoCall(id: string): Promise<void>;
   declineVideoCall(id: string): Promise<void>;
@@ -127,6 +128,8 @@ export interface VideoCallStore {
   startCall(input: { userIds: string[]; patientId?: string | null }): Promise<void>;
   /** Adds one person to the call I am in; API errors (e.g. the 403 with `refused_user_ids`) are rethrown. */
   addParticipant(input: { userId: string; patientId?: string | null }): Promise<void>;
+  /** «Позвонить ещё раз» in the call I am in; API errors are rethrown. */
+  ringAgain(userId: string): Promise<void>;
   openPrejoin(callId: string): Promise<void>;
   enter(choice: EnterChoice): Promise<void>;
   decline(callId: string): Promise<void>;
@@ -846,6 +849,15 @@ export function createVideoCallStore(deps: VideoCallStoreDeps): VideoCallStore {
       // Left (or moved on) while the add ran: the answer is not ours any more.
       if (base.call?.id !== call.id) return;
       // A read begun before the add must not bring the old list back.
+      refreshSeq += 1;
+      publish({ call: answer });
+    },
+
+    async ringAgain(userId) {
+      const call = base.call;
+      if (!call) return;
+      const answer = await deps.api.ringVideoCallParticipant(call.id, userId);
+      if (base.call?.id !== call.id) return;
       refreshSeq += 1;
       publish({ call: answer });
     },

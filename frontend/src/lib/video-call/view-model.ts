@@ -99,6 +99,34 @@ export function canAddParticipant(snapshot: VideoCallSnapshot, meId: string | nu
   return call.participants.filter((p) => p.state !== "declined").length < MAX_PEOPLE_PER_CALL;
 }
 
+/** How soon the server lets the same person be rung again after their last invitation. */
+export const RING_AGAIN_AFTER_MS = 30_000;
+
+/**
+ * Whether «Позвонить ещё раз» shows next to `person`: I am staff and in the
+ * call, the person declined or no longer rings («Без ответа»), is not the
+ * initiator, was invited at least 30 s ago, and a decliner coming back would
+ * not make a seventh person. The server checks all of it again.
+ */
+export function canRingAgain(
+  snapshot: VideoCallSnapshot,
+  meId: string | null,
+  isStaff: boolean,
+  person: AbsentParticipant,
+  now: number,
+): boolean {
+  const call = snapshot.call;
+  if (!isStaff || meId === null || snapshot.phase !== "connected" || !call) return false;
+  if (participantOf(call, meId)?.state !== "present") return false;
+  if (person.userId === call.initiator_user_id) return false;
+  const invited = Date.parse(person.invitedAt);
+  if (!(now - invited >= RING_AGAIN_AFTER_MS)) return false;
+  if (person.state === "declined") {
+    return call.participants.filter((p) => p.state !== "declined").length < MAX_PEOPLE_PER_CALL;
+  }
+  return !stillRinging(call, person.invitedAt, now);
+}
+
 /** A ticked person of the picker; `patientId` is the patient chosen for a portal login with several. */
 export type PickedPerson = { userId: string; isPortal: boolean; patientId: string | null };
 

@@ -80,6 +80,7 @@ const NOOP_ACTIONS: VideoCallStore = {
   onRealtimeEvent: () => undefined,
   startCall: done,
   addParticipant: done,
+  ringAgain: done,
   openPrejoin: done,
   enter: done,
   decline: done,

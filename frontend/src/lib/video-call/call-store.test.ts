@@ -211,6 +211,7 @@ function fakeServer(active: VideoCall[] = [], calls: VideoCall[] = []) {
     }),
     createVideoCall: vi.fn<VideoCallApi["createVideoCall"]>(async () => makeCall()),
     addVideoCallParticipant: vi.fn<VideoCallApi["addVideoCallParticipant"]>(async (id) => makeCall({ id })),
+    ringVideoCallParticipant: vi.fn<VideoCallApi["ringVideoCallParticipant"]>(async (id) => makeCall({ id })),
     joinVideoCall: vi.fn(async (id: string) => {
       server.tokens += 1;
       const found = server.calls.get(id) ?? server.active.find((call) => call.id === id) ?? makeCall({ id });
@@ -1349,6 +1350,38 @@ describe("video call store", () => {
     expect(snapshot.call?.kind).toBe("group");
     expect(snapshot.call?.participants.map((p) => p.user_id)).toEqual([STAFF_CALLER.id, STAFF_ME.id, INTERPRETER.id]);
     expect(snapshot.phase).toBe("connected");
+  });
+
+  it("ring_again_shows_the_new_invitation_and_rethrows_a_refusal", async () => {
+    const context = setup({ active: [makeCall()] });
+    await connected(context);
+    const answer = makeCall({
+      kind: "group",
+      state: "active",
+      participants: [
+        person(STAFF_CALLER, true, "present", STAFF_CALLER.id),
+        person(STAFF_ME, true, "present", STAFF_CALLER.id),
+        person(INTERPRETER, true, "invited", STAFF_ME.id, "2026-12-13T10:05:00Z"),
+      ],
+    });
+    context.api.ringVideoCallParticipant.mockResolvedValueOnce(answer);
+
+    await context.store.ringAgain(INTERPRETER.id);
+    expect(context.api.ringVideoCallParticipant).toHaveBeenCalledWith("call-1", INTERPRETER.id);
+    const rung = context.store.getSnapshot().call?.participants.find((p) => p.user_id === INTERPRETER.id);
+    expect(rung).toMatchObject({ state: "invited", invited_by: STAFF_ME.id, invited_at: "2026-12-13T10:05:00Z" });
+
+    // A refusal comes back to the caller; the call stays as it was.
+    const before = context.store.getSnapshot();
+    context.api.ringVideoCallParticipant.mockRejectedValueOnce(apiError(409, "video_call_rung_recently"));
+    await expect(context.store.ringAgain(INTERPRETER.id)).rejects.toMatchObject({ status: 409 });
+    expect(context.store.getSnapshot()).toBe(before);
+
+    // Not in a call: nothing is sent.
+    await context.store.leave();
+    context.api.ringVideoCallParticipant.mockClear();
+    await context.store.ringAgain(INTERPRETER.id);
+    expect(context.api.ringVideoCallParticipant).not.toHaveBeenCalled();
   });
 
   it("open_calls_are_in_the_snapshot", async () => {

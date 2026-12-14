@@ -79,6 +79,14 @@ export function addVideoCallParticipant(
   });
 }
 
+/** «Позвонить ещё раз»: rings a participant who declined or did not answer; answers the call as the caller sees it now. */
+export function ringVideoCallParticipant(callId: string, userId: string): Promise<VideoCall> {
+  return apiFetch<VideoCall>(
+    `/video-calls/${encodeURIComponent(callId)}/participants/${encodeURIComponent(userId)}/ring`,
+    { method: "POST" },
+  );
+}
+
 /** `RecentCall` of `GET /video-calls/recent`: one of my 30 most recent calls. */
 export type RecentVideoCallOutcome = "open" | "answered" | "missed" | "unanswered" | "declined";
 

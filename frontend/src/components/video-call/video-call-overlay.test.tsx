@@ -128,6 +128,33 @@ describe("VideoCallOverlayView", () => {
     expect(overlay({ call: added })).toContain("Kollegin 2 · Вызов…");
   });
 
+  it("ring_again_is_a_text_button_next_to_declined_and_unanswered_people", () => {
+    const ringAgain = (html: string) => html.match(/>Позвонить ещё раз</g)?.length ?? 0;
+    // Kollegin 2 rang two minutes without an answer, Kollegin 3 declined.
+    const old = makeCall({
+      kind: "group",
+      staff_joined_at: new Date(61_000 - 121_000).toISOString(),
+      participants: people(4, { 2: "invited", 3: "declined" }),
+    });
+    const html = overlay({ call: old });
+    expect(ringAgain(html)).toBe(2);
+    expect(html).toMatch(/Kollegin 2 · Без ответа[\s\S]*?>Позвонить ещё раз</);
+    expect(html).toMatch(/Kollegin 3 · Отклонено[\s\S]*?>Позвонить ещё раз</);
+    expect(overlay({ call: old }, { lang: "de" })).toContain(">Erneut anrufen<");
+
+    // Still ringing: nothing to ring again yet.
+    const fresh = makeCall({
+      kind: "group",
+      staff_joined_at: new Date(61_000 - 10_000).toISOString(),
+      participants: people(3, { 2: "invited" }),
+    });
+    expect(ringAgain(overlay({ call: fresh }))).toBe(0);
+
+    // Never in the portal, never before I am in the call.
+    expect(overlay({ call: old }, { portal: true, lang: "en" })).not.toContain("Ring again");
+    expect(ringAgain(overlay({ call: old, phase: "reconnecting" }))).toBe(0);
+  });
+
   it("six_people_fit_the_tile_grid", () => {
     const tiles = [0, 1, 2, 3, 4, 5].map((n) =>
       makeTile({ key: `u-${n}:camera`, userId: `u-${n}`, name: `Kollegin ${n}`, role: "billing", isLocal: n === 0 }),

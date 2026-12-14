@@ -16,7 +16,7 @@ const STAFF_KEYS = [
   "new_call", "call_people", "search", "patient", "not_allowed", "one_patient_only", "running_now",
   "in_call", "join", "recent", "no_calls", "outgoing", "incoming", "outcome_open", "outcome_missed",
   "outcome_unanswered", "outcome_declined", "outcome_answered", "add_participant", "add",
-  "too_many_people", "already_invited", "not_present", "cannot_add",
+  "too_many_people", "already_invited", "not_present", "cannot_add", "ring_again",
 ];
 
 describe("videoCallStaffTexts", () => {
@@ -35,6 +35,8 @@ describe("videoCallStaffTexts", () => {
     expect(videoCallStaffTexts("de").add_participant).toBe("Teilnehmer hinzufügen");
     expect(videoCallStaffTexts("ru").one_patient_only).toBe("В звонке может быть только один пациент");
     expect(videoCallStaffTexts("de").outcome_unanswered).toBe("Nicht angenommen");
+    expect(videoCallStaffTexts("ru").ring_again).toBe("Позвонить ещё раз");
+    expect(videoCallStaffTexts("de").ring_again).toBe("Erneut anrufen");
   });
 
   it("the declined participant word follows the copy table", () => {

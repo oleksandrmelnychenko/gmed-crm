@@ -535,6 +535,11 @@ async fn routes_answer_503_when_video_is_not_configured() {
         ("POST", format!("/{call}/leave"), None),
         ("POST", format!("/{call}/decline"), None),
         ("POST", format!("/{call}/end"), None),
+        (
+            "POST",
+            format!("/{call}/participants/{}/ring", Uuid::new_v4()),
+            None,
+        ),
     ] {
         let (status, body) = call_api(&suite.app, method, &path, &ceo, body, None).await;
         assert_eq!(

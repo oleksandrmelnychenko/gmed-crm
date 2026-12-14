@@ -18,11 +18,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/select-field";
+import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import type { CallTile } from "@/lib/video-call/call-store";
+import { errorCode, type CallTile } from "@/lib/video-call/call-store";
 import {
   absentParticipants,
   canAddParticipant,
+  canRingAgain,
   formatCallDuration,
   isInCall,
   otherPartyLabel,
@@ -58,7 +60,27 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
   useEffect(() => {
     if (!mayAdd) setAddOpen(false);
   }, [mayAdd]);
+  // The person a «Позвонить ещё раз» is on its way for (one at a time).
+  const [ringing, setRinging] = useState<string | null>(null);
   if (!call) return null;
+
+  const ringAgain = async (userId: string) => {
+    setRinging(userId);
+    try {
+      await actions.ringAgain(userId);
+    } catch (error) {
+      // Rung by someone else meanwhile or back in the call: the next read shows it.
+      const code = errorCode(error);
+      if (staffTexts && code !== "video_call_rung_recently" && code !== "video_call_not_ringable") {
+        // The refusal words live with the people picker (its own chunk).
+        const { callRefusal, refusalToast } = await import("./video-call-people-picker");
+        const text = refusalToast(callRefusal(error, texts, staffTexts), texts, staffTexts);
+        if (text) toast.error(text);
+      }
+    } finally {
+      setRinging(null);
+    }
+  };
 
   const ringingOut = snapshot.phase === "connected" && call.state === "ringing";
   const absent = absentParticipants(call, screen.meId);
@@ -106,14 +128,28 @@ export function VideoCallOverlayView({ screen, now }: { screen: CallScreen; now:
         {absent.length > 0 ? (
           <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
             {absent.map((person) => (
-              <li key={person.userId} className="min-w-0 truncate">
-                {`${person.name} · ${
-                  person.state === "declined"
-                    ? texts.participant_declined
-                    : stillRinging(call, person.invitedAt, now)
-                      ? texts.calling
-                      : texts.participant_no_answer
-                }`}
+              <li key={person.userId} className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 truncate">
+                  {`${person.name} · ${
+                    person.state === "declined"
+                      ? texts.participant_declined
+                      : stillRinging(call, person.invitedAt, now)
+                        ? texts.calling
+                        : texts.participant_no_answer
+                  }`}
+                </span>
+                {staffTexts && canRingAgain(snapshot, screen.meId, screen.isStaff, person, now) ? (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto shrink-0 p-0"
+                    disabled={ringing === person.userId}
+                    onClick={() => void ringAgain(person.userId)}
+                  >
+                    {staffTexts.ring_again}
+                  </Button>
+                ) : null}
               </li>
             ))}
           </ul>
