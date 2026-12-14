@@ -2358,6 +2358,115 @@ async fn an_unanswered_call_leaves_one_missed_notification_and_no_invitation() {
     assert_eq!(events_of(&events, "video_call.ended").len(), 1);
 }
 
+/// The patient's one `video_call_missed` notice of the call, and nothing else.
+async fn assert_one_missed_notice(test: &VideoTest, case: &PatientCase, call_id: Uuid) {
+    let notices = call_notices(&test.pool, call_id).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].user_id, case.portal);
+    assert_eq!(notices[0].kind, "video_call_missed");
+    assert_eq!(notices[0].patient_id, Some(case.patient));
+    assert_eq!(
+        notices[0].params,
+        json!({ "caller_name": user_name(&test.pool, case.manager).await })
+    );
+}
+
+#[tokio::test]
+async fn ending_for_all_while_ringing_leaves_a_missed_notice() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-end-ringing").await;
+    let (call_id, _) = rung_call(&test, &case).await;
+    lifecycle::record_join(&test.state, call_id, case.manager, "PA_endring0001", Utc::now())
+        .await
+        .unwrap();
+    let end = format!("/{call_id}/end");
+    let (status, _) = call_api(&test.app, "POST", &end, &case.manager_bearer, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("ended_by_staff".to_string()))
+    );
+    assert_one_missed_notice(&test, &case, call_id).await;
+    // Ending again writes no second notice.
+    let (status, _) = call_api(&test.app, "POST", &end, &case.manager_bearer, None, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_one_missed_notice(&test, &case, call_id).await;
+
+    // The patient was in the call: no missed notice, whatever the reason.
+    let answered = patient_case(&test, "video-end-answered").await;
+    let (answered_id, _) = connected_call(&test, &answered).await;
+    let (status, _) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{answered_id}/end"),
+        &answered.manager_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(call_notices(&test.pool, answered_id).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_ring_that_ends_as_staff_left_leaves_a_missed_notice() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    // The manager rang, was in the room and closed the tab; the room is
+    // still there (empty) and the patient never answered.
+    let case = patient_case(&test, "video-staff-left-ring").await;
+    let (call_id, room) = rung_call(&test, &case).await;
+    let started = staff_joined_at(&test.pool, call_id).await;
+    lifecycle::record_join(&test.state, call_id, case.manager, "PA_leftring001", started)
+        .await
+        .unwrap();
+    lifecycle::record_leave(
+        &test.state,
+        call_id,
+        case.manager,
+        Some("PA_leftring001"),
+        started,
+    )
+    .await
+    .unwrap();
+    test.livekit.set_room(&room, &[]);
+
+    // 60 s after the leave, still under the 2 minutes of the no-answer rule.
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, started + chrono::Duration::seconds(60))
+            .await;
+    assert_eq!(outcome.closed_staff_left, 1, "{outcome:?}");
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("staff_left".to_string()))
+    );
+    assert_one_missed_notice(&test, &case, call_id).await;
+
+    // A patient who was in the call gets none when it ends as staff_left.
+    let answered = patient_case(&test, "video-staff-left-answered").await;
+    let (answered_id, answered_room) = connected_call(&test, &answered).await;
+    let left_at = Utc::now();
+    lifecycle::record_leave(
+        &test.state,
+        answered_id,
+        answered.manager,
+        Some("PA_manager"),
+        left_at,
+    )
+    .await
+    .unwrap();
+    test.livekit
+        .set_room(&answered_room, &[(answered.portal, "PA_portal")]);
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, left_at + chrono::Duration::seconds(60))
+            .await;
+    assert_eq!(outcome.closed_staff_left, 1, "{outcome:?}");
+    assert!(call_notices(&test.pool, answered_id).await.is_empty());
+}
+
 // ---------------------------------------------------------------------------
 // LiveKit webhook and the reconciler
 // ---------------------------------------------------------------------------

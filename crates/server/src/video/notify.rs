@@ -376,9 +376,9 @@ pub async fn changed(state: &AppState, call_id: Uuid) {
 
 /// After a committed close (`call` as it is after the close):
 /// `video_call.ended` to every participant, the call's invitation notices
-/// removed and, for a call that rang and nobody answered (`missed` after a
-/// staff join), a `video_call_missed` notice for each person rung who never
-/// entered it.
+/// removed and, for a call that rang (a staff join), a `video_call_missed`
+/// notice for each person rung who never entered it and did not decline,
+/// whatever the end reason except `declined`.
 pub async fn closed(state: &AppState, call: &CallRow) {
     if let Some(targets) = participants(state, call.id).await {
         realtime::publish_event(state, call_event("video_call.ended", call, targets)).await;
@@ -395,7 +395,11 @@ pub async fn closed(state: &AppState, call: &CallRow) {
 }
 
 /// Removes the call's invitation notices and writes the missed ones from
-/// them (the same person, patient and caller): only who was rung is missed.
+/// them (the same person, patient and caller): only who was rung is missed,
+/// so a second close finds nothing to turn into a notice. Whether a person
+/// missed the call follows the facts, not the end reason (which of two
+/// closes wins a race must not decide it): the call rang, the person never
+/// had a presence row and did not decline. A declined call leaves none.
 /// `(id, user_id)` of the removed and of the written notices.
 async fn settle_notices(
     state: &AppState,
@@ -412,7 +416,7 @@ async fn settle_notices(
     .fetch_all(&mut *tx)
     .await?;
 
-    let rang = call.end_reason == Some(EndReason::Missed) && call.staff_joined_at.is_some();
+    let rang = call.staff_joined_at.is_some() && call.end_reason != Some(EndReason::Declined);
     let mut missed = Vec::new();
     if rang {
         let mut seen = HashSet::new();
@@ -421,15 +425,18 @@ async fn settle_notices(
             if !seen.insert(user_id) {
                 continue;
             }
-            let entered: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM video_call_presence
-                                WHERE call_id = $1 AND user_id = $2)",
+            let (entered, declined): (bool, bool) = sqlx::query_as(
+                r#"SELECT EXISTS (SELECT 1 FROM video_call_presence
+                                  WHERE call_id = $1 AND user_id = $2),
+                          EXISTS (SELECT 1 FROM video_call_participants
+                                  WHERE call_id = $1 AND user_id = $2
+                                    AND declined_at IS NOT NULL)"#,
             )
             .bind(call.id)
             .bind(user_id)
             .fetch_one(&mut *tx)
             .await?;
-            if entered {
+            if entered || declined {
                 continue;
             }
             // A cabinet closed since the ring gets no missed notice either.
