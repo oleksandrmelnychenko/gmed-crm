@@ -1242,6 +1242,24 @@ WHERE (d.is_medical AND d.access_category IS NOT NULL AND d.access_category <> '
 ORDER BY d.created_at
 LIMIT 20;
 
+-- I22 (INFO): what was done to the G04 rows: writes only, classification fields only, actor as role.
+SELECT 'I22_medical_flag_vs_category_audit' AS check_id, a.entity_id, a.action, a.created_at, u.role AS actor_role,
+       a.old_value->>'is_medical' AS old_is_medical, a.new_value->>'is_medical' AS new_is_medical,
+       a.old_value->>'access_category' AS old_access, a.new_value->>'access_category' AS new_access,
+       COALESCE(a.old_value->>'art', a.old_value->>'category') AS old_type,
+       COALESCE(a.new_value->>'art', a.new_value->>'category') AS new_type,
+       a.context->>'source' AS source
+FROM audit_log a
+LEFT JOIN users u ON u.id = a.user_id
+WHERE a.entity_type = 'document'
+  AND a.action NOT IN ('download_document', 'view_document', 'preview_document')
+  AND a.entity_id IN (
+      SELECT d.id FROM documents d
+      WHERE (d.is_medical AND d.access_category IS NOT NULL AND d.access_category <> 'medical')
+         OR (NOT d.is_medical AND d.access_category = 'medical'))
+ORDER BY a.created_at
+LIMIT 60;
+
 -- =============================================================================
 -- End. Expected: n = 0 for every [BUG] check.
 -- =============================================================================
