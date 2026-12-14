@@ -532,9 +532,9 @@ async fn leave_call(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// `POST /video-calls/{id}/decline`: an invitee who is not in the call says
-/// no; in a direct call that closes it as `declined`. Declining an ended call
-/// is a no-op.
+/// `POST /video-calls/{id}/decline`: an invitee who was never in the call
+/// says no; in a direct call that closes it as `declined`. Declining an
+/// ended call is a no-op.
 async fn decline_call(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -568,16 +568,18 @@ async fn decline_call(
     let Some(call) = locked.filter(CallRow::is_open) else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
-    let present: bool = sqlx::query_scalar(
+    // Anyone who was ever in the call (an open or a closed presence row)
+    // cannot close it as `declined`: leaving is not a «no».
+    let was_in: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM video_call_presence
-                        WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL)",
+                        WHERE call_id = $1 AND user_id = $2)",
     )
     .bind(call.id)
     .bind(auth.user_id)
     .fetch_one(&mut *tx)
     .await
     .map_err(|error| failed(error, "check video call presence"))?;
-    if present {
+    if was_in {
         return Err(not_declinable());
     }
     sqlx::query(

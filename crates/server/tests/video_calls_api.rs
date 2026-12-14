@@ -1198,6 +1198,55 @@ async fn decline_closes_a_ringing_call_as_declined() {
 }
 
 #[tokio::test]
+async fn a_former_participant_cannot_decline_the_call() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "video-decline-former").await;
+    let (call_id, _) = rung_call(&test, &case).await;
+    let now = Utc::now();
+    lifecycle::record_join(&test.state, call_id, case.manager, "PA_formerstaff", now)
+        .await
+        .unwrap();
+    lifecycle::record_join(&test.state, call_id, case.portal, "PA_formerguest", now)
+        .await
+        .unwrap();
+    lifecycle::record_leave(
+        &test.state,
+        call_id,
+        case.portal,
+        Some("PA_formerguest"),
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+
+    // The patient was in the call: leaving it is not a «no».
+    let (status, refused) = call_api(
+        &test.app,
+        "POST",
+        &format!("/{call_id}/decline"),
+        &case.portal_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "video_call_not_declinable", "{refused}");
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    let declined: bool = sqlx::query_scalar(
+        "SELECT declined_at IS NOT NULL FROM video_call_participants WHERE call_id = $1 AND user_id = $2",
+    )
+    .bind(call_id)
+    .bind(case.portal)
+    .fetch_one(&test.pool)
+    .await
+    .unwrap();
+    assert!(!declined);
+}
+
+#[tokio::test]
 async fn leaving_a_call_nobody_answered_closes_it_as_missed() {
     let Some(test) = video_test().await else {
         return;
