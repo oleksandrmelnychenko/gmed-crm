@@ -4,7 +4,7 @@
 
 **Goal:** A staff member opens «Видеозвонки», ticks up to five people (colleagues, and at most one patient under the chat's rules) and rings them all at once; anyone of staff in a running call adds one more person («Добавить участника», e.g. an interpreter as the third); the page shows the call running now and my 30 most recent calls.
 
-**Architecture:** No new service and no new capability. The call row gets a third kind `group`; one access rule (generalised from the direct call's `participant_may_stay`) decides create, add, join and every reconcile tick, and for two people it gives exactly today's behaviour. Leave/decline/close rules become kind-independent; only "reuse the open call of the same two people" stays `direct`-only. The browser keeps one store; the new page and the overlay's add dialog share one people picker fed by the chat's `GET /messages/allowed-peers`.
+**Architecture:** No new service and no new capability. The call row gets a third kind `group`; one access rule (generalised from the direct call's `participant_may_stay`) decides create, add, join and every reconcile tick. Staff ↔ staff needs only an active account and `video_calls.use` on both sides; the chat's role pairs no longer apply to calls (owner's decision of 14.12.2026), so two colleagues who cannot chat can still call each other from the menu. Everything involving a patient keeps the chat rule between each staff participant and that patient. Leave/decline/close rules become kind-independent; only "reuse the open call of the same two people" stays `direct`-only. The browser keeps one store; the new page and the overlay's add dialog share one people picker fed by the new `GET /video-calls/callable`.
 
 **Tech Stack:** Rust/axum/sqlx (runtime `sqlx::query`), Postgres; React 19/TypeScript, existing `livekit-client`; no new crate, no new frontend package.
 
@@ -55,10 +55,11 @@ Machine rules (from `.superpowers/sdd/2026-12-13-video-calls-1-chat-call/environ
 ## Review Focus
 
 1. **A patient put into a call by staff who may not talk with them.** A manager without an assignment calls a colleague plus a patient; or an assigned manager adds Billing to a call with a patient; or a staff-only conference adds a patient while one staff participant is not assigned. Each is refused as a whole with `refused_user_ids`, and nothing is created or changed. Tests in Task 1 (`the_whole_request_is_refused_when_one_invitee_is_not_allowed`, `staff_who_may_not_talk_with_the_patient_refuse_the_request`) and Task 2 (`adding_a_patient_sets_the_calls_patient_and_checks_every_staff_member`).
-2. **The seventh person.** Six invitees are refused at create; the seventh non-declined participant at add; the seventh present person at join, as built. Tests `six_people_is_the_limit_at_create` (Task 1), `the_seventh_person_cannot_be_added` (Task 2), the existing unit test `the_seventh_person_finds_the_room_full`.
-3. **A refused or removed person learns who else is in the call.** A refused invitee gets no row, no event and no notice, and `GET /video-calls/{id}` answers 404. A participant who lost access (reconciler) no longer reads the open call, nor sees it in `/active`, so names added after them stay hidden. Tests `the_whole_request_is_refused_when_one_invitee_is_not_allowed` (Task 1), `a_participant_who_lost_access_no_longer_reads_the_call` (Task 2).
-4. **The last invitee declines.** One decline keeps the conference open. Only when every invitee except the caller has declined, and none of them ever entered, is the call closed as `declined`, with no missed notices. The caller alone hanging up closes it at once as `missed`. Tests `one_decline_in_a_conference_keeps_the_call_open`, `the_last_invitee_declining_closes_the_conference_as_declined`, `the_caller_hanging_up_alone_closes_the_conference_as_missed` (Task 2).
-5. **The cabinet closes mid-conference, and add races with end.**
+2. **A patient added to a call containing a staff member who may not talk to patients, or such a staff member added to a call with a patient.** Since colleagues call any colleague (owner's decision), an IT admin ↔ CEO call is legal; adding a patient to it, or adding Billing / IT admin to a manager↔patient call, must be refused with `refused_user_ids` and change nothing. Also: `GET /video-calls/callable` never lists a portal login the caller may not chat with. Tests `it_admin_cannot_call_with_a_patient` (Task 1), `staff_who_may_not_talk_with_patients_cannot_be_added_to_a_patient_call` and `adding_a_patient_sets_the_calls_patient_and_checks_every_staff_member` (Task 2), `callable_never_lists_patients_the_caller_may_not_call` (Task 3).
+3. **The seventh person.** Six invitees are refused at create; the seventh non-declined participant at add; the seventh present person at join, as built. Tests `six_people_is_the_limit_at_create` (Task 1), `the_seventh_person_cannot_be_added` (Task 2), the existing unit test `the_seventh_person_finds_the_room_full`.
+4. **A refused or removed person learns who else is in the call.** A refused invitee gets no row, no event and no notice, and `GET /video-calls/{id}` answers 404. A participant who lost access (reconciler) no longer reads the open call, nor sees it in `/active`, so names added after them stay hidden. Tests `the_whole_request_is_refused_when_one_invitee_is_not_allowed` (Task 1), `a_participant_who_lost_access_no_longer_reads_the_call` (Task 2).
+5. **The last invitee declines.** One decline keeps the conference open. Only when every invitee except the caller has declined, and none of them ever entered, is the call closed as `declined`, with no missed notices. The caller alone hanging up closes it at once as `missed`. Tests `one_decline_in_a_conference_keeps_the_call_open`, `the_last_invitee_declining_closes_the_conference_as_declined`, `the_caller_hanging_up_alone_closes_the_conference_as_missed` (Task 2).
+6. **The cabinet closes mid-conference, and add races with end.**
    - Cabinet: within one tick, staff not kept in the closed cabinet's chat are disconnected. Staff who are kept, and the patient, stay.
    - Race: an add running at the same moment as «Завершить для всех» is serialised on the call row lock. The add either answers 409 `video_call_ended`, or it committed first, in which case the close removes its invitation and no ring follows for the ended call.
    - Tests: `a_closed_cabinet_mid_conference_removes_only_staff_not_kept` and `add_and_end_at_once_leave_no_invitation_for_an_ended_call` (Task 2).
@@ -97,7 +98,9 @@ Machine rules (from `.superpowers/sdd/2026-12-13-video-calls-1-chat-call/environ
 - `access::MAX_INVITEES: usize = MAX_PEOPLE_PER_CALL - 1`.
 - `access::CallParties { patient_id: Option<Uuid>, portal_user_id: Option<Uuid>, initiator: Option<Uuid>, staff: Vec<Uuid> }` and `access::load_parties(state: &AppState, call: &CallRow) -> Result<CallParties, Response>`.
 - `access::person_may_take_part(state: &AppState, parties: &CallParties, user_id: Uuid, role: Role, inviter: Option<Uuid>) -> Result<bool, Response>`:
-  - **staff:** the chat rule towards `inviter` and towards `parties.initiator`, each skipped when it is the person or `None`. When `patient_id` is set, the chat rule towards `portal_user_id` with that `patient_id` must resolve exactly that `patient_id`, and `cabinet_allows_direct_call(patient_id, user_id)` must hold.
+  - **staff:** an active non-patient account holding `video_calls.use` (owner's decision: no `staff_roles_may_chat`, no check towards `inviter` or `initiator`; `inviter` stays in the signature for the patient branch and the view). When `patient_id` is set, the chat rule towards `portal_user_id` with that `patient_id` must resolve exactly that `patient_id`, and `cabinet_allows_direct_call(patient_id, user_id)` must hold, so Billing, Sales, CEO Assistant and IT admin never sit in a call with a patient (`can_have_patient_chat`).
+  - **create, staff invitees:** the direct path no longer runs `ensure_message_peer_write_access` for a staff peer; only a portal invitee goes through the chat rule (errors 5 and 6 above). The chat button and the chat's own rules are untouched.
+  - Today every staff role holds `video_calls.use` (capability snapshot: same row as `chat.use`); only `patient` lacks it. The capability stays the only staff gate.
   - **portal login:** the chat rule towards at least one id of `parties.staff` resolves `patient_id`.
   - Every chat rule runs through the synthetic `AuthUser` already used by `participant_may_stay`. A 4xx from the chat rule is `false`; only a 5xx is `Err`.
 - `access::participant_may_stay(state, call, user_id, role)`: the account and session check as built, then `load_parties` and `person_may_take_part` with `inviter` = the person's own `video_call_participants.invited_by`. The `let [other] = …` two-person restriction goes.
@@ -109,7 +112,12 @@ Machine rules (from `.superpowers/sdd/2026-12-13-video-calls-1-chat-call/environ
   - `a_conference_is_never_reused`: two identical 2-invitee requests give two ids.
   - `the_whole_request_is_refused_when_one_invitee_is_not_allowed`: a colleague plus an unassigned patient give 403 with `refused_user_ids == [patient]`. `call_count` is unchanged for all three; no `realtime_events` row for any of them; the patient's `GET /video-calls/active` is empty.
   - `staff_who_may_not_talk_with_the_patient_refuse_the_request`: manager plus assigned patient plus Billing gives a refusal listing Billing only. Manager plus assigned patient plus an assigned interpreter gives 201.
-  - `it_admin_cannot_put_an_interpreter_into_a_conference`: IT admin calls the CEO and an interpreter; refused `[interpreter]`.
+  - `it_admin_may_call_an_interpreter_in_a_conference`: IT admin calls the CEO and an interpreter; 201, `kind == "group"`.
+  - `a_one_to_one_call_from_the_menu_between_staff_who_cannot_chat`: IT admin calls an interpreter alone with `user_ids: [interpreter]`; 201, `kind == "direct"`; the interpreter's join gets a token. Their chat `POST /messages` stays refused (chat unchanged).
+  - `it_admin_cannot_call_with_a_patient`: IT admin plus the manager's assigned patient gives 403 `refused_user_ids == [portal login]`; manager plus that patient plus IT admin gives `refused_user_ids == [it_admin]`.
+  - `an_inactive_colleague_is_refused`: a deactivated colleague next to an active one gives 403 listing the deactivated id only.
+  - Unit test in `access.rs`: `a_staff_role_without_video_calls_use_may_not_take_part` on the pure role/capability check (no staff role lacks the capability today, so this is the only way to pin the gate).
+  - Plan 1's `it_admin_may_call_the_ceo_but_not_an_interpreter` in `video_calls_api.rs` is updated in this task: the interpreter part now expects 201 (owner's decision). It is the only plan-1 test that changes.
   - `a_closed_cabinet_refuses_staff_not_kept_in_the_chat`: closed cabinet keeping the manager only; manager plus patient plus an assigned interpreter; refused `[interpreter]`. The interpreter calling the same patient alone is refused with `refused_user_ids == [portal login]`.
   - `an_unknown_invitee_is_listed_not_404`: a random UUID next to a colleague gives 403 listing the random id only.
   - `six_people_is_the_limit_at_create`: 5 invitees give 201; 6 give 422 `video_call_too_many_people`.
@@ -123,7 +131,7 @@ Machine rules (from `.superpowers/sdd/2026-12-13-video-calls-1-chat-call/environ
   - Unit test in `calls.rs`: `invitee_lists_are_validated` on `invitees_of`.
 - [ ] Step 2: Gate with the `video_conference_api` and `--lib video::` lines → FAIL.
 - [ ] Step 3: Implement.
-- [ ] Step 4: Gate with all four lines (the `video_calls_api` line must stay green unchanged) → PASS; `cargo fmt --all -- --check`.
+- [ ] Step 4: Gate with all four lines (the `video_calls_api` line must stay green, with only the IT admin test changed as above) → PASS; `cargo fmt --all -- --check`.
 - [ ] Step 5: Commit `feat(video): conference calls with several invitees under one access rule`.
 
 ### Task 2: «Добавить участника», decline and close rules for conferences
@@ -174,7 +182,9 @@ Machine rules (from `.superpowers/sdd/2026-12-13-video-calls-1-chat-call/environ
     - `audit_count(.., "video_call_participant_added") == 1`.
   - `a_direct_call_with_a_third_person_is_no_longer_reused`: after the add, `POST /video-calls` with `user_ids: [patient]` gives 201 with a new id.
   - `only_a_present_staff_member_may_add`: the patient gives 403; an invited staff member who is not present gives 403 `video_call_not_present`; a stranger gives 404.
-  - `adding_a_patient_sets_the_calls_patient_and_checks_every_staff_member`: manager plus interpreter (both assigned) add the patient, giving 200 and the call's `patient_id` set. Manager plus Billing add the patient, giving 403 `refused_user_ids == [billing]` with `patient_id` still NULL and no new participant.
+  - `adding_a_patient_sets_the_calls_patient_and_checks_every_staff_member`: manager plus interpreter (both assigned) add the patient, giving 200 and the call's `patient_id` set. Manager plus Billing add the patient, giving 403 `refused_user_ids == [billing]` with `patient_id` still NULL and no new participant. The same with IT admin instead of Billing.
+  - `staff_who_may_not_talk_with_patients_cannot_be_added_to_a_patient_call`: in a manager↔patient call, adding Billing or IT admin gives 403 `refused_user_ids == [that person]`; adding the CEO gives 200.
+  - `any_colleague_may_be_added_to_a_staff_call`: in an IT admin↔CEO call, adding an interpreter gives 200.
   - `the_seventh_person_cannot_be_added`: 6 participants give 409 `video_call_full`; after one of them declines, the add gives 200.
   - `an_existing_participant_cannot_be_added_again`: 409 `video_call_already_invited`.
   - `adding_to_an_ended_call_is_refused`: 409 `video_call_ended`.
@@ -193,15 +203,21 @@ Machine rules (from `.superpowers/sdd/2026-12-13-video-calls-1-chat-call/environ
 - [ ] Step 4: Gate, all four lines → PASS; `cargo fmt --all -- --check`.
 - [ ] Step 5: Commit `feat(video): add a participant to a running call; decline and leave rules for conferences`.
 
-### Task 3: My recent calls
+### Task 3: My recent calls and the people I can call
 
-The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-peers?search=` (spec addendum, «Список людей для вибору»).
+The chat's `GET /messages/allowed-peers` hides colleagues the chat does not pair, so the picker gets its own source (spec addendum, «Список людей для вибору»).
 
 **Files:**
-- Modify: `crates/server/src/video/calls.rs`, `crates/server/src/audit.rs`
+- Modify: `crates/server/src/video/calls.rs`, `crates/server/src/audit.rs`, `crates/server/src/messages.rs` (the portal-login branch of `load_allowed_peer_rows` extracted as `pub(crate) load_callable_portal_rows(state, auth, search) ` with no behaviour change; the chat keeps calling it)
 - Test: `crates/server/tests/video_conference_api.rs`, unit tests in `calls.rs` and `audit.rs`
 
 **Interfaces — Produces:**
+- `GET /api/v1/video-calls/callable?search=` → 200 `{ "people": [CallablePerson] }`; 503 `video_not_configured`; 403 for a portal login or without `video_calls.use`.
+  - `CallablePerson`: `{ "id", "name", "role", "is_staff", "shared_patients"?: [{ "id", "name", "patient_id" }] }`; no e-mail.
+  - Staff rows: every active non-patient account whose role holds `video_calls.use`, except me.
+  - Portal rows: exactly the chat's portal peers of the caller (same query), with `shared_patients`; none for a role without patient chat.
+  - `search` filters by name (case-insensitive, trimmed, max 100 chars); at most 50 rows ordered by name.
+- `audit::ROUTINE_READ_ROUTE_SUFFIXES` gains `"/video-calls/callable"` (queried while typing).
 - `GET /api/v1/video-calls/recent` → 200 `{ "calls": [RecentCall] }`; 503 `video_not_configured`; 403 for a portal login or without `video_calls.use`.
 - `RecentCall`: `{ "id", "kind", "created_at", "ended_at": string|null, "outgoing": bool, "outcome": "open"|"answered"|"missed"|"unanswered"|"declined", "duration_seconds": number|null, "people": [{ "user_id", "name", "role", "is_staff" }] }`. `people` = every participant except me, in invitation order.
 - **Rows:**
@@ -227,11 +243,15 @@ The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-
   - `a_call_that_never_rang_is_not_in_the_invitees_list`: created, never joined, closed by the 5-minute rule. The invitee's list is empty; the creator's shows `unanswered`.
   - `a_patient_cannot_read_recent_calls`: 403.
   - `an_erased_patients_calls_leave_the_list`: after `privacy::delete_patient_calls_in_tx` for the patient, the manager's list no longer has that call and still has a colleague call.
-  - Unit tests: `recent_outcome_follows_the_facts` (one case per branch, including "mine and declined"); `audit.rs` `the_recent_calls_read_is_routine`.
+  - `callable_lists_every_staff_member_with_the_capability`: IT admin's list contains the interpreter, the concierge and the CEO (none of whom the chat pairs with IT admin, except the CEO), not IT admin itself and not a deactivated colleague.
+  - `callable_never_lists_patients_the_caller_may_not_call`: the manager sees the assigned patient's login with `shared_patients`, not an unassigned patient; Billing and IT admin see no portal login at all.
+  - `callable_search_filters_by_name`: a name fragment returns only matching rows.
+  - `a_patient_cannot_read_callable`: 403.
+  - Unit tests: `recent_outcome_follows_the_facts` (one case per branch, including "mine and declined"); `audit.rs` `the_recent_calls_read_is_routine` and `the_callable_read_is_routine`.
 - [ ] Step 2: Gate (`video_conference_api`, `--lib video::`, plus `-p gmed-server --lib audit::`) → FAIL.
 - [ ] Step 3: Implement.
 - [ ] Step 4: Gate, all lines → PASS; `cargo fmt --all -- --check`; clippy.
-- [ ] Step 5: Commit `feat(video): my 30 most recent calls with outcome and length`.
+- [ ] Step 5: Commit `feat(video): my 30 most recent calls and the people I can call`.
 
 ### Task 4: Browser core for conferences
 
@@ -247,6 +267,7 @@ The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-
   - `createVideoCall(input: { userIds: string[]; patientId?: string | null }): Promise<VideoCall>` posts `{ user_ids, patient_id }`;
   - `addVideoCallParticipant(callId: string, input: { userId: string; patientId?: string | null }): Promise<VideoCall>`;
   - `type RecentVideoCall` mirroring `RecentCall`, and `fetchRecentVideoCalls(): Promise<RecentVideoCall[]>` (`cache: "no-store"`);
+  - `type CallablePerson` mirroring Task 3, and `fetchCallablePeople(search: string): Promise<CallablePerson[]>`;
   - `refusedUserIds(error: unknown): string[]`, reading `body.refused_user_ids` of a 403 `video_call_invitees_not_allowed`, otherwise `[]`.
 - `call-store.ts`:
   - `VideoCallApi` gains `addVideoCallParticipant`;
@@ -319,7 +340,7 @@ The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-
   - `frontend/src/components/nav-panel.tsx`, `frontend/src/components/command-palette.tsx`;
   - `frontend/src/lib/i18n/index.ts`, `ru.ts`, `de.ts`.
 
-**Interfaces — Consumes:** Task 4; `fetchAllowedPeers(searchTerm)` and `UserItem` / `ChatSharedPatient` from `frontend/src/pages/chat/data/chat-api.ts` and `pages/chat/model/types.ts`.
+**Interfaces — Consumes:** Task 4 (`fetchCallablePeople(search)`, `CallablePerson`). The chat's `fetchAllowedPeers` is not used: it hides colleagues the chat does not pair.
 
 **Interfaces — Produces:**
 - **Route rule** in `STAFF_ROUTE_RULES`, placed directly after `chat`:
@@ -329,11 +350,11 @@ The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-
   - i18n `nav_video_calls`: ru «Видеозвонки», de «Videoanrufe».
 - `model.ts`:
   - `type PickedPerson = { userId: string; isPortal: boolean; patientId: string | null }`;
-  - `canPick(selected: PickedPerson[], candidate: UserItem, mode: "many" | "one"): boolean` (at most 5 in `many`, 1 in `one`; never a second portal login);
+  - `canPick(selected: PickedPerson[], candidate: CallablePerson, mode: "many" | "one"): boolean` (at most 5 in `many`, 1 in `one`; never a second portal login);
   - `formatCallLength(seconds: number): string` (`m:ss` under an hour, else `h:mm:ss`);
   - `outcomeWord(call: RecentVideoCall, texts: VideoCallStaffTexts): string | null` (`null` for `answered`, which shows the length instead).
 - **`VideoCallPeoplePickerView`** (presentational, all state in props, so `renderToStaticMarkup` tests can set it):
-  - props `{ mode: "many" | "one"; texts: VideoCallStaffTexts; lang: "ru" | "de"; people: UserItem[]; selected: PickedPerson[]; refused: string[]; patientRequired: boolean; search: string; submitLabel: string; busy: boolean; onSearch(value: string): void; onToggle(person: UserItem): void; onPatient(userId: string, patientId: string): void; onSubmit(): void }`;
+  - props `{ mode: "many" | "one"; texts: VideoCallStaffTexts; lang: "ru" | "de"; people: CallablePerson[]; selected: PickedPerson[]; refused: string[]; patientRequired: boolean; search: string; submitLabel: string; busy: boolean; onSearch(value: string): void; onToggle(person: CallablePerson): void; onPatient(userId: string, patientId: string): void; onSubmit(): void }`;
   - search box (label «Поиск»);
   - each person a row with a checkbox, the name and the role word (`formatRoleLabel`). A row that `canPick` refuses is disabled unless it is already ticked;
   - a ticked portal login with more than one `shared_patients` gets a «Пациент» select, marked invalid while `patientRequired`;
@@ -341,7 +362,7 @@ The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-
   - the submit button is filled (default variant) and disabled without a choice or while `busy`.
 - **`VideoCallPeoplePicker`**: the stateful wrapper.
   - props `{ mode; texts; lang; excludeUserIds: string[]; refused: string[]; patientRequired: boolean; submitLabel; busy; onSubmit(selection: { userIds: string[]; patientId: string | null }): void }`;
-  - it holds `search` and `selected`, and calls `fetchAllowedPeers(search)` 250 ms after typing stops, dropping `excludeUserIds`.
+  - it holds `search` and `selected`, and calls `fetchCallablePeople(search)` 250 ms after typing stops, dropping `excludeUserIds`.
 - **`NewCallDialog`**: title «Новый звонок», the picker in `many` mode, `submitLabel` «Позвонить».
   - On submit it calls `actions.startCall({ userIds, patientId })` and closes; the pre-join opens.
   - **403 `video_call_invitees_not_allowed`:** the dialog stays open with `refused = refusedUserIds(error)`.
@@ -433,12 +454,12 @@ The people picker needs no new endpoint: it reads `GET /api/v1/messages/allowed-
 - [ ] Step 4: Documentation (Ukrainian).
   - `video-calls_ua.md`:
     - «Що це і хто кому може подзвонити»: conferences, the one access rule, one patient per call.
-    - «Частини системи»: new routes `POST /video-calls/{id}/participants` and `GET /video-calls/recent`, the page `/video-calls`, the picker source.
+    - «Частини системи»: new routes `POST /video-calls/{id}/participants`, `GET /video-calls/recent` and `GET /video-calls/callable`, the page `/video-calls`; colleagues call any colleague (owner's decision), patients only by the chat rule.
     - «Життя дзвінка»: decline in a conference, close on the last leave, «Добавить участника».
     - «Ліміти»: 5 invitees at create, 6 non-declined at add.
     - «Що буде далі»: renumbered as in the spec.
     - New section «Проба 3 (локально, конференція)» with what Part A and Part B proved and what was not checked.
-  - RBAC matrix: one sentence that the menu item «Видеозвонки» (`/video-calls`) follows `video_calls.use`; no new capability.
+  - RBAC matrix: one sentence that the menu item «Видеозвонки» (`/video-calls`) follows `video_calls.use`, and that staff ↔ staff calls need only `video_calls.use` on both sides (no chat role pairs) while calls with a patient follow the chat's patient rule; no new capability.
   - `00_source-of-truth_ua.md`: a 2026-12-14 row: the owner's change (menu, conferences up to 6 people, add participant, recent calls), link to the architecture note.
   - Check the links.
 - [ ] Step 5: Commit `feat(video): three-browser conference run; docs for the calls menu and conferences` (spec and docs only; the WSL stack files are not in the repository).
