@@ -4455,7 +4455,23 @@ async fn load_allowed_peer_rows(
             "Failed to load allowed chat peers",
         )
     })?;
+    rows.extend(load_callable_portal_rows(state, auth, search_pattern).await?);
+    Ok(rows)
+}
 
+/// The portal logins a staff member may chat with (and so call): the
+/// patients' logins of every active patient both are assigned to, minus
+/// a guardian whose child came of age and a patient the staff member's view
+/// rules deny; none for a role without patient chat. Rows carry
+/// `patient_id, id, name, email, role`; `search_pattern` is an ILIKE
+/// pattern on name or e-mail (`%%` for all). Shared by the chat's peer list
+/// and the video call picker (`GET /video-calls/callable`).
+pub(crate) async fn load_callable_portal_rows(
+    state: &AppState,
+    auth: &AuthUser,
+    search_pattern: &str,
+) -> Result<Vec<sqlx::postgres::PgRow>, axum::response::Response> {
+    let mut rows = Vec::new();
     if can_have_patient_chat(auth.role) {
         let today = crate::app_time::today();
         let view_scope = super::patients::load_patient_view_rule_scope(state, auth).await?;
@@ -4513,8 +4529,23 @@ async fn load_allowed_peer_rows(
             }
         }
     }
-
     Ok(rows)
+}
+
+/// `shared_patients` of the chat's peer list for the portal login
+/// `portal_user_id`: the active patients `staff_auth` shares with it and may
+/// open (`[{ id, name, patient_id }]`).
+pub(crate) async fn shared_patients_of_portal(
+    state: &AppState,
+    staff_auth: &AuthUser,
+    portal_user_id: Uuid,
+) -> Result<Vec<Value>, axum::response::Response> {
+    let shared =
+        load_shared_active_patients_for_staff_and_portal(state, staff_auth, portal_user_id).await?;
+    Ok(match shared_patients_json(&shared) {
+        Value::Array(items) => items,
+        _ => Vec::new(),
+    })
 }
 
 fn rows_to_peer_json(rows: Vec<sqlx::postgres::PgRow>) -> Vec<serde_json::Value> {

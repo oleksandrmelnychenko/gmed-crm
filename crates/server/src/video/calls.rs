@@ -6,7 +6,7 @@
 
 use axum::{
     Extension, Json, Router,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::Row;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -38,6 +38,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/video-calls", post(create_call))
         .route("/video-calls/active", get(active_calls))
+        .route("/video-calls/recent", get(recent_calls))
+        .route("/video-calls/callable", get(callable_people))
         .route("/video-calls/{call_id}", get(get_call))
         .route("/video-calls/{call_id}/join", post(join_call))
         .route("/video-calls/{call_id}/participants", post(add_participant))
@@ -623,6 +625,306 @@ async fn active_calls(
     Ok(Json(json!({ "calls": calls })).into_response())
 }
 
+/// The facts one row of my recent calls is worded from, for me.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecentFacts {
+    pub open: bool,
+    pub i_created: bool,
+    /// A staff member joined, so the invitees were rung.
+    pub rang: bool,
+    /// I had a presence row.
+    pub i_entered: bool,
+    pub i_declined: bool,
+    pub end_reason: Option<EndReason>,
+    /// Distinct people who were ever in the call.
+    pub people_ever: i64,
+}
+
+/// `outcome` of a recent call for me (spec addendum, «Мої останні
+/// дзвінки»), by the facts rather than the close reason; the first match
+/// wins.
+pub fn recent_outcome(facts: &RecentFacts) -> &'static str {
+    if facts.open {
+        "open"
+    } else if (facts.i_declined && !facts.i_entered)
+        || (facts.i_created && facts.end_reason == Some(EndReason::Declined))
+    {
+        "declined"
+    } else if !facts.i_created && facts.rang && !facts.i_entered && !facts.i_declined {
+        "missed"
+    } else if facts.i_created && facts.people_ever < 2 {
+        "unanswered"
+    } else {
+        "answered"
+    }
+}
+
+/// How many recent calls `GET /video-calls/recent` lists.
+const RECENT_CALLS: i64 = 30;
+
+/// One other participant of a recent call.
+#[derive(Debug, Clone, Serialize)]
+struct RecentPerson {
+    user_id: Uuid,
+    name: String,
+    role: String,
+    is_staff: bool,
+}
+
+/// One row of `GET /video-calls/recent`, worded for the reader.
+#[derive(Debug, Clone, Serialize)]
+struct RecentCall {
+    id: Uuid,
+    kind: String,
+    created_at: DateTime<Utc>,
+    ended_at: Option<DateTime<Utc>>,
+    outgoing: bool,
+    outcome: &'static str,
+    duration_seconds: Option<i64>,
+    people: Vec<RecentPerson>,
+}
+
+/// `GET /video-calls/recent`: my 30 most recent calls, newest first. Only
+/// calls I take part in, and of those only the ones I created, that rang or
+/// that I was in: a call closed before it rang is not an invitee's. An open
+/// call I no longer read ([`reads_open_call`]) is left out, as in `/active`.
+async fn recent_calls(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+) -> Result<Response, Response> {
+    configured(&state)?;
+    auth.require_capability(Capability::VideoCallsUse)?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {CALL_COLUMNS},
+                me.declined_at IS NOT NULL AS i_declined,
+                EXISTS (SELECT 1 FROM video_call_presence pr
+                        WHERE pr.call_id = c.id AND pr.user_id = $1) AS i_entered,
+                (SELECT count(DISTINCT pr.user_id) FROM video_call_presence pr
+                 WHERE pr.call_id = c.id) AS people_ever,
+                (SELECT floor(EXTRACT(EPOCH FROM (
+                            (SELECT max(pr.left_at) FROM video_call_presence pr
+                             WHERE pr.call_id = c.id)
+                          - (SELECT firsts.first_join FROM (
+                                 SELECT min(pr.joined_at) AS first_join
+                                 FROM video_call_presence pr
+                                 WHERE pr.call_id = c.id
+                                 GROUP BY pr.user_id
+                                 ORDER BY first_join
+                                 OFFSET 1 LIMIT 1) firsts))))::bigint) AS talk_seconds
+         FROM video_calls c
+         JOIN video_call_participants me ON me.call_id = c.id AND me.user_id = $1
+         WHERE c.created_by = $1
+            OR c.staff_joined_at IS NOT NULL
+            OR EXISTS (SELECT 1 FROM video_call_presence pr
+                       WHERE pr.call_id = c.id AND pr.user_id = $1)
+         ORDER BY c.created_at DESC, c.id
+         LIMIT $2"
+    )))
+    .bind(auth.user_id)
+    .bind(RECENT_CALLS)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load recent video calls"))?;
+
+    let mut listed = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let call = call_from_row(row);
+        if reads_open_call(&state, &call, &auth).await? {
+            listed.push((call, row));
+        }
+    }
+    let call_ids: Vec<Uuid> = listed.iter().map(|(call, _)| call.id).collect();
+    let people_rows = sqlx::query(
+        r#"SELECT p.call_id, p.user_id, u.name, u.role
+           FROM video_call_participants p
+           JOIN users u ON u.id = p.user_id
+           WHERE p.call_id = ANY($1) AND p.user_id <> $2
+           ORDER BY p.call_id, p.invited_at, p.user_id"#,
+    )
+    .bind(&call_ids)
+    .bind(auth.user_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load recent video call people"))?;
+    let mut people: HashMap<Uuid, Vec<RecentPerson>> = HashMap::new();
+    for row in &people_rows {
+        let role: String = row.get("role");
+        people
+            .entry(row.get("call_id"))
+            .or_default()
+            .push(RecentPerson {
+                user_id: row.get("user_id"),
+                name: row.get("name"),
+                is_staff: Role::parse(&role).is_some_and(counts_as_staff),
+                role,
+            });
+    }
+
+    let calls: Vec<RecentCall> = listed
+        .into_iter()
+        .map(|(call, row)| {
+            let facts = RecentFacts {
+                open: call.is_open(),
+                i_created: call.created_by == Some(auth.user_id),
+                rang: call.staff_joined_at.is_some(),
+                i_entered: row.get("i_entered"),
+                i_declined: row.get("i_declined"),
+                end_reason: call.end_reason,
+                people_ever: row.get("people_ever"),
+            };
+            let outcome = recent_outcome(&facts);
+            RecentCall {
+                id: call.id,
+                kind: call.kind,
+                created_at: call.created_at,
+                ended_at: call.ended_at,
+                outgoing: facts.i_created,
+                outcome,
+                duration_seconds: if outcome == "answered" {
+                    // NULL without a second person or a leave time.
+                    row.get::<Option<i64>, _>("talk_seconds")
+                        .map(|seconds| seconds.max(0))
+                } else {
+                    None
+                },
+                people: people.remove(&call.id).unwrap_or_default(),
+            }
+        })
+        .collect();
+    Ok(Json(json!({ "calls": calls })).into_response())
+}
+
+/// How many people `GET /video-calls/callable` returns at most.
+const CALLABLE_LIMIT: usize = 50;
+/// The longest search the picker sends, in characters.
+const CALLABLE_SEARCH_CHARS: usize = 100;
+
+#[derive(Debug, Deserialize)]
+struct CallableQuery {
+    #[serde(default)]
+    search: Option<String>,
+}
+
+/// One person of the call picker; no e-mail.
+#[derive(Debug, Clone, Serialize)]
+struct CallablePerson {
+    id: Uuid,
+    name: String,
+    role: String,
+    is_staff: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared_patients: Option<Vec<serde_json::Value>>,
+}
+
+/// The search of the picker: trimmed, at most 100 characters.
+fn callable_search(raw: Option<&str>) -> String {
+    raw.unwrap_or_default()
+        .trim()
+        .chars()
+        .take(CALLABLE_SEARCH_CHARS)
+        .collect()
+}
+
+/// An ILIKE pattern matching `search` as plain text anywhere in the value.
+fn contains_pattern(search: &str) -> String {
+    let mut pattern = String::with_capacity(search.len() + 2);
+    pattern.push('%');
+    for character in search.chars() {
+        if matches!(character, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    pattern.push('%');
+    pattern
+}
+
+/// `GET /video-calls/callable?search=` (spec addendum, «Список людей для
+/// вибору»): every active colleague whose role holds `video_calls.use`
+/// (colleagues call any colleague, owner 14.12.2026), and exactly the portal
+/// logins the chat gives me, with the patients we share. Search by name
+/// only; at most 50 rows by name. A closed cabinet or a restricted record is
+/// not known here: the create or add request refuses such a person.
+async fn callable_people(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Query(query): Query<CallableQuery>,
+) -> Result<Response, Response> {
+    configured(&state)?;
+    auth.require_capability(Capability::VideoCallsUse)?;
+    let search = callable_search(query.search.as_deref());
+
+    let video_roles: Vec<String> = gmed_domain::access::capabilities::STAFF_ROLES
+        .iter()
+        .copied()
+        .filter(|role| role.can(Capability::VideoCallsUse))
+        .filter_map(crate::access::role_db_name)
+        .map(str::to_string)
+        .collect();
+    let staff_rows = sqlx::query(
+        r#"SELECT id, name, role
+           FROM users
+           WHERE is_active
+             AND id <> $1
+             AND role <> 'patient'
+             AND role = ANY($2)
+             AND ($3 = '' OR name ILIKE $4)
+           ORDER BY name, id
+           LIMIT $5"#,
+    )
+    .bind(auth.user_id)
+    .bind(&video_roles)
+    .bind(&search)
+    .bind(contains_pattern(&search))
+    .bind(i64::try_from(CALLABLE_LIMIT).unwrap_or(i64::MAX))
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| failed(error, "load callable staff"))?;
+    let mut people: Vec<CallablePerson> = staff_rows
+        .iter()
+        .map(|row| CallablePerson {
+            id: row.get("id"),
+            name: row.get("name"),
+            role: row.get("role"),
+            is_staff: true,
+            shared_patients: None,
+        })
+        .collect();
+
+    // The chat's own portal peers (its search also matches the e-mail, so
+    // all of them are read and filtered by name here).
+    let needle = search.to_lowercase();
+    for row in messages::load_callable_portal_rows(&state, &auth, "%%").await? {
+        let Ok(id) = row.try_get::<Uuid, _>("id") else {
+            continue;
+        };
+        let name = row.try_get::<String, _>("name").unwrap_or_default();
+        if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+            continue;
+        }
+        let shared = messages::shared_patients_of_portal(&state, &auth, id).await?;
+        // A login without a patient I may open is not mine to call.
+        if shared.is_empty() {
+            continue;
+        }
+        people.push(CallablePerson {
+            id,
+            name,
+            role: row.try_get::<String, _>("role").unwrap_or_default(),
+            is_staff: false,
+            shared_patients: Some(shared),
+        });
+    }
+    people.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.id.cmp(&b.id))
+    });
+    people.truncate(CALLABLE_LIMIT);
+    Ok(Json(json!({ "people": people })).into_response())
+}
+
 /// Whether `auth` still reads `call`: an ended call is history every
 /// participant reads; an open one only while the access rule holds
 /// ([`access::participant_may_stay`]), so a person who lost the right does
@@ -1198,5 +1500,84 @@ mod tests {
             invitees_of(&long_with_caller, None, caller),
             Err("video_call_invalid_invitees")
         );
+    }
+
+    #[test]
+    fn recent_outcome_follows_the_facts() {
+        let ended = RecentFacts {
+            open: false,
+            i_created: false,
+            rang: true,
+            i_entered: true,
+            i_declined: false,
+            end_reason: Some(EndReason::Completed),
+            people_ever: 2,
+        };
+        let case = |change: fn(&mut RecentFacts)| {
+            let mut facts = ended;
+            change(&mut facts);
+            recent_outcome(&facts)
+        };
+
+        // 1. Open wins over everything.
+        assert_eq!(
+            case(|f| {
+                f.open = true;
+                f.end_reason = None;
+                f.i_declined = true;
+                f.i_entered = false;
+            }),
+            "open"
+        );
+        // 2. I declined and never entered.
+        assert_eq!(
+            case(|f| {
+                f.i_declined = true;
+                f.i_entered = false;
+                f.people_ever = 0;
+            }),
+            "declined"
+        );
+        // 2. Mine and it ended declined.
+        assert_eq!(
+            case(|f| {
+                f.i_created = true;
+                f.end_reason = Some(EndReason::Declined);
+                f.people_ever = 1;
+            }),
+            "declined"
+        );
+        // 3. Not mine, it rang, I never entered nor declined.
+        assert_eq!(
+            case(|f| {
+                f.i_entered = false;
+                f.end_reason = Some(EndReason::Missed);
+                f.people_ever = 1;
+            }),
+            "missed"
+        );
+        // ...even when two others talked.
+        assert_eq!(case(|f| f.i_entered = false), "missed");
+        // 4. Mine and never two people in it.
+        assert_eq!(
+            case(|f| {
+                f.i_created = true;
+                f.end_reason = Some(EndReason::Missed);
+                f.people_ever = 1;
+            }),
+            "unanswered"
+        );
+        assert_eq!(
+            case(|f| {
+                f.i_created = true;
+                f.rang = false;
+                f.i_entered = false;
+                f.people_ever = 0;
+            }),
+            "unanswered"
+        );
+        // 5. Otherwise answered, for the caller and for an invitee.
+        assert_eq!(case(|f| f.i_created = true), "answered");
+        assert_eq!(case(|_| {}), "answered");
     }
 }

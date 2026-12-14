@@ -133,6 +133,10 @@ const ROUTINE_READ_ROUTE_SUFFIXES: &[&str] = &[
     "/stats/leads/by-status",
     "/users/online",
     "/video-calls/active",
+    // «Видеозвонки» re-reads my recent calls on every call event, and the
+    // people picker reads the callable list while the user types.
+    "/video-calls/recent",
+    "/video-calls/callable",
     // The call screen re-reads its call every 10 s while it rings or waits.
     // Matched against the route template, so only the read of the call itself.
     "/video-calls/{call_id}",
@@ -744,6 +748,44 @@ mod tests {
         assert!(!is_routine_background_read(
             &Method::POST,
             "/api/v1/video-calls/active",
+            200
+        ));
+    }
+
+    #[test]
+    fn the_recent_calls_read_is_routine() {
+        assert!(is_routine_background_read(
+            &Method::GET,
+            "/api/v1/video-calls/recent",
+            200
+        ));
+        assert!(!is_routine_background_read(
+            &Method::GET,
+            "/api/v1/video-calls/recent",
+            403
+        ));
+        assert!(!is_routine_background_read(
+            &Method::POST,
+            "/api/v1/video-calls/recent",
+            200
+        ));
+    }
+
+    #[test]
+    fn the_callable_read_is_routine() {
+        assert!(is_routine_background_read(
+            &Method::GET,
+            "/api/v1/video-calls/callable",
+            200
+        ));
+        assert!(!is_routine_background_read(
+            &Method::GET,
+            "/api/v1/video-calls/callable",
+            403
+        ));
+        assert!(!is_routine_background_read(
+            &Method::POST,
+            "/api/v1/video-calls/callable",
             200
         ));
     }

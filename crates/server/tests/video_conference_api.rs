@@ -1671,3 +1671,446 @@ async fn the_initiator_cancelling_before_anyone_joined_closes_the_call_at_once()
         1
     );
 }
+
+// --- Task 3: my recent calls and the people I can call ----------------------
+
+/// `GET /video-calls/recent` of `bearer`, expecting 200.
+async fn recent_of(app: &Router, bearer: &str) -> Vec<Value> {
+    let (status, body) = call_api(app, "GET", "/recent", bearer, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["calls"].as_array().expect("calls").clone()
+}
+
+/// The row of `call_id` in a recent list.
+fn recent_row(calls: &[Value], call_id: Uuid) -> &Value {
+    calls
+        .iter()
+        .find(|call| call["id"] == json!(call_id))
+        .unwrap_or_else(|| panic!("{call_id} in {calls:?}"))
+}
+
+fn ids_of(rows: &[Value], key: &str) -> Vec<Uuid> {
+    rows.iter()
+        .map(|row| Uuid::parse_str(row[key].as_str().unwrap()).unwrap())
+        .collect()
+}
+
+/// `GET /video-calls/callable?search=` of `bearer`, expecting 200.
+async fn callable_of(app: &Router, bearer: &str, search: &str) -> Vec<Value> {
+    let path = format!("/callable?search={search}");
+    let (status, body) = call_api(app, "GET", &path, bearer, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["people"].as_array().expect("people").clone()
+}
+
+/// A closed call written straight into the tables: `creator` invited
+/// `others` at `created_at`; nobody ever connected.
+async fn seed_closed_call(
+    pool: &PgPool,
+    creator: Uuid,
+    others: &[Uuid],
+    created_at: chrono::DateTime<Utc>,
+) -> Uuid {
+    let call_id: Uuid = sqlx::query_scalar(
+        r#"INSERT INTO video_calls (room_name, kind, created_by, created_at, ended_at, end_reason)
+           VALUES ($1, $2, $3, $4, $4 + interval '5 minutes', 'missed')
+           RETURNING id"#,
+    )
+    .bind(lifecycle::new_room_name())
+    .bind(if others.len() == 1 { "direct" } else { "group" })
+    .bind(creator)
+    .bind(created_at)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let mut people = vec![creator];
+    people.extend(others);
+    sqlx::query(
+        r#"INSERT INTO video_call_participants (call_id, user_id, invited_by, invited_at)
+           SELECT $1, person, $2, $3 FROM UNNEST($4::uuid[]) AS person"#,
+    )
+    .bind(call_id)
+    .bind(creator)
+    .bind(created_at)
+    .bind(&people)
+    .execute(pool)
+    .await
+    .unwrap();
+    call_id
+}
+
+#[tokio::test]
+async fn recent_lists_only_my_calls_newest_first_up_to_30() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (manager, manager_bearer) = colleague(&test, "recent-30", "patient_manager").await;
+    let (ceo, _) = colleague(&test, "recent-30", "ceo").await;
+    let (concierge, _) = colleague(&test, "recent-30", "concierge").await;
+    let (interpreter, _) = colleague(&test, "recent-30", "interpreter").await;
+
+    let start = Utc::now() - chrono::Duration::days(1);
+    let mut mine = Vec::new();
+    for minute in 0..31 {
+        let at = start + chrono::Duration::minutes(minute);
+        mine.push(seed_closed_call(&test.pool, manager, &[ceo], at).await);
+    }
+    // The newest call of all is between two others.
+    let others = seed_closed_call(
+        &test.pool,
+        concierge,
+        &[interpreter],
+        start + chrono::Duration::hours(2),
+    )
+    .await;
+
+    let calls = recent_of(&test.app, &manager_bearer).await;
+    assert_eq!(calls.len(), 30, "{calls:?}");
+    let expected: Vec<Uuid> = mine.iter().rev().take(30).copied().collect();
+    assert_eq!(ids_of(&calls, "id"), expected);
+    assert!(!ids_of(&calls, "id").contains(&mine[0]));
+    assert!(!ids_of(&calls, "id").contains(&others));
+    let newest = &calls[0];
+    assert_eq!(newest["kind"], "direct");
+    assert_eq!(newest["outgoing"], true);
+    assert_eq!(newest["outcome"], "unanswered");
+    assert_eq!(newest["duration_seconds"], Value::Null);
+    assert!(newest["ended_at"].is_string(), "{newest}");
+    assert_eq!(
+        ids_of(newest["people"].as_array().unwrap(), "user_id"),
+        vec![ceo]
+    );
+}
+
+#[tokio::test]
+async fn recent_words_each_persons_outcome_from_the_facts() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (a, a_bearer) = colleague(&test, "recent-words", "patient_manager").await;
+    let (b, b_bearer) = colleague(&test, "recent-words", "ceo").await;
+    let (c, c_bearer) = colleague(&test, "recent-words", "concierge").await;
+    let (d, d_bearer) = colleague(&test, "recent-words", "interpreter").await;
+    let (e, e_bearer) = colleague(&test, "recent-words", "billing").await;
+
+    // A calls B, C and D: A and B talk, C never answers, D declines.
+    let conference = started_call(&test, &a_bearer, &[b, c, d]).await;
+    assert_eq!(
+        post_action(&test.app, &d_bearer, conference, "decline").await,
+        StatusCode::NO_CONTENT
+    );
+    let talk_start = Utc::now() - chrono::Duration::minutes(3);
+    for (user, offset) in [(a, 0), (b, 10)] {
+        assert!(
+            lifecycle::record_join(
+                &test.state,
+                conference,
+                user,
+                &session_of(user),
+                talk_start + chrono::Duration::seconds(offset),
+            )
+            .await
+            .unwrap()
+        );
+    }
+    lifecycle::record_leave(
+        &test.state,
+        conference,
+        b,
+        Some(&session_of(b)),
+        talk_start + chrono::Duration::seconds(90),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        post_action(&test.app, &a_bearer, conference, "end").await,
+        StatusCode::NO_CONTENT
+    );
+
+    // A's second call: nobody answers.
+    let lonely = started_call(&test, &a_bearer, &[e]).await;
+    assert_eq!(
+        post_action(&test.app, &a_bearer, lonely, "end").await,
+        StatusCode::NO_CONTENT
+    );
+
+    let for_a = recent_of(&test.app, &a_bearer).await;
+    assert_eq!(ids_of(&for_a, "id"), vec![lonely, conference]);
+    let row = recent_row(&for_a, conference);
+    assert_eq!(row["kind"], "group");
+    assert_eq!(row["outgoing"], true);
+    assert_eq!(row["outcome"], "answered");
+    let duration = row["duration_seconds"].as_i64().expect("duration");
+    assert!(duration > 0, "{row}");
+    assert_eq!(
+        users(&ids_of(row["people"].as_array().unwrap(), "user_id")),
+        users(&[b, c, d])
+    );
+    for person in row["people"].as_array().unwrap() {
+        assert_eq!(person["is_staff"], true, "{person}");
+        assert!(person["name"].is_string() && person["role"].is_string());
+        assert!(person.get("email").is_none(), "{person}");
+    }
+    let row = recent_row(&for_a, lonely);
+    assert_eq!(row["outcome"], "unanswered");
+    assert_eq!(row["duration_seconds"], Value::Null);
+    assert_eq!(row["outgoing"], true);
+
+    let for_b = recent_of(&test.app, &b_bearer).await;
+    let row = recent_row(&for_b, conference);
+    assert_eq!(row["outcome"], "answered");
+    assert_eq!(row["outgoing"], false);
+    assert_eq!(row["duration_seconds"].as_i64(), Some(duration));
+    assert_eq!(
+        users(&ids_of(row["people"].as_array().unwrap(), "user_id")),
+        users(&[a, c, d])
+    );
+
+    let for_c = recent_of(&test.app, &c_bearer).await;
+    assert_eq!(recent_row(&for_c, conference)["outcome"], "missed");
+    assert_eq!(
+        recent_row(&for_c, conference)["duration_seconds"],
+        Value::Null
+    );
+    let for_d = recent_of(&test.app, &d_bearer).await;
+    assert_eq!(recent_row(&for_d, conference)["outcome"], "declined");
+    let for_e = recent_of(&test.app, &e_bearer).await;
+    assert_eq!(recent_row(&for_e, lonely)["outcome"], "missed");
+}
+
+#[tokio::test]
+async fn a_call_that_never_rang_is_not_in_the_invitees_list() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (_, manager_bearer) = colleague(&test, "recent-quiet", "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(&test, "recent-quiet", "ceo").await;
+    let (status, created) = create_with(&test.app, &manager_bearer, &[ceo], None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    let created_at: chrono::DateTime<Utc> =
+        sqlx::query_scalar("SELECT created_at FROM video_calls WHERE id = $1")
+            .bind(call_id)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+    reconcile::reconcile_open_calls(
+        &test.state,
+        created_at + chrono::Duration::minutes(5) + chrono::Duration::seconds(1),
+    )
+    .await;
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("missed".to_string()))
+    );
+
+    assert!(recent_of(&test.app, &ceo_bearer).await.is_empty());
+    let mine = recent_of(&test.app, &manager_bearer).await;
+    assert_eq!(ids_of(&mine, "id"), vec![call_id]);
+    assert_eq!(mine[0]["outcome"], "unanswered");
+}
+
+#[tokio::test]
+async fn a_patient_cannot_read_recent_calls() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "recent-portal").await;
+    let (status, body) =
+        call_api(&test.app, "GET", "/recent", &case.portal_bearer, None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn an_erased_patients_calls_leave_the_list() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "recent-erased").await;
+    let (ceo, _) = colleague(&test, "recent-erased", "ceo").await;
+    let (status, with_patient) =
+        create_with(&test.app, &case.manager_bearer, &[case.portal], None).await;
+    assert_eq!(status, StatusCode::CREATED, "{with_patient}");
+    let with_patient = call_id_of(&with_patient);
+    let (status, colleagues) = create_with(&test.app, &case.manager_bearer, &[ceo], None).await;
+    assert_eq!(status, StatusCode::CREATED, "{colleagues}");
+    let colleagues = call_id_of(&colleagues);
+    let before = recent_of(&test.app, &case.manager_bearer).await;
+    assert_eq!(
+        users(&ids_of(&before, "id")),
+        users(&[with_patient, colleagues])
+    );
+    assert_eq!(recent_row(&before, colleagues)["outcome"], "open");
+
+    let mut tx = test.pool.begin().await.unwrap();
+    gmed_server::video::privacy::delete_patient_calls_in_tx(&mut tx, case.patient)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let after = recent_of(&test.app, &case.manager_bearer).await;
+    assert_eq!(ids_of(&after, "id"), vec![colleagues]);
+}
+
+#[tokio::test]
+async fn a_participant_who_lost_access_no_longer_sees_the_open_call_in_recent() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "recent-lost").await;
+    let (interpreter, interpreter_bearer) =
+        assigned(&test, &case, "recent-lost", "interpreter").await;
+    let call_id = started_call(&test, &case.manager_bearer, &[case.portal, interpreter]).await;
+    let listed = recent_of(&test.app, &interpreter_bearer).await;
+    assert_eq!(recent_row(&listed, call_id)["outcome"], "open");
+
+    revoke_assignment(&test.pool, case.patient, interpreter).await;
+    let listed = recent_of(&test.app, &interpreter_bearer).await;
+    assert!(!ids_of(&listed, "id").contains(&call_id), "{listed:?}");
+
+    // Once closed, the call is history every participant reads.
+    assert_eq!(
+        post_action(&test.app, &case.manager_bearer, call_id, "end").await,
+        StatusCode::NO_CONTENT
+    );
+    let listed = recent_of(&test.app, &interpreter_bearer).await;
+    assert_eq!(recent_row(&listed, call_id)["outcome"], "missed");
+}
+
+#[tokio::test]
+async fn callable_lists_every_staff_member_with_the_capability() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let tag = unique_tag("callable-staff");
+    let it_admin = seed_user(&test.pool, &tag, "it_admin").await;
+    let it_admin_bearer = sign_in(&test.pool, it_admin, "it_admin").await;
+    let interpreter = seed_user(&test.pool, &tag, "interpreter").await;
+    let concierge = seed_user(&test.pool, &tag, "concierge").await;
+    let ceo = seed_user(&test.pool, &tag, "ceo").await;
+    let gone = seed_user(&test.pool, &format!("{tag}-gone"), "interpreter").await;
+    sqlx::query("UPDATE users SET is_active = false WHERE id = $1")
+        .bind(gone)
+        .execute(&test.pool)
+        .await
+        .unwrap();
+
+    let people = callable_of(&test.app, &it_admin_bearer, &tag).await;
+    assert_eq!(
+        ids_of(&people, "id"),
+        vec![ceo, concierge, interpreter],
+        "{people:?}"
+    );
+    for person in &people {
+        assert_eq!(person["is_staff"], true, "{person}");
+        assert!(person["name"].as_str().unwrap().contains(&tag));
+        assert!(person.get("email").is_none(), "{person}");
+        assert!(person.get("shared_patients").is_none(), "{person}");
+    }
+    assert_eq!(people[1]["role"], "concierge");
+}
+
+#[tokio::test]
+async fn callable_never_lists_patients_the_caller_may_not_call() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let tag = unique_tag("callable-portal");
+    let mine = patient_case(&test, "callable-portal").await;
+    let foreign = patient_case(&test, "callable-portal").await;
+    for (portal, suffix) in [(mine.portal, "mine"), (foreign.portal, "foreign")] {
+        sqlx::query("UPDATE users SET name = $2 WHERE id = $1")
+            .bind(portal)
+            .bind(format!("Portal {tag} {suffix}"))
+            .execute(&test.pool)
+            .await
+            .unwrap();
+    }
+
+    let people = callable_of(&test.app, &mine.manager_bearer, &tag).await;
+    assert_eq!(ids_of(&people, "id"), vec![mine.portal], "{people:?}");
+    let portal = &people[0];
+    assert_eq!(portal["role"], "patient");
+    assert_eq!(portal["is_staff"], false);
+    assert!(portal.get("email").is_none(), "{portal}");
+    let shared = portal["shared_patients"]
+        .as_array()
+        .expect("shared_patients");
+    assert_eq!(ids_of(shared, "id"), vec![mine.patient]);
+    assert!(shared[0]["name"].is_string() && shared[0]["patient_id"].is_string());
+
+    // The search is by name only: the login's e-mail finds nobody.
+    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(mine.portal)
+        .fetch_one(&test.pool)
+        .await
+        .unwrap();
+    let local_part = email.split('@').next().unwrap();
+    assert!(
+        callable_of(&test.app, &mine.manager_bearer, local_part)
+            .await
+            .is_empty()
+    );
+
+    // Billing and IT admin never get a portal login, even when assigned.
+    for role in ["billing", "it_admin"] {
+        let (_, bearer) = assigned(&test, &mine, "callable-portal", role).await;
+        let people = callable_of(&test.app, &bearer, &tag).await;
+        assert!(people.is_empty(), "{role}: {people:?}");
+    }
+}
+
+#[tokio::test]
+async fn callable_search_filters_by_name() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let tag = unique_tag("callable-search");
+    let (_, manager_bearer) = colleague(&test, "callable-search", "patient_manager").await;
+    let alpha = seed_user(&test.pool, &format!("{tag}-alpha"), "ceo").await;
+    let beta = seed_user(&test.pool, &format!("{tag}-beta"), "concierge").await;
+
+    let both = callable_of(&test.app, &manager_bearer, &tag).await;
+    assert_eq!(ids_of(&both, "id"), vec![alpha, beta]);
+    let only = callable_of(&test.app, &manager_bearer, &format!("{tag}-alpha")).await;
+    assert_eq!(ids_of(&only, "id"), vec![alpha]);
+    // Case-insensitive and trimmed.
+    let shouted = format!("%20%20{}-ALPHA%20", tag.to_uppercase());
+    let only = callable_of(&test.app, &manager_bearer, &shouted).await;
+    assert_eq!(ids_of(&only, "id"), vec![alpha]);
+    // A wildcard is a plain character.
+    let wildcard = format!("{tag}%25alpha");
+    assert!(
+        callable_of(&test.app, &manager_bearer, &wildcard)
+            .await
+            .is_empty()
+    );
+
+    // At most 50 rows.
+    let many = format!("{tag}-many");
+    for index in 0..51 {
+        seed_user(&test.pool, &format!("{many}-{index:02}"), "interpreter").await;
+    }
+    assert_eq!(
+        callable_of(&test.app, &manager_bearer, &many).await.len(),
+        50
+    );
+}
+
+#[tokio::test]
+async fn a_patient_cannot_read_callable() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let case = patient_case(&test, "callable-patient").await;
+    let (status, body) = call_api(
+        &test.app,
+        "GET",
+        "/callable?search=",
+        &case.portal_bearer,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
