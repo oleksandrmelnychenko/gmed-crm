@@ -14,8 +14,10 @@ export function followUpBeforeSubmit(request: Pick<LeadRequest, "follow_up"> & P
   return !request.submitted_at && request.follow_up?.before_submit === true;
 }
 
+const FOLLOW_UP_BLOCK_SET: ReadonlySet<string> = new Set(FOLLOW_UP_BLOCKS);
+
 function isFollowUpBlock(value: string): value is FollowUpBlock {
-  return (FOLLOW_UP_BLOCKS as readonly string[]).includes(value);
+  return FOLLOW_UP_BLOCK_SET.has(value);
 }
 
 export function openFollowUpBlocks(request: Pick<LeadRequest, "follow_up"> & Partial<Pick<LeadRequest, "identification" | "submitted_at">>): FollowUpBlock[] {
@@ -38,7 +40,15 @@ export function followUpMissing(request: Pick<LeadRequest, "follow_up"> & Partia
 }
 
 export function followUpMissingAll(request: Pick<LeadRequest, "follow_up"> & Partial<Pick<LeadRequest, "identification">>): Array<{ block: FollowUpBlock; key: string }> {
-  return openFollowUpBlocks(request).flatMap((block) => followUpMissing(request, block).map((key) => ({ block, key })));
+  const missingByBlock = request.follow_up?.missing;
+  if (!missingByBlock) return [];
+  const result: Array<{ block: FollowUpBlock; key: string }> = [];
+  for (const block of openFollowUpBlocks(request)) {
+    const keys = missingByBlock[block];
+    if (!keys) continue;
+    for (const key of keys) result.push({ block, key });
+  }
+  return result;
 }
 
 export function followUpRequestedAgainAt(request: Pick<LeadRequest, "follow_up">): string | null {
@@ -175,12 +185,14 @@ export function extraPatch(
   return patch;
 }
 
+const EXTRA_FIELD_SET: ReadonlySet<string> = new Set(EXTRA_FIELDS);
+
 export function extraFieldOf(field: unknown): keyof ExtraAnswers | null {
   if (typeof field !== "string") return null;
   const key = blockAKey(field);
-  return (EXTRA_FIELDS as readonly string[]).includes(key) ? (key as keyof ExtraAnswers) : null;
+  return EXTRA_FIELD_SET.has(key) ? (key as keyof ExtraAnswers) : null;
 }
 
 export function fundsDescriptionRequired(sources: string | readonly string[]): boolean {
-  return (typeof sources === "string" ? [sources] : sources).includes("other");
+  return typeof sources === "string" ? sources === "other" : sources.includes("other");
 }

@@ -23,6 +23,7 @@ import { MoneyInput } from "@/components/ui/money-input";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useLang } from "@/lib/i18n";
 
+import { runAsyncAction } from "../../model/async-action";
 import {
   removePriceVersion,
   savePriceVersion,
@@ -108,43 +109,47 @@ export function PriceVersionDialog({
       return;
     }
     setPriceVersionForm((current) => ({ ...current, busy: true, error: "" }));
-    try {
-      const payload =
-        priceVersionForm.kind === "agency-service"
-          ? {
-              name: priceVersionForm.name.trim(),
-              unit_price: moneyPayload(priceVersionForm.netPrice),
-              currency: priceVersionForm.currency.trim() || "EUR",
-              vat_rate: decimalPayload(priceVersionForm.vatRate, 19),
-              valid_from: priceVersionForm.validFrom,
-              valid_to: priceVersionForm.validTo || null,
-            }
-          : {
-              name: priceVersionForm.name.trim(),
-              base_price_net: moneyPayload(priceVersionForm.netPrice),
-              currency: priceVersionForm.currency.trim() || "EUR",
-              tax_profile_id: priceVersionForm.taxProfileId || null,
-              valid_from: priceVersionForm.validFrom,
-              valid_to: priceVersionForm.validTo || null,
-            };
-      await savePriceVersion(
-        priceVersionForm.kind,
-        priceVersionForm.parentId,
-        priceVersionForm.versionId || null,
-        payload,
-      );
-      setPriceDeleteConfirmOpen(false);
-      await onSaved();
-    } catch (err) {
-      setPriceVersionForm((current) => ({
-        ...current,
-        busy: false,
-        error:
+    await runAsyncAction(
+      async () => {
+        const payload =
+          priceVersionForm.kind === "agency-service"
+            ? {
+                name: priceVersionForm.name.trim(),
+                unit_price: moneyPayload(priceVersionForm.netPrice),
+                currency: priceVersionForm.currency.trim() || "EUR",
+                vat_rate: decimalPayload(priceVersionForm.vatRate, 19),
+                valid_from: priceVersionForm.validFrom,
+                valid_to: priceVersionForm.validTo || null,
+              }
+            : {
+                name: priceVersionForm.name.trim(),
+                base_price_net: moneyPayload(priceVersionForm.netPrice),
+                currency: priceVersionForm.currency.trim() || "EUR",
+                tax_profile_id: priceVersionForm.taxProfileId || null,
+                valid_from: priceVersionForm.validFrom,
+                valid_to: priceVersionForm.validTo || null,
+              };
+        await savePriceVersion(
+          priceVersionForm.kind,
+          priceVersionForm.parentId,
+          priceVersionForm.versionId || null,
+          payload,
+        );
+        setPriceDeleteConfirmOpen(false);
+        await onSaved();
+      },
+      (err) => {
+        const errorMessage =
           err instanceof Error
             ? err.message
-            : t.finance_catalog_error_save_price_version,
-      }));
-    }
+            : t.finance_catalog_error_save_price_version;
+        setPriceVersionForm((current) => ({
+          ...current,
+          busy: false,
+          error: errorMessage,
+        }));
+      },
+    );
   }
 
   async function handleDeletePriceVersion() {
@@ -157,23 +162,27 @@ export function PriceVersionDialog({
     }
     setPriceDeleteConfirmOpen(false);
     setPriceVersionForm((current) => ({ ...current, busy: true, error: "" }));
-    try {
-      await removePriceVersion(
-        priceVersionForm.kind,
-        priceVersionForm.parentId,
-        priceVersionForm.versionId,
-      );
-      await onSaved();
-    } catch (err) {
-      setPriceVersionForm((current) => ({
-        ...current,
-        busy: false,
-        error:
+    await runAsyncAction(
+      async () => {
+        await removePriceVersion(
+          priceVersionForm.kind,
+          priceVersionForm.parentId,
+          priceVersionForm.versionId,
+        );
+        await onSaved();
+      },
+      (err) => {
+        const errorMessage =
           err instanceof Error
             ? err.message
-            : t.finance_catalog_error_delete_price_version,
-      }));
-    }
+            : t.finance_catalog_error_delete_price_version;
+        setPriceVersionForm((current) => ({
+          ...current,
+          busy: false,
+          error: errorMessage,
+        }));
+      },
+    );
   }
 
   return (

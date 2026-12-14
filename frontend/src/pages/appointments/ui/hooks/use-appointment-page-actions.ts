@@ -21,6 +21,7 @@ import {
   reviewAppointmentRequest,
   type ConvertAppointmentRequestInput,
 } from "@/pages/appointments/data/appointment-mutations";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import {
   CALENDAR_EVENT_MENU_BUTTON_ATTRIBUTE,
   useCalendarEventContent,
@@ -182,22 +183,26 @@ export function useAppointmentPageActions({
       const busyKey = `${requestId}:cancelled`;
       setRequestActionBusy(busyKey);
       setAppointmentRequestsError("");
-      try {
-        await cancelAppointmentRequest(requestId, reason);
-        clearApiCache("/appointments/requests");
-        reportAppointmentsNotice(
-          appointmentText("appointments_request_cancelled_notice"),
-        );
-        refreshAppointments();
-      } catch (error) {
-        setAppointmentRequestsError(
-          appointmentActionErrorMessage(error, tr.common_failed_save),
-        );
-      } finally {
-        setRequestActionBusy((current) =>
-          current === busyKey ? "" : current,
-        );
-      }
+      await runWithErrorHandling(
+        async () => {
+          await cancelAppointmentRequest(requestId, reason);
+          clearApiCache("/appointments/requests");
+          reportAppointmentsNotice(
+            appointmentText("appointments_request_cancelled_notice"),
+          );
+          refreshAppointments();
+        },
+        (error) => {
+          setAppointmentRequestsError(
+            appointmentActionErrorMessage(error, tr.common_failed_save),
+          );
+        },
+        () => {
+          setRequestActionBusy((current) =>
+            current === busyKey ? "" : current,
+          );
+        },
+      );
     },
     [
       appointmentActionErrorMessage,
@@ -216,24 +221,28 @@ export function useAppointmentPageActions({
       setRequestActionBusy(busyKey);
       setAppointmentRequestsError("");
 
-      try {
-        await reviewAppointmentRequest(requestId, status);
-        clearApiCache("/appointments/requests");
-        reportAppointmentsNotice(
-          status === "approved"
-            ? appointmentText("appointments_portal_request_approved")
-            : appointmentText("appointments_portal_request_rejected"),
-        );
-        refreshAppointments();
-      } catch (error) {
-        setAppointmentRequestsError(
-          appointmentActionErrorMessage(error, tr.common_failed_save),
-        );
-      } finally {
-        setRequestActionBusy((current) =>
-          current === busyKey ? "" : current,
-        );
-      }
+      await runWithErrorHandling(
+        async () => {
+          await reviewAppointmentRequest(requestId, status);
+          clearApiCache("/appointments/requests");
+          reportAppointmentsNotice(
+            status === "approved"
+              ? appointmentText("appointments_portal_request_approved")
+              : appointmentText("appointments_portal_request_rejected"),
+          );
+          refreshAppointments();
+        },
+        (error) => {
+          setAppointmentRequestsError(
+            appointmentActionErrorMessage(error, tr.common_failed_save),
+          );
+        },
+        () => {
+          setRequestActionBusy((current) =>
+            current === busyKey ? "" : current,
+          );
+        },
+      );
     },
     [
       appointmentActionErrorMessage,
@@ -252,28 +261,32 @@ export function useAppointmentPageActions({
       setRequestActionBusy(busyKey);
       setAppointmentRequestsError("");
 
-      try {
-        const result = await convertAppointmentRequest(requestId, input);
-        clearApiCache("/appointments");
-        clearApiCache("/appointments/requests");
-        reportAppointmentsNotice(
-          appointmentText(
-            "appointments_portal_request_scheduled_as_appointment",
-          ),
-        );
-        setQueueScheduleDraft(null);
-        refreshAppointments();
-        openDetailSheet(result.appointment_id);
-      } catch (error) {
-        setAppointmentRequestsError(
-          formatScheduleConflictError(error, tr.common_failed_save),
-        );
-        throw error;
-      } finally {
-        setRequestActionBusy((current) =>
-          current === busyKey ? "" : current,
-        );
-      }
+      await runWithErrorHandling(
+        async () => {
+          const result = await convertAppointmentRequest(requestId, input);
+          clearApiCache("/appointments");
+          clearApiCache("/appointments/requests");
+          reportAppointmentsNotice(
+            appointmentText(
+              "appointments_portal_request_scheduled_as_appointment",
+            ),
+          );
+          setQueueScheduleDraft(null);
+          refreshAppointments();
+          openDetailSheet(result.appointment_id);
+        },
+        (error) => {
+          setAppointmentRequestsError(
+            formatScheduleConflictError(error, tr.common_failed_save),
+          );
+          throw error;
+        },
+        () => {
+          setRequestActionBusy((current) =>
+            current === busyKey ? "" : current,
+          );
+        },
+      );
     },
     [
       appointmentText,

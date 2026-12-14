@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 
 import { apiFetch } from "@/lib/api";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
@@ -58,6 +58,16 @@ export function useAppointmentLinkedPatient({
   failedLoadMessage,
 }: UseAppointmentLinkedPatientOptions) {
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
+  const localizedErrorRef = useRef({
+    appointmentActionErrorMessage,
+    failedLoadMessage,
+  });
+  useEffect(() => {
+    localizedErrorRef.current = {
+      appointmentActionErrorMessage,
+      failedLoadMessage,
+    };
+  }, [appointmentActionErrorMessage, failedLoadMessage]);
   const [linkedPatientState, dispatchLinkedPatientState] = useReducer(
     linkedPatientReducer,
     undefined,
@@ -123,10 +133,11 @@ export function useAppointmentLinkedPatient({
           linkedPatientDetail: null,
           linkedPatientAssignments: [],
           linkedPatientAssignableStaff: [],
-          linkedPatientDetailError: appointmentActionErrorMessage(
-            error,
-            failedLoadMessage,
-          ),
+          linkedPatientDetailError:
+            localizedErrorRef.current.appointmentActionErrorMessage(
+              error,
+              localizedErrorRef.current.failedLoadMessage,
+            ),
           linkedPatientDetailLoading: false,
         });
       }
@@ -138,7 +149,6 @@ export function useAppointmentLinkedPatient({
   }, [
     canManageAssignments,
     canViewAssignments,
-    failedLoadMessage,
     linkedPatientId,
     linkedPatientOpen,
     linkedPatientVersion,

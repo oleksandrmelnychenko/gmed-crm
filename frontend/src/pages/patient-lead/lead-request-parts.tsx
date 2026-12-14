@@ -1,6 +1,6 @@
 import { PortalDateChip } from "@/components/ui/portal-date-chip";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   Check,
@@ -43,7 +43,16 @@ import {
 import type { CabinetTarget } from "./lead-request-field-target";
 import { SECTION_ANCHORS, type SectionAnchor, type StepId } from "./lead-request-steps";
 import type { LeadRequestText } from "./lead-request-text";
+import { sameDraftValue } from "./lead-request-autosave";
 import { useServerConflictDismiss, useServerConflictNotice } from "./lead-request-server-sync";
+
+export async function runWithCleanup<Result>(task: () => Promise<Result>, cleanup: () => void): Promise<Result> {
+  try {
+    return await task();
+  } finally {
+    cleanup();
+  }
+}
 
 export type Step = StepId;
 
@@ -213,7 +222,7 @@ export function useAutosave<Draft>(draft: Draft, save: (snapshot: Draft) => Prom
 
   useEffect(() => {
     const saveLatest = async () => {
-      for (;;) {
+      while (true) {
         const current = latest.current;
         try {
           if (!(await track(current.draft, current.save(current.draft)))) return false;
@@ -221,7 +230,7 @@ export function useAutosave<Draft>(draft: Draft, save: (snapshot: Draft) => Prom
         } catch {
           return false;
         }
-        if (JSON.stringify(current.draft) === JSON.stringify(latest.current.draft)) return true;
+        if (Object.is(current.draft, latest.current.draft) || sameDraftValue(current.draft, latest.current.draft)) return true;
       }
     };
     const flush: AutosaveFlush = { save: saveLatest, version: () => JSON.stringify(latest.current.draft) };
@@ -242,18 +251,18 @@ export function useAutosave<Draft>(draft: Draft, save: (snapshot: Draft) => Prom
   }, [draft, save, track]);
 
   useEffect(() => () => {
-    if (flushed.current && JSON.stringify(flushed.current.draft) === JSON.stringify(latest.current.draft)) return;
+    if (flushed.current && (Object.is(flushed.current.draft, latest.current.draft) || sameDraftValue(flushed.current.draft, latest.current.draft))) return;
     void Promise.resolve(latest.current.save(latest.current.draft)).catch(() => undefined);
   }, []);
 }
 
 export function CabinetSection({
   title,
-  icon = FileText,
+  icon,
   accessory,
   children,
   className,
-  compact = true,
+  compact: compactProp,
 }: {
   title: ReactNode;
   icon?: LucideIcon;
@@ -262,11 +271,13 @@ export function CabinetSection({
   className?: string;
   compact?: boolean;
 }) {
+  const sectionIcon = icon ?? FileText;
+  const compact = compactProp ?? true;
   return (
     <section data-cabinet-section className={cn("min-w-0 overflow-x-clip rounded-xl border border-border/60 bg-card", className)}>
       <div data-cabinet-section-header className={cn("flex flex-wrap items-center justify-between gap-2", compact ? "px-2.5 pt-2.5 sm:px-3 sm:pt-3" : "px-2.5 pt-2.5 sm:px-4 sm:pt-4")}>
         <div className="flex min-w-0 items-center gap-2">
-          <h3 className="min-w-0 max-w-full break-words text-sm font-semibold text-foreground"><SectionHeading icon={icon}>{title}</SectionHeading></h3>
+          <h3 className="min-w-0 max-w-full break-words text-sm font-semibold text-foreground"><SectionHeading icon={sectionIcon}>{title}</SectionHeading></h3>
         </div>
         {accessory ? <div className="min-w-0 max-w-full">{accessory}</div> : null}
       </div>
@@ -334,7 +345,7 @@ export function FormField({
   field,
   text,
   error,
-  required = false,
+  required: requiredProp,
   className,
   label,
   children,
@@ -347,6 +358,7 @@ export function FormField({
   label?: string;
   children: ReactNode;
 }) {
+  const required = requiredProp ?? false;
   return (
     <LabeledField
       id={`lead-request-${field}`}
@@ -372,8 +384,8 @@ export function LabeledField({
   id,
   label,
   error,
-  required = false,
-  question = false,
+  required: requiredProp,
+  question: questionProp,
   className,
   aside,
   children,
@@ -387,6 +399,8 @@ export function LabeledField({
   aside?: ReactNode;
   children: ReactNode;
 }) {
+  const required = requiredProp ?? false;
+  const question = questionProp ?? false;
   const stepMissing = useStepMissingError(id);
   const serverChanged = useServerConflictNotice(id);
   const dismissServerChanged = useServerConflictDismiss(id);
@@ -427,9 +441,9 @@ export function YesNoSelect({
   value,
   text,
   onChange,
-  keepAnswer = false,
+  keepAnswer: keepAnswerProp,
   className,
-  invalid = false,
+  invalid: invalidProp,
 }: {
   id: string;
   value: string;
@@ -439,6 +453,8 @@ export function YesNoSelect({
   className?: string;
   invalid?: boolean;
 }) {
+  const keepAnswer = keepAnswerProp ?? false;
+  const invalid = invalidProp ?? false;
   return (
     <NativeComboboxSelect
       id={id}
@@ -473,7 +489,7 @@ export function SaveIndicator({ state, text }: { state: SaveState; text: LeadReq
   );
 }
 
-export function ConsentCheckbox({
+export const ConsentCheckbox = memo(function ConsentCheckbox({
   request,
   purpose,
   text,
@@ -482,9 +498,9 @@ export function ConsentCheckbox({
   enqueue,
   onChange,
   testId,
-  privacyLink = false,
-  invalidText = null,
-  withdrawAfterSend = false,
+  privacyLink: privacyLinkProp,
+  invalidText: invalidTextProp,
+  withdrawAfterSend: withdrawAfterSendProp,
 }: {
   request: LeadRequest;
   purpose: string;
@@ -498,6 +514,9 @@ export function ConsentCheckbox({
   invalidText?: string | null;
   withdrawAfterSend?: boolean;
 }) {
+  const privacyLink = privacyLinkProp ?? false;
+  const invalidText = invalidTextProp ?? null;
+  const withdrawAfterSend = withdrawAfterSendProp ?? false;
   const consent = request.consents[purpose];
   const given = consentGiven(request, purpose);
   const staffMode = useCabinetStaffMode();
@@ -521,21 +540,27 @@ export function ConsentCheckbox({
         ...current,
         consents: { ...current.consents, [purpose]: { ...(current.consents[purpose] ?? consent), given_at: givenAt, withdrawn_at: withdrawnAt } },
       }));
-    try {
-      if (checked) {
-        const result = await enqueue(() => giveLeadConsent(request.lead_id, purpose, consent.version, lang, recorded));
-        withConsent(result.given_at);
-        setRecordOpen(false);
-      } else {
-        const result = await enqueue(() => revokeLeadConsent(request.lead_id, purpose));
-        if (result.revoked === false && afterSend) setError(text.consentWithdrawNotYours);
-        else withConsent(null, new Date().toISOString());
+    await runWithCleanup(async () => {
+      try {
+        if (checked) {
+          const result = await enqueue(() => giveLeadConsent(request.lead_id, purpose, consent.version, lang, recorded));
+          withConsent(result.given_at);
+          setRecordOpen(false);
+        } else {
+          const result = await enqueue(() => revokeLeadConsent(request.lead_id, purpose));
+          if (result.revoked === false) {
+            if (afterSend) setError(text.consentWithdrawNotYours);
+            else withConsent(null, new Date().toISOString());
+          } else {
+            withConsent(null, new Date().toISOString());
+          }
+        }
+      } catch (cause) {
+        setError(errorMessage(cause, text));
       }
-    } catch (cause) {
-      setError(errorMessage(cause, text));
-    } finally {
+    }, () => {
       setBusy(false);
-    }
+    });
   }
 
   return (
@@ -607,9 +632,9 @@ export function ConsentCheckbox({
       {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
     </div>
   );
-}
+});
 
-export function MissingList({
+export const MissingList = memo(function MissingList({
   title,
   labels,
   testId,
@@ -651,7 +676,7 @@ export function MissingList({
       </ul>
     </div>
   );
-}
+});
 
 export function MissingItemLink({
   field,
@@ -675,10 +700,10 @@ export function MissingItemLink({
   );
 }
 
-export function FileUploadField({
+export const FileUploadField = memo(function FileUploadField({
   id,
   label,
-  required = false,
+  required: requiredProp,
   hint,
   emptyText,
   buttonLabel,
@@ -704,6 +729,7 @@ export function FileUploadField({
   remove: (documentId: string) => Promise<void>;
   testId: string;
 }) {
+  const required = requiredProp ?? false;
   const [uploading, setUploading] = useState(false);
   const consentNoteAbove = useContext(ConsentNoteAboveContext);
   const [errors, setErrors] = useState<string[]>([]);
@@ -792,7 +818,7 @@ export function FileUploadField({
       />
     </div>
   );
-}
+});
 
 export function SentLockHint({ text, className }: { text: LeadRequestText; className?: string }) {
   return (
@@ -878,14 +904,16 @@ export function IdentityDocumentReusedNotice({
   );
 }
 
-export function UploadedFileList({
+const EMPTY_REFUSED: readonly RefusedIdentityCopy[] = [];
+
+export const UploadedFileList = memo(function UploadedFileList({
   documents,
   text,
   emptyText,
   testId,
   onRemove,
-  refused = [],
-  own = true,
+  refused: refusedProp,
+  own: ownProp,
 }: {
   documents: readonly LeadRequestDocument[];
   text: LeadRequestText;
@@ -895,6 +923,8 @@ export function UploadedFileList({
   refused?: readonly RefusedIdentityCopy[];
   own?: boolean;
 }) {
+  const refused = refusedProp ?? EMPTY_REFUSED;
+  const own = ownProp ?? true;
   if (refused.length > 0 && documents.length === 0) {
     return (
       <div className="space-y-1.5" data-testid={`${testId}-refused`}>
@@ -926,7 +956,7 @@ export function UploadedFileList({
     <ul className="divide-y divide-border/60 rounded-lg border border-border/60 bg-card" data-testid={testId}>
       {documents.length === 0 ? null : (
         documents.map((document) => (
-          <li key={document.id} className="flex flex-col gap-2 px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-2.5 sm:py-2">
+          <li key={document.id} className="lead-uploaded-file-row flex flex-col gap-2 px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-2.5 sm:py-2">
             <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
               <FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground sm:mt-0" />
               <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -958,4 +988,4 @@ export function UploadedFileList({
       )}
     </ul>
   );
-}
+});

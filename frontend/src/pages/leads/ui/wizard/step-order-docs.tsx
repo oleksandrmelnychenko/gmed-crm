@@ -1,3 +1,6 @@
+import { Suspense, lazy } from "react";
+import { LoaderCircle } from "lucide-react";
+
 import { clearApiCache } from "@/lib/api";
 import type { Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -12,8 +15,15 @@ import type { OrderDocsSubtab } from "../../model/lead-wizard-steps";
 import type { CommercialFlagsPatch, Tx } from "../../model/lead-wizard-types";
 import { agencyOrderConfirmationBlocked } from "../../model/lead-wizard.model";
 import { ToggleRow, type WizardSignatureJump } from "./wizard-form-controls";
-import { StepOrderDocsDocuments, type StepOrderDocsDocumentsProps } from "./step-order-docs-documents";
+import type { StepOrderDocsDocumentsProps } from "./step-order-docs-documents";
 import { StepOrderDocsServices, type StepOrderDocsServicesProps } from "./step-order-docs-services";
+
+const loadStepOrderDocsDocuments = () => import("./step-order-docs-documents");
+const LazyStepOrderDocsDocuments = lazy(() =>
+  loadStepOrderDocsDocuments().then((module) => ({
+    default: module.StepOrderDocsDocuments,
+  })),
+);
 
 export type StepOrderDocsProps = {
   leadId: string | null;
@@ -159,6 +169,8 @@ export function StepOrderDocs({
           id="lead-wizard-order-subtab-docs"
           data-testid="lead-wizard-order-subtab-docs"
           aria-pressed={orderDocsSubtab === "docs"}
+          onMouseEnter={() => void loadStepOrderDocsDocuments()}
+          onFocus={() => void loadStepOrderDocsDocuments()}
           onClick={() => onSelectSubtab("docs")}
           className={cn(
             "inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none",
@@ -189,12 +201,24 @@ export function StepOrderDocs({
           renderEstimatePaperSignature={renderEstimatePaperSignature}
         />
       ) : (
-        <StepOrderDocsDocuments
-          {...documentsProps}
-          renderOrderPaperSignature={renderOrderPaperSignature}
-          renderEstimatePaperSignature={renderEstimatePaperSignature}
-          renderAgencyOrderConfirmation={renderAgencyOrderConfirmation}
-        />
+        <Suspense
+          fallback={(
+            <div
+              role="status"
+              className="flex min-h-[12rem] items-center justify-center gap-2 text-sm text-muted-foreground"
+            >
+              <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+              <span>{tx("Загрузка документов…", "Dokumente werden geladen…")}</span>
+            </div>
+          )}
+        >
+          <LazyStepOrderDocsDocuments
+            {...documentsProps}
+            renderOrderPaperSignature={renderOrderPaperSignature}
+            renderEstimatePaperSignature={renderEstimatePaperSignature}
+            renderAgencyOrderConfirmation={renderAgencyOrderConfirmation}
+          />
+        </Suspense>
       )}
     </section>
   );

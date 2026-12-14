@@ -1,11 +1,13 @@
 import { X } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import type { ViewMode } from "./types";
 import { useResponsiveViewMode } from "./use-responsive-view-mode";
+
+const DEFAULT_PANE_WIDTH = 480;
 
 export type SplitViewProps = {
   viewMode?: ViewMode;
@@ -25,7 +27,7 @@ export function SplitView({
   pane,
   children,
   onClose,
-  paneWidth = 480,
+  paneWidth,
   paneLabel,
   closeLabel,
   className,
@@ -33,18 +35,25 @@ export function SplitView({
   const { t } = useLang();
   const responsiveMode = useResponsiveViewMode();
   const mode = explicitMode ?? responsiveMode;
+  const resolvedPaneWidth = paneWidth ?? DEFAULT_PANE_WIDTH;
   const resolvedPaneLabel = paneLabel ?? t.common_detail;
   const resolvedCloseLabel = closeLabel ?? t.common_close;
+  const hasOnClose = Boolean(onClose);
+  const onCloseRef = useRef(onClose);
 
   useEffect(() => {
-    if (!active || !onClose) return;
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!active || !hasOnClose) return;
     if (typeof window === "undefined") return;
     const handler = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onCloseRef.current?.();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [active, onClose]);
+  }, [active, hasOnClose]);
 
   if (mode === "split") {
     return (
@@ -54,7 +63,7 @@ export function SplitView({
           <aside
             aria-label={resolvedPaneLabel}
             className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-card pr-[var(--safe-area-right)]"
-            style={{ width: paneWidth }}
+            style={{ width: resolvedPaneWidth }}
           >
             {onClose ? (
               <div className="flex shrink-0 items-center justify-end border-b border-border px-2 py-1">
@@ -89,10 +98,10 @@ export function SplitView({
             className="absolute inset-0 touch-none bg-foreground/20"
             onClick={() => onClose?.()}
           />
-          <aside
+          <dialog
+            open
             aria-label={resolvedPaneLabel}
-            role="dialog"
-            className="relative flex min-h-0 w-full max-w-md flex-col overflow-hidden border-l border-border bg-card pt-[var(--safe-area-top)] pl-[var(--safe-area-left)] pr-[var(--safe-area-right)] shadow-2xl sm:max-w-lg sm:pl-0"
+            className="relative inset-auto m-0 flex h-full max-h-full min-h-0 w-full max-w-md flex-col overflow-hidden border-0 border-l border-border bg-card p-0 pt-[var(--safe-area-top)] pl-[var(--safe-area-left)] pr-[var(--safe-area-right)] text-foreground shadow-2xl sm:max-w-lg sm:pl-0"
           >
             {onClose ? (
               <div className="flex shrink-0 items-center justify-end border-b border-border px-2 py-1.5">
@@ -110,7 +119,7 @@ export function SplitView({
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] pb-[max(0.75rem,var(--safe-area-bottom))]">
               {pane}
             </div>
-          </aside>
+          </dialog>
         </div>
       ) : null}
     </div>

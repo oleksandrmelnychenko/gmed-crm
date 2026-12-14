@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useReducer,
+  useRef,
   type SetStateAction,
 } from "react";
 
@@ -104,6 +105,11 @@ export function useAppointmentRequestsQueue({
   appointmentsVersion,
   failedLoadMessage,
 }: UseAppointmentRequestsQueueOptions) {
+  const failedLoadMessageRef = useRef(failedLoadMessage);
+  useEffect(() => {
+    failedLoadMessageRef.current = failedLoadMessage;
+  }, [failedLoadMessage]);
+
   const [queueState, dispatchQueueState] = useReducer(
     appointmentRequestsQueueReducer,
     undefined,
@@ -172,7 +178,7 @@ export function useAppointmentRequestsQueue({
           requestedResult,
           approvedResult,
           current.appointmentRequests,
-          failedLoadMessage,
+          failedLoadMessageRef.current,
         ),
       );
     }
@@ -181,7 +187,7 @@ export function useAppointmentRequestsQueue({
     return () => {
       active = false;
     };
-  }, [appointmentsVersion, enabled, failedLoadMessage, reloadVersion]);
+  }, [appointmentsVersion, enabled, reloadVersion]);
 
   return {
     appointmentRequests,

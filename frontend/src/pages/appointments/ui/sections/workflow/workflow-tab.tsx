@@ -101,9 +101,11 @@ export function AppointmentWorkflowTab({
   onRefresh,
   onError,
   onNotice,
-  statusInHeader = false,
-  interpreterInOverview = false,
+  statusInHeader: statusInHeaderProp,
+  interpreterInOverview: interpreterInOverviewProp,
 }: AppointmentWorkflowTabProps) {
+  const statusInHeader = statusInHeaderProp ?? false;
+  const interpreterInOverview = interpreterInOverviewProp ?? false;
   const { appointmentText, reportApprovalLabel } = useAppointmentLabels();
   const { user } = useAuth();
   const actorUserId = currentUserId ?? user?.id;

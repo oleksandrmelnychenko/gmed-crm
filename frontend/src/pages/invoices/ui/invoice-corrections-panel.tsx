@@ -13,6 +13,7 @@ import {
   fetchStornoZugferdXmlBlob,
   setInvoiceDunningBlock,
 } from "../data/invoice-api";
+import { runAsyncAction } from "../model/async-action";
 import { activeDunningBlock, formatDate, formatDateTime, isInvoiceReleased } from "../model/invoice-model";
 import { localizeInvoiceError } from "../model/invoice-errors";
 import { zugferdErrorMessage } from "../model/zugferd";
@@ -124,19 +125,21 @@ export function DunningBlockPanel({ invoice, canManage, onChanged }: DunningBloc
     }
     setBusy(true);
     setError(null);
-    try {
-      if (active) {
-        await clearInvoiceDunningBlock(invoice.id, trimmed);
-      } else {
-        await setInvoiceDunningBlock(invoice.id, trimmed);
-      }
-      setReason("");
-      onChanged();
-    } catch (cause) {
-      setError(localizeInvoiceError(cause, lang, t.common_error, invoice.currency));
-    } finally {
-      setBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        if (active) {
+          await clearInvoiceDunningBlock(invoice.id, trimmed);
+        } else {
+          await setInvoiceDunningBlock(invoice.id, trimmed);
+        }
+        setReason("");
+        onChanged();
+      },
+      (cause) => {
+        setError(localizeInvoiceError(cause, lang, t.common_error, invoice.currency));
+      },
+      () => setBusy(false),
+    );
   }
 
   return (

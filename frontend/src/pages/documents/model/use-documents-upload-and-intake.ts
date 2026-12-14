@@ -20,6 +20,7 @@ import {
   scanBridgeErrorMessage,
   scanViaBridge,
 } from "../data/scan-bridge";
+import { runWithErrorHandling, runWithFinally } from "./async-runner";
 import {
   buildStandardDocumentNameFromMetadata,
   emptyUploadForm,
@@ -44,6 +45,9 @@ import type {
   PatientOption,
   UploadFormState,
 } from "./types";
+
+const EMPTY_ORDERS: OrderOption[] = [];
+const EMPTY_APPOINTMENTS: AppointmentOption[] = [];
 
 async function fileSha256(file: File): Promise<string | null> {
   try {
@@ -150,10 +154,11 @@ export function useDocumentsUploadAndIntake({
       ? (searchParams.get("order") ?? searchParams.get("order_id") ?? "")
       : "",
   }));
-  const [uploadOrders, setUploadOrders] = useState<OrderOption[]>([]);
-  const [uploadAppointments, setUploadAppointments] = useState<
-    AppointmentOption[]
-  >([]);
+  const [uploadContext, setUploadContext] = useState<{
+    patientId: string;
+    orders: OrderOption[];
+    appointments: AppointmentOption[];
+  } | null>(null);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [uploadDuplicates, setUploadDuplicates] = useState<UploadDuplicates>(
@@ -174,6 +179,17 @@ export function useDocumentsUploadAndIntake({
   const [assignPatientBusy, setAssignPatientBusy] = useState(false);
   const [assignPatientError, setAssignPatientError] = useState("");
 
+  const activeUploadPatientId =
+    uploadOpen && uploadForm.patientId ? uploadForm.patientId : null;
+  const uploadOrders =
+    activeUploadPatientId && uploadContext?.patientId === activeUploadPatientId
+      ? uploadContext.orders
+      : EMPTY_ORDERS;
+  const uploadAppointments =
+    activeUploadPatientId && uploadContext?.patientId === activeUploadPatientId
+      ? uploadContext.appointments
+      : EMPTY_APPOINTMENTS;
+
   const uploadMedicalLocked = isMedicalDocumentClassification(
     uploadForm.category,
     uploadForm.art,
@@ -192,35 +208,44 @@ export function useDocumentsUploadAndIntake({
   }, [intakeUploadOpen]);
 
   useEffect(() => {
-    if (!uploadOpen || !uploadForm.patientId) {
-      setUploadOrders([]);
-      setUploadAppointments([]);
-      return;
-    }
+    if (!activeUploadPatientId) return;
+    const patientId = activeUploadPatientId;
+    const controller = new AbortController();
     let active = true;
     async function loadUploadContext() {
-      const { orders: orderRows, appointments: appointmentRows } =
-        await fetchPatientDocumentContext(uploadForm.patientId);
-      if (!active) return;
-      setUploadOrders(orderRows);
-      setUploadAppointments(appointmentRows);
+      await runWithErrorHandling(
+        async () => {
+          const { orders: orderRows, appointments: appointmentRows } =
+            await fetchPatientDocumentContext(patientId, controller.signal);
+          if (!active) return;
+          setUploadContext({
+            patientId,
+            orders: orderRows,
+            appointments: appointmentRows,
+          });
+        },
+        () => undefined,
+      );
     }
     void loadUploadContext();
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [uploadForm.patientId, uploadOpen]);
+  }, [activeUploadPatientId]);
 
   async function findIntakeDuplicates(items: IntakeUploadItem[]) {
-    for (const item of items) {
-      const duplicates = await documentsLikeFile(item.file);
-      if (duplicates.labels.length === 0) continue;
-      setIntakeUploadItems((current) =>
-        current.map((entry) =>
-          entry.id === item.id ? { ...entry, duplicates } : entry,
-        ),
-      );
-    }
+    await Promise.all(
+      items.map(async (item) => {
+        const duplicates = await documentsLikeFile(item.file);
+        if (duplicates.labels.length === 0) return;
+        setIntakeUploadItems((current) =>
+          current.map((entry) =>
+            entry.id === item.id ? { ...entry, duplicates } : entry,
+          ),
+        );
+      }),
+    );
   }
 
   function addIntakeUploadFiles(files: Iterable<File>) {
@@ -272,18 +297,37 @@ export function useDocumentsUploadAndIntake({
     if (intakeScanBusy || intakeUploadBusy) return;
     setIntakeScanBusy(true);
     setIntakeUploadError("");
-    try {
-      const status = await fetchScanBridgeStatus();
-      setScanBridgeReady(Boolean(status?.scanner));
-      if (!status) throw new ScanBridgeError("unreachable", "");
-      if (!status.scanner) throw new ScanBridgeError("no_scanner", "");
-      if (status.busy) throw new ScanBridgeError("busy", "");
-      addIntakeUploadFiles([await scanViaBridge()]);
-    } catch (scanError) {
-      setIntakeUploadError(scanBridgeErrorMessage(scanError, lang));
-    } finally {
-      setIntakeScanBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const status = await fetchScanBridgeStatus();
+        setScanBridgeReady(Boolean(status?.scanner));
+        if (!status) {
+          setIntakeUploadError(
+            scanBridgeErrorMessage(new ScanBridgeError("unreachable", ""), lang),
+          );
+          return;
+        }
+        if (!status.scanner) {
+          setIntakeUploadError(
+            scanBridgeErrorMessage(new ScanBridgeError("no_scanner", ""), lang),
+          );
+          return;
+        }
+        if (status.busy) {
+          setIntakeUploadError(
+            scanBridgeErrorMessage(new ScanBridgeError("busy", ""), lang),
+          );
+          return;
+        }
+        addIntakeUploadFiles([await scanViaBridge()]);
+      },
+      (scanError) => {
+        setIntakeUploadError(scanBridgeErrorMessage(scanError, lang));
+      },
+      () => {
+        setIntakeScanBusy(false);
+      },
+    );
   }
 
   async function handleIntakeBatchUpload(event: FormEvent<HTMLFormElement>) {
@@ -315,63 +359,69 @@ export function useDocumentsUploadAndIntake({
               : candidate,
           ),
         );
-        try {
-          const formData = new FormData();
-          formData.append("file", item.file);
-          formData.append("manual_intake", "true");
-          await uploadDocument(formData);
-          completed += 1;
-          setIntakeUploadItems((current) =>
-            current.map((candidate) =>
-              candidate.id === item.id
-                ? { ...candidate, status: "uploaded", error: "" }
-                : candidate,
-            ),
-          );
-        } catch (nextError) {
-          failed += 1;
-          const failureMessage =
-            nextError instanceof Error
-              ? nextError.message
-              : t.documents_failed_upload;
-          failureMessages.add(failureMessage);
-          setIntakeUploadItems((current) =>
-            current.map((candidate) =>
-              candidate.id === item.id
-                ? {
-                    ...candidate,
-                    status: "error",
-                    error: failureMessage,
-                  }
-                : candidate,
-            ),
-          );
-        }
+        await runWithErrorHandling(
+          async () => {
+            const formData = new FormData();
+            formData.append("file", item.file);
+            formData.append("manual_intake", "true");
+            await uploadDocument(formData);
+            completed += 1;
+            setIntakeUploadItems((current) =>
+              current.map((candidate) =>
+                candidate.id === item.id
+                  ? { ...candidate, status: "uploaded", error: "" }
+                  : candidate,
+              ),
+            );
+          },
+          (nextError) => {
+            failed += 1;
+            const failureMessage =
+              nextError instanceof Error
+                ? nextError.message
+                : t.documents_failed_upload;
+            failureMessages.add(failureMessage);
+            setIntakeUploadItems((current) =>
+              current.map((candidate) =>
+                candidate.id === item.id
+                  ? {
+                      ...candidate,
+                      status: "error",
+                      error: failureMessage,
+                    }
+                  : candidate,
+              ),
+            );
+          },
+        );
       }
     };
 
-    try {
-      await Promise.all(
-        Array.from(
-          { length: Math.min(3, uploadable.length) },
-          () => worker(),
-        ),
-      );
-      if (completed > 0) {
-        setNotice(metaText.intakeUploadedNotice(completed));
-        refresh();
-      }
-      if (failed > 0) {
-        setIntakeUploadError(
-          metaText.intakeUploadFailedNotice(
-            failed,
-            Array.from(failureMessages).join(" "),
+    await runWithFinally(
+      async () => {
+        await Promise.all(
+          Array.from(
+            { length: Math.min(3, uploadable.length) },
+            () => worker(),
           ),
         );
-      }
-    } finally {
-      setIntakeUploadBusy(false);
-    }
+        if (completed > 0) {
+          setNotice(metaText.intakeUploadedNotice(completed));
+          refresh();
+        }
+        if (failed > 0) {
+          setIntakeUploadError(
+            metaText.intakeUploadFailedNotice(
+              failed,
+              Array.from(failureMessages).join(" "),
+            ),
+          );
+        }
+      },
+      () => {
+        setIntakeUploadBusy(false);
+      },
+    );
   }
 
   function handleUploadFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -415,126 +465,131 @@ export function useDocumentsUploadAndIntake({
       setUploadError(t.documents_link_context_required);
       return;
     }
+    const selectedFile = uploadForm.file;
     setUploadBusy(true);
     setUploadError("");
-    try {
-      const formData = new FormData();
-      formData.append("file", uploadForm.file);
-      if (uploadForm.patientId)
-        formData.append("patient_id", uploadForm.patientId);
-      if (uploadForm.orderId) formData.append("order_id", uploadForm.orderId);
-      if (uploadForm.appointmentId)
-        formData.append("appointment_id", uploadForm.appointmentId);
-      const uploadAutoName =
-        uploadForm.autoName.trim() ||
-        buildStandardDocumentNameFromMetadata({
-          category: uploadForm.category,
-          medicalSpecialty: uploadForm.medicalSpecialty,
-          art: uploadForm.art,
-          isMedical: uploadForm.isMedical,
-          documentDate: uploadForm.documentDate,
-          fallbackDocumentDate: new Date(),
-          sourcePerson: uploadForm.sourcePerson,
-          sourceInstitution: uploadForm.sourceInstitution,
-          legacySource: uploadForm.ursprung,
-          legacySourceInstitution: uploadForm.klinik,
-          addresseePerson: uploadForm.addresseePerson,
-          addresseeInstitution: uploadForm.addresseeInstitution,
-          patientAddressee: patientDocumentAddresseeLabel(
-            uploadForm.patientId,
-            patients,
-          ),
-        });
-      if (uploadAutoName) formData.append("auto_name", uploadAutoName);
-      if (!uploadForm.autoName.trim()) {
-        formData.append("auto_name_generated", "true");
-      }
-      if (uploadForm.art.trim()) formData.append("art", uploadForm.art.trim());
-      if (uploadForm.category) formData.append("category", uploadForm.category);
-      if (uploadForm.medicalSpecialty) {
-        formData.append("medical_specialty", uploadForm.medicalSpecialty);
-      }
-      formData.append(
-        "status",
-        constrainedUpload && userRole === "interpreter"
-          ? "draft"
-          : uploadForm.status,
-      );
-      formData.append(
-        "visibility",
-        constrainedUpload ? "internal" : uploadForm.visibility,
-      );
-      if (uploadForm.isMedical || uploadMedicalLocked)
-        formData.append("is_medical", "true");
-      if (uploadForm.klinik.trim())
-        formData.append("klinik", uploadForm.klinik.trim());
-      if (!constrainedUpload && uploadForm.ursprung.trim())
-        formData.append("ursprung", uploadForm.ursprung.trim());
-      formData.append("document_direction", uploadForm.documentDirection);
-      formData.append("document_variant", uploadForm.documentVariant);
-      if (uploadForm.documentLanguage.trim())
-        formData.append("document_language", uploadForm.documentLanguage.trim());
-      formData.append("access_category", uploadForm.accessCategory);
-      if (uploadForm.documentDate)
-        formData.append("document_date", uploadForm.documentDate);
-      if (uploadForm.sourcePerson.trim())
-        formData.append("source_person", uploadForm.sourcePerson.trim());
-      if (uploadForm.sourceProviderId.trim())
-        formData.append("source_provider_id", uploadForm.sourceProviderId.trim());
-      if (uploadForm.sourceInstitution.trim())
+    await runWithErrorHandling(
+      async () => {
+        const formData = new FormData();
+        formData.append("file", selectedFile);
+        if (uploadForm.patientId)
+          formData.append("patient_id", uploadForm.patientId);
+        if (uploadForm.orderId) formData.append("order_id", uploadForm.orderId);
+        if (uploadForm.appointmentId)
+          formData.append("appointment_id", uploadForm.appointmentId);
+        const uploadAutoName =
+          uploadForm.autoName.trim() ||
+          buildStandardDocumentNameFromMetadata({
+            category: uploadForm.category,
+            medicalSpecialty: uploadForm.medicalSpecialty,
+            art: uploadForm.art,
+            isMedical: uploadForm.isMedical,
+            documentDate: uploadForm.documentDate,
+            fallbackDocumentDate: new Date(),
+            sourcePerson: uploadForm.sourcePerson,
+            sourceInstitution: uploadForm.sourceInstitution,
+            legacySource: uploadForm.ursprung,
+            legacySourceInstitution: uploadForm.klinik,
+            addresseePerson: uploadForm.addresseePerson,
+            addresseeInstitution: uploadForm.addresseeInstitution,
+            patientAddressee: patientDocumentAddresseeLabel(
+              uploadForm.patientId,
+              patients,
+            ),
+          });
+        if (uploadAutoName) formData.append("auto_name", uploadAutoName);
+        if (!uploadForm.autoName.trim()) {
+          formData.append("auto_name_generated", "true");
+        }
+        if (uploadForm.art.trim()) formData.append("art", uploadForm.art.trim());
+        if (uploadForm.category) formData.append("category", uploadForm.category);
+        if (uploadForm.medicalSpecialty) {
+          formData.append("medical_specialty", uploadForm.medicalSpecialty);
+        }
         formData.append(
-          "source_institution",
-          uploadForm.sourceInstitution.trim(),
+          "status",
+          constrainedUpload && userRole === "interpreter"
+            ? "draft"
+            : uploadForm.status,
         );
-      if (uploadForm.addresseePerson.trim())
-        formData.append("addressee_person", uploadForm.addresseePerson.trim());
-      if (uploadForm.addresseeInstitution.trim())
         formData.append(
-          "addressee_institution",
-          uploadForm.addresseeInstitution.trim(),
+          "visibility",
+          constrainedUpload ? "internal" : uploadForm.visibility,
         );
-      if (!constrainedUpload && uploadForm.financialStatus)
-        formData.append("financial_status", uploadForm.financialStatus);
-      if (!constrainedUpload && uploadForm.paymentDueDate)
-        formData.append("payment_due_date", uploadForm.paymentDueDate);
-      if (!constrainedUpload && uploadForm.paymentDate)
-        formData.append("payment_date", uploadForm.paymentDate);
-      if (!constrainedUpload && uploadForm.paymentMethod)
-        formData.append("payment_method", uploadForm.paymentMethod);
-      if (uploadForm.notes.trim())
-        formData.append("notes", uploadForm.notes.trim());
-      if (uploadForm.validUntil)
-        formData.append("valid_until", uploadForm.validUntil);
-      if (uploadForm.replacesDocumentId)
-        formData.append("replaces_document_id", uploadForm.replacesDocumentId);
-      const response = await uploadDocument(formData);
-      const constrainedMedicalUpload =
-        constrainedUpload && (uploadForm.isMedical || uploadMedicalLocked);
-      setNotice(
-        constrainedMedicalUpload
-          ? lang === "de"
-            ? "Das Dokument wurde als Entwurf zur Prüfung an Teamlead / Manager hochgeladen."
-            : "Документ загружен в черновик на проверку тимлиду / менеджеру."
-          : constrainedUpload
-            ? t.documents_uploaded_internal_review
-            : response.needs_categorization
-              ? t.documents_uploaded_to_intake
-              : t.documents_uploaded,
-      );
-      setUploadOpen(false);
-      refresh();
-      if (response.auto_naming_status === "queued") {
-        window.setTimeout(refresh, 3_500);
-        window.setTimeout(refresh, 10_000);
-      }
-      if (response.id && !constrainedMedicalUpload) openDocument(response.id);
-    } catch (nextError) {
-      setUploadError(
-        formatDocumentUploadError(nextError, lang, t.documents_failed_upload),
-      );
-    } finally {
-      setUploadBusy(false);
-    }
+        if (uploadForm.isMedical || uploadMedicalLocked)
+          formData.append("is_medical", "true");
+        if (uploadForm.klinik.trim())
+          formData.append("klinik", uploadForm.klinik.trim());
+        if (!constrainedUpload && uploadForm.ursprung.trim())
+          formData.append("ursprung", uploadForm.ursprung.trim());
+        formData.append("document_direction", uploadForm.documentDirection);
+        formData.append("document_variant", uploadForm.documentVariant);
+        if (uploadForm.documentLanguage.trim())
+          formData.append("document_language", uploadForm.documentLanguage.trim());
+        formData.append("access_category", uploadForm.accessCategory);
+        if (uploadForm.documentDate)
+          formData.append("document_date", uploadForm.documentDate);
+        if (uploadForm.sourcePerson.trim())
+          formData.append("source_person", uploadForm.sourcePerson.trim());
+        if (uploadForm.sourceProviderId.trim())
+          formData.append("source_provider_id", uploadForm.sourceProviderId.trim());
+        if (uploadForm.sourceInstitution.trim())
+          formData.append(
+            "source_institution",
+            uploadForm.sourceInstitution.trim(),
+          );
+        if (uploadForm.addresseePerson.trim())
+          formData.append("addressee_person", uploadForm.addresseePerson.trim());
+        if (uploadForm.addresseeInstitution.trim())
+          formData.append(
+            "addressee_institution",
+            uploadForm.addresseeInstitution.trim(),
+          );
+        if (!constrainedUpload && uploadForm.financialStatus)
+          formData.append("financial_status", uploadForm.financialStatus);
+        if (!constrainedUpload && uploadForm.paymentDueDate)
+          formData.append("payment_due_date", uploadForm.paymentDueDate);
+        if (!constrainedUpload && uploadForm.paymentDate)
+          formData.append("payment_date", uploadForm.paymentDate);
+        if (!constrainedUpload && uploadForm.paymentMethod)
+          formData.append("payment_method", uploadForm.paymentMethod);
+        if (uploadForm.notes.trim())
+          formData.append("notes", uploadForm.notes.trim());
+        if (uploadForm.validUntil)
+          formData.append("valid_until", uploadForm.validUntil);
+        if (uploadForm.replacesDocumentId)
+          formData.append("replaces_document_id", uploadForm.replacesDocumentId);
+        const response = await uploadDocument(formData);
+        const constrainedMedicalUpload =
+          constrainedUpload && (uploadForm.isMedical || uploadMedicalLocked);
+        setNotice(
+          constrainedMedicalUpload
+            ? lang === "de"
+              ? "Das Dokument wurde als Entwurf zur Prüfung an Teamlead / Manager hochgeladen."
+              : "Документ загружен в черновик на проверку тимлиду / менеджеру."
+            : constrainedUpload
+              ? t.documents_uploaded_internal_review
+              : response.needs_categorization
+                ? t.documents_uploaded_to_intake
+                : t.documents_uploaded,
+        );
+        setUploadOpen(false);
+        refresh();
+        if (response.auto_naming_status === "queued") {
+          window.setTimeout(refresh, 3_500);
+          window.setTimeout(refresh, 10_000);
+        }
+        if (response.id && !constrainedMedicalUpload) openDocument(response.id);
+      },
+      (nextError) => {
+        setUploadError(
+          formatDocumentUploadError(nextError, lang, t.documents_failed_upload),
+        );
+      },
+      () => {
+        setUploadBusy(false);
+      },
+    );
   }
 
   async function handleAssignSelectedToPatient(
@@ -552,86 +607,97 @@ export function useDocumentsUploadAndIntake({
     const skipped = selectedDocumentIds.length - unfiledIds.length;
     setAssignPatientBusy(true);
     setAssignPatientError("");
-    const results = await Promise.allSettled(
-      unfiledIds.map((documentId) =>
-        updateDocument(documentId, { patient_id: assignPatientId }),
-      ),
-    );
-    const failedIds: string[] = [];
-    let firstError = "";
-    let filed = 0;
-    results.forEach((result, index) => {
-      if (result.status === "fulfilled") {
-        filed += 1;
-        return;
-      }
-      failedIds.push(unfiledIds[index]);
-      if (!firstError) {
-        firstError =
-          result.reason instanceof Error
-            ? result.reason.message
-            : String(result.reason);
-      }
-    });
-    setAssignPatientBusy(false);
-    setSelectedDocumentIds(failedIds);
-    refresh();
-    const patient = patients.find((item) => item.id === assignPatientId);
-    const patientName = patient ? patientOptionLabel(patient) : "";
-    const skippedText =
-      skipped > 0
-        ? lang === "de"
-          ? ` Übersprungen (schon zugeordnet): ${skipped}.`
-          : ` Пропущено (уже привязаны): ${skipped}.`
-        : "";
-    if (failedIds.length === 0) {
-      setAssignPatientOpen(false);
-      setAssignPatientId("");
-      setNotice(
-        (lang === "de"
-          ? `${filed} Dokumente ${patientName} zugeordnet.`
-          : `Привязано к пациенту ${patientName}: ${filed}.`) + skippedText,
-      );
-      return;
-    }
-    setAssignPatientError(
-      (lang === "de"
-        ? `Zugeordnet: ${filed}, nicht zugeordnet: ${failedIds.length}. ${firstError}`
-        : `Привязано: ${filed}, не привязано: ${failedIds.length}. ${firstError}`) +
-        skippedText,
+    await runWithFinally(
+      async () => {
+        const results = await Promise.allSettled(
+          unfiledIds.map((documentId) =>
+            updateDocument(documentId, { patient_id: assignPatientId }),
+          ),
+        );
+        const failedIds: string[] = [];
+        let firstError = "";
+        let filed = 0;
+        results.forEach((result, index) => {
+          if (result.status === "fulfilled") {
+            filed += 1;
+            return;
+          }
+          failedIds.push(unfiledIds[index]);
+          if (!firstError) {
+            firstError =
+              result.reason instanceof Error
+                ? result.reason.message
+                : String(result.reason);
+          }
+        });
+        setSelectedDocumentIds(failedIds);
+        refresh();
+        const patient = patients.find((item) => item.id === assignPatientId);
+        const patientName = patient ? patientOptionLabel(patient) : "";
+        const skippedText =
+          skipped > 0
+            ? lang === "de"
+              ? ` Übersprungen (schon zugeordnet): ${skipped}.`
+              : ` Пропущено (уже привязаны): ${skipped}.`
+            : "";
+        if (failedIds.length === 0) {
+          setAssignPatientOpen(false);
+          setAssignPatientId("");
+          setNotice(
+            (lang === "de"
+              ? `${filed} Dokumente ${patientName} zugeordnet.`
+              : `Привязано к пациенту ${patientName}: ${filed}.`) + skippedText,
+          );
+          return;
+        }
+        setAssignPatientError(
+          (lang === "de"
+            ? `Zugeordnet: ${filed}, nicht zugeordnet: ${failedIds.length}. ${firstError}`
+            : `Привязано: ${filed}, не привязано: ${failedIds.length}. ${firstError}`) +
+            skippedText,
+        );
+      },
+      () => {
+        setAssignPatientBusy(false);
+      },
     );
   }
 
   async function handleApplyClassificationSuggestion(item: DocumentItem) {
     if (!item.classification_suggestion) return;
+    const suggestion = item.classification_suggestion;
     setIntakeActionId(item.id);
     setNotice("");
     setError("");
-    try {
-      await updateDocument(item.id, {
-        art: item.classification_suggestion.art,
-        category: item.classification_suggestion.category,
-        is_medical: item.classification_suggestion.is_medical,
-        status:
+    await runWithErrorHandling(
+      async () => {
+        await updateDocument(item.id, {
+          art: suggestion.art,
+          category: suggestion.category,
+          is_medical: suggestion.is_medical,
+          status:
+            item.ursprung === "interpreter_upload" && item.status === "draft"
+              ? "active"
+              : undefined,
+        });
+        setNotice(
           item.ursprung === "interpreter_upload" && item.status === "draft"
-            ? "active"
-            : undefined,
-      });
-      setNotice(
-        item.ursprung === "interpreter_upload" && item.status === "draft"
-          ? t.documents_classification_applied_released
-          : t.documents_classification_applied,
-      );
-      refresh();
-    } catch (nextError) {
-      setError(
-        nextError instanceof Error
-          ? nextError.message
-          : t.documents_failed_apply_classification,
-      );
-    } finally {
-      setIntakeActionId("");
-    }
+            ? t.documents_classification_applied_released
+            : t.documents_classification_applied,
+        );
+        refresh();
+      },
+      (nextError) => {
+        setError(
+          nextError instanceof Error
+            ? nextError.message
+            : t.documents_failed_apply_classification,
+        );
+      },
+      () => {
+        setIntakeActionId("");
+      },
+    );
   }
 
   function openUploadNewVersion(doc: DocumentItem) {

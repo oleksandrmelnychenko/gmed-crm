@@ -34,6 +34,8 @@ type ProviderDynamicOptions = {
   fachbereiche: FilterOption[];
 };
 
+const WHITESPACE_RE = /\s+/;
+
 function optionsFrom(values: Iterable<string>): FilterOption[] {
   return Array.from(values)
     .sort((a, b) => a.localeCompare(b))
@@ -182,7 +184,7 @@ function ProviderIdentityCell({
       )}
       <div className="flex size-6 shrink-0 items-center justify-center text-[11px] font-medium text-foreground">
         {provider.name
-          .split(/\s+/)
+          .split(WHITESPACE_RE)
           .slice(0, 2)
           .map((word) => word[0]?.toUpperCase() ?? "")
           .join("")}

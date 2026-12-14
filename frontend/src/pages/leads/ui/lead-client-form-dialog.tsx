@@ -1,4 +1,4 @@
-import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Suspense, createContext, lazy, useCallback, useContext, useRef, useState } from "react";
 import { AlertTriangle, LoaderCircle, Pencil } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import type { StepId } from "@/pages/patient-lead/lead-request-steps";
 
+import { runWithErrorHandling } from "../model/async-runner";
 import { clientFormStepOf, type ClientFormSection } from "../model/lead-client-form-steps";
 import type { Tx } from "../model/lead-gwg-statements";
 
@@ -107,35 +108,36 @@ export function LeadClientFormDialog({
 }) {
   const saveRef = useRef<(() => Promise<boolean>) | null>(null);
   const [closing, setClosing] = useState(false);
-  const [closeBlocked, setCloseBlocked] = useState(false);
+  const [blockedVersion, setBlockedVersion] = useState<number | null>(null);
   const closingRef = useRef(false);
-
-  useEffect(() => {
-    if (open) setCloseBlocked(false);
-  }, [open, version]);
+  const closeBlocked = open && blockedVersion === version;
 
   const close = useCallback(async () => {
     if (closingRef.current) return;
     closingRef.current = true;
     setClosing(true);
-    try {
-      const saved = await (saveRef.current?.() ?? Promise.resolve(true));
-      if (saved) {
-        setCloseBlocked(false);
-        onClose();
-      } else {
-        setCloseBlocked(true);
-      }
-    } catch {
-      setCloseBlocked(true);
-    } finally {
-      closingRef.current = false;
-      setClosing(false);
-    }
-  }, [onClose]);
+    await runWithErrorHandling(
+      async () => {
+        const saved = await (saveRef.current?.() ?? Promise.resolve(true));
+        if (saved) {
+          setBlockedVersion(null);
+          onClose();
+        } else {
+          setBlockedVersion(version);
+        }
+      },
+      () => {
+        setBlockedVersion(version);
+      },
+      () => {
+        closingRef.current = false;
+        setClosing(false);
+      },
+    );
+  }, [onClose, version]);
 
   const discardAndClose = useCallback(() => {
-    setCloseBlocked(false);
+    setBlockedVersion(null);
     onClose();
   }, [onClose]);
 

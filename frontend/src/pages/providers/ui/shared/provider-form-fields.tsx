@@ -53,20 +53,7 @@ import { Field, FieldGroup } from "./provider-basic-primitives";
 import { WeeklyAvailabilityEditor } from "./provider-editor-controls";
 import { InsuranceProviderMultiSelect, SpecializationMultiSelect } from "./provider-filter-selects";
 
-export function ProviderFormFields({
-  form,
-  specializations,
-  insuranceProviders,
-  taxonomyNodes,
-  parentProviderOptions,
-  currentProviderId,
-  onChange,
-  onContactsChange,
-  forceNonMedical,
-  disabled = false,
-  onManageSpecializations,
-  grouped = false,
-}: {
+export function ProviderFormFields(props: {
   form: ProviderFormState;
   specializations: SpecializationItem[];
   insuranceProviders: InsuranceProviderItem[];
@@ -80,6 +67,20 @@ export function ProviderFormFields({
   onManageSpecializations?: () => void;
   grouped?: boolean;
 }) {
+  const {
+    form,
+    specializations,
+    insuranceProviders,
+    taxonomyNodes,
+    parentProviderOptions,
+    currentProviderId,
+    onChange,
+    onContactsChange,
+    forceNonMedical,
+    onManageSpecializations,
+  } = props;
+  const disabled = props.disabled ?? false;
+  const grouped = props.grouped ?? false;
   const { t } = useLang();
   const l = (key: string) => t.uiText[key] ?? key;
   const parentOptions = parentProviderOptions.filter(

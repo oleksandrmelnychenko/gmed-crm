@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import { ArrowUpRight, Building2, ChevronDown, CornerDownRight } from "lucide-react";
 
 import type { ColumnDef } from "@/components/data-table/types";
@@ -29,13 +30,54 @@ import {
   type ProviderPeopleCatalogRow,
 } from "./people-helpers";
 
+const EMPTY_EXPANDED_DOCTORS: ReadonlySet<string> = new Set();
+
+export const PeopleExpandedDoctorsContext =
+  createContext<ReadonlySet<string>>(EMPTY_EXPANDED_DOCTORS);
+
+function ExpandableDoctorProviderCell({
+  row,
+  lang,
+  fallbackExpanded,
+  onToggleExpanded,
+}: {
+  row: ProviderPeopleCatalogRow;
+  lang: Lang;
+  fallbackExpanded?: ReadonlySet<string>;
+  onToggleExpanded: (row: ProviderPeopleCatalogRow) => void;
+}) {
+  const expandedFromContext = useContext(PeopleExpandedDoctorsContext);
+  const expandedDoctors = fallbackExpanded ?? expandedFromContext;
+  const expanded = expandedDoctors.has(catalogRowIdentity(row));
+  return (
+    <button
+      type="button"
+      className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs font-medium text-foreground transition hover:bg-muted/40 hover:text-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+      aria-expanded={expanded}
+      title={row.providerRows.map((providerRow) => providerRow.provider_name).join("\n")}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggleExpanded(row);
+      }}
+    >
+      <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="truncate">
+        {row.providerRows.length} {localizedFallback(lang, "Provider", "провайдера")}
+      </span>
+      <ChevronDown
+        className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-180")}
+      />
+    </button>
+  );
+}
+
 export function buildPeopleColumns(
   labels: Record<string, string>,
   uiText: Record<string, string>,
   lang: Lang,
   forceNonMedical: boolean,
   onOpenProvider: (providerId: string, row: ProviderPeopleRow) => void,
-  expandedDoctors: ReadonlySet<string>,
+  expandedDoctors: ReadonlySet<string> | undefined,
   onToggleExpanded: (row: ProviderPeopleCatalogRow) => void,
   personCodes: ReadonlyMap<string, string> = new Map(),
 ): ColumnDef<ProviderPeopleCatalogRow>[] {
@@ -164,26 +206,13 @@ export function buildPeopleColumns(
         }
 
         if (row.providerRows.length > 1) {
-          const expanded = expandedDoctors.has(catalogRowIdentity(row));
           return (
-            <button
-              type="button"
-              className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs font-medium text-foreground transition hover:bg-muted/40 hover:text-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
-              aria-expanded={expanded}
-              title={row.providerRows.map((providerRow) => providerRow.provider_name).join("\n")}
-              onClick={(event) => {
-                event.stopPropagation();
-                onToggleExpanded(row);
-              }}
-            >
-              <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">
-                {row.providerRows.length} {localizedFallback(lang, "Provider", "провайдера")}
-              </span>
-              <ChevronDown
-                className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-180")}
-              />
-            </button>
+            <ExpandableDoctorProviderCell
+              row={row}
+              lang={lang}
+              fallbackExpanded={expandedDoctors}
+              onToggleExpanded={onToggleExpanded}
+            />
           );
         }
 

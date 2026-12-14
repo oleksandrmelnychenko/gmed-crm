@@ -1,6 +1,6 @@
 import { SectionHeading } from "@/components/ui/section-heading";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -44,11 +44,14 @@ import { FOLLOW_UP_INCOMPLETE, INQUIRY_CONSENT, STAFF_CONSENT_CHANNELS, fetchMyL
 import { actsAsGuardian } from "./lead-request-access";
 import { followUpAnswered, followUpBeforeSubmit, followUpMissingAll, followUpShown, missingOfRefusal } from "./lead-request-follow-up-model";
 import { canSubmit, consentGiven, type SubmitField } from "./lead-request-model";
-import { CabinetSection as Section, MissingItemLink, RequiredMark, SentLockHint, StepFooter, errorBody, errorMessage, type RequestQueue, type Step } from "./lead-request-parts";
+import { CabinetSection as Section, MissingItemLink, RequiredMark, SentLockHint, StepFooter, errorBody, errorMessage, runWithCleanup, type RequestQueue, type Step } from "./lead-request-parts";
 import { missingListKeys, recipientIsPayer, revealCabinetTarget, type CabinetTarget } from "./lead-request-field-target";
 import { hasBaseFormInput, healthConsentMissing, missingByStep, visibleSteps, type StepId } from "./lead-request-steps";
-import { requestSummary, type SummaryGroup, type SummaryRow } from "./lead-request-summary";
+import { requestSummary, type SummaryGroup } from "./lead-request-summary";
+import { SummaryRows } from "./lead-request-summary-rows";
 import { extraWorkSubject, followUpFieldLabel, submitFieldLabel, type LeadRequestText } from "./lead-request-text";
+
+export { SummaryRows };
 
 export function SendStep({
   request,
@@ -83,21 +86,32 @@ export function SendStep({
   const [signingOut, setSigningOut] = useState(false);
   const { logout } = useAuth();
   const guardian = actsAsGuardian(request);
-  const who = {
-    mineSlot: request.representation?.representatives.find((person) => person.mine)?.slot ?? null,
-    custody: request.representation?.custody ?? null,
-  };
-  const byStep = missingByStep(request);
-  for (const step of visibleSteps(request)) byStep[step] = byStep[step].filter(hasBaseFormInput);
-  const missingSteps = visibleSteps(request).filter(
-    (step): step is Exclude<StepId, "send" | "follow_up"> => step !== "send" && step !== "follow_up" && byStep[step].length > 0,
-  );
-  const shownKeys = new Set(missingSteps.flatMap((step) => byStep[step]));
-  const otherMissing = request.progress.missing_for_submit.filter((key) => !shownKeys.has(key));
-  const recipientPays = recipientIsPayer(request);
-  for (const step of missingSteps) byStep[step] = missingListKeys(byStep[step], recipientPays);
-  const previewMissing = followUpBeforeSubmit(request) ? followUpMissingAll(request) : [];
-  const missingCount = shownKeys.size + otherMissing.length + previewMissing.length;
+  const { who, byStep, missingSteps, otherMissing, previewMissing, missingCount } = useMemo(() => {
+    const representativeContext = {
+      mineSlot: request.representation?.representatives.find((person) => person.mine)?.slot ?? null,
+      custody: request.representation?.custody ?? null,
+    };
+    const steps = visibleSteps(request);
+    const grouped = missingByStep(request);
+    for (const step of steps) grouped[step] = grouped[step].filter(hasBaseFormInput);
+    const activeMissingSteps = steps.filter(
+      (step): step is Exclude<StepId, "send" | "follow_up"> => step !== "send" && step !== "follow_up" && grouped[step].length > 0,
+    );
+    const shownKeys = new Set(activeMissingSteps.flatMap((step) => grouped[step]));
+    const ungroupedMissing = request.progress.missing_for_submit.filter((key) => !shownKeys.has(key));
+    const recipientPays = recipientIsPayer(request);
+    for (const step of activeMissingSteps) grouped[step] = missingListKeys(grouped[step], recipientPays);
+    const beforeSubmitMissing = followUpBeforeSubmit(request) ? followUpMissingAll(request) : [];
+    return {
+      who: representativeContext,
+      byStep: grouped,
+      missingSteps: activeMissingSteps,
+      otherMissing: ungroupedMissing,
+      previewMissing: beforeSubmitMissing,
+      missingCount: shownKeys.size + ungroupedMissing.length + beforeSubmitMissing.length,
+    };
+  }, [request]);
+  const summaryGroups = useMemo(() => requestSummary(request, text, lang), [request, text, lang]);
   const inquiryConsent = consentGiven(request, INQUIRY_CONSENT);
   const healthConsent = !healthConsentMissing(request);
   const followUpOpen = Boolean(request.submitted_at) && followUpShown(request) && !followUpAnswered(request);
@@ -111,11 +125,10 @@ export function SendStep({
   async function finish() {
     setSigningOut(true);
     rememberSignOutNotice(text.signedOutThanks);
-    try {
-      await logout();
-    } finally {
-      setSigningOut(false);
-    }
+    await runWithCleanup(
+      () => logout(),
+      () => setSigningOut(false),
+    );
   }
 
   async function send(recorded?: StaffConsentRecord) {
@@ -126,36 +139,39 @@ export function SendStep({
     }
     setBusy(true);
     setError("");
-    try {
-      const submitted = await enqueue(() => submitLeadRequest(request.lead_id, needsDeclaration, recorded));
-      sentHere.current = Boolean(submitted.submitted_at);
-      onChange(submitted);
-      setConfirmed(false);
-    } catch (cause) {
-      const body = errorBody(cause);
-      const missing = body?.code === FOLLOW_UP_INCOMPLETE ? missingOfRefusal(body) : null;
-      if (missing) {
-        onChange({
-          ...request,
-          follow_up: {
-            ...request.follow_up,
-            required: true,
-            before_submit: !request.submitted_at,
-            blocks: [...new Set([...(request.follow_up?.blocks ?? []), ...Object.keys(missing)])],
-            missing,
-            answered_at: request.follow_up?.answered_at ?? null,
-          },
-        });
-        setError(text.followUpIncomplete);
-      } else {
-        setError(body?.code === "declaration_required" ? text.declarationRequired : errorMessage(cause, text));
-        if (body?.code === "personal_data_incomplete") {
-          void enqueue(() => fetchMyLeadRequest(request.lead_id)).then(onChange).catch(() => undefined);
+    await runWithCleanup(
+      async () => {
+        try {
+          const submitted = await enqueue(() => submitLeadRequest(request.lead_id, needsDeclaration, recorded));
+          sentHere.current = Boolean(submitted.submitted_at);
+          onChange(submitted);
+          setConfirmed(false);
+        } catch (cause) {
+          const body = errorBody(cause);
+          const missing = body?.code === FOLLOW_UP_INCOMPLETE ? missingOfRefusal(body) : null;
+          if (missing) {
+            onChange({
+              ...request,
+              follow_up: {
+                ...request.follow_up,
+                required: true,
+                before_submit: !request.submitted_at,
+                blocks: [...new Set([...(request.follow_up?.blocks ?? []), ...Object.keys(missing)])],
+                missing,
+                answered_at: request.follow_up?.answered_at ?? null,
+              },
+            });
+            setError(text.followUpIncomplete);
+          } else {
+            setError(body?.code === "declaration_required" ? text.declarationRequired : errorMessage(cause, text));
+            if (body?.code === "personal_data_incomplete") {
+              void enqueue(() => fetchMyLeadRequest(request.lead_id)).then(onChange).catch(() => undefined);
+            }
+          }
         }
-      }
-    } finally {
-      setBusy(false);
-    }
+      },
+      () => setBusy(false),
+    );
   }
 
   return (
@@ -192,7 +208,7 @@ export function SendStep({
         </>
       ) : null}
       <Section icon={ClipboardCheck} title={sendable ? text.sendTitle : text.sentSummaryTitle}>
-        <RequestSummary groups={requestSummary(request, text, lang)} />
+        <RequestSummary groups={summaryGroups} />
         {missingCount > 0 || !inquiryConsent || !healthConsent ? (
           <div
             className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
@@ -427,11 +443,11 @@ const SUMMARY_ICONS = {
   consent_form: FileSignature,
 };
 
-function RequestSummary({ groups }: { groups: SummaryGroup[] }) {
+const RequestSummary = memo(function RequestSummary({ groups }: { groups: SummaryGroup[] }) {
   return (
     <div className="divide-y divide-border/60" data-testid="lead-request-summary">
       {groups.map((group) => (
-        <section key={group.id} className="min-w-0 py-2.5 first:pt-0 last:pb-0" data-testid={`lead-request-summary-${group.id}`}>
+        <section key={group.id} className="lead-summary-group min-w-0 py-2.5 first:pt-0 last:pb-0" data-testid={`lead-request-summary-${group.id}`}>
           <h4 className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <SectionHeading icon={SUMMARY_ICONS[group.id]}>{group.title}</SectionHeading>
           </h4>
@@ -463,29 +479,4 @@ function RequestSummary({ groups }: { groups: SummaryGroup[] }) {
       ))}
     </div>
   );
-}
-
-export function SummaryRows({ rows }: { rows: SummaryRow[] }) {
-  if (rows.length === 0) return null;
-  if (rows.every((row) => !row.label)) {
-    return (
-      <ul className="mt-1.5 space-y-1 text-sm">
-        {rows.map((row, index) => (
-          <li key={`${row.value}-${index}`} className="break-words">
-            {row.value}
-          </li>
-        ))}
-      </ul>
-    );
-  }
-  return (
-    <dl className="mt-2 divide-y divide-border/40 text-sm sm:divide-y-0 sm:space-y-1.5">
-      {rows.map((row, index) => (
-        <div key={`${row.label}-${index}`} className="py-1.5 first:pt-0 last:pb-0 sm:grid sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-3 sm:py-0">
-          <dt className="font-mono text-xs leading-5 text-foreground/75">{row.label}</dt>
-          <dd className="min-w-0 whitespace-pre-line [overflow-wrap:anywhere]">{row.value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
+});

@@ -18,6 +18,7 @@ import {
   wizardConvertLead,
   type ProspectDuplicateCandidate,
 } from "../../data/leads-api";
+import { runWithErrorHandling, runWithFinally } from "../../model/async-runner";
 import { isGwgPayerSheetIncomplete } from "../../model/gwg-identification";
 import {
   leadFailureReasonDraft,
@@ -224,30 +225,37 @@ export function useWizardNavigation({
       return;
     }
     convertInFlightRef.current = true;
-    try {
-      const intakeDraft = await finishIntake("signing_release");
-      if (!intakeDraft) return;
-      if (!(await finishOrder("signing_release", intakeDraft))) return;
-      setBusy("convert");
-      try {
-        await ensureCommercial({}, true, intakeDraft);
-        const result = await wizardConvertLead(leadId, true);
-        if (isRepeatIntake && order?.id && onOrderCreated) {
-          onOrderCreated(order.id);
-        } else if (onConverted) {
-          onConverted(result.patient_id);
-        } else {
-          onOpenChange(false);
-        }
-      } catch (nextError) {
-        await reload(false);
-        showWizardError(nextError);
-      } finally {
-        setBusy(null);
-      }
-    } finally {
-      convertInFlightRef.current = false;
-    }
+    await runWithFinally(
+      async () => {
+        const intakeDraft = await finishIntake("signing_release");
+        if (!intakeDraft) return;
+        if (!(await finishOrder("signing_release", intakeDraft))) return;
+        setBusy("convert");
+        await runWithErrorHandling(
+          async () => {
+            await ensureCommercial({}, true, intakeDraft);
+            const result = await wizardConvertLead(leadId, true);
+            if (isRepeatIntake && order?.id && onOrderCreated) {
+              onOrderCreated(order.id);
+            } else if (onConverted) {
+              onConverted(result.patient_id);
+            } else {
+              onOpenChange(false);
+            }
+          },
+          async (nextError) => {
+            await reload(false);
+            showWizardError(nextError);
+          },
+          () => {
+            setBusy(null);
+          },
+        );
+      },
+      () => {
+        convertInFlightRef.current = false;
+      },
+    );
   }
 
   useEffect(() => {
@@ -259,19 +267,23 @@ export function useWizardNavigation({
     if (!(await flushPayerAutosave())) return;
     setBusy("archive");
     setError("");
-    try {
-      await resolveFailedLead(leadId, {
-        resolution: "archive",
-        reason: lead?.failed_outcome?.reason?.trim() || "not_our_lead",
-      });
-      setArchiveConfirmOpen(false);
-      if (onArchived) onArchived();
-      else onOpenChange(false);
-    } catch (nextError) {
-      showWizardError(nextError);
-    } finally {
-      setBusy(null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await resolveFailedLead(leadId, {
+          resolution: "archive",
+          reason: lead?.failed_outcome?.reason?.trim() || "not_our_lead",
+        });
+        setArchiveConfirmOpen(false);
+        if (onArchived) onArchived();
+        else onOpenChange(false);
+      },
+      (nextError) => {
+        showWizardError(nextError);
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   function openNotQualified() {
@@ -297,36 +309,47 @@ export function useWizardNavigation({
       return;
     }
     setNotQualifiedReason(null);
-    try {
-      await refreshLeadState();
-    } catch (nextError) {
-      setError(errorText(nextError, tx));
-    } finally {
-      setBusy(null);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await refreshLeadState();
+        } catch (nextError) {
+          setError(errorText(nextError, tx));
+        }
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   async function createLeadAndNavigate(target: StepId) {
-    try {
-      if (!ensureMasterDataReady()) return;
-      if (await save(target)) setStep(target);
-    } finally {
-      stepNavigationInFlightRef.current = false;
-    }
+    await runWithFinally(
+      async () => {
+        if (!ensureMasterDataReady()) return;
+        if (await save(target)) setStep(target);
+      },
+      () => {
+        stepNavigationInFlightRef.current = false;
+      },
+    );
   }
 
   async function prepareReleaseAndNavigate() {
-    try {
-      if (!leadId || !draft) return;
-      if (!(await flushPayerAutosave())) return;
-      setBusy("intake");
-      if (!(await save("signing_release", false))) return;
-      await refreshLeadState();
-      setStep("signing_release");
-    } finally {
-      setBusy(null);
-      stepNavigationInFlightRef.current = false;
-    }
+    await runWithFinally(
+      async () => {
+        if (!leadId || !draft) return;
+        if (!(await flushPayerAutosave())) return;
+        setBusy("intake");
+        if (!(await save("signing_release", false))) return;
+        await refreshLeadState();
+        setStep("signing_release");
+      },
+      () => {
+        setBusy(null);
+        stepNavigationInFlightRef.current = false;
+      },
+    );
   }
 
   async function navigateToStep(target: StepId) {
@@ -339,19 +362,23 @@ export function useWizardNavigation({
       return;
     }
     stepNavigationInFlightRef.current = true;
-    try {
-      if (!(await flushPayerAutosave())) return;
-      setError("");
-      setValidationContext(null);
-      setOrderValidationAttempted(false);
-      if (!leadId && createMode) await createLeadAndNavigate(target);
-      else if (target === "signing_release") await prepareReleaseAndNavigate();
-      else setStep(target);
-    } catch (nextError) {
-      showWizardError(nextError);
-    } finally {
-      stepNavigationInFlightRef.current = false;
-    }
+    await runWithErrorHandling(
+      async () => {
+        if (!(await flushPayerAutosave())) return;
+        setError("");
+        setValidationContext(null);
+        setOrderValidationAttempted(false);
+        if (!leadId && createMode) await createLeadAndNavigate(target);
+        else if (target === "signing_release") await prepareReleaseAndNavigate();
+        else setStep(target);
+      },
+      (nextError) => {
+        showWizardError(nextError);
+      },
+      () => {
+        stepNavigationInFlightRef.current = false;
+      },
+    );
   }
 
   function openReadinessReason(reason: string) {
@@ -463,23 +490,27 @@ export function useWizardNavigation({
       if (!draft) return;
       setProspectResolutionBusy(true);
       setError("");
-      try {
-        const subject = await ensureProspect(draft, {
-          attachPatientId: candidateId,
-        });
-        await hydrateProspectClinical(subject.patientId, subject.caseId, draft);
-        setProspectCandidates(null);
-        settleProspectWaiters(true);
-        await refreshLeadState().catch(() => null);
-        if (resumeConversionRef.current) {
-          resumeConversionRef.current = false;
-          void convertRef.current();
-        }
-      } catch (nextError) {
-        showWizardError(nextError);
-      } finally {
-        setProspectResolutionBusy(false);
-      }
+      await runWithErrorHandling(
+        async () => {
+          const subject = await ensureProspect(draft, {
+            attachPatientId: candidateId,
+          });
+          await hydrateProspectClinical(subject.patientId, subject.caseId, draft);
+          setProspectCandidates(null);
+          settleProspectWaiters(true);
+          await refreshLeadState().catch(() => null);
+          if (resumeConversionRef.current) {
+            resumeConversionRef.current = false;
+            void convertRef.current();
+          }
+        },
+        (nextError) => {
+          showWizardError(nextError);
+        },
+        () => {
+          setProspectResolutionBusy(false);
+        },
+      );
     })();
   };
 
@@ -488,20 +519,24 @@ export function useWizardNavigation({
       if (!draft) return;
       setProspectResolutionBusy(true);
       setError("");
-      try {
-        await ensureProspect(draft, { forceCreate: true });
-        await persistMedicalDraft(draft);
-        setProspectCandidates(null);
-        settleProspectWaiters(true);
-        if (resumeConversionRef.current) {
-          resumeConversionRef.current = false;
-          void convertRef.current();
-        }
-      } catch (nextError) {
-        showWizardError(nextError);
-      } finally {
-        setProspectResolutionBusy(false);
-      }
+      await runWithErrorHandling(
+        async () => {
+          await ensureProspect(draft, { forceCreate: true });
+          await persistMedicalDraft(draft);
+          setProspectCandidates(null);
+          settleProspectWaiters(true);
+          if (resumeConversionRef.current) {
+            resumeConversionRef.current = false;
+            void convertRef.current();
+          }
+        },
+        (nextError) => {
+          showWizardError(nextError);
+        },
+        () => {
+          setProspectResolutionBusy(false);
+        },
+      );
     })();
   };
 

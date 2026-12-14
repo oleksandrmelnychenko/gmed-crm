@@ -31,6 +31,7 @@ import {
   appointmentWhiteInputClassName,
 } from "@/pages/appointments/appearance/surface-appearance";
 import { shiftLocalDateTime } from "@/pages/appointments/model/date-time";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import {
   useAppointmentFormatters,
@@ -176,51 +177,55 @@ function AppointmentDoctorFollowUpSectionContent({
       .join("\n");
 
     setSubmitBusy(true);
-    try {
-      const requests: Array<Promise<unknown>> = [
-        apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
-          method: "POST",
-          body: JSON.stringify({
-            user_id: form.assigneeId,
-            remind_at: toRfc3339(form.dueAt),
-            title: followUpTitle,
-            description,
-          }),
-        }),
-      ];
-
-      if (form.createTask && canCreateTasks) {
-        requests.push(
-          apiFetch<{ id: string }>("/tasks", {
+    await runWithErrorHandling(
+      async () => {
+        const requests: Array<Promise<unknown>> = [
+          apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
             method: "POST",
             body: JSON.stringify({
+              user_id: form.assigneeId,
+              remind_at: toRfc3339(form.dueAt),
               title: followUpTitle,
               description,
-              assigned_to: form.assigneeId,
-              patient_id: detail.patient_id,
-              order_id: detail.order_id,
-              appointment_id: detail.id,
-              due_date: toRfc3339(form.dueAt),
-              priority: form.taskPriority,
             }),
           }),
-        );
-      }
+        ];
 
-      await Promise.all(requests);
-      setForm(
-        buildDefaultForm(
-          form.assigneeId,
-          shiftLocalDateTime(form.dueAt, { days: 7 }),
-        ),
-      );
-      setSheetOpen(false);
-      onRefresh();
-    } catch (error) {
-      onError(appointmentActionErrorMessage(error, tr.common_failed_create));
-    } finally {
-      setSubmitBusy(false);
-    }
+        if (form.createTask && canCreateTasks) {
+          requests.push(
+            apiFetch<{ id: string }>("/tasks", {
+              method: "POST",
+              body: JSON.stringify({
+                title: followUpTitle,
+                description,
+                assigned_to: form.assigneeId,
+                patient_id: detail.patient_id,
+                order_id: detail.order_id,
+                appointment_id: detail.id,
+                due_date: toRfc3339(form.dueAt),
+                priority: form.taskPriority,
+              }),
+            }),
+          );
+        }
+
+        await Promise.all(requests);
+        setForm(
+          buildDefaultForm(
+            form.assigneeId,
+            shiftLocalDateTime(form.dueAt, { days: 7 }),
+          ),
+        );
+        setSheetOpen(false);
+        onRefresh();
+      },
+      (error) => {
+        onError(appointmentActionErrorMessage(error, tr.common_failed_create));
+      },
+      () => {
+        setSubmitBusy(false);
+      },
+    );
   }
 
   return (
@@ -516,45 +521,49 @@ function AppointmentPackageEndSectionContent({
       .join("\n");
 
     setSubmitBusy(true);
-    try {
-      const requests: Array<Promise<unknown>> = [
-        apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
-          method: "POST",
-          body: JSON.stringify({
-            user_id: form.assigneeId,
-            remind_at: toRfc3339(remindAt),
-            title: followUpTitle,
-            description,
-          }),
-        }),
-      ];
-
-      if (form.createTask && canCreateTasks) {
-        requests.push(
-          apiFetch<{ id: string }>("/tasks", {
+    await runWithErrorHandling(
+      async () => {
+        const requests: Array<Promise<unknown>> = [
+          apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
             method: "POST",
             body: JSON.stringify({
+              user_id: form.assigneeId,
+              remind_at: toRfc3339(remindAt),
               title: followUpTitle,
               description,
-              assigned_to: form.assigneeId,
-              patient_id: detail.patient_id,
-              order_id: detail.order_id,
-              appointment_id: detail.id,
-              due_date: toRfc3339(remindAt),
-              priority: form.taskPriority,
             }),
           }),
-        );
-      }
+        ];
 
-      await Promise.all(requests);
-      setForm(buildDefaultForm(form.assigneeId, defaultTitle));
-      onRefresh();
-    } catch (error) {
-      onError(appointmentActionErrorMessage(error, tr.common_failed_create));
-    } finally {
-      setSubmitBusy(false);
-    }
+        if (form.createTask && canCreateTasks) {
+          requests.push(
+            apiFetch<{ id: string }>("/tasks", {
+              method: "POST",
+              body: JSON.stringify({
+                title: followUpTitle,
+                description,
+                assigned_to: form.assigneeId,
+                patient_id: detail.patient_id,
+                order_id: detail.order_id,
+                appointment_id: detail.id,
+                due_date: toRfc3339(remindAt),
+                priority: form.taskPriority,
+              }),
+            }),
+          );
+        }
+
+        await Promise.all(requests);
+        setForm(buildDefaultForm(form.assigneeId, defaultTitle));
+        onRefresh();
+      },
+      (error) => {
+        onError(appointmentActionErrorMessage(error, tr.common_failed_create));
+      },
+      () => {
+        setSubmitBusy(false);
+      },
+    );
   }
 
   const scheduledReminder = form.packageEndDate

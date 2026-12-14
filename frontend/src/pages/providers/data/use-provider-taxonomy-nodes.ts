@@ -8,7 +8,8 @@ export function useProviderTaxonomyNodes(providerType?: ProviderType) {
 
   useEffect(() => {
     let active = true;
-    fetchProviderTaxonomy(providerType)
+    const controller = new AbortController();
+    fetchProviderTaxonomy(providerType, controller.signal)
       .then((taxonomy) => {
         if (active) setTaxonomyNodes(taxonomy.nodes.filter((node) => node.is_active));
       })
@@ -18,6 +19,7 @@ export function useProviderTaxonomyNodes(providerType?: ProviderType) {
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [providerType]);
 

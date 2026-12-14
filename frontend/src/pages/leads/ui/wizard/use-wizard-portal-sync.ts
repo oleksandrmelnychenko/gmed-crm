@@ -76,7 +76,6 @@ export interface UseWizardPortalSyncParams {
   documents: DocumentItem[];
   payer: ReturnType<typeof useLeadPayerDeclaration>;
   payerLink: ReturnType<typeof useLeadPayerLink>;
-  enhancedCheckVersion: unknown;
   reloadEnhancedCheck: () => Promise<unknown>;
   canEditPayerLink: boolean;
   representationVersion: number;
@@ -123,7 +122,6 @@ export function useWizardPortalSync({
   documents,
   payer,
   payerLink,
-  enhancedCheckVersion,
   reloadEnhancedCheck,
   canEditPayerLink,
   representationVersion,
@@ -152,8 +150,12 @@ export function useWizardPortalSync({
   setServerContactError,
   setError,
 }: UseWizardPortalSyncParams) {
-  const [trustedContactLoginOwner, setTrustedContactLoginOwner] =
-    useState<ContactEmailLoginOwner | null>(null);
+  const [trustedContactLoginOwnerState, setTrustedContactLoginOwnerState] =
+    useState<{
+      leadId: string;
+      editorId: string;
+      owner: ContactEmailLoginOwner | null;
+    } | null>(null);
 
   const step1PortalLeadRef = useRef<LeadDetail | null>(null);
   useEffect(() => {
@@ -169,7 +171,6 @@ export function useWizardPortalSync({
     trustedContactEditor?.relatedPatientId ?? "";
   useEffect(() => {
     if (!open || !leadId || !trustedContactEditorId) {
-      setTrustedContactLoginOwner(null);
       return;
     }
     const check = createContactEmailLoginCheck(
@@ -180,7 +181,12 @@ export function useWizardPortalSync({
           trustedContactEditorId,
           trustedContactEditorPatientId || null,
         ),
-      setTrustedContactLoginOwner,
+      (owner) =>
+        setTrustedContactLoginOwnerState({
+          leadId,
+          editorId: trustedContactEditorId,
+          owner,
+        }),
     );
     const storedEmail = trustedContactsBaseRef.current.find(
       (contact) => contact.id === trustedContactEditorId,
@@ -195,6 +201,14 @@ export function useWizardPortalSync({
     trustedContactEditorPatientId,
     trustedContactsBaseRef,
   ]);
+  const trustedContactLoginOwner =
+    open &&
+    leadId &&
+    trustedContactEditorId &&
+    trustedContactLoginOwnerState?.leadId === leadId &&
+    trustedContactLoginOwnerState.editorId === trustedContactEditorId
+      ? trustedContactLoginOwnerState.owner
+      : null;
 
   const mergeCabinetChanges = useCallback(
     async (keys?: readonly string[]) => {
@@ -282,8 +296,49 @@ export function useWizardPortalSync({
   );
   const risk = useLeadRiskAssessment(
     open && complianceStepActive ? leadId : null,
-    enhancedCheckVersion,
   );
+  const reloadRisk = risk.controller.reload;
+  const prevRiskSyncRef = useRef<{
+    leadId: string;
+    lead: LeadDetail | null;
+    payerData: typeof payer.data;
+    payerSettled: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!open || !complianceStepActive || !leadId) {
+      prevRiskSyncRef.current = null;
+      return;
+    }
+    const matchingLead = lead?.id === leadId ? lead : null;
+    const payerSettledNow = !payer.loading || payer.data !== null;
+    const previous = prevRiskSyncRef.current;
+    if (!previous || previous.leadId !== leadId) {
+      prevRiskSyncRef.current = {
+        leadId,
+        lead: matchingLead,
+        payerData: payer.data,
+        payerSettled: payerSettledNow,
+      };
+      return;
+    }
+    const leadChanged =
+      previous.lead !== null &&
+      matchingLead !== null &&
+      previous.lead !== matchingLead;
+    const payerChanged =
+      previous.payerSettled &&
+      payer.data !== null &&
+      previous.payerData !== payer.data;
+    prevRiskSyncRef.current = {
+      leadId,
+      lead: matchingLead ?? previous.lead,
+      payerData: payer.data ?? previous.payerData,
+      payerSettled: previous.payerSettled || payerSettledNow,
+    };
+    if (leadChanged || payerChanged) {
+      void reloadRisk();
+    }
+  }, [complianceStepActive, lead, leadId, open, payer.data, payer.loading, reloadRisk]);
 
   const uncountedParentIds = useMemo(
     () =>
@@ -345,17 +400,49 @@ export function useWizardPortalSync({
   }, [risk.assessment]);
 
   const reloadPayerLink = payerLink.reload;
+  const riskPayerLinkRef = useRef<{ leadId: string; key: string } | null>(null);
   useEffect(() => {
-    if (riskPayerLinkKey) void reloadPayerLink();
-  }, [riskPayerLinkKey, reloadPayerLink]);
+    if (!open || !leadId) {
+      riskPayerLinkRef.current = null;
+      return;
+    }
+    if (!risk.assessment) return;
+    const previous = riskPayerLinkRef.current;
+    riskPayerLinkRef.current = { leadId, key: riskPayerLinkKey };
+    if (
+      previous &&
+      previous.leadId === leadId &&
+      previous.key !== riskPayerLinkKey &&
+      riskPayerLinkKey
+    ) {
+      void reloadPayerLink();
+    }
+  }, [leadId, open, reloadPayerLink, risk.assessment, riskPayerLinkKey]);
 
   const acknowledgedParentsKey = (risk.assessment?.uncounted_parents ?? [])
     .filter((parent) => parent.acknowledged_at)
     .map((parent) => `${parent.representative_id}:${parent.acknowledged_at}`)
     .join("|");
+  const acknowledgedParentsRef = useRef<{ leadId: string; key: string } | null>(
+    null,
+  );
   useEffect(() => {
-    if (acknowledgedParentsKey) void refreshLeadState();
-  }, [acknowledgedParentsKey, refreshLeadState]);
+    if (!open || !leadId) {
+      acknowledgedParentsRef.current = null;
+      return;
+    }
+    if (!risk.assessment) return;
+    const previous = acknowledgedParentsRef.current;
+    acknowledgedParentsRef.current = { leadId, key: acknowledgedParentsKey };
+    if (
+      previous &&
+      previous.leadId === leadId &&
+      previous.key !== acknowledgedParentsKey &&
+      acknowledgedParentsKey
+    ) {
+      void refreshLeadState();
+    }
+  }, [acknowledgedParentsKey, leadId, open, refreshLeadState, risk.assessment]);
 
   const riskEnhancedCheckKey = risk.assessment
     ? [

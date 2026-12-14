@@ -9,6 +9,7 @@ import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { appointmentSlateInputClassName } from "@/pages/appointments/appearance/surface-appearance";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import { blankTaskForm } from "@/pages/appointments/model/form-factories";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
@@ -94,15 +95,15 @@ function AppointmentTasksSectionContent({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [submitBusy, setSubmitBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState("");
-  const defaultTaskForm = buildDefaultTaskForm();
-  const taskFormDirty = hasTaskFormChanges(form, defaultTaskForm);
-
   function buildDefaultTaskForm() {
     return blankTaskForm(
       resolveDefaultTaskAssignee(),
       buildTaskDefaultDueDate(detail),
     );
   }
+
+  const defaultTaskForm = buildDefaultTaskForm();
+  const taskFormDirty = hasTaskFormChanges(form, defaultTaskForm);
 
   function resetTaskForm() {
     setForm(buildDefaultTaskForm());
@@ -127,54 +128,62 @@ function AppointmentTasksSectionContent({
   async function handleTaskSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitBusy(true);
-    try {
-      await apiFetch<{ id: string }>("/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          title: form.title.trim(),
-          description: form.description.trim() || null,
-          assigned_to: form.assignedTo,
-          patient_id: detail.patient_id,
-          order_id: detail.order_id,
-          appointment_id: detail.id,
-          due_date: form.dueDate ? toRfc3339(form.dueDate) : null,
-          priority: form.priority,
-        }),
-      });
-      resetTaskForm();
-      setSheetOpen(false);
-      onRefresh();
-    } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_create_task"),
-        ),
-      );
-    } finally {
-      setSubmitBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ id: string }>("/tasks", {
+          method: "POST",
+          body: JSON.stringify({
+            title: form.title.trim(),
+            description: form.description.trim() || null,
+            assigned_to: form.assignedTo,
+            patient_id: detail.patient_id,
+            order_id: detail.order_id,
+            appointment_id: detail.id,
+            due_date: form.dueDate ? toRfc3339(form.dueDate) : null,
+            priority: form.priority,
+          }),
+        });
+        resetTaskForm();
+        setSheetOpen(false);
+        onRefresh();
+      },
+      (error) => {
+        onError(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_create_task"),
+          ),
+        );
+      },
+      () => {
+        setSubmitBusy(false);
+      },
+    );
   }
 
   async function handleTaskStatus(task: TaskEntry, status: string) {
     setActionBusy(`task:${task.id}:${status}`);
-    try {
-      const request = appointmentTaskStatusRequest(task, status);
-      await apiFetch<unknown>(request.path, {
-        method: "POST",
-        body: JSON.stringify(request.body),
-      });
-      onRefresh();
-    } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_update_task"),
-        ),
-      );
-    } finally {
-      setActionBusy("");
-    }
+    await runWithErrorHandling(
+      async () => {
+        const request = appointmentTaskStatusRequest(task, status);
+        await apiFetch<unknown>(request.path, {
+          method: "POST",
+          body: JSON.stringify(request.body),
+        });
+        onRefresh();
+      },
+      (error) => {
+        onError(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_update_task"),
+          ),
+        );
+      },
+      () => {
+        setActionBusy("");
+      },
+    );
   }
 
   return (

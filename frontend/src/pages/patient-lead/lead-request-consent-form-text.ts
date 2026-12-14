@@ -355,10 +355,15 @@ function guardianshipChildTexts(child: ChildTexts, lang: keyof typeof GUARDIANSH
   };
 }
 
+const CONSENT_FORM_TEXT_CACHE = new Map<string, ConsentFormText>();
+
 export function consentFormText(lang: string, forChild = false, guardianship = false): ConsentFormText {
   const cabinetLang = asLeadCabinetLang(lang) ?? "ru";
+  const cacheKey = `${cabinetLang}:${forChild ? 1 : 0}:${guardianship ? 1 : 0}`;
+  const cached = CONSENT_FORM_TEXT_CACHE.get(cacheKey);
+  if (cached) return cached;
   const [base, child] = (() => {
-    switch (asLeadCabinetLang(lang)) {
+    switch (cabinetLang) {
       case "de":
         return [de, deChild] as const;
       case "en":
@@ -369,6 +374,9 @@ export function consentFormText(lang: string, forChild = false, guardianship = f
         return [ru, ruChild] as const;
     }
   })();
-  if (!forChild) return base;
-  return { ...base, ...(guardianship ? guardianshipChildTexts(child, cabinetLang) : child) };
+  const resolved = !forChild
+    ? base
+    : { ...base, ...(guardianship ? guardianshipChildTexts(child, cabinetLang) : child) };
+  CONSENT_FORM_TEXT_CACHE.set(cacheKey, resolved);
+  return resolved;
 }

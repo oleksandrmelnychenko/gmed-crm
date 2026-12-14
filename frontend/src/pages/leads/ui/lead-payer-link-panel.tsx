@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { ChevronRight, FileSignature, FileText, History, Info, KeyRound, LoaderCircle, Mail, Undo2, Link2 } from "lucide-react";
 
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
@@ -8,6 +8,7 @@ import { StatusChip, type StatusChipTone } from "@/components/ui/status-chip";
 import { cn } from "@/lib/utils";
 import { downloadDocumentFile } from "@/pages/documents/data/document-api";
 
+import { runWithErrorHandling } from "../model/async-runner";
 import {
   PAYER_LINK_LANGUAGES,
   issueLeadPayerLinkManualCode,
@@ -30,11 +31,20 @@ import {
   type Tx,
 } from "../model/lead-payer-link";
 import type { LeadPayerLinkController } from "../model/use-lead-payer-link";
-import { LeadPayerLinkDialog } from "./lead-payer-link-dialog";
 import { LeadConfirmDialog } from "./lead-confirm-dialog";
-import { LeadPayerManualCodeDialog } from "./lead-payer-manual-code-dialog";
 import { LeadPayerQuestionnairePreview } from "./lead-payer-questionnaire-preview";
 import { LeadPayerIdentityDocumentData } from "./lead-payer-identity-data";
+
+const LazyLeadPayerLinkDialog = lazy(() =>
+  import("./lead-payer-link-dialog").then((module) => ({
+    default: module.LeadPayerLinkDialog,
+  })),
+);
+const LazyLeadPayerManualCodeDialog = lazy(() =>
+  import("./lead-payer-manual-code-dialog").then((module) => ({
+    default: module.LeadPayerManualCodeDialog,
+  })),
+);
 
 const PACKAGE_TONES: Record<PayerPackageStatus, StatusChipTone> = {
   prepared: "success", sending: "info", pending: "info", signed: "success",
@@ -51,7 +61,7 @@ export function LeadPayerLinkPanel({
   state,
   controller,
   canEdit,
-  disabled = false,
+  disabled: disabledProp,
   beforePrepare,
   leadLanguage,
   tx,
@@ -59,7 +69,7 @@ export function LeadPayerLinkPanel({
   onSent,
   packageSummary,
   packageStepLabel,
-  leadSubmitted = true,
+  leadSubmitted: leadSubmittedProp,
   onOpenDocument,
 }: {
   leadId: string;
@@ -77,6 +87,8 @@ export function LeadPayerLinkPanel({
   leadSubmitted?: boolean;
   onOpenDocument?: (documentId: string, title: string) => void;
 }) {
+  const disabled = disabledProp ?? false;
+  const leadSubmitted = leadSubmittedProp ?? true;
   const [language, setLanguage] = useState<PayerLinkLanguage | null>(null);
   const [reopen, setReopen] = useState(false);
   const [busy, setBusy] = useState<"prepare" | "send" | "revoke" | "manual" | null>(null);
@@ -85,16 +97,12 @@ export function LeadPayerLinkPanel({
   const [confirm, setConfirm] = useState<"revoke" | "resend" | "manual" | null>(null);
   const [issued, setIssued] = useState<{ leadId: string; data: PayerLinkIssuedCode } | null>(null);
 
-  const [share, setShare] = useState<{ leadId: string; data: PayerLinkShare } | null>(null);
+  const [share, setShare] = useState<{ leadId: string; data: PayerLinkShare; checkedAtMs: number } | null>(null);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
-  const [nowMs, setNowMs] = useState(0);
-  useEffect(() => {
-    setNowMs(Date.now());
-  }, [share]);
   const link = state.link;
   const currentShare = link && share?.leadId === leadId && share.data.id === link.id
     && !["revoked", "expired", "locked", "submitted"].includes(link.status)
-    && Date.parse(share.data.expires_at) > nowMs ? share.data : null;
+    && Date.parse(share.data.expires_at) > share.checkedAtMs ? share.data : null;
   const actions = payerLinkActions({ ...state, can_send: state.can_prepare === true, mail_available: true }, reopen, tx, leadSubmitted);
   const chosenLanguage = language ?? link?.language ?? payerLinkLanguageOf(leadLanguage);
   const status = link ? payerLinkStatusLine(link, state.questionnaire?.submitted_at, tx) : null;
@@ -108,27 +116,35 @@ export function LeadPayerLinkPanel({
     setNotice("");
     setShare(null);
     setShareDialogOpen(false);
-    try {
-      if (beforePrepare && !(await beforePrepare())) {
-        throw new Error(tx(
-          "Данные плательщика не сохранены: проверьте e-mail и телефон плательщика и повторите.",
-          "Die Zahlerangaben sind nicht gespeichert: Prüfen Sie E-Mail und Telefon des Zahlers und versuchen Sie es erneut.",
-        ));
-      }
-      const data = await prepareLeadPayerLink(leadId, { language: chosenLanguage, reopen: actions.reopenOffered && reopen });
-      const refreshed = await controller.reload();
-      if (refreshed?.link?.id !== data.id) {
-        throw new Error(tx("Не удалось обновить статус ссылки. Подготовьте приглашение ещё раз.", "Der Linkstatus konnte nicht aktualisiert werden. Bereiten Sie die Einladung erneut vor."));
-      }
-      setShare({ leadId, data });
-      setShareDialogOpen(true);
-      setReopen(false);
-    } catch (cause) {
-      setError(message(cause));
-      void controller.reload();
-    } finally {
-      setBusy(null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        if (beforePrepare && !(await beforePrepare())) {
+          setError(tx(
+            "Данные плательщика не сохранены: проверьте e-mail и телефон плательщика и повторите.",
+            "Die Zahlerangaben sind nicht gespeichert: Prüfen Sie E-Mail und Telefon des Zahlers und versuchen Sie es erneut.",
+          ));
+          void controller.reload();
+          return;
+        }
+        const data = await prepareLeadPayerLink(leadId, { language: chosenLanguage, reopen: actions.reopenOffered && reopen });
+        const refreshed = await controller.reload();
+        if (refreshed?.link?.id !== data.id) {
+          setError(tx("Не удалось обновить статус ссылки. Подготовьте приглашение ещё раз.", "Der Linkstatus konnte nicht aktualisiert werden. Bereiten Sie die Einladung erneut vor."));
+          void controller.reload();
+          return;
+        }
+        setShare({ leadId, data, checkedAtMs: Date.now() });
+        setShareDialogOpen(true);
+        setReopen(false);
+      },
+      (cause) => {
+        setError(message(cause));
+        void controller.reload();
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   async function send() {
@@ -137,18 +153,22 @@ export function LeadPayerLinkPanel({
     setBusy("send");
     setError("");
     setNotice("");
-    try {
-      const next = await controller.send({ language: chosenLanguage, reopen: false, token: currentShare.token });
-      setReopen(false);
-      onSent?.();
-      const email = next?.link?.email ?? link?.email ?? "";
-      setNotice(email ? tx(`Ссылка отправлена на ${email}`, `Link gesendet an ${email}`) : tx("Ссылка отправлена", "Link gesendet"));
-    } catch (cause) {
-      setError(message(cause));
-      void controller.reload();
-    } finally {
-      setBusy(null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const next = await controller.send({ language: chosenLanguage, reopen: false, token: currentShare.token });
+        setReopen(false);
+        onSent?.();
+        const email = next?.link?.email ?? link?.email ?? "";
+        setNotice(email ? tx(`Ссылка отправлена на ${email}`, `Link gesendet an ${email}`) : tx("Ссылка отправлена", "Link gesendet"));
+      },
+      (cause) => {
+        setError(message(cause));
+        void controller.reload();
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   async function revoke() {
@@ -156,16 +176,20 @@ export function LeadPayerLinkPanel({
     setBusy("revoke");
     setError("");
     setNotice("");
-    try {
-      await controller.revoke();
-      setShare(null);
-      setShareDialogOpen(false);
-      setNotice(tx("Ссылка отозвана", "Link widerrufen"));
-    } catch (cause) {
-      setError(message(cause));
-    } finally {
-      setBusy(null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await controller.revoke();
+        setShare(null);
+        setShareDialogOpen(false);
+        setNotice(tx("Ссылка отозвана", "Link widerrufen"));
+      },
+      (cause) => {
+        setError(message(cause));
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   async function issueManualCode() {
@@ -173,15 +197,19 @@ export function LeadPayerLinkPanel({
     setBusy("manual");
     setError("");
     setNotice("");
-    try {
-      const data = await issueLeadPayerLinkManualCode(leadId);
-      setIssued({ leadId, data });
-    } catch (cause) {
-      setError(message(cause));
-    } finally {
-      setBusy(null);
-      void controller.reload();
-    }
+    await runWithErrorHandling(
+      async () => {
+        const data = await issueLeadPayerLinkManualCode(leadId);
+        setIssued({ leadId, data });
+      },
+      (cause) => {
+        setError(message(cause));
+      },
+      () => {
+        setBusy(null);
+        void controller.reload();
+      },
+    );
   }
 
   const manualCodeLine = link ? payerLinkManualCodeLine(link.manual_codes, tx) : null;
@@ -410,49 +438,69 @@ export function LeadPayerLinkPanel({
         </StatusChip>
       ) : null}
 
-      {currentShare && shareDialogOpen && <LeadPayerLinkDialog
-        key={currentShare.id} share={currentShare} language={chosenLanguage} onLanguage={setLanguage}
-        busy={busy === "send"} canSend={canEdit && !disabled && state.can_send && !state.risk_hold && !state.blocked_reason}
-        error={error} notice={notice} tx={tx} onSend={() => void send()} onClose={() => { setShareDialogOpen(false); setError(""); }}
-      />}
-      <LeadConfirmDialog
-        open={confirm === "revoke"}
-        testId="lead-payer-link-revoke-dialog"
-        title={tx("Отозвать ссылку плательщика?", "Link des Zahlers widerrufen?")}
-        description={tx(
-          "Открыть её больше будет нельзя.",
-          "Er lässt sich danach nicht mehr öffnen.",
-        )}
-        confirmLabel={tx("Отозвать ссылку", "Link widerrufen")}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        destructive
-        onConfirm={() => void revoke()}
-        onCancel={() => setConfirm(null)}
-      />
-      <LeadConfirmDialog
-        open={confirm === "resend"}
-        testId="lead-payer-link-resend-dialog"
-        title={tx("Подготовить новую ссылку?", "Neuen Link vorbereiten?")}
-        description={tx("Предыдущая ссылка перестанет работать.", "Der vorherige Link wird ungültig.")}
-        confirmLabel={tx("Подготовить", "Vorbereiten")}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        onConfirm={() => void prepare()}
-        onCancel={() => setConfirm(null)}
-      />
-      <LeadConfirmDialog
-        open={confirm === "manual"}
-        testId="lead-payer-link-manual-code-dialog"
-        title={tx("Выдать код вручную?", "Code manuell ausgeben?")}
-        description={tx(
-          "Сообщите код плательщику по телефону после его идентификации.",
-          "Geben Sie den Code dem Zahler telefonisch, nachdem Sie ihn identifiziert haben.",
-        )}
-        confirmLabel={tx("Выдать код", "Code ausgeben")}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        onConfirm={() => void issueManualCode()}
-        onCancel={() => setConfirm(null)}
-      />
-      {currentIssued ? <LeadPayerManualCodeDialog issued={currentIssued} tx={tx} onClose={() => setIssued(null)} /> : null}
+      {currentShare && shareDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyLeadPayerLinkDialog
+            key={currentShare.id}
+            share={currentShare}
+            language={chosenLanguage}
+            onLanguage={setLanguage}
+            busy={busy === "send"}
+            canSend={canEdit && !disabled && state.can_send && !state.risk_hold && !state.blocked_reason}
+            error={error}
+            notice={notice}
+            tx={tx}
+            onSend={() => void send()}
+            onClose={() => { setShareDialogOpen(false); setError(""); }}
+          />
+        </Suspense>
+      ) : null}
+      {confirm === "revoke" ? (
+        <LeadConfirmDialog
+          open
+          testId="lead-payer-link-revoke-dialog"
+          title={tx("Отозвать ссылку плательщика?", "Link des Zahlers widerrufen?")}
+          description={tx(
+            "Открыть её больше будет нельзя.",
+            "Er lässt sich danach nicht mehr öffnen.",
+          )}
+          confirmLabel={tx("Отозвать ссылку", "Link widerrufen")}
+          cancelLabel={tx("Отмена", "Abbrechen")}
+          destructive
+          onConfirm={() => void revoke()}
+          onCancel={() => setConfirm(null)}
+        />
+      ) : confirm === "resend" ? (
+        <LeadConfirmDialog
+          open
+          testId="lead-payer-link-resend-dialog"
+          title={tx("Подготовить новую ссылку?", "Neuen Link vorbereiten?")}
+          description={tx("Предыдущая ссылка перестанет работать.", "Der vorherige Link wird ungültig.")}
+          confirmLabel={tx("Подготовить", "Vorbereiten")}
+          cancelLabel={tx("Отмена", "Abbrechen")}
+          onConfirm={() => void prepare()}
+          onCancel={() => setConfirm(null)}
+        />
+      ) : confirm === "manual" ? (
+        <LeadConfirmDialog
+          open
+          testId="lead-payer-link-manual-code-dialog"
+          title={tx("Выдать код вручную?", "Code manuell ausgeben?")}
+          description={tx(
+            "Сообщите код плательщику по телефону после его идентификации.",
+            "Geben Sie den Code dem Zahler telefonisch, nachdem Sie ihn identifiziert haben.",
+          )}
+          confirmLabel={tx("Выдать код", "Code ausgeben")}
+          cancelLabel={tx("Отмена", "Abbrechen")}
+          onConfirm={() => void issueManualCode()}
+          onCancel={() => setConfirm(null)}
+        />
+      ) : null}
+      {currentIssued ? (
+        <Suspense fallback={null}>
+          <LazyLeadPayerManualCodeDialog issued={currentIssued} tx={tx} onClose={() => setIssued(null)} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

@@ -40,7 +40,7 @@ export function AppointmentWorkspaceSectionIntro({
 
 export function AppointmentClinicalToggleCard({
   checked,
-  disabled = false,
+  disabled: disabledProp,
   title,
   onChange,
 }: {
@@ -49,6 +49,7 @@ export function AppointmentClinicalToggleCard({
   title: string;
   onChange: (checked: boolean) => void;
 }) {
+  const disabled = disabledProp ?? false;
   const id = useId();
   return (
     <label
@@ -83,7 +84,7 @@ export function AppointmentEditorSheet({
   icon,
   title,
   description,
-  maxWidthClassName = "sm:max-w-[560px]",
+  maxWidthClassName: maxWidthClassNameProp,
   onSubmit,
   noValidate,
   children,
@@ -107,6 +108,7 @@ export function AppointmentEditorSheet({
   footerError?: ReactNode;
   footer: ReactNode;
 }) {
+  const maxWidthClassName = maxWidthClassNameProp ?? "sm:max-w-[560px]";
   const content = (
     <AdminSheetScaffold
       icon={icon}
@@ -156,7 +158,7 @@ export function AppointmentPreviewSheet({
   icon,
   title,
   description,
-  maxWidthClassName = "sm:max-w-[560px]",
+  maxWidthClassName: maxWidthClassNameProp,
   headerClassName,
   bodyClassName,
   children,
@@ -175,6 +177,7 @@ export function AppointmentPreviewSheet({
   bodyClassName?: string;
   children: ReactNode;
 }) {
+  const maxWidthClassName = maxWidthClassNameProp ?? "sm:max-w-[560px]";
   return (
     <Sheet open={open} onOpenChange={onOpenChange} dirty={dirty}>
       <SheetContent
@@ -205,7 +208,7 @@ export function AppointmentPreviewSheetLoadingState({
   icon,
   title,
   description,
-  maxWidthClassName = "sm:max-w-[560px]",
+  maxWidthClassName: maxWidthClassNameProp,
   bodyClassName,
   loadingLabel,
 }: {
@@ -218,6 +221,7 @@ export function AppointmentPreviewSheetLoadingState({
   bodyClassName?: string;
   loadingLabel: ReactNode;
 }) {
+  const maxWidthClassName = maxWidthClassNameProp ?? "sm:max-w-[560px]";
   return (
     <AppointmentPreviewSheet
       icon={icon}
@@ -241,7 +245,7 @@ export function Field({
   labelAccessory,
   children,
   className,
-  required = false,
+  required: requiredProp,
 }: {
   label: string;
   labelAccessory?: ReactNode;
@@ -250,6 +254,7 @@ export function Field({
   className?: string;
   required?: boolean;
 }) {
+  const required = requiredProp ?? false;
   return (
     <label className={cn("flex flex-col gap-1.5", className)}>
       <span className={cn(tokens.text.label, labelAccessory && "flex flex-wrap items-center gap-1.5")}>

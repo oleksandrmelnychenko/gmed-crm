@@ -20,34 +20,45 @@ function postJson<T>(path: string, payload: JsonPayload = {}) {
   });
 }
 
-export async function fetchCaseLookups() {
+type RequestOptions = {
+  signal?: AbortSignal;
+};
+
+export async function fetchCaseLookups(options?: RequestOptions) {
   const [patients, doctors] = await Promise.all([
     apiFetch<PatientOption[]>("/patients", {
       cacheTtlMs: CASE_LOOKUPS_CACHE_TTL_MS,
+      signal: options?.signal,
     }).catch(() => []),
-    fetchCaseDoctors().catch(() => []),
+    fetchCaseDoctors(options).catch(() => []),
   ]);
   return { patients, doctors };
 }
 
-export function fetchCaseDoctors() {
+export function fetchCaseDoctors(options?: RequestOptions) {
   return apiFetch<DoctorOption[]>("/cases/meta/doctors", {
     cacheTtlMs: CASE_STATIC_META_CACHE_TTL_MS,
+    signal: options?.signal,
   });
 }
 
-export function fetchCaseTextSnippets() {
+export function fetchCaseTextSnippets(options?: RequestOptions) {
   return apiFetch<CaseTextSnippet[]>("/cases/text-snippets", {
     cacheTtlMs: CASE_STATIC_META_CACHE_TTL_MS,
+    signal: options?.signal,
   });
 }
 
-export function fetchCases(path: string) {
-  return apiFetch<CaseRosterItem[]>(path);
+export function fetchCases(path: string, options?: RequestOptions) {
+  return apiFetch<CaseRosterItem[]>(path, {
+    signal: options?.signal,
+  });
 }
 
-export function fetchCaseDetail(caseId: string) {
-  return apiFetch<CaseDetail>(`/cases/${caseId}`);
+export function fetchCaseDetail(caseId: string, options?: RequestOptions) {
+  return apiFetch<CaseDetail>(`/cases/${caseId}`, {
+    signal: options?.signal,
+  });
 }
 
 export function createCase(payload: JsonPayload) {

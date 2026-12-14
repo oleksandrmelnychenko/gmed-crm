@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type SetStateAction } from "react";
+import { createContext, memo, useCallback, useContext, useMemo, type SetStateAction } from "react";
 import { RefreshCw, ScanText, Search, X } from "lucide-react";
 
 import { AdminTableCard } from "@/components/admin-page-patterns";
@@ -60,7 +60,291 @@ import {
 import type { LeadFilters, LeadListItem, LeadPermissions } from "../../model/types";
 import { LeadPortalAccessDetail } from "../lead-portal-access";
 
-export function LeadsTableSection({
+const getLeadRowId = (row: LeadListItem) => row.id;
+const getLeadRowAccent = (row: LeadListItem) => leadRowAccent(row.qualification_status);
+
+type LeadRowMetrics = {
+  listName: string;
+  sortName: string;
+  leadType: ReturnType<typeof leadTypeFromLead>;
+  daysInStatus: number | null;
+  retentionDays: number | null;
+  countryName: string;
+  countryCode: string;
+  failureReason: string | null;
+  failedOutcomeLabel: string | null;
+  failedSortKey: string;
+};
+
+type LeadsTableRowContextValue = {
+  canExpandLeadRows: boolean;
+  expandedLeadIds: ReadonlySet<string>;
+  sanctionsFlags: ReturnType<typeof useLeadSanctionsFlags>;
+  lang: Lang;
+  userRole?: string | null;
+  onToggleLeadExpanded: (leadId: string) => void;
+};
+
+const LeadsTableRowContext = createContext<LeadsTableRowContextValue | null>(null);
+
+function LeadIdentityCell({
+  row,
+  displayName,
+}: {
+  row: LeadListItem;
+  displayName: string;
+}) {
+  const ctx = useContext(LeadsTableRowContext);
+  if (!ctx) return null;
+  const {
+    canExpandLeadRows,
+    expandedLeadIds,
+    sanctionsFlags,
+    lang,
+    userRole,
+    onToggleLeadExpanded,
+  } = ctx;
+  const expanded = expandedLeadIds.has(row.id);
+  const portalStatus = row.portal_account ? leadPortalStatus(row.portal_account) : null;
+
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      {canExpandLeadRows ? (
+        <RowExpandButton
+          expanded={expanded}
+          label={
+            lang === "de"
+              ? expanded
+                ? "Portalzugang ausblenden"
+                : "Portalzugang anzeigen"
+              : expanded
+                ? "Скрыть доступ пациента"
+                : "Показать доступ пациента"
+          }
+          testId={`lead-expand-${row.id}`}
+          onToggle={() => onToggleLeadExpanded(row.id)}
+        />
+      ) : null}
+      <span className="truncate text-[13px] font-medium text-foreground">
+        {displayName}
+      </span>
+      {portalStatus ? (
+        <span
+          aria-hidden="true"
+          title={leadPortalStatusLabel(portalStatus, lang)}
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            PORTAL_STATUS_DOT[portalStatus],
+          )}
+        />
+      ) : null}
+      <LeadSanctionsBadge flag={sanctionsFlags.get(row.id)} />
+      <PortalRequestPill
+        requests={row.open_portal_requests}
+        subject={{ kind: "lead", id: row.id }}
+        role={userRole ?? undefined}
+        lang={lang === "de" ? "de" : "ru"}
+      />
+      {row.identity_data_missing ? (
+        <span
+          role="img"
+          aria-label={lang === "de" ? "Ausweis-Scan da, Daten fehlen" : "Скан документа есть, данные не внесены"}
+          title={
+            lang === "de"
+              ? "Ausweis-Scan da, Nummer oder Gültigkeit fehlen: Daten aus dem Scan eintragen"
+              : "Скан документа есть, номер или срок действия не внесены: заполните по скану"
+          }
+          className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
+          data-testid={`lead-identity-data-missing-${row.id}`}
+        >
+          <ScanText aria-hidden="true" className="size-4" />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+const LeadsToolbar = memo(function LeadsToolbar({
+  filters,
+  listPeriod,
+  openRequestsOnly,
+  anyQuickFilterActive,
+  loading,
+  lang,
+  t,
+  tx,
+  statusLabel,
+  leadTypeLabel,
+  onSetFilters,
+  onReload,
+  onClearOpenRequestsFilter,
+  onClearListPeriod,
+}: {
+  filters: LeadFilters;
+  listPeriod: LeadListPeriod | null;
+  openRequestsOnly: boolean;
+  anyQuickFilterActive: boolean;
+  loading: boolean;
+  lang: Lang;
+  t: Translations;
+  tx: LeadTranslator;
+  statusLabel: (status: string, translations?: Translations) => string;
+  leadTypeLabel: (type: string, translations?: Translations) => string;
+  onSetFilters: (value: SetStateAction<LeadFilters>) => void;
+  onReload: () => void;
+  onClearOpenRequestsFilter: () => void;
+  onClearListPeriod: () => void;
+}) {
+  return (
+    <>
+      <ToolbarField label={t.common_search} className="w-full min-w-0 sm:min-w-[220px] sm:flex-1 sm:max-w-sm">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className={cn(shellInputClassName, "h-8 rounded-md bg-field pl-8 text-base lg:text-xs pointer-coarse:text-base")}
+            placeholder={t.common_search}
+            value={filters.search}
+            data-readonly="exempt"
+            onChange={(event) =>
+              onSetFilters((current) => ({ ...current, search: event.target.value }))
+            }
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                onSetFilters((current) => ({ ...current, search: "" }));
+                (event.target as HTMLInputElement).blur();
+              }
+            }}
+          />
+        </div>
+      </ToolbarField>
+
+      <ToolbarField label={t.users_status} className="w-full sm:w-auto">
+        <NativeComboboxSelect
+          aria-label={t.users_status}
+          value={filters.status || "__all__"}
+          onChange={(event) => {
+            const status = event.target.value && event.target.value !== "__all__" ? event.target.value : "";
+            onSetFilters((current) => ({
+              ...current,
+              status,
+              includeArchived: status === "archived" || status === "deleted" ? "true" : current.includeArchived,
+            }));
+          }}
+          className={cn(shellSelectClassName, "h-8 w-full rounded-md bg-field text-base sm:w-[190px] lg:text-xs pointer-coarse:text-base")}
+        >
+          <option value="__all__">{t.users_status}</option>
+          {STATUS_OPTIONS.map((status) => (
+            <option key={status} value={status}>
+              {statusLabel(status, t)}
+            </option>
+          ))}
+        </NativeComboboxSelect>
+      </ToolbarField>
+
+      <ToolbarField label={t.lead_type} className="w-full sm:w-auto">
+        <NativeComboboxSelect
+          aria-label={t.lead_type}
+          value={filters.leadType || "__all__"}
+          onChange={(event) => {
+            const leadType = event.target.value && event.target.value !== "__all__" ? event.target.value : "";
+            onSetFilters((current) => ({ ...current, leadType }));
+          }}
+          className={cn(shellSelectClassName, "h-8 w-full rounded-md bg-field text-base sm:w-[170px] lg:text-xs pointer-coarse:text-base")}
+        >
+          <option value="__all__">{t.lead_type}</option>
+          {LEAD_TYPE_OPTIONS.map((type) => (
+            <option key={type} value={type}>
+              {leadTypeLabel(type, t)}
+            </option>
+          ))}
+        </NativeComboboxSelect>
+      </ToolbarField>
+
+      <ToolbarField label={tx("Архив", "Archiv")} className="w-full sm:w-auto">
+        <NativeComboboxSelect
+          aria-label={tx("Архив", "Archiv")}
+          value={filters.includeArchived || "false"}
+          onChange={(event) => {
+            const includeArchived = event.target.value === "true" ? "true" : "false";
+            onSetFilters((current) => ({
+              ...current,
+              includeArchived,
+              status:
+                includeArchived === "false" && current.status === "archived"
+                  ? ""
+                  : current.status,
+            }));
+          }}
+          className={cn(shellSelectClassName, "h-8 w-full rounded-md bg-field text-base sm:w-[170px] lg:text-xs pointer-coarse:text-base")}
+        >
+          <option value="false">{t.lead_filter_active_leads}</option>
+          <option value="true">{t.lead_filter_with_archive}</option>
+        </NativeComboboxSelect>
+      </ToolbarField>
+
+      <div className="ml-auto flex items-center gap-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon-sm"
+          title={t.common_refresh}
+          aria-label={t.common_refresh}
+          onClick={onReload}
+        >
+          <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+        </Button>
+        {openRequestsOnly ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="leads-open-requests-filter"
+            title={lang === "de" ? "Filter entfernen" : "Снять фильтр"}
+            onClick={onClearOpenRequestsFilter}
+          >
+            {lang === "de" ? "Nur mit neuen Anfragen" : "Только с новыми запросами"}
+            <X className="size-3.5" />
+          </Button>
+        ) : null}
+        {listPeriod ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="leads-period-filter"
+            title={lang === "de" ? "Filter entfernen" : "Снять фильтр"}
+            onClick={onClearListPeriod}
+          >
+            {listPeriod.field === "created"
+              ? lang === "de"
+                ? `Erstellt in ${listPeriod.days} Tagen`
+                : `Созданы за ${listPeriod.days} дн.`
+              : lang === "de"
+                ? `Status in ${listPeriod.days} Tagen erreicht`
+                : `Статус получен за ${listPeriod.days} дн.`}
+            <X className="size-3.5" />
+          </Button>
+        ) : null}
+        {anyQuickFilterActive ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              onSetFilters(DEFAULT_FILTERS);
+              if (listPeriod) onClearListPeriod();
+            }}
+          >
+            <X className="size-3.5" />
+            {t.common_reset}
+          </Button>
+        ) : null}
+      </div>
+    </>
+  );
+});
+
+export const LeadsTableSection = memo(function LeadsTableSection({
   leads,
   loading,
   filters,
@@ -128,6 +412,44 @@ export function LeadsTableSection({
     [leadColumnGroupLabels],
   );
 
+  const rowMetricsById = useMemo(() => {
+    // Capture `now` once per list/refresh update so sort comparisons and cell
+    // renders do O(1) map lookups instead of repeating `new Date()` + Intl calls.
+    void refreshVersion;
+    const now = new Date();
+    const map = new Map<string, LeadRowMetrics>();
+    for (const row of leads) {
+      const outcomeStatus = row.failed_outcome?.status;
+      const outcome = outcomeStatus && outcomeStatus !== "none" ? failedOutcomeLabel(outcomeStatus, t) : null;
+      const reason = leadFailureReasonLabel(row.failed_outcome?.reason, tx);
+      map.set(row.id, {
+        listName: leadListName(row, tx),
+        sortName: leadSortName(row, tx),
+        leadType: leadTypeFromLead(row),
+        daysInStatus: daysInStatus(row.status_changed_at, now),
+        retentionDays: daysUntilRetentionDeadline(row.retention_deadline_at, now),
+        countryName: countryNameForDisplay(row.country, lang),
+        countryCode: countryCodeForDisplay(row.country),
+        failureReason: reason,
+        failedOutcomeLabel: outcome,
+        failedSortKey: reason ?? outcome ?? "",
+      });
+    }
+    return map;
+  }, [failedOutcomeLabel, lang, leads, refreshVersion, t, tx]);
+
+  const rowContextValue = useMemo<LeadsTableRowContextValue>(
+    () => ({
+      canExpandLeadRows,
+      expandedLeadIds,
+      sanctionsFlags,
+      lang,
+      userRole,
+      onToggleLeadExpanded,
+    }),
+    [canExpandLeadRows, expandedLeadIds, lang, onToggleLeadExpanded, sanctionsFlags, userRole],
+  );
+
   const renderLeadRowDetail = useCallback(
     (row: LeadListItem) =>
       canExpandLeadRows && expandedLeadIds.has(row.id) ? (
@@ -147,76 +469,24 @@ export function LeadsTableSection({
       {
         id: "lead",
         label: t.leads_title,
-        accessor: (row) => leadListName(row, tx),
-        sortAccessor: (row) => leadSortName(row, tx),
+        accessor: (row) => rowMetricsById.get(row.id)?.listName ?? leadListName(row, tx),
+        sortAccessor: (row) => rowMetricsById.get(row.id)?.sortName ?? leadSortName(row, tx),
         filterType: "text",
         group: "identity",
         sortable: true,
         width: 260,
         pinned: "left",
-        render: (row) => {
-          const expanded = expandedLeadIds.has(row.id);
-          return (
-            <span className="flex min-w-0 items-center gap-2">
-              {canExpandLeadRows ? (
-                <RowExpandButton
-                  expanded={expanded}
-                  label={
-                    lang === "de"
-                      ? expanded
-                        ? "Portalzugang ausblenden"
-                        : "Portalzugang anzeigen"
-                      : expanded
-                        ? "Скрыть доступ пациента"
-                        : "Показать доступ пациента"
-                  }
-                  testId={`lead-expand-${row.id}`}
-                  onToggle={() => onToggleLeadExpanded(row.id)}
-                />
-              ) : null}
-              <span className="truncate text-[13px] font-medium text-foreground">
-                {leadListName(row, tx)}
-              </span>
-              {row.portal_account ? (
-                <span
-                  aria-hidden="true"
-                  title={leadPortalStatusLabel(leadPortalStatus(row.portal_account), lang)}
-                  className={cn(
-                    "size-1.5 shrink-0 rounded-full",
-                    PORTAL_STATUS_DOT[leadPortalStatus(row.portal_account)],
-                  )}
-                />
-              ) : null}
-              <LeadSanctionsBadge flag={sanctionsFlags.get(row.id)} />
-              <PortalRequestPill
-                requests={row.open_portal_requests}
-                subject={{ kind: "lead", id: row.id }}
-                role={userRole ?? undefined}
-                lang={lang === "de" ? "de" : "ru"}
-              />
-              {row.identity_data_missing ? (
-                <span
-                  role="img"
-                  aria-label={lang === "de" ? "Ausweis-Scan da, Daten fehlen" : "Скан документа есть, данные не внесены"}
-                  title={
-                    lang === "de"
-                      ? "Ausweis-Scan da, Nummer oder Gültigkeit fehlen: Daten aus dem Scan eintragen"
-                      : "Скан документа есть, номер или срок действия не внесены: заполните по скану"
-                  }
-                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
-                  data-testid={`lead-identity-data-missing-${row.id}`}
-                >
-                  <ScanText aria-hidden="true" className="size-4" />
-                </span>
-              ) : null}
-            </span>
-          );
-        },
+        render: (row) => (
+          <LeadIdentityCell
+            row={row}
+            displayName={rowMetricsById.get(row.id)?.listName ?? leadListName(row, tx)}
+          />
+        ),
       },
       {
         id: "lead_type",
         label: t.lead_type,
-        accessor: (row) => leadTypeFromLead(row),
+        accessor: (row) => rowMetricsById.get(row.id)?.leadType ?? leadTypeFromLead(row),
         filterType: "enum",
         filterOptions: LEAD_TYPE_OPTIONS.map((type) => ({
           value: type,
@@ -226,7 +496,7 @@ export function LeadsTableSection({
         sortable: true,
         width: 170,
         render: (row) => {
-          const type = leadTypeFromLead(row);
+          const type = rowMetricsById.get(row.id)?.leadType ?? leadTypeFromLead(row);
           return <StatusBadge tone={leadTypeTone(type)}>{leadTypeLabel(type, t)}</StatusBadge>;
         },
       },
@@ -270,13 +540,13 @@ export function LeadsTableSection({
       {
         id: "days_in_status",
         label: lang === "de" ? "Tage im Status" : "Дней в статусе",
-        accessor: (row) => daysInStatus(row.status_changed_at) ?? 0,
+        accessor: (row) => rowMetricsById.get(row.id)?.daysInStatus ?? 0,
         filterType: "number",
         group: "qualification",
         sortable: true,
         width: 130,
         render: (row) => {
-          const days = daysInStatus(row.status_changed_at);
+          const days = rowMetricsById.get(row.id)?.daysInStatus ?? null;
           return days != null ? (
             <span className="whitespace-nowrap font-mono text-xs tabular-nums text-foreground">
               {daysInStatusLabel(days, lang)}
@@ -291,13 +561,13 @@ export function LeadsTableSection({
         label: lang === "de" ? "Automatische Löschung" : "Автоудаление",
         accessor: (row) => row.retention_deadline_at,
         sortAccessor: (row) =>
-          daysUntilRetentionDeadline(row.retention_deadline_at) ?? Number.MAX_SAFE_INTEGER,
+          rowMetricsById.get(row.id)?.retentionDays ?? Number.MAX_SAFE_INTEGER,
         filterType: "date",
         group: "qualification",
         sortable: true,
         width: 190,
         render: (row) => {
-          const days = daysUntilRetentionDeadline(row.retention_deadline_at);
+          const days = rowMetricsById.get(row.id)?.retentionDays ?? null;
           return days != null && row.retention_deadline_at ? (
             <span
               data-lead-retention-countdown
@@ -382,26 +652,26 @@ export function LeadsTableSection({
       {
         id: "country",
         label: t.providers_country,
-        accessor: (row) => countryNameForDisplay(row.country, lang),
+        accessor: (row) => rowMetricsById.get(row.id)?.countryName ?? countryNameForDisplay(row.country, lang),
         filterType: "text",
         group: "origin",
         width: 180,
         render: (row) => (
           <span className="text-xs text-foreground">
-            {countryNameForDisplay(row.country, lang) || t.common_not_set}
+            {(rowMetricsById.get(row.id)?.countryName ?? countryNameForDisplay(row.country, lang)) || t.common_not_set}
           </span>
         ),
       },
       {
         id: "country_code",
         label: lang === "de" ? "Ländercode" : "Код страны",
-        accessor: (row) => countryCodeForDisplay(row.country),
+        accessor: (row) => rowMetricsById.get(row.id)?.countryCode ?? countryCodeForDisplay(row.country),
         filterType: "text",
         group: "origin",
         width: 120,
         render: (row) => (
           <span className="font-mono text-xs text-foreground">
-            {countryCodeForDisplay(row.country) || t.common_not_set}
+            {(rowMetricsById.get(row.id)?.countryCode ?? countryCodeForDisplay(row.country)) || t.common_not_set}
           </span>
         ),
       },
@@ -414,17 +684,14 @@ export function LeadsTableSection({
           value: status,
           label: failedOutcomeLabel(status, t),
         })),
-        sortAccessor: (row) =>
-          leadFailureReasonLabel(row.failed_outcome?.reason, tx) ??
-          (row.failed_outcome?.status && row.failed_outcome.status !== "none"
-            ? failedOutcomeLabel(row.failed_outcome.status, t)
-            : ""),
+        sortAccessor: (row) => rowMetricsById.get(row.id)?.failedSortKey ?? "",
         group: "lifecycle",
         width: 170,
         render: (row) => {
+          const metrics = rowMetricsById.get(row.id);
           const status = row.failed_outcome?.status;
-          const outcome = status && status !== "none" ? failedOutcomeLabel(status, t) : null;
-          const reason = leadFailureReasonLabel(row.failed_outcome?.reason, tx);
+          const outcome = metrics?.failedOutcomeLabel ?? null;
+          const reason = metrics?.failureReason ?? null;
           if (reason) {
             return (
               <span
@@ -452,9 +719,7 @@ export function LeadsTableSection({
     if (permissions.canOpen) return columns;
     return columns.filter((column) => CONCIERGE_VISIBLE_LEAD_COLUMN_IDS.has(column.id));
   }, [
-    canExpandLeadRows,
     complianceStatusLabel,
-    expandedLeadIds,
     failedOutcomeLabel,
     formatDateTime,
     lang,
@@ -462,190 +727,71 @@ export function LeadsTableSection({
     leadSourceLabel,
     leadTypeLabel,
     locale,
-    onToggleLeadExpanded,
     permissions.canOpen,
-    sanctionsFlags,
+    rowMetricsById,
     statusLabel,
     t,
     tx,
-    userRole,
   ]);
 
-  return (
-    <AdminTableCard>
-      <DataTableSurface
-        rows={leads}
-        pagination={{
-          pageSize: LEAD_PAGE_SIZE,
-          resetKey: paginationResetKey,
-          className: "border-b border-border/60 bg-field px-4 py-0.5",
-        }}
-        columns={leadColumns}
-        renderRowDetail={renderLeadRowDetail}
-        rowId={(row) => row.id}
-        defaultDensity="compact"
-        defaultFrozenColumns={LEAD_DEFAULT_FROZEN_COLUMNS}
-        dictionary={t as unknown as Record<string, string>}
-        groupLabels={leadColumnGroupLabelsByName}
-        loading={loading}
-        maxFrozenColumns={LEAD_MAX_FROZEN_COLUMNS}
-        toolbarStart={
-          <>
-            <ToolbarField label={t.common_search} className="w-full min-w-0 sm:min-w-[220px] sm:flex-1 sm:max-w-sm">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  className={cn(shellInputClassName, "h-8 rounded-md bg-field pl-8 text-base lg:text-xs pointer-coarse:text-base")}
-                  placeholder={t.common_search}
-                  value={filters.search}
-                  data-readonly="exempt"
-                  onChange={(event) =>
-                    onSetFilters((current) => ({ ...current, search: event.target.value }))
-                  }
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      onSetFilters((current) => ({ ...current, search: "" }));
-                      (event.target as HTMLInputElement).blur();
-                    }
-                  }}
-                />
-              </div>
-            </ToolbarField>
-
-            <ToolbarField label={t.users_status} className="w-full sm:w-auto">
-              <NativeComboboxSelect
-                aria-label={t.users_status}
-                value={filters.status || "__all__"}
-                onChange={(event) => {
-                  const status = event.target.value && event.target.value !== "__all__" ? event.target.value : "";
-                  onSetFilters((current) => ({
-                    ...current,
-                    status,
-                    includeArchived: status === "archived" || status === "deleted" ? "true" : current.includeArchived,
-                  }));
-                }}
-                className={cn(shellSelectClassName, "h-8 w-full rounded-md bg-field text-base sm:w-[190px] lg:text-xs pointer-coarse:text-base")}
-              >
-                <option value="__all__">{t.users_status}</option>
-                {STATUS_OPTIONS.map((status) => (
-                  <option key={status} value={status}>
-                    {statusLabel(status, t)}
-                  </option>
-                ))}
-              </NativeComboboxSelect>
-            </ToolbarField>
-
-            <ToolbarField label={t.lead_type} className="w-full sm:w-auto">
-              <NativeComboboxSelect
-                aria-label={t.lead_type}
-                value={filters.leadType || "__all__"}
-                onChange={(event) => {
-                  const leadType = event.target.value && event.target.value !== "__all__" ? event.target.value : "";
-                  onSetFilters((current) => ({ ...current, leadType }));
-                }}
-                className={cn(shellSelectClassName, "h-8 w-full rounded-md bg-field text-base sm:w-[170px] lg:text-xs pointer-coarse:text-base")}
-              >
-                <option value="__all__">{t.lead_type}</option>
-                {LEAD_TYPE_OPTIONS.map((type) => (
-                  <option key={type} value={type}>
-                    {leadTypeLabel(type, t)}
-                  </option>
-                ))}
-              </NativeComboboxSelect>
-            </ToolbarField>
-
-            <ToolbarField label={tx("Архив", "Archiv")} className="w-full sm:w-auto">
-              <NativeComboboxSelect
-                aria-label={tx("Архив", "Archiv")}
-                value={filters.includeArchived || "false"}
-                onChange={(event) => {
-                  const includeArchived = event.target.value === "true" ? "true" : "false";
-                  onSetFilters((current) => ({
-                    ...current,
-                    includeArchived,
-                    status:
-                      includeArchived === "false" && current.status === "archived"
-                        ? ""
-                        : current.status,
-                  }));
-                }}
-                className={cn(shellSelectClassName, "h-8 w-full rounded-md bg-field text-base sm:w-[170px] lg:text-xs pointer-coarse:text-base")}
-              >
-                <option value="false">{t.lead_filter_active_leads}</option>
-                <option value="true">{t.lead_filter_with_archive}</option>
-              </NativeComboboxSelect>
-            </ToolbarField>
-
-            <div className="ml-auto flex items-center gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                title={t.common_refresh}
-                aria-label={t.common_refresh}
-                onClick={onReload}
-              >
-                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-              </Button>
-              {openRequestsOnly ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid="leads-open-requests-filter"
-                  title={lang === "de" ? "Filter entfernen" : "Снять фильтр"}
-                  onClick={onClearOpenRequestsFilter}
-                >
-                  {lang === "de" ? "Nur mit neuen Anfragen" : "Только с новыми запросами"}
-                  <X className="size-3.5" />
-                </Button>
-              ) : null}
-              {listPeriod ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid="leads-period-filter"
-                  title={lang === "de" ? "Filter entfernen" : "Снять фильтр"}
-                  onClick={onClearListPeriod}
-                >
-                  {listPeriod.field === "created"
-                    ? lang === "de"
-                      ? `Erstellt in ${listPeriod.days} Tagen`
-                      : `Созданы за ${listPeriod.days} дн.`
-                    : lang === "de"
-                      ? `Status in ${listPeriod.days} Tagen erreicht`
-                      : `Статус получен за ${listPeriod.days} дн.`}
-                  <X className="size-3.5" />
-                </Button>
-              ) : null}
-              {anyQuickFilterActive ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    onSetFilters(DEFAULT_FILTERS);
-                    if (listPeriod) onClearListPeriod();
-                  }}
-                >
-                  <X className="size-3.5" />
-                  {t.common_reset}
-                </Button>
-              ) : null}
-            </div>
-          </>
-        }
-        activeRowId={activeRowId}
-        onRowClick={onRowClick}
-        rowAccent={(row) => leadRowAccent(row.qualification_status)}
-        emptyState={
-          <div className={cn("rounded-xl px-6 py-10 text-center", tokens.surface.dashed)}>
-            <div className="text-sm font-medium text-foreground">{t.lead_empty_title}</div>
-            <p className="mt-2 text-xs text-muted-foreground">{t.lead_empty_description}</p>
-          </div>
-        }
-      />
-    </AdminTableCard>
+  const pagination = useMemo(
+    () => ({
+      pageSize: LEAD_PAGE_SIZE,
+      resetKey: paginationResetKey,
+      className: "border-b border-border/60 bg-field px-4 py-0.5",
+    }),
+    [paginationResetKey],
   );
-}
+
+  const emptyState = useMemo(
+    () => (
+      <div className={cn("rounded-xl px-6 py-10 text-center", tokens.surface.dashed)}>
+        <div className="text-sm font-medium text-foreground">{t.lead_empty_title}</div>
+        <p className="mt-2 text-xs text-muted-foreground">{t.lead_empty_description}</p>
+      </div>
+    ),
+    [t.lead_empty_description, t.lead_empty_title],
+  );
+
+  return (
+    <LeadsTableRowContext.Provider value={rowContextValue}>
+      <AdminTableCard>
+        <DataTableSurface
+          rows={leads}
+          pagination={pagination}
+          columns={leadColumns}
+          renderRowDetail={renderLeadRowDetail}
+          rowId={getLeadRowId}
+          defaultDensity="compact"
+          defaultFrozenColumns={LEAD_DEFAULT_FROZEN_COLUMNS}
+          dictionary={t as unknown as Record<string, string>}
+          groupLabels={leadColumnGroupLabelsByName}
+          loading={loading}
+          maxFrozenColumns={LEAD_MAX_FROZEN_COLUMNS}
+          toolbarStart={
+            <LeadsToolbar
+              filters={filters}
+              listPeriod={listPeriod}
+              openRequestsOnly={openRequestsOnly}
+              anyQuickFilterActive={anyQuickFilterActive}
+              loading={loading}
+              lang={lang}
+              t={t}
+              tx={tx}
+              statusLabel={statusLabel}
+              leadTypeLabel={leadTypeLabel}
+              onSetFilters={onSetFilters}
+              onReload={onReload}
+              onClearOpenRequestsFilter={onClearOpenRequestsFilter}
+              onClearListPeriod={onClearListPeriod}
+            />
+          }
+          activeRowId={activeRowId}
+          onRowClick={onRowClick}
+          rowAccent={getLeadRowAccent}
+          emptyState={emptyState}
+        />
+      </AdminTableCard>
+    </LeadsTableRowContext.Provider>
+  );
+});

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   CalendarClock,
   CalendarDays,
@@ -188,7 +188,7 @@ function MobileAgendaCard({
     <article
       className={cn(
         appointmentMobileAgendaCardClassName,
-        "group relative transition-colors hover:border-foreground/25 focus-within:ring-2 focus-within:ring-ring",
+        "group relative transition-colors hover:border-foreground/25 focus-within:ring-2 focus-within:ring-ring [content-visibility:auto] [contain-intrinsic-size:auto_132px]",
       )}
     >
       <div className="flex items-start justify-between gap-3">
@@ -270,7 +270,7 @@ export function InterpreterMobileAgenda({
   todayScopeActive,
   weekScopeActive,
   mineScopeActive,
-  showMineScope = true,
+  showMineScope: showMineScopeProp,
   onApplyTodayScope,
   onApplyWeekScope,
   onApplyMineScope,
@@ -279,7 +279,7 @@ export function InterpreterMobileAgenda({
   onApplyOperationalScope,
   onResetQuickScopes,
   filtersLabel,
-  activeFilterCount = 0,
+  activeFilterCount: activeFilterCountProp,
   onOpenFilters,
   queueLabel,
   onOpenQueue,
@@ -287,6 +287,8 @@ export function InterpreterMobileAgenda({
   emptyText,
   onOpenDetail,
 }: InterpreterMobileAgendaProps) {
+  const showMineScope = showMineScopeProp ?? true;
+  const activeFilterCount = activeFilterCountProp ?? 0;
   const { lang } = useLang();
   const { appointmentText } = useAppointmentLabels();
   const sectionsKey = sections.map((section) => section.date).join("|");
@@ -463,3 +465,5 @@ export function InterpreterMobileAgenda({
     </div>
   );
 }
+
+export const MemoizedInterpreterMobileAgenda = memo(InterpreterMobileAgenda);

@@ -49,6 +49,7 @@ import type {
   AgencyServicePriceVersion,
 } from "@/pages/contracts/model/types";
 
+import { runAsyncAction } from "../../model/async-action";
 import {
   removeAgencyService,
   saveAgencyService,
@@ -239,42 +240,44 @@ export function AgencyServiceSheet({
       return;
     }
     setAgencyServiceBusy(true);
-    try {
-      const nextServiceKey = agencyServiceKeyPayload(
-        agencyServiceForm.serviceKey,
-        agencyServiceForm.id ? initialAgencyForm?.serviceKey ?? "" : null,
-      );
-      await saveAgencyService(agencyServiceForm.id || null, {
-        ...(nextServiceKey !== undefined ? { service_key: nextServiceKey } : {}),
-        service_name: agencyServiceForm.serviceName.trim(),
-        description_items: serviceDescriptionItems(
-          agencyServiceForm.descriptionItems,
-          agencyServiceForm.description,
-        )
-          .map((item) => ({ ...item, text: item.text.trim() }))
-          .filter((item) => item.text),
-        unit_label: toOptional(agencyServiceForm.unitLabel),
-        unit_price: moneyPayload(agencyServiceForm.unitPrice),
-        currency: toOptional(agencyServiceForm.currency),
-        vat_rate: agencyServiceForm.vatRate.trim()
-          ? decimalPayload(agencyServiceForm.vatRate)
-          : null,
-        is_active: agencyServiceForm.isActive,
-        valid_from: agencyServiceForm.validFrom || todayInputDate(),
-        valid_to: toOptional(agencyServiceForm.validTo),
-      });
-      await onSaved();
-    } catch (err) {
-      setAgencyServiceError(
-        localizeAgencyServiceSaveError(
-          err,
-          lang,
-          t.finance_catalog_error_save_agency_service,
-        ),
-      );
-    } finally {
-      setAgencyServiceBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        const nextServiceKey = agencyServiceKeyPayload(
+          agencyServiceForm.serviceKey,
+          agencyServiceForm.id ? initialAgencyForm?.serviceKey ?? "" : null,
+        );
+        await saveAgencyService(agencyServiceForm.id || null, {
+          ...(nextServiceKey !== undefined ? { service_key: nextServiceKey } : {}),
+          service_name: agencyServiceForm.serviceName.trim(),
+          description_items: serviceDescriptionItems(
+            agencyServiceForm.descriptionItems,
+            agencyServiceForm.description,
+          )
+            .map((item) => ({ ...item, text: item.text.trim() }))
+            .filter((item) => item.text),
+          unit_label: toOptional(agencyServiceForm.unitLabel),
+          unit_price: moneyPayload(agencyServiceForm.unitPrice),
+          currency: toOptional(agencyServiceForm.currency),
+          vat_rate: agencyServiceForm.vatRate.trim()
+            ? decimalPayload(agencyServiceForm.vatRate)
+            : null,
+          is_active: agencyServiceForm.isActive,
+          valid_from: agencyServiceForm.validFrom || todayInputDate(),
+          valid_to: toOptional(agencyServiceForm.validTo),
+        });
+        await onSaved();
+      },
+      (err) => {
+        setAgencyServiceError(
+          localizeAgencyServiceSaveError(
+            err,
+            lang,
+            t.finance_catalog_error_save_agency_service,
+          ),
+        );
+      },
+      () => setAgencyServiceBusy(false),
+    );
   }
 
   async function handleRemoveAgencyService() {
@@ -282,18 +285,20 @@ export function AgencyServiceSheet({
     setAgencyServiceDeleteConfirmOpen(false);
     setAgencyServiceBusy(true);
     setAgencyServiceError("");
-    try {
-      await removeAgencyService(agencyServiceForm.id);
-      await onSaved();
-    } catch (err) {
-      setAgencyServiceError(
-        err instanceof Error
-          ? err.message
-          : t.finance_catalog_error_save_agency_service,
-      );
-    } finally {
-      setAgencyServiceBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await removeAgencyService(agencyServiceForm.id);
+        await onSaved();
+      },
+      (err) => {
+        setAgencyServiceError(
+          err instanceof Error
+            ? err.message
+            : t.finance_catalog_error_save_agency_service,
+        );
+      },
+      () => setAgencyServiceBusy(false),
+    );
   }
 
   return (

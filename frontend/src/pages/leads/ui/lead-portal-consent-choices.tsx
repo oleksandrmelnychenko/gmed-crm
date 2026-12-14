@@ -71,28 +71,42 @@ function RecipientCards({ persons, relationLabels, tx, testId }: {
   tx: Tx;
   testId?: string;
 }) {
+  const seenKeys = new Map<string, number>();
   return (
     <ul className="grid gap-2 @2xl:grid-cols-2" data-testid={testId}>
-      {persons.map((person, index) => (
-        <li key={index} className="min-w-0 space-y-2 rounded-lg border border-border/60 bg-card p-2.5 [overflow-wrap:anywhere]">
-          <div className="flex items-start gap-2.5">
-            <UsersRound aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-foreground" />
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-              <p className="text-sm font-semibold leading-5 text-foreground">{person.name}</p>
-              <StatusChip className="border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-900/50 dark:bg-violet-950/40 dark:text-violet-200">
-                {relationLabels[person.relation as ConsentRecipientRelation] ?? relationLabels.other}
-              </StatusChip>
+      {persons.map((person) => {
+        const baseKey = [
+          person.name,
+          person.relation,
+          person.birth_date,
+          person.phone,
+          person.contact,
+        ].filter(Boolean).join("|") || "recipient";
+        const count = (seenKeys.get(baseKey) ?? 0) + 1;
+        seenKeys.set(baseKey, count);
+        const cardKey = count === 1 ? baseKey : `${baseKey}#${count}`;
+        const facts = recipientFacts(person, tx);
+        return (
+          <li key={cardKey} className="min-w-0 space-y-2 rounded-lg border border-border/60 bg-card p-2.5 [overflow-wrap:anywhere]">
+            <div className="flex items-start gap-2.5">
+              <UsersRound aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-foreground" />
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+                <p className="text-sm font-semibold leading-5 text-foreground">{person.name}</p>
+                <StatusChip className="border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-900/50 dark:bg-violet-950/40 dark:text-violet-200">
+                  {relationLabels[person.relation as ConsentRecipientRelation] ?? relationLabels.other}
+                </StatusChip>
+              </div>
             </div>
-          </div>
-          {recipientFacts(person, tx) ? <div className="space-y-1 text-sm leading-5" data-testid="portal-trusted-person-facts">
-            <p className="text-foreground">{recipientFacts(person, tx).replace(/^ · /, "")}</p>
-          </div> : null}
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2 text-sm leading-5 text-foreground">
-            <span>{tx("Объём информации:", "Auskunftsumfang:")}</span>
-            <RecipientScopeChips person={person} tx={tx} />
-          </div>
-        </li>
-      ))}
+            {facts ? <div className="space-y-1 text-sm leading-5" data-testid="portal-trusted-person-facts">
+              <p className="text-foreground">{facts.replace(/^ · /, "")}</p>
+            </div> : null}
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2 text-sm leading-5 text-foreground">
+              <span>{tx("Объём информации:", "Auskunftsumfang:")}</span>
+              <RecipientScopeChips person={person} tx={tx} />
+            </div>
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -18,6 +18,10 @@ import {
 } from "../../model/providers-page-helpers";
 import type { ProviderDetail } from "../../model/types";
 
+type InteractionRow = ProviderDetail["interactions"][number];
+
+const interactionRowId = (item: InteractionRow) => item.id;
+
 export function InteractionHistorySection({
   detail,
 }: {
@@ -30,7 +34,6 @@ export function InteractionHistorySection({
   } = useProvidersPageLanguageHelpers();
   const { lang, t } = useLang();
   const l = (key: string) => t.uiText[key] ?? key;
-  type InteractionRow = ProviderDetail["interactions"][number];
   const pagination = useDataTablePagination(
     detail.interactions,
     detail.interactions.map((item) => item.id).join(":"),
@@ -117,7 +120,7 @@ export function InteractionHistorySection({
       },
       {
         id: "doctor",
-        label: l("providers_doctor"),
+        label: t.uiText.providers_doctor ?? "providers_doctor",
         accessor: (item) => item.doctor_name ?? "",
         searchable: true,
         width: 190,
@@ -132,7 +135,7 @@ export function InteractionHistorySection({
       },
       {
         id: "notes",
-        label: l("patients_note"),
+        label: t.uiText.patients_note ?? "patients_note",
         accessor: (item) => interactionNoteLabel(item.notes, lang) ?? "",
         searchable: true,
         width: 260,
@@ -148,14 +151,14 @@ export function InteractionHistorySection({
         },
       },
     ],
-    [l, lang, t],
+    [interactionKindLabel, interactionStatusLabel, interactionTypeLabel, lang, t],
   );
 
   return (
     <DataTableSurface
       rows={pagination.pagedRows}
       columns={columns}
-      rowId={(item) => item.id}
+      rowId={interactionRowId}
       dictionary={t as unknown as Record<string, string>}
       emptyState={
         <div className="px-4 py-6 text-center text-sm text-muted-foreground">

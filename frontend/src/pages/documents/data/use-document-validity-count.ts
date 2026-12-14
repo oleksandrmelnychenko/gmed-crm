@@ -19,30 +19,43 @@ export function publishPatientDocumentValidity(
   );
 }
 
-export function usePatientDocumentValidityCount(patientId: string | undefined, enabled: boolean): number {
-  const [count, setCount] = useState(0);
+export function usePatientDocumentValidityCount(
+  patientId: string | undefined,
+  enabled: boolean,
+): number {
+  const [state, setState] = useState<{ patientId: string; count: number } | null>(null);
   useEffect(() => {
     if (!patientId || !enabled) {
-      setCount(0);
       return;
     }
-    let cancelled = false;
-    apiFetch<DocumentValidity[]>(`/patients/${patientId}/documents`, { cacheTtlMs: 60_000 })
+    const controller = new AbortController();
+    const { signal } = controller;
+    apiFetch<DocumentValidity[]>(`/patients/${patientId}/documents`, {
+      cacheTtlMs: 60_000,
+      signal,
+    })
       .then((documents) => {
-        if (!cancelled) setCount(countValidityAttention(Array.isArray(documents) ? documents : []));
+        if (!signal.aborted) {
+          setState({
+            patientId,
+            count: countValidityAttention(Array.isArray(documents) ? documents : []),
+          });
+        }
       })
       .catch(() => {
-        if (!cancelled) setCount(0);
+        if (!signal.aborted) setState({ patientId, count: 0 });
       });
     const onPublished = (event: Event) => {
       const detail = (event as CustomEvent<ValidityCountDetail>).detail;
-      if (!cancelled && detail?.patientId === patientId) setCount(detail.count);
+      if (!signal.aborted && detail?.patientId === patientId) {
+        setState({ patientId, count: detail.count });
+      }
     };
     window.addEventListener(VALIDITY_COUNT_EVENT, onPublished);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.removeEventListener(VALIDITY_COUNT_EVENT, onPublished);
     };
   }, [patientId, enabled]);
-  return count;
+  return patientId && enabled && state?.patientId === patientId ? state.count : 0;
 }

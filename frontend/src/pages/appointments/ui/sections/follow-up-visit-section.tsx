@@ -2,6 +2,7 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useReducer,
@@ -37,6 +38,7 @@ import {
   shiftAppointmentSlot,
   shiftLocalDateTime,
 } from "@/pages/appointments/model/date-time";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentEndAutofill } from "@/pages/appointments/model/time-autofill";
 import { useAppointmentFormatters } from "@/pages/appointments/model/runtime-formatters";
 import { buildConflictQuery } from "@/pages/appointments/model/query-builders";
@@ -111,6 +113,8 @@ type AppointmentFollowUpVisitSectionProps = {
 const selectClassName = appointmentSelectControlClassName;
 const textareaClassName = appointmentTextareaControlClassName;
 
+const getAppointmentItemId = (item: AppointmentListItem) => item.id;
+
 function withEllipsis(text: string) {
   return text.trim().endsWith("...") ? text : `${text.trim()}...`;
 }
@@ -167,7 +171,10 @@ function useAppointmentFollowUpVisitSectionContent({
   const { t, lang } = useLang();
   const tr = t as unknown as Record<string, string>;
   const [sheetOpen, setSheetOpen] = useState(false);
-  const appointmentText = (key: string) => t.uiText[key] ?? appointmentTextBase(key);
+  const appointmentText = useCallback(
+    (key: string) => t.uiText[key] ?? appointmentTextBase(key),
+    [appointmentTextBase, t.uiText],
+  );
   const interpreterFieldLabel = appointmentText("appointments_interpreter");
   const scheduleWarningLabels = useMemo(
     () => ({
@@ -337,6 +344,7 @@ function useAppointmentFollowUpVisitSectionContent({
     );
   }, [
     appointments,
+    buildLocalScheduleWarnings,
     detail.id,
     detail.owner_user_id,
     form.date,
@@ -425,92 +433,99 @@ function useAppointmentFollowUpVisitSectionContent({
       busy: true,
       error: "",
     });
-    try {
-      const result = await apiFetch<{
-        id: string;
-        conflicts?: ConflictSummary;
-      }>("/appointments", {
-        method: "POST",
-        body: JSON.stringify({
-          patient_id: detail.patient_id,
-          provider_id: form.providerId || null,
-          doctor_id: form.doctorId || null,
-          owner_user_id: form.ownerUserId || null,
-          interpreter_id: form.interpreterId || null,
-          order_id: form.linkOrder ? detail.order_id : null,
-          appointment_type: form.appointmentType,
-          followup_milestone: form.followupMilestone || null,
-          skip_medical_provider_binding:
-            form.appointmentType === "medical" && !form.providerId,
-          care_path_kind: normalizeCarePathKindForAppointmentType(
-            form.appointmentType,
-            form.carePathKind,
-          ),
-          title: form.title.trim(),
-          date: form.date,
-          time_start: times.timeStart,
-          time_end: times.timeEnd,
-          location: form.location.trim() || null,
-          category: form.category.trim() || null,
-          notes: form.notes.trim() || null,
-        }),
-      });
-
-      if (result.id && form.createReminder && reminderUserId && form.reminderAt) {
-        const followUpTitle = form.title.trim();
-        await apiFetch<{ id: string }>(`/appointments/${result.id}/reminders`, {
+    await runWithErrorHandling(
+      async () => {
+        const result = await apiFetch<{
+          id: string;
+          conflicts?: ConflictSummary;
+        }>("/appointments", {
           method: "POST",
           body: JSON.stringify({
-            user_id: reminderUserId,
-            remind_at: toRfc3339(form.reminderAt),
-            title: formatUiText(t.appointments_follow_up_visit_reminder_title, {
-              title: followUpTitle,
-            }),
-            description: formatUiText(
-              t.appointments_follow_up_visit_reminder_description,
-              {
-                patientPid: detail.patient_pid,
-                title: detail.title,
-                slot: slotLabel(detail),
-              },
+            patient_id: detail.patient_id,
+            provider_id: form.providerId || null,
+            doctor_id: form.doctorId || null,
+            owner_user_id: form.ownerUserId || null,
+            interpreter_id: form.interpreterId || null,
+            order_id: form.linkOrder ? detail.order_id : null,
+            appointment_type: form.appointmentType,
+            followup_milestone: form.followupMilestone || null,
+            skip_medical_provider_binding:
+              form.appointmentType === "medical" && !form.providerId,
+            care_path_kind: normalizeCarePathKindForAppointmentType(
+              form.appointmentType,
+              form.carePathKind,
             ),
+            title: form.title.trim(),
+            date: form.date,
+            time_start: times.timeStart,
+            time_end: times.timeEnd,
+            location: form.location.trim() || null,
+            category: form.category.trim() || null,
+            notes: form.notes.trim() || null,
           }),
         });
-      }
 
-      const notice = result.conflicts
-        ? `${buildScheduleNotice(result.conflicts, localWarnings)} ${t.appointments_follow_up_visit_created}`
-        : tr.common_active;
-      dispatchSectionState({
-        form: buildFollowUpVisitForm(
-          detail,
-          form.reminderUserId,
-          tr.phase_followup,
-          defaultOwnerUserId,
-        ),
-        busy: false,
-      });
-      onCreated({ id: result.id, notice });
-    } catch (submitError) {
-      dispatchSectionState({
-        error: formatScheduleConflictError(submitError, tr.common_failed_create),
-        busy: false,
-      });
-    }
+        if (result.id && form.createReminder && reminderUserId && form.reminderAt) {
+          const followUpTitle = form.title.trim();
+          await apiFetch<{ id: string }>(`/appointments/${result.id}/reminders`, {
+            method: "POST",
+            body: JSON.stringify({
+              user_id: reminderUserId,
+              remind_at: toRfc3339(form.reminderAt),
+              title: formatUiText(t.appointments_follow_up_visit_reminder_title, {
+                title: followUpTitle,
+              }),
+              description: formatUiText(
+                t.appointments_follow_up_visit_reminder_description,
+                {
+                  patientPid: detail.patient_pid,
+                  title: detail.title,
+                  slot: slotLabel(detail),
+                },
+              ),
+            }),
+          });
+        }
+
+        const notice = result.conflicts
+          ? `${buildScheduleNotice(result.conflicts, localWarnings)} ${t.appointments_follow_up_visit_created}`
+          : tr.common_active;
+        dispatchSectionState({
+          form: buildFollowUpVisitForm(
+            detail,
+            form.reminderUserId,
+            tr.phase_followup,
+            defaultOwnerUserId,
+          ),
+          busy: false,
+        });
+        onCreated({ id: result.id, notice });
+      },
+      (submitError) => {
+        dispatchSectionState({
+          error: formatScheduleConflictError(submitError, tr.common_failed_create),
+          busy: false,
+        });
+      },
+    );
   }
 
-  const upcomingVisits = appointments
-    .filter(
-      (item) =>
-        item.patient_id === detail.patient_id &&
-        item.id !== detail.id &&
-        item.date >= detail.date,
-    )
-    .sort((left, right) =>
-      `${left.date} ${left.time_start ?? ""}`.localeCompare(
-        `${right.date} ${right.time_start ?? ""}`,
-      ),
-    );
+  const upcomingVisits = useMemo(
+    () =>
+      appointments
+        .filter(
+          (item) =>
+            item.patient_id === detail.patient_id &&
+            item.id !== detail.id &&
+            item.date >= detail.date,
+        )
+        .toSorted((left, right) =>
+          `${left.date} ${left.time_start ?? ""}`.localeCompare(
+            `${right.date} ${right.time_start ?? ""}`,
+          ),
+        ),
+    [appointments, detail.date, detail.id, detail.patient_id],
+  );
 
   const upcomingVisitColumns = useMemo<ColumnDef<AppointmentListItem>[]>(
     () => [
@@ -602,7 +617,7 @@ function useAppointmentFollowUpVisitSectionContent({
         ),
       },
     ],
-    [tr],
+    [appointmentStatusLabel, carePathKindLabel, tr],
   );
 
   return (
@@ -626,7 +641,7 @@ function useAppointmentFollowUpVisitSectionContent({
       <DataTableSurface
         rows={upcomingVisits}
         columns={upcomingVisitColumns}
-        rowId={(item) => item.id}
+        rowId={getAppointmentItemId}
         dictionary={tr}
         emptyState={<EmptyState text={tr.portal_appointments_no_upcoming_visits} />}
         surfaceClassName="rounded-none border-0 shadow-none"

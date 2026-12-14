@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LoaderCircle, CreditCard } from "lucide-react";
 
 import { inputClass, selectClass, textareaClass, tokens } from "@/components/ui-shell";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { StatusChip } from "@/components/ui/status-chip";
 import { cn } from "@/lib/utils";
 
+import { runWithErrorHandling } from "../model/async-runner";
 import { saveLeadPayerPaymentRoute } from "../data/lead-payer-payment-route-api";
 import { normalizeLeadPortalBilling } from "../data/lead-portal-intake-api";
 import { billingStatements, paymentMethodLabel } from "../model/lead-gwg-statements";
@@ -57,34 +58,47 @@ export function LeadPayerPaymentRoute({
   errorText: (error: unknown) => string;
   onSaved?: (saved: PayerDeclarationResponse | null) => void;
 }) {
-  const stored = paymentRouteDraft(declaration);
+  const stored = useMemo(() => paymentRouteDraft(declaration), [declaration]);
   const storedKey = JSON.stringify(stored);
-  const [saved, setSaved] = useState<PaymentRouteDraft>(stored);
-  const [draft, setDraft] = useState<PaymentRouteDraft>(stored);
+  const [routeState, setRouteState] = useState<{
+    leadId: string;
+    declarationKey: string;
+    savedKey: string;
+    saved: PaymentRouteDraft;
+    draft: PaymentRouteDraft;
+    message: { tone: "error" | "success"; text: string } | null;
+    serverError: { field: string; message: string } | null;
+  }>(() => ({
+    leadId,
+    declarationKey: storedKey,
+    savedKey: storedKey,
+    saved: stored,
+    draft: stored,
+    message: null,
+    serverError: null,
+  }));
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
-  const [serverError, setServerError] = useState<{ field: string; message: string } | null>(null);
-  const loadedFor = useRef(`${leadId}:${storedKey}`);
   const activeLead = useRef(leadId);
   useEffect(() => {
     activeLead.current = leadId;
   }, [leadId]);
 
+  const stateMatchesLead = routeState.leadId === leadId;
+  const stateDirty =
+    stateMatchesLead &&
+    Object.keys(paymentRoutePatch(routeState.draft, routeState.saved)).length > 0;
+  const useStored =
+    !stateMatchesLead ||
+    (routeState.declarationKey !== storedKey &&
+      routeState.savedKey !== storedKey &&
+      !stateDirty);
+  const saved = useStored ? stored : routeState.saved;
+  const draft = useStored ? stored : routeState.draft;
+  const message = useStored ? null : routeState.message;
+  const serverError = useStored ? null : routeState.serverError;
+
   const patch = paymentRoutePatch(draft, saved);
   const dirty = Object.keys(patch).length > 0;
-
-  useEffect(() => {
-    const key = `${leadId}:${storedKey}`;
-    if (loadedFor.current === key) return;
-    const otherLead = !loadedFor.current.startsWith(`${leadId}:`);
-    loadedFor.current = key;
-    if (dirty && !otherLead) return;
-    const next = JSON.parse(storedKey) as PaymentRouteDraft;
-    setSaved(next);
-    setDraft(next);
-    setMessage(null);
-    setServerError(null);
-  }, [leadId, storedKey]);
 
   const source = paymentRouteSourceLabel(declaration.payment_route_source, tx);
   const errors = paymentRouteErrors(draft, tx);
@@ -93,34 +107,64 @@ export function LeadPayerPaymentRoute({
   const shown = (field: PaymentRouteField) => paymentRouteFieldShown(field, draft);
   const readOnly = !canEdit || disabled || saving;
   const change = (next: PaymentRouteDraft) => {
-    setDraft(next);
-    setMessage(null);
-    setServerError(null);
+    setRouteState({
+      leadId,
+      declarationKey: storedKey,
+      savedKey: JSON.stringify(saved),
+      saved,
+      draft: next,
+      message: null,
+      serverError: null,
+    });
   };
 
   const save = async () => {
     if (!dirty || Object.keys(errors).length > 0) return;
     const targetLead = leadId;
+    const targetStoredKey = storedKey;
+    const targetSaved = saved;
+    const targetDraft = draft;
     setSaving(true);
-    setMessage(null);
-    setServerError(null);
-    try {
-      const response = await saveLeadPayerPaymentRoute(targetLead, patch);
-      if (activeLead.current !== targetLead) return;
-      const next = paymentRouteDraft(response?.declaration ?? null);
-      loadedFor.current = `${targetLead}:${JSON.stringify(next)}`;
-      setSaved(next);
-      setDraft(next);
-      setMessage({ tone: "success", text: tx("Способ оплаты сохранён", "Zahlungsweg gespeichert") });
-      onSaved?.(response);
-    } catch (error) {
-      if (activeLead.current !== targetLead) return;
-      const refused = paymentRouteServerError(error);
-      if (refused) setServerError(refused);
-      setMessage({ tone: "error", text: errorText(error) });
-    } finally {
-      if (activeLead.current === targetLead) setSaving(false);
-    }
+    setRouteState({
+      leadId: targetLead,
+      declarationKey: targetStoredKey,
+      savedKey: JSON.stringify(targetSaved),
+      saved: targetSaved,
+      draft: targetDraft,
+      message: null,
+      serverError: null,
+    });
+    await runWithErrorHandling(
+      async () => {
+        const response = await saveLeadPayerPaymentRoute(targetLead, patch);
+        if (activeLead.current !== targetLead) return;
+        const next = paymentRouteDraft(response?.declaration ?? null);
+        setRouteState({
+          leadId: targetLead,
+          declarationKey: targetStoredKey,
+          savedKey: JSON.stringify(next),
+          saved: next,
+          draft: next,
+          message: { tone: "success", text: tx("Способ оплаты сохранён", "Zahlungsweg gespeichert") },
+          serverError: null,
+        });
+        onSaved?.(response);
+      },
+      (error) => {
+        const caughtMessage = errorText(error);
+        if (activeLead.current !== targetLead) return;
+        const refused = paymentRouteServerError(error);
+        setRouteState((current) => ({
+          ...current,
+          leadId: targetLead,
+          serverError: refused ?? null,
+          message: { tone: "error", text: caughtMessage },
+        }));
+      },
+      () => {
+        if (activeLead.current === targetLead) setSaving(false);
+      },
+    );
   };
 
   const header = (

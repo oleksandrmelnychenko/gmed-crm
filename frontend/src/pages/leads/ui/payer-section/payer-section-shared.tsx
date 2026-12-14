@@ -52,13 +52,14 @@ export function PayerField({
   label,
   children,
   className,
-  required = false,
+  required: requiredProp,
 }: {
   label: ReactNode;
   children: ReactNode;
   className?: string;
   required?: boolean;
 }) {
+  const required = requiredProp ?? false;
   return (
     <label data-wizard-field className={cn("min-w-0 space-y-1", className)}>
       <span className={cn(tokens.text.label, "block font-mono")}>

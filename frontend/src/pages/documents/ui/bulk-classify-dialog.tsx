@@ -17,6 +17,7 @@ import { Field, inputClass, selectClass } from "@/components/ui-shell";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { fetchDocumentCategories, updateDocument } from "@/pages/documents/data/document-api";
+import { runWithFinally } from "@/pages/documents/model/async-runner";
 import { documentTypeOptions } from "@/pages/documents/model/document-type-options";
 
 export type BulkClassifyDocument = {
@@ -32,7 +33,10 @@ const CONCURRENCY = 3;
 
 function documentName(document: BulkClassifyDocument) {
   return (
-    document.auto_name?.trim() || document.original_filename?.trim() || document.filename?.trim() || document.id
+    document.auto_name?.trim() ||
+    document.original_filename?.trim() ||
+    document.filename?.trim() ||
+    document.id
   );
 }
 
@@ -42,13 +46,11 @@ function applyLabel(count: number, lang: "de" | "ru") {
   return `Применить к ${count} ${singular ? "документу" : "документам"}`;
 }
 
-export function BulkClassifyDialog({
-  open,
+function BulkClassifyDialogContent({
   documents,
   onOpenChange,
   onApplied,
 }: {
-  open: boolean;
   documents: readonly BulkClassifyDocument[];
   onOpenChange: (open: boolean) => void;
   onApplied: (failedIds: string[]) => void;
@@ -65,12 +67,6 @@ export function BulkClassifyDialog({
   const [failures, setFailures] = useState<Failure[]>([]);
 
   useEffect(() => {
-    if (!open) return;
-    setArt("");
-    setDocumentDate("");
-    setInstitution("");
-    setFailures([]);
-    setProgress(0);
     let cancelled = false;
     void fetchDocumentCategories()
       .then((lookups) => {
@@ -80,7 +76,7 @@ export function BulkClassifyDialog({
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, []);
 
   const typeOptions = useMemo(
     () => documentTypeOptions(arts, lang, { specificOnly: true }),
@@ -117,11 +113,12 @@ export function BulkClassifyDialog({
         setProgress(done);
       }
     }
-    try {
-      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, count) }, () => worker()));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      () => Promise.all(Array.from({ length: Math.min(CONCURRENCY, count) }, () => worker())),
+      () => {
+        setBusy(false);
+      },
+    );
     const changed = count - failed.length;
     if (changed > 0) {
       toast.success(tx(`Классифицировано документов: ${changed}`, `Dokumente klassifiziert: ${changed}`));
@@ -136,7 +133,7 @@ export function BulkClassifyDialog({
 
   return (
     <Dialog
-      open={open}
+      open
       dirty={Boolean(art || documentDate || institution.trim()) && !busy}
       onOpenChange={(next) => {
         if (!busy) onOpenChange(next);
@@ -222,19 +219,36 @@ export function BulkClassifyDialog({
   );
 }
 
-export function BulkClassifyBar({
-  count,
-  disabled = false,
-  className,
-  onClassify,
-  onClear,
+export function BulkClassifyDialog({
+  open,
+  documents,
+  onOpenChange,
+  onApplied,
 }: {
+  open: boolean;
+  documents: readonly BulkClassifyDocument[];
+  onOpenChange: (open: boolean) => void;
+  onApplied: (failedIds: string[]) => void;
+}) {
+  if (!open) return null;
+  return (
+    <BulkClassifyDialogContent
+      documents={documents}
+      onOpenChange={onOpenChange}
+      onApplied={onApplied}
+    />
+  );
+}
+
+export function BulkClassifyBar(props: {
   count: number;
   disabled?: boolean;
   className?: string;
   onClassify: () => void;
   onClear: () => void;
 }) {
+  const { count, className, onClassify, onClear } = props;
+  const disabled = props.disabled ?? false;
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   if (count === 0) return null;

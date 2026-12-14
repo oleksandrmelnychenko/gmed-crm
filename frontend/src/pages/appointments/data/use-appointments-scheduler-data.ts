@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 
 import { apiFetch } from "@/lib/api";
 import { localizeBlockedAppointmentTitle } from "@/lib/blocked-appointment";
@@ -77,6 +77,11 @@ export function useAppointmentsSchedulerData({
   failedLoadMessage,
   attentionFailedMessage,
 }: UseAppointmentsSchedulerDataOptions) {
+  const messagesRef = useRef({ failedLoadMessage, attentionFailedMessage });
+  useEffect(() => {
+    messagesRef.current = { failedLoadMessage, attentionFailedMessage };
+  }, [attentionFailedMessage, failedLoadMessage]);
+
   const [schedulerState, dispatchSchedulerState] = useReducer(
     schedulerReducer,
     INITIAL_SCHEDULER_STATE,
@@ -104,8 +109,8 @@ export function useAppointmentsSchedulerData({
         settleAppointmentsSchedulerResults(
           rowsResult,
           attentionResult,
-          failedLoadMessage,
-          attentionFailedMessage,
+          messagesRef.current.failedLoadMessage,
+          messagesRef.current.attentionFailedMessage,
         ),
       );
     }
@@ -114,13 +119,7 @@ export function useAppointmentsSchedulerData({
     return () => {
       active = false;
     };
-  }, [
-    appointmentsQuery,
-    attentionQuery,
-    appointmentsVersion,
-    attentionFailedMessage,
-    failedLoadMessage,
-  ]);
+  }, [appointmentsQuery, attentionQuery, appointmentsVersion]);
 
   return {
     appointments: schedulerState.appointments,

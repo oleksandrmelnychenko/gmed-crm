@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useReducer,
+  useRef,
   type FormEvent,
   type SetStateAction,
 } from "react";
@@ -24,6 +25,7 @@ import {
   appointmentWhiteTextareaControlClassName,
 } from "@/pages/appointments/appearance/surface-appearance";
 import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import {
   blankConciergeServiceForm,
@@ -224,6 +226,19 @@ function useAppointmentConciergeSectionContent({
   const setActionBusy = (value: SetStateAction<string>) =>
     dispatchConciergeState(createConciergeFieldAction("actionBusy", value));
 
+  const taxonomyErrorRef = useRef({
+    onError,
+    appointmentActionErrorMessage,
+    failedLoadMessage: tr.common_failed_load,
+  });
+  useEffect(() => {
+    taxonomyErrorRef.current = {
+      onError,
+      appointmentActionErrorMessage,
+      failedLoadMessage: tr.common_failed_load,
+    };
+  }, [appointmentActionErrorMessage, onError, tr.common_failed_load]);
+
   useEffect(() => {
     dispatchConciergeState({
       type: "patch",
@@ -236,7 +251,7 @@ function useAppointmentConciergeSectionContent({
         actionBusy: "",
       },
     });
-  }, [buildCreateForm, services]);
+  }, [buildCreateForm, buildServiceDraft, services]);
 
   useEffect(() => {
     let cancelled = false;
@@ -247,13 +262,18 @@ function useAppointmentConciergeSectionContent({
       })
       .catch((error) => {
         if (cancelled) return;
-        onError(appointmentActionErrorMessage(error, tr.common_failed_load));
+        const {
+          onError: reportError,
+          appointmentActionErrorMessage: formatError,
+          failedLoadMessage,
+        } = taxonomyErrorRef.current;
+        reportError(formatError(error, failedLoadMessage));
       });
 
     return () => {
       cancelled = true;
     };
-  }, [onError, tr.common_failed_load]);
+  }, []);
 
   function updateDraft(
     serviceId: string,
@@ -279,78 +299,89 @@ function useAppointmentConciergeSectionContent({
   async function handleServiceSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitBusy(true);
-    try {
-      await apiFetch<ConciergeServiceEntry>("/concierge-services", {
-        method: "POST",
-        body: JSON.stringify({
-          patient_id: detail.patient_id,
-          appointment_id: detail.id,
-          provider_id: form.providerId || null,
-          taxonomy_node_id: form.taxonomyNodeId || null,
-          assigned_concierge_id: form.assignedConciergeId || null,
-          service_kind: form.serviceKind,
-          title: form.title.trim(),
-          vendor_name: form.vendorName.trim() || null,
-          vendor_contact: form.vendorContact.trim() || null,
-          starts_at: form.startsAt ? toRfc3339(form.startsAt) : null,
-          ends_at: form.endsAt ? toRfc3339(form.endsAt) : null,
-          cost_estimate: form.costEstimate ? Number(form.costEstimate) : null,
-          currency: form.currency.trim().toUpperCase() || "EUR",
-          service_notes: form.serviceNotes.trim() || null,
-        }),
-      });
-      setForm(buildCreateForm());
-      onRefresh();
-    } catch (error) {
-      onError(appointmentActionErrorMessage(error, tr.common_failed_create));
-    } finally {
-      setSubmitBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<ConciergeServiceEntry>("/concierge-services", {
+          method: "POST",
+          body: JSON.stringify({
+            patient_id: detail.patient_id,
+            appointment_id: detail.id,
+            provider_id: form.providerId || null,
+            taxonomy_node_id: form.taxonomyNodeId || null,
+            assigned_concierge_id: form.assignedConciergeId || null,
+            service_kind: form.serviceKind,
+            title: form.title.trim(),
+            vendor_name: form.vendorName.trim() || null,
+            vendor_contact: form.vendorContact.trim() || null,
+            starts_at: form.startsAt ? toRfc3339(form.startsAt) : null,
+            ends_at: form.endsAt ? toRfc3339(form.endsAt) : null,
+            cost_estimate: form.costEstimate ? Number(form.costEstimate) : null,
+            currency: form.currency.trim().toUpperCase() || "EUR",
+            service_notes: form.serviceNotes.trim() || null,
+          }),
+        });
+        setForm(buildCreateForm());
+        onRefresh();
+      },
+      (error) => {
+        onError(appointmentActionErrorMessage(error, tr.common_failed_create));
+      },
+      () => {
+        setSubmitBusy(false);
+      },
+    );
   }
 
   async function handleServiceSave(serviceId: string) {
     const draft = drafts[serviceId];
     if (!draft) return;
     setActionBusy(`service:${serviceId}`);
-    try {
-      const payload = canManageConciergeBilling
-        ? {
-            provider_id: draft.providerId || null,
-            taxonomy_node_id: draft.taxonomyNodeId || null,
-            assigned_concierge_id: draft.assignedConciergeId || null,
-            title: draft.title.trim(),
-            status: draft.status,
-            billing_status: draft.billingStatus,
-            booking_reference: draft.bookingReference.trim() || null,
-            vendor_name: draft.vendorName.trim() || null,
-            vendor_contact: draft.vendorContact.trim() || null,
-            starts_at: draft.startsAt ? toRfc3339(draft.startsAt) : null,
-            ends_at: draft.endsAt ? toRfc3339(draft.endsAt) : null,
-            actual_cost: draft.actualCost ? Number(draft.actualCost) : null,
-            currency: draft.currency.trim().toUpperCase() || "EUR",
-            service_notes: draft.serviceNotes.trim() || null,
-            billing_notes: draft.billingNotes.trim() || null,
-          }
-        : {
-            status: draft.status,
-            booking_reference: draft.bookingReference.trim() || null,
-            vendor_name: draft.vendorName.trim() || null,
-            vendor_contact: draft.vendorContact.trim() || null,
-            starts_at: draft.startsAt ? toRfc3339(draft.startsAt) : null,
-            ends_at: draft.endsAt ? toRfc3339(draft.endsAt) : null,
-            actual_cost: draft.actualCost ? Number(draft.actualCost) : null,
-            service_notes: draft.serviceNotes.trim() || null,
-          };
-      await apiFetch<ConciergeServiceEntry>(`/concierge-services/${serviceId}/update`, {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      onRefresh();
-    } catch (error) {
-      onError(appointmentActionErrorMessage(error, tr.common_failed_update));
-    } finally {
-      setActionBusy("");
-    }
+    await runWithErrorHandling(
+      async () => {
+        const payload = canManageConciergeBilling
+          ? {
+              provider_id: draft.providerId || null,
+              taxonomy_node_id: draft.taxonomyNodeId || null,
+              assigned_concierge_id: draft.assignedConciergeId || null,
+              title: draft.title.trim(),
+              status: draft.status,
+              billing_status: draft.billingStatus,
+              booking_reference: draft.bookingReference.trim() || null,
+              vendor_name: draft.vendorName.trim() || null,
+              vendor_contact: draft.vendorContact.trim() || null,
+              starts_at: draft.startsAt ? toRfc3339(draft.startsAt) : null,
+              ends_at: draft.endsAt ? toRfc3339(draft.endsAt) : null,
+              actual_cost: draft.actualCost ? Number(draft.actualCost) : null,
+              currency: draft.currency.trim().toUpperCase() || "EUR",
+              service_notes: draft.serviceNotes.trim() || null,
+              billing_notes: draft.billingNotes.trim() || null,
+            }
+          : {
+              status: draft.status,
+              booking_reference: draft.bookingReference.trim() || null,
+              vendor_name: draft.vendorName.trim() || null,
+              vendor_contact: draft.vendorContact.trim() || null,
+              starts_at: draft.startsAt ? toRfc3339(draft.startsAt) : null,
+              ends_at: draft.endsAt ? toRfc3339(draft.endsAt) : null,
+              actual_cost: draft.actualCost ? Number(draft.actualCost) : null,
+              service_notes: draft.serviceNotes.trim() || null,
+            };
+        await apiFetch<ConciergeServiceEntry>(
+          `/concierge-services/${serviceId}/update`,
+          {
+            method: "POST",
+            body: JSON.stringify(payload),
+          },
+        );
+        onRefresh();
+      },
+      (error) => {
+        onError(appointmentActionErrorMessage(error, tr.common_failed_update));
+      },
+      () => {
+        setActionBusy("");
+      },
+    );
   }
 
   return (

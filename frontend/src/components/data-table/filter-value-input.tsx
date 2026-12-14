@@ -1,6 +1,6 @@
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Check, X } from "lucide-react";
-import { useMemo, useState, type ChangeEvent } from "react";
+import { memo, useMemo, useState, type ChangeEvent } from "react";
 
 import { Input } from "@/components/ui/input";
 import { useLang } from "@/lib/i18n";
@@ -28,6 +28,7 @@ type Props<T> = {
   operator: FilterOperator;
   value: FilterValue;
   onChange: (value: FilterValue) => void;
+  resolvedOptions?: readonly FilterOption[];
   translations?: FilterValueInputTranslations;
 };
 
@@ -42,85 +43,208 @@ type FilterValueInputTranslations = {
   yes?: string;
 };
 
-function resolveOptions<T>(column: ColumnDef<T>, rows: readonly T[]): FilterOption[] {
-  if (!column.filterOptions) return [];
+const EMPTY_OPTIONS: readonly FilterOption[] = [];
+
+function resolveOptions<T>(
+  column: ColumnDef<T>,
+  rows: readonly T[],
+): readonly FilterOption[] {
+  if (!column.filterOptions) return EMPTY_OPTIONS;
   if (typeof column.filterOptions === "function") return column.filterOptions(rows);
-  return column.filterOptions.slice();
+  return column.filterOptions;
 }
 
-export function FilterValueInput<T>({
+function RangeFilterInput({
+  kind,
+  value,
+  onChange,
+}: {
+  kind: "number" | "date";
+  value: FilterValue;
+  onChange: (value: FilterValue) => void;
+}) {
+  const range = (value ?? {}) as { from?: string; to?: string };
+  const isNumber = kind === "number";
+  const inputClass = isNumber
+    ? "h-9 w-28 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-24"
+    : "h-9 w-36 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-32";
+
+  return (
+    <div className="flex max-w-full flex-wrap items-center gap-1.5">
+      <Input
+        type={isNumber ? undefined : "date"}
+        inputMode={isNumber ? "decimal" : undefined}
+        value={range.from ?? ""}
+        aria-invalid={
+          isNumber && range.from && parseNumberOperand(range.from) == null ? true : undefined
+        }
+        onChange={(e) => onChange({ ...range, from: e.target.value || undefined })}
+        className={inputClass}
+      />
+      <span className="text-xs text-muted-foreground">→</span>
+      <Input
+        type={isNumber ? undefined : "date"}
+        inputMode={isNumber ? "decimal" : undefined}
+        value={range.to ?? ""}
+        aria-invalid={
+          isNumber && range.to && parseNumberOperand(range.to) == null ? true : undefined
+        }
+        onChange={(e) => onChange({ ...range, to: e.target.value || undefined })}
+        className={inputClass}
+      />
+    </div>
+  );
+}
+
+function BooleanFilterInput({
+  value,
+  onChange,
+  yesLabel,
+  noLabel,
+}: {
+  value: FilterValue;
+  onChange: (value: FilterValue) => void;
+  yesLabel?: string;
+  noLabel?: string;
+}) {
+  const current = value === true || value === "true";
+  return (
+    <div className="inline-flex rounded-md border border-input bg-field p-0.5">
+      <button
+        type="button"
+        onClick={() => onChange(true)}
+        className={cn(
+          "min-h-9 rounded px-2.5 py-1 text-xs pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2 lg:pointer-fine:py-0.5",
+          current && "bg-muted text-foreground",
+          !current && "text-muted-foreground",
+        )}
+      >
+        {yesLabel}
+      </button>
+      <button
+        type="button"
+        onClick={() => onChange(false)}
+        className={cn(
+          "min-h-9 rounded px-2.5 py-1 text-xs pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2 lg:pointer-fine:py-0.5",
+          !current && "bg-muted text-foreground",
+          current && "text-muted-foreground",
+        )}
+      >
+        {noLabel}
+      </button>
+    </div>
+  );
+}
+
+function EnumSelectFilterInput({
+  options,
+  value,
+  notSetLabel,
+  onChange,
+}: {
+  options: readonly FilterOption[];
+  value: FilterValue;
+  notSetLabel?: string;
+  onChange: (value: FilterValue) => void;
+}) {
+  const selected = typeof value === "string" ? value : "";
+  return (
+    <NativeComboboxSelect
+      value={selected}
+      onChange={(e) => onChange(e.target.value)}
+      className="h-9 min-h-9 max-w-full rounded-md border border-input bg-field px-2 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:text-xs"
+    >
+      <option value="">{notSetLabel}</option>
+      {options.map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {opt.label}
+        </option>
+      ))}
+    </NativeComboboxSelect>
+  );
+}
+
+function TextOrNumberFilterInput({
+  fieldType,
+  value,
+  placeholder,
+  onChange,
+}: {
+  fieldType: FilterFieldType;
+  value: FilterValue;
+  placeholder?: string;
+  onChange: (value: FilterValue) => void;
+}) {
+  const onTextChange = (e: ChangeEvent<HTMLInputElement>) => onChange(e.target.value);
+  const numberInvalid =
+    fieldType === "number" &&
+    typeof value === "string" &&
+    value.trim() !== "" &&
+    parseNumberOperand(value) == null;
+  return (
+    <Input
+      value={typeof value === "string" ? value : ""}
+      inputMode={fieldType === "number" ? "decimal" : undefined}
+      aria-invalid={numberInvalid ? true : undefined}
+      onChange={onTextChange}
+      className="h-9 w-44 max-w-full text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7"
+      placeholder={placeholder}
+    />
+  );
+}
+
+function FilterValueInputInner<T>({
   column,
   rows,
   operator,
   value,
   onChange,
+  resolvedOptions,
   translations,
 }: Props<T>) {
   const { t } = useLang();
-  const resolvedTranslations: FilterValueInputTranslations = {
-    clear: t.common_clear,
-    no: t.common_no,
-    noMatch: t.common_no_results,
-    notSet: t.common_not_set,
-    searchPlaceholder: t.common_search_placeholder,
-    unknownValue: t.common_unknown_value,
-    valuePlaceholder: t.table_filter_value,
-    yes: t.common_yes,
-    ...translations,
-  };
+  const fieldType: FilterFieldType = column.filterType ?? "text";
+  const needsOptions =
+    operatorExpectsArray(operator) ||
+    (fieldType === "enum" && (operator === "is" || operator === "is_not"));
+
+  const options = useMemo(() => {
+    if (!needsOptions) return EMPTY_OPTIONS;
+    return resolvedOptions ?? resolveOptions(column, rows);
+  }, [column, needsOptions, resolvedOptions, rows]);
+
+  const resolvedTranslations = useMemo<FilterValueInputTranslations>(
+    () => ({
+      clear: t.common_clear,
+      no: t.common_no,
+      noMatch: t.common_no_results,
+      notSet: t.common_not_set,
+      searchPlaceholder: t.common_search_placeholder,
+      unknownValue: t.common_unknown_value,
+      valuePlaceholder: t.table_filter_value,
+      yes: t.common_yes,
+      ...translations,
+    }),
+    [t, translations],
+  );
 
   if (!operatorTakesValue(operator)) return null;
 
-  const fieldType: FilterFieldType = column.filterType ?? "text";
-
-  if (operatorExpectsDateRange(operator) && fieldType === "number") {
-    const range = (value ?? {}) as { from?: string; to?: string };
-    return (
-      <div className="flex max-w-full flex-wrap items-center gap-1.5">
-        <Input
-          inputMode="decimal"
-          value={range.from ?? ""}
-          aria-invalid={range.from && parseNumberOperand(range.from) == null ? true : undefined}
-          onChange={(e) => onChange({ ...range, from: e.target.value || undefined })}
-          className="h-9 w-28 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-24"
-        />
-        <span className="text-xs text-muted-foreground">→</span>
-        <Input
-          inputMode="decimal"
-          value={range.to ?? ""}
-          aria-invalid={range.to && parseNumberOperand(range.to) == null ? true : undefined}
-          onChange={(e) => onChange({ ...range, to: e.target.value || undefined })}
-          className="h-9 w-28 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-24"
-        />
-      </div>
-    );
-  }
-
   if (operatorExpectsDateRange(operator)) {
-    const range = (value ?? {}) as { from?: string; to?: string };
     return (
-      <div className="flex max-w-full flex-wrap items-center gap-1.5">
-        <Input
-          type="date"
-          value={range.from ?? ""}
-          onChange={(e) => onChange({ ...range, from: e.target.value || undefined })}
-          className="h-9 w-36 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-32"
-        />
-        <span className="text-xs text-muted-foreground">→</span>
-        <Input
-          type="date"
-          value={range.to ?? ""}
-          onChange={(e) => onChange({ ...range, to: e.target.value || undefined })}
-          className="h-9 w-36 text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7 lg:pointer-fine:w-32"
-        />
-      </div>
+      <RangeFilterInput
+        kind={fieldType === "number" ? "number" : "date"}
+        value={value}
+        onChange={onChange}
+      />
     );
   }
 
   if (operatorExpectsDays(operator)) {
-    const days = typeof value === "object" && value && "days" in value
-      ? (value as { days: number }).days
-      : 0;
+    const days =
+      typeof value === "object" && value && "days" in value
+        ? (value as { days: number }).days
+        : 0;
     return (
       <Input
         type="number"
@@ -144,81 +268,50 @@ export function FilterValueInput<T>({
   }
 
   if (operatorExpectsArray(operator)) {
-    const options = resolveOptions(column, rows);
     const selected = Array.isArray(value) ? value : [];
     return (
       <MultiSelect
         options={options}
         selected={selected}
-        onChange={(next) => onChange(next)}
+        onChange={onChange}
         translations={resolvedTranslations}
       />
     );
   }
 
   if (fieldType === "enum" && (operator === "is" || operator === "is_not")) {
-    const options = resolveOptions(column, rows);
-    const selected = typeof value === "string" ? value : "";
     return (
-      <NativeComboboxSelect
-        value={selected}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-9 min-h-9 max-w-full rounded-md border border-input bg-field px-2 text-sm outline-none focus:border-ring focus:ring-2 focus:ring-ring/30 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:text-xs"
-      >
-        <option value="">{resolvedTranslations.notSet}</option>
-        {options.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </NativeComboboxSelect>
+      <EnumSelectFilterInput
+        options={options}
+        value={value}
+        notSetLabel={resolvedTranslations.notSet}
+        onChange={onChange}
+      />
     );
   }
 
   if (fieldType === "boolean") {
-    const current = value === true || value === "true";
     return (
-      <div className="inline-flex rounded-md border border-input bg-field p-0.5">
-        <button
-          type="button"
-          onClick={() => onChange(true)}
-          className={cn(
-            "min-h-9 rounded px-2.5 py-1 text-xs pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2 lg:pointer-fine:py-0.5",
-            current && "bg-muted text-foreground",
-            !current && "text-muted-foreground",
-          )}
-        >
-          {resolvedTranslations.yes}
-        </button>
-        <button
-          type="button"
-          onClick={() => onChange(false)}
-          className={cn(
-            "min-h-9 rounded px-2.5 py-1 text-xs pointer-coarse:min-h-11 lg:pointer-fine:min-h-0 lg:pointer-fine:px-2 lg:pointer-fine:py-0.5",
-            !current && "bg-muted text-foreground",
-            current && "text-muted-foreground",
-          )}
-        >
-          {resolvedTranslations.no}
-        </button>
-      </div>
+      <BooleanFilterInput
+        value={value}
+        onChange={onChange}
+        yesLabel={resolvedTranslations.yes}
+        noLabel={resolvedTranslations.no}
+      />
     );
   }
 
-  const onTextChange = (e: ChangeEvent<HTMLInputElement>) => onChange(e.target.value);
-  const numberInvalid =
-    fieldType === "number" && typeof value === "string" && value.trim() !== "" && parseNumberOperand(value) == null;
   return (
-    <Input
-      value={typeof value === "string" ? value : ""}
-      inputMode={fieldType === "number" ? "decimal" : undefined}
-      aria-invalid={numberInvalid ? true : undefined}
-      onChange={onTextChange}
-      className="h-9 w-44 max-w-full text-base lg:text-xs pointer-coarse:min-h-11 pointer-coarse:text-base lg:pointer-fine:h-7"
+    <TextOrNumberFilterInput
+      fieldType={fieldType}
+      value={value}
       placeholder={resolvedTranslations.valuePlaceholder}
+      onChange={onChange}
     />
   );
 }
+
+export const FilterValueInput = memo(FilterValueInputInner) as typeof FilterValueInputInner;
 
 type MultiSelectProps = {
   options: readonly FilterOption[];
@@ -227,7 +320,12 @@ type MultiSelectProps = {
   translations?: FilterValueInputTranslations;
 };
 
-function MultiSelect({ options, selected, onChange, translations }: MultiSelectProps) {
+const MultiSelect = memo(function MultiSelect({
+  options,
+  selected,
+  onChange,
+  translations,
+}: MultiSelectProps) {
   const [query, setQuery] = useState("");
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -237,7 +335,7 @@ function MultiSelect({ options, selected, onChange, translations }: MultiSelectP
     );
   }, [options, query]);
 
-  const selectedSet = new Set(selected);
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
   const toggle = (v: string) => {
     if (selectedSet.has(v)) onChange(selected.filter((s) => s !== v));
     else onChange([...selected, v]);
@@ -295,4 +393,4 @@ function MultiSelect({ options, selected, onChange, translations }: MultiSelectP
       </div>
     </div>
   );
-}
+});

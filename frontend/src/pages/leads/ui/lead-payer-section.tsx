@@ -23,6 +23,7 @@ import {
   type LeadPortalIntake,
   type PatientFieldMarker,
 } from "../data/lead-portal-intake-api";
+import { runWithErrorHandling, runWithFinally } from "../model/async-runner";
 import { billingStatements, portalInvoiceTo } from "../model/lead-gwg-statements";
 import {
   PAYER_SECTION_ID,
@@ -77,32 +78,7 @@ export {
   type LeadPayerSignatureFlowPackage,
 } from "./payer-section/lead-payer-signature-flow";
 
-export function LeadPayerDeclarationSection({
-  leadId,
-  data,
-  loading,
-  loadError,
-  disabled,
-  canEdit,
-  lang,
-  tx,
-  onSave,
-  registerAutosave,
-  errorText,
-  patientMarker,
-  payerLink,
-  payerLinkCanEdit,
-  leadLanguage,
-  onPayerLinkSent,
-  onOpenPayerDocument,
-  enhancedDetails,
-  portalIntake = null,
-  prefill = null,
-  prefillRepresentative = null,
-  amlSlot = null,
-  amlPartHidden = false,
-  amlPartOnly = false,
-}: {
+type LeadPayerDeclarationSectionProps = {
   leadId: string;
   data: PayerDeclarationResponse | null;
   loading: boolean;
@@ -127,7 +103,44 @@ export function LeadPayerDeclarationSection({
   amlSlot?: HTMLElement | null;
   amlPartHidden?: boolean;
   amlPartOnly?: boolean;
-}) {
+};
+
+export function LeadPayerDeclarationSection(props: LeadPayerDeclarationSectionProps) {
+  return <LeadPayerDeclarationSectionInner key={props.leadId} {...props} />;
+}
+
+function LeadPayerDeclarationSectionInner({
+  leadId,
+  data,
+  loading,
+  loadError,
+  disabled,
+  canEdit,
+  lang,
+  tx,
+  onSave,
+  registerAutosave,
+  errorText,
+  patientMarker,
+  payerLink,
+  payerLinkCanEdit,
+  leadLanguage,
+  onPayerLinkSent,
+  onOpenPayerDocument,
+  enhancedDetails,
+  portalIntake: portalIntakeProp,
+  prefill: prefillProp,
+  prefillRepresentative: prefillRepresentativeProp,
+  amlSlot: amlSlotProp,
+  amlPartHidden: amlPartHiddenProp,
+  amlPartOnly: amlPartOnlyProp,
+}: LeadPayerDeclarationSectionProps) {
+  const portalIntake = portalIntakeProp ?? null;
+  const prefill = prefillProp ?? null;
+  const prefillRepresentative = prefillRepresentativeProp ?? null;
+  const amlSlot = amlSlotProp ?? null;
+  const amlPartHidden = amlPartHiddenProp ?? false;
+  const amlPartOnly = amlPartOnlyProp ?? false;
   const inAmlBlock = (node: ReactNode) => (amlSlot ? createPortal(node, amlSlot) : amlPartHidden ? null : node);
   const prefillActive = !data?.declaration && Boolean(prefill);
   const prefillForm = (declaration: PayerDeclaration) =>
@@ -152,28 +165,21 @@ export function LeadPayerDeclarationSection({
   const autosaveRef = useRef<PayerAutosave | null>(null);
   const mayFlushRef = useRef(canEdit && !disabled);
   const activeLeadRef = useRef(leadId);
+  const registerAutosaveRef = useRef(registerAutosave);
   useLayoutEffect(() => {
     activeLeadRef.current = leadId;
     mayFlushRef.current = canEdit && !disabled;
-  }, [leadId, canEdit, disabled]);
+    registerAutosaveRef.current = registerAutosave;
+  }, [leadId, canEdit, disabled, registerAutosave]);
 
   useEffect(() => {
-    const initial = prefillActive && prefill ? prefillForm(prefill) : payerDeclarationToForm(data?.declaration);
-    formRef.current = initial;
-    unqueuedEditRef.current = false;
-    consentLossAccepted.current = false;
-    setForm(initial);
-    setDirty(false);
-    setMessage(null);
-    setEvidenceName("");
-    setAutosave({ status: "idle", dirty: false, error: null });
-    const queue = createPayerAutosave(initial, (next) => {
+    const queue = createPayerAutosave(formRef.current, (next) => {
       if (activeLeadRef.current !== leadId) return;
       setAutosave(next);
       setDirty(next.dirty || unqueuedEditRef.current);
     });
     autosaveRef.current = queue;
-    const unregister = registerAutosave?.(() => (payerEmailInvalid(formRef.current) ? Promise.resolve(false) : queue.flush()));
+    const unregister = registerAutosaveRef.current?.(() => (payerEmailInvalid(formRef.current) ? Promise.resolve(false) : queue.flush()));
     return () => {
       queue.setEnabled(mayFlushRef.current);
       void queue.dispose(mayFlushRef.current);
@@ -194,11 +200,13 @@ export function LeadPayerDeclarationSection({
     if (dirty && loadedFor.current?.startsWith(`${leadId}:`)) return;
     if (loadedFor.current === key) return;
     loadedFor.current = key;
-    const next = prefillActive && prefill ? prefillForm(prefill) : payerDeclarationToForm(data?.declaration);
+    const next = prefillActive && prefill
+      ? payerDeclarationPrefillForm(prefill, { previous: prefillRepresentative, current: data?.status.representatives ?? [] })
+      : payerDeclarationToForm(data?.declaration);
     formRef.current = next;
     setForm(next);
     autosaveRef.current?.setBaseline(next);
-  }, [data, dirty, leadId, prefill, prefillActive]);
+  }, [data, dirty, leadId, prefill, prefillActive, prefillRepresentative]);
 
   const queueSave = (next: PayerDeclarationForm) => {
     unqueuedEditRef.current = false;
@@ -241,17 +249,21 @@ export function LeadPayerDeclarationSection({
   const recordConsents = async (recorded: StaffConsentRecord) => {
     setRecordingConsents(true);
     setMessage(null);
-    try {
-      await saveLeadPayerContactConsent(leadId, recorded);
-      await saveLeadPayerCostEstimateConsent(leadId, true, recorded);
-      consentLossAccepted.current = false;
-      onPayerLinkSent?.();
-      void payerLink?.reload();
-    } catch (error) {
-      if (activeLeadRef.current === leadId) setMessage({ tone: "error", text: errorText(error) });
-    } finally {
-      setRecordingConsents(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await saveLeadPayerContactConsent(leadId, recorded);
+        await saveLeadPayerCostEstimateConsent(leadId, true, recorded);
+        consentLossAccepted.current = false;
+        onPayerLinkSent?.();
+        void payerLink?.reload();
+      },
+      (error) => {
+        if (activeLeadRef.current === leadId) setMessage({ tone: "error", text: errorText(error) });
+      },
+      () => {
+        setRecordingConsents(false);
+      },
+    );
   };
 
   const minor = data?.status.minor === true;
@@ -279,14 +291,18 @@ export function LeadPayerDeclarationSection({
     if (payerEmailInvalid(current)) return;
     setConfirmingPrefill(true);
     setMessage(null);
-    try {
-      await onSave(current);
-      if (activeLeadRef.current === leadId) void payerLink?.reload();
-    } catch (error) {
-      if (activeLeadRef.current === leadId) setMessage({ tone: "error", text: errorText(error) });
-    } finally {
-      setConfirmingPrefill(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await onSave(current);
+        if (activeLeadRef.current === leadId) void payerLink?.reload();
+      },
+      (error) => {
+        if (activeLeadRef.current === leadId) setMessage({ tone: "error", text: errorText(error) });
+      },
+      () => {
+        setConfirmingPrefill(false);
+      },
+    );
   };
   const thirdParty = form.kind === "third_party";
   const typed = form.payerTypeSupport !== "unsupported";
@@ -401,23 +417,28 @@ export function LeadPayerDeclarationSection({
     setMessage(null);
     const uploadQueue = autosaveRef.current;
     const uploadIsCurrent = () => activeLeadRef.current === leadId && autosaveRef.current === uploadQueue;
-    try {
-      const body = new FormData();
-      body.set("lead_id", leadId);
-      body.set("file", file);
-      body.set("auto_name", "Nachweis Herkunft der Mittel");
-      body.set("art", "source_of_funds_evidence");
-      body.set("category", "finance_source_of_funds");
-      body.set("access_category", "financial");
-      const uploaded = await uploadDocument(body);
-      if (!uploadIsCurrent()) return;
-      setEvidenceName(file.name);
-      patch("sourceOfFundsDocumentId", uploaded.id);
-    } catch (error) {
-      if (uploadIsCurrent()) setMessage({ tone: "error", text: errorText(error) });
-    } finally {
-      if (uploadIsCurrent()) setBusy(null);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const body = new FormData();
+          body.set("lead_id", leadId);
+          body.set("file", file);
+          body.set("auto_name", "Nachweis Herkunft der Mittel");
+          body.set("art", "source_of_funds_evidence");
+          body.set("category", "finance_source_of_funds");
+          body.set("access_category", "financial");
+          const uploaded = await uploadDocument(body);
+          if (!uploadIsCurrent()) return;
+          setEvidenceName(file.name);
+          patch("sourceOfFundsDocumentId", uploaded.id);
+        } catch (error) {
+          if (uploadIsCurrent()) setMessage({ tone: "error", text: errorText(error) });
+        }
+      },
+      () => {
+        if (uploadIsCurrent()) setBusy(null);
+      },
+    );
   }
 
   const amlPart = inAmlBlock(

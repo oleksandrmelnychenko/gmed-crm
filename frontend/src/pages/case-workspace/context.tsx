@@ -19,6 +19,7 @@ import type {
 } from "@/pages/patients/data/patient-clinical";
 import type { SpecializationItem } from "@/pages/providers/model/types";
 
+import { runWithErrorHandling } from "./async-runner";
 import {
   collectClinicalSpecializations,
   diagnosesForCase,
@@ -393,6 +394,7 @@ function useCaseWorkspaceProviderContent({
     }
     const caseChanged = lastCaseIdRef.current !== caseId;
     lastCaseIdRef.current = caseId;
+    let cancelled = false;
     const controller = new AbortController();
     const { signal } = controller;
     dispatchWorkspaceState(
@@ -413,93 +415,103 @@ function useCaseWorkspaceProviderContent({
     );
     publishCaseSubject(caseId, "unknown");
 
-    apiFetch<CaseWorkspaceDetail>(`/cases/${caseId}`, { signal })
-      .then((result) => {
-        if (signal.aborted) return;
-        publishCaseSubject(
-          caseId,
-          result.patient_id
-            ? "patient"
-            : result.lead_id || result.source_lead_id
-              ? "lead"
-              : "unknown",
-        );
-        dispatchWorkspaceState({
-          detail: result,
-          clinicalDiagnoses: [],
-          clinicalExaminations: [],
-          clinicalNarratives: [],
-          loading: false,
-        });
-
-        if (!result.patient_id) {
-          publishCaseSpecializations(caseId, []);
-          return;
-        }
-
-        Promise.all([
-          apiFetch<PatientClinicalProfile>(`/patients/${result.patient_id}/clinical`, {
-            signal,
-          }),
-          apiFetch<ClinicalNarrative[]>(`/patients/${result.patient_id}/narrative/history`, {
-            signal,
-          }).catch(() => []),
-        ])
-          .then(([clinical, narrativeHistory]) => {
-            if (signal.aborted) return;
-            const diagnoses = diagnosesForCase(
-              clinical.diagnoses ?? [],
-              result.id,
-            );
-            const examinations = (clinical.examinations ?? []).filter(
-              (examination) => examination.case_id === result.id,
-            );
-            const narratives = (
-              narrativeHistory.length > 0
-                ? narrativeHistory
-                : clinical.narrative
-                  ? [clinical.narrative]
-                  : []
-            ).filter((narrative) => narrative.case_id === result.id);
-            publishCaseSpecializations(
-              caseId,
-              collectClinicalSpecializations([
-                ...diagnoses,
-                ...examinations,
-                ...narratives,
-              ]),
-            );
-            dispatchWorkspaceState({
-              clinicalDiagnoses: diagnoses,
-              clinicalExaminations: examinations,
-              clinicalNarratives: narratives,
-            });
-          })
-          .catch(() => {
-            if (signal.aborted) return;
-            publishCaseSpecializations(caseId, []);
-            dispatchWorkspaceState({
-              clinicalDiagnoses: [],
-              clinicalExaminations: [],
-              clinicalNarratives: [],
-            });
-          });
-      })
-      .catch((err: unknown) => {
-        if (signal.aborted) return;
-        publishCaseSubject(caseId, "unknown");
-        publishCaseSpecializations(caseId, []);
-        dispatchWorkspaceState({
-          detail: null,
-          clinicalDiagnoses: [],
-          clinicalExaminations: [],
-          clinicalNarratives: [],
-          error: err instanceof Error ? err.message : String(err),
-          loading: false,
-        });
+    async function loadCaseWorkspace() {
+      const result = await apiFetch<CaseWorkspaceDetail>(`/cases/${caseId}`, {
+        signal,
+      });
+      if (cancelled) return;
+      publishCaseSubject(
+        caseId,
+        result.patient_id
+          ? "patient"
+          : result.lead_id || result.source_lead_id
+            ? "lead"
+            : "unknown",
+      );
+      dispatchWorkspaceState({
+        detail: result,
+        clinicalDiagnoses: [],
+        clinicalExaminations: [],
+        clinicalNarratives: [],
+        loading: false,
       });
 
-    return () => controller.abort();
+      if (!result.patient_id) {
+        publishCaseSpecializations(caseId, []);
+        return;
+      }
+
+      const clinicalResult = await runWithErrorHandling(
+        async () => {
+          const [clinical, narrativeHistory] = await Promise.all([
+            apiFetch<PatientClinicalProfile>(
+              `/patients/${result.patient_id}/clinical`,
+              { signal },
+            ),
+            apiFetch<ClinicalNarrative[]>(
+              `/patients/${result.patient_id}/narrative/history`,
+              { signal },
+            ).catch(() => []),
+          ]);
+          return { clinical, narrativeHistory };
+        },
+        () => null,
+      );
+      if (cancelled) return;
+      if (!clinicalResult) {
+        publishCaseSpecializations(caseId, []);
+        dispatchWorkspaceState({
+          clinicalDiagnoses: [],
+          clinicalExaminations: [],
+          clinicalNarratives: [],
+        });
+        return;
+      }
+      const { clinical, narrativeHistory } = clinicalResult;
+      const diagnoses = diagnosesForCase(clinical.diagnoses ?? [], result.id);
+      const examinations = (clinical.examinations ?? []).filter(
+        (examination) => examination.case_id === result.id,
+      );
+      const narratives = (
+        narrativeHistory.length > 0
+          ? narrativeHistory
+          : clinical.narrative
+            ? [clinical.narrative]
+            : []
+      ).filter((narrative) => narrative.case_id === result.id);
+      publishCaseSpecializations(
+        caseId,
+        collectClinicalSpecializations([
+          ...diagnoses,
+          ...examinations,
+          ...narratives,
+        ]),
+      );
+      dispatchWorkspaceState({
+        clinicalDiagnoses: diagnoses,
+        clinicalExaminations: examinations,
+        clinicalNarratives: narratives,
+      });
+    }
+
+    void runWithErrorHandling(loadCaseWorkspace, (err: unknown) => {
+      if (cancelled) return;
+      publishCaseSubject(caseId, "unknown");
+      publishCaseSpecializations(caseId, []);
+      dispatchWorkspaceState({
+        detail: null,
+        clinicalDiagnoses: [],
+        clinicalExaminations: [],
+        clinicalNarratives: [],
+        error: err instanceof Error ? err.message : String(err),
+        loading: false,
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [caseId, version]);
 
   const reload = useCallback(() => {
@@ -513,25 +525,29 @@ function useCaseWorkspaceProviderContent({
         sectionBusy: "overview",
         sectionError: "",
       });
-      try {
-        await apiFetch(`/cases/${caseId}/anamnesis`, {
-          method: "POST",
-          body: JSON.stringify({
-            hauptanfragegrund: toOptionalText(form.hauptanfragegrund),
-            zuweiser_doctor_id: toOptionalText(form.zuweiser_doctor_id),
-            zuweiser: toOptionalText(form.zuweiser),
-          }),
-        });
-        dispatchWorkspaceState((current) => ({ version: current.version + 1 }));
-        return true;
-      } catch (err: unknown) {
-        dispatchWorkspaceState({
-          sectionError: err instanceof Error ? err.message : String(err),
-        });
-        return false;
-      } finally {
-        dispatchWorkspaceState({ sectionBusy: null });
-      }
+      return runWithErrorHandling(
+        async () => {
+          await apiFetch(`/cases/${caseId}/anamnesis`, {
+            method: "POST",
+            body: JSON.stringify({
+              hauptanfragegrund: toOptionalText(form.hauptanfragegrund),
+              zuweiser_doctor_id: toOptionalText(form.zuweiser_doctor_id),
+              zuweiser: toOptionalText(form.zuweiser),
+            }),
+          });
+          dispatchWorkspaceState((current) => ({ version: current.version + 1 }));
+          return true;
+        },
+        (err: unknown) => {
+          dispatchWorkspaceState({
+            sectionError: err instanceof Error ? err.message : String(err),
+          });
+          return false;
+        },
+        () => {
+          dispatchWorkspaceState({ sectionBusy: null });
+        },
+      );
     },
     [caseId],
   );
@@ -548,21 +564,25 @@ function useCaseWorkspaceProviderContent({
         sectionBusy: busyKey,
         sectionError: "",
       });
-      try {
-        await apiFetch(`/cases/${caseId}/${endpoint}`, {
-          method: "POST",
-          body: JSON.stringify({ items: sanitize(items) }),
-        });
-        dispatchWorkspaceState((current) => ({ version: current.version + 1 }));
-        return true;
-      } catch (err: unknown) {
-        dispatchWorkspaceState({
-          sectionError: err instanceof Error ? err.message : String(err),
-        });
-        return false;
-      } finally {
-        dispatchWorkspaceState({ sectionBusy: null });
-      }
+      return runWithErrorHandling(
+        async () => {
+          await apiFetch(`/cases/${caseId}/${endpoint}`, {
+            method: "POST",
+            body: JSON.stringify({ items: sanitize(items) }),
+          });
+          dispatchWorkspaceState((current) => ({ version: current.version + 1 }));
+          return true;
+        },
+        (err: unknown) => {
+          dispatchWorkspaceState({
+            sectionError: err instanceof Error ? err.message : String(err),
+          });
+          return false;
+        },
+        () => {
+          dispatchWorkspaceState({ sectionBusy: null });
+        },
+      );
     },
     [caseId],
   );
@@ -626,21 +646,25 @@ function useCaseWorkspaceProviderContent({
         sectionBusy: busyKey,
         sectionError: "",
       });
-      try {
-        await apiFetch(`/cases/${caseId}/${endpoint}`, {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        dispatchWorkspaceState((current) => ({ version: current.version + 1 }));
-        return true;
-      } catch (err: unknown) {
-        dispatchWorkspaceState({
-          sectionError: err instanceof Error ? err.message : String(err),
-        });
-        return false;
-      } finally {
-        dispatchWorkspaceState({ sectionBusy: null });
-      }
+      return runWithErrorHandling(
+        async () => {
+          await apiFetch(`/cases/${caseId}/${endpoint}`, {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          dispatchWorkspaceState((current) => ({ version: current.version + 1 }));
+          return true;
+        },
+        (err: unknown) => {
+          dispatchWorkspaceState({
+            sectionError: err instanceof Error ? err.message : String(err),
+          });
+          return false;
+        },
+        () => {
+          dispatchWorkspaceState({ sectionBusy: null });
+        },
+      );
     },
     [caseId],
   );

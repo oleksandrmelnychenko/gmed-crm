@@ -602,7 +602,7 @@ export function DocumentsListSection({
           formatDateTime={formatDateTime}
         />
       )}
-      {canChangePatientConsents(userRole) ? (
+      {canChangePatientConsents(userRole) && consentChangePatientId ? (
         <PatientConsentChangeHost
           patientId={consentChangePatientId}
           onClose={() => setConsentChangePatientId(null)}

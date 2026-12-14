@@ -25,14 +25,7 @@ import {
 } from "../../model/providers-page-helpers";
 import type { InsuranceProviderItem, SpecializationItem } from "../../model/types";
 
-export function SpecializationMultiSelect({
-  value,
-  items,
-  disabled,
-  placeholder,
-  compact = false,
-  onChange,
-}: {
+export function SpecializationMultiSelect(props: {
   value: string;
   items: SpecializationItem[];
   disabled?: boolean;
@@ -40,6 +33,8 @@ export function SpecializationMultiSelect({
   compact?: boolean;
   onChange: (value: string) => void;
 }) {
+  const { value, items, disabled, placeholder, onChange } = props;
+  const compact = props.compact ?? false;
   const { t, lang } = useLang();
   const l = (key: string) => t.uiText[key] ?? key;
   const selected = useMemo(() => splitSpecializationValue(value), [value]);
@@ -190,14 +185,7 @@ export function SpecializationMultiSelect({
   );
 }
 
-export function InsuranceProviderMultiSelect({
-  value,
-  items,
-  disabled,
-  compact = false,
-  useInsuranceTypes = false,
-  onChange,
-}: {
+export function InsuranceProviderMultiSelect(props: {
   value: string;
   items: InsuranceProviderItem[];
   disabled?: boolean;
@@ -205,6 +193,9 @@ export function InsuranceProviderMultiSelect({
   useInsuranceTypes?: boolean;
   onChange: (value: string) => void;
 }) {
+  const { value, items, disabled, onChange } = props;
+  const compact = props.compact ?? false;
+  const useInsuranceTypes = props.useInsuranceTypes ?? false;
   const { t, lang } = useLang();
   const selected = useMemo(() => splitInsuranceProviderValue(value), [value]);
   const selectedKeys = useMemo(

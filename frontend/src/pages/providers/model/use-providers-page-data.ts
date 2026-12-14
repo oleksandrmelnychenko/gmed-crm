@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type SetStateAction,
@@ -25,7 +26,6 @@ import {
 } from "../data/provider-api";
 import { fetchProviderPeople, fetchProviderPeoplePatients } from "../data/provider-people-api";
 import {
-  blankProviderForm,
   existingDoctorLinkOptions,
   providerToForm,
   taxonomyAttributeValueOptions,
@@ -35,7 +35,6 @@ import type { ProviderPeopleFilters, ProviderPeopleRow } from "./people-types";
 import {
   PROVIDER_REALTIME_EVENTS,
   createProvidersPageFieldPatch,
-  normalizeProviderPeopleFiltersForScope,
   taxonomyAttributeKeys,
   type CatalogPersonContext,
   type ProviderCatalogMode,
@@ -48,6 +47,9 @@ import type {
   ProviderPermissions,
   ProviderSummary,
 } from "./types";
+
+const EMPTY_PROVIDERS: ProviderSummary[] = [];
+const EMPTY_PEOPLE_ROWS: ProviderPeopleRow[] = [];
 
 type UseProvidersPageDataParams = {
   pageState: ProvidersPageState;
@@ -67,7 +69,6 @@ type UseProvidersPageDataParams = {
   catalogMode: ProviderCatalogMode;
   deferredPeopleFilters: ProviderPeopleFilters;
   peopleFilters: ProviderPeopleFilters;
-  setPeopleFilters: Dispatch<SetStateAction<ProviderPeopleFilters>>;
   peopleVersion: number;
 };
 
@@ -89,11 +90,23 @@ export function useProvidersPageData({
   catalogMode,
   deferredPeopleFilters,
   peopleFilters,
-  setPeopleFilters,
   peopleVersion,
 }: UseProvidersPageDataParams) {
   const { providerLoadErrorMessage } = useProviderListLabels();
   const { t, lang } = useLang();
+
+  const errorCopyRef = useRef({
+    lang,
+    failedLoad: t.common_failed_load,
+    providerLoadErrorMessage,
+  });
+  useEffect(() => {
+    errorCopyRef.current = {
+      lang,
+      failedLoad: t.common_failed_load,
+      providerLoadErrorMessage,
+    };
+  }, [lang, providerLoadErrorMessage, t.common_failed_load]);
 
   const {
     listVersion,
@@ -107,14 +120,94 @@ export function useProvidersPageData({
     doctorDialogOpen,
   } = pageState;
 
-  const [attributeOptionProviders, setAttributeOptionProviders] = useState<ProviderSummary[]>([]);
-  const [existingDoctorOptions, setExistingDoctorOptions] = useState<ProviderPeopleRow[]>([]);
-  const [existingDoctorOptionsBusy, setExistingDoctorOptionsBusy] = useState(false);
-  const [existingDoctorOptionsError, setExistingDoctorOptionsError] = useState("");
-  const [providerFinancialSummary, setProviderFinancialSummary] =
-    useState<CompanyProviderFinancialSummary | null>(null);
-  const [providerFinancialSummaryBusy, setProviderFinancialSummaryBusy] = useState(false);
-  const [providerFinancialSummaryError, setProviderFinancialSummaryError] = useState("");
+  const attributeOptionsFetchKey =
+    permissions.canViewPage && !detailPageMode && attributeValueOptionsPath
+      ? `${attributeValueOptionsPath}:${listVersion}`
+      : "";
+  const [attributeOptionsState, setAttributeOptionsState] = useState<{
+    key: string;
+    items: ProviderSummary[];
+  }>({ key: "", items: EMPTY_PROVIDERS });
+  const attributeOptionProviders =
+    attributeOptionsFetchKey && attributeOptionsState.key === attributeOptionsFetchKey
+      ? attributeOptionsState.items
+      : EMPTY_PROVIDERS;
+
+  const existingDoctorProviderId = catalogPersonContext?.providerId ?? detail?.id ?? "";
+  const existingDoctorProviderType =
+    catalogPersonContext?.providerType ?? detail?.provider_type ?? "medical";
+  const shouldLoadExistingDoctors =
+    permissions.canViewPage &&
+    doctorDialogOpen &&
+    !doctorForm.id &&
+    existingDoctorProviderType === "medical" &&
+    Boolean(existingDoctorProviderId);
+  const existingDoctorsKey = shouldLoadExistingDoctors
+    ? `${existingDoctorProviderId}:${detail?.id === existingDoctorProviderId ? detail.doctors.length : 0}`
+    : "";
+  const [existingDoctorsState, setExistingDoctorsState] = useState<{
+    key: string;
+    options: ProviderPeopleRow[];
+    error: string;
+  }>({ key: "", options: EMPTY_PEOPLE_ROWS, error: "" });
+  const existingDoctorOptions =
+    existingDoctorsKey && existingDoctorsState.key === existingDoctorsKey
+      ? existingDoctorsState.options
+      : EMPTY_PEOPLE_ROWS;
+  const existingDoctorOptionsBusy =
+    Boolean(existingDoctorsKey) && existingDoctorsState.key !== existingDoctorsKey;
+  const existingDoctorOptionsError =
+    existingDoctorsKey && existingDoctorsState.key === existingDoctorsKey
+      ? existingDoctorsState.error
+      : "";
+
+  const shouldLoadFinancialSummary =
+    canViewCompanyFinance && (detailOpen || detailPageMode) && Boolean(selectedId);
+  const financialSummaryKey = shouldLoadFinancialSummary
+    ? `${selectedId}:${detailVersion}`
+    : "";
+  const [financialSummaryState, setFinancialSummaryState] = useState<{
+    key: string;
+    summary: CompanyProviderFinancialSummary | null;
+    error: string;
+  }>({ key: "", summary: null, error: "" });
+  const providerFinancialSummary =
+    financialSummaryKey && financialSummaryState.key === financialSummaryKey
+      ? financialSummaryState.summary
+      : null;
+  const providerFinancialSummaryBusy =
+    Boolean(financialSummaryKey) && financialSummaryState.key !== financialSummaryKey;
+  const providerFinancialSummaryError =
+    financialSummaryKey && financialSummaryState.key === financialSummaryKey
+      ? financialSummaryState.error
+      : "";
+
+  const selectedPeopleProviderValid = useMemo(() => {
+    if (!peopleFilters.providerId || parentProviderOptions.length === 0) return true;
+    const selectedProvider = parentProviderOptions.find(
+      (provider) => provider.id === peopleFilters.providerId,
+    );
+    return Boolean(
+      selectedProvider &&
+        (!permissions.forceNonMedical || selectedProvider.provider_type === "non_medical"),
+    );
+  }, [parentProviderOptions, peopleFilters.providerId, permissions.forceNonMedical]);
+
+  const effectivePeopleFilters = useMemo(
+    () =>
+      selectedPeopleProviderValid
+        ? peopleFilters
+        : { ...peopleFilters, providerId: "" },
+    [peopleFilters, selectedPeopleProviderValid],
+  );
+
+  const effectiveDeferredPeopleFilters = useMemo(
+    () =>
+      selectedPeopleProviderValid
+        ? deferredPeopleFilters
+        : { ...deferredPeopleFilters, providerId: "" },
+    [deferredPeopleFilters, selectedPeopleProviderValid],
+  );
 
   const relationshipProviderOptions = useMemo(() => {
     const withDoctors = parentProviderOptions.filter(
@@ -199,7 +292,6 @@ export function useProvidersPageData({
     filterAttributeValueOptions,
     filters.taxonomyAttributeKey,
     filters.taxonomyAttributeValue,
-    searchParams,
     setFilters,
     syncQuery,
   ]);
@@ -242,11 +334,12 @@ export function useProvidersPageData({
 
   const applyProviderListError = useCallback(
     (error: unknown) => {
+      const { failedLoad, providerLoadErrorMessage: formatLoadError } = errorCopyRef.current;
       dispatchPageState({
-        listError: providerLoadErrorMessage(error, t.common_failed_load),
+        listError: formatLoadError(error, failedLoad),
       });
     },
-    [dispatchPageState, providerLoadErrorMessage, t.common_failed_load],
+    [dispatchPageState],
   );
 
   const finishProviderListLoad = useCallback(() => {
@@ -276,25 +369,30 @@ export function useProvidersPageData({
 
   const applyProviderDetailError = useCallback(
     (error: unknown) => {
-      if ((error as { status?: unknown } | null)?.status === 403) {
+      const {
+        lang: currentLang,
+        failedLoad,
+        providerLoadErrorMessage: formatLoadError,
+      } = errorCopyRef.current;
+      const status = (error as { status?: unknown } | null)?.status;
+      if (status === 403) {
         dispatchPageState({
           detailError:
-            lang === "de"
+            currentLang === "de"
               ? "Dieser Provider ist für Ihre Rolle nicht freigegeben."
               : "Этот провайдер недоступен для вашей роли.",
         });
         return;
       }
-      const status = (error as { status?: unknown } | null)?.status;
       if (status === 400 || status === 404 || status === 422) {
-        dispatchPageState({ detailError: recordLoadErrorText(error, lang) });
+        dispatchPageState({ detailError: recordLoadErrorText(error, currentLang) });
         return;
       }
       dispatchPageState({
-        detailError: providerLoadErrorMessage(error, t.common_failed_load),
+        detailError: formatLoadError(error, failedLoad),
       });
     },
-    [dispatchPageState, lang, providerLoadErrorMessage, t.common_failed_load],
+    [dispatchPageState],
   );
 
   const finishProviderDetailLoad = useCallback(() => {
@@ -331,9 +429,10 @@ export function useProvidersPageData({
     }
 
     let cancelled = false;
+    const controller = new AbortController();
     startProviderListLoad();
 
-    void fetchProviders(providersPath)
+    void fetchProviders(providersPath, controller.signal)
       .then((items) => {
         if (cancelled) return;
         startTransition(() => applyProviderList(items));
@@ -350,6 +449,7 @@ export function useProvidersPageData({
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [
     applyProviderList,
@@ -364,27 +464,28 @@ export function useProvidersPageData({
   ]);
 
   useEffect(() => {
-    if (!permissions.canViewPage || detailPageMode || !attributeValueOptionsPath) {
-      setAttributeOptionProviders([]);
+    if (!attributeOptionsFetchKey || !attributeValueOptionsPath) {
       return;
     }
 
     let cancelled = false;
+    const controller = new AbortController();
 
-    void fetchProviders(attributeValueOptionsPath)
+    void fetchProviders(attributeValueOptionsPath, controller.signal)
       .then((items) => {
         if (cancelled) return;
-        setAttributeOptionProviders(items);
+        setAttributeOptionsState({ key: attributeOptionsFetchKey, items });
       })
       .catch(() => {
         if (cancelled) return;
-        setAttributeOptionProviders([]);
+        setAttributeOptionsState({ key: attributeOptionsFetchKey, items: EMPTY_PROVIDERS });
       });
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [attributeValueOptionsPath, detailPageMode, listVersion, permissions.canViewPage]);
+  }, [attributeOptionsFetchKey, attributeValueOptionsPath]);
 
   useEffect(() => {
     if (!permissions.canViewPage || detailPageMode || catalogMode !== "people") {
@@ -392,103 +493,91 @@ export function useProvidersPageData({
     }
 
     let cancelled = false;
+    const controller = new AbortController();
     dispatchPageState({ peopleBusy: true, peopleError: "" });
 
-    void fetchProviderPeople(deferredPeopleFilters)
+    void fetchProviderPeople(effectiveDeferredPeopleFilters, controller.signal)
       .then((items) => {
         if (cancelled) return;
         dispatchPageState({ peopleRows: items, peopleBusy: false });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
+        const { failedLoad, providerLoadErrorMessage: formatLoadError } = errorCopyRef.current;
         dispatchPageState({
           peopleBusy: false,
-          peopleError: providerLoadErrorMessage(error, t.common_failed_load),
+          peopleError: formatLoadError(error, failedLoad),
         });
       });
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [
     catalogMode,
-    deferredPeopleFilters,
     detailPageMode,
     dispatchPageState,
+    effectiveDeferredPeopleFilters,
     peopleVersion,
     permissions.canViewPage,
-    providerLoadErrorMessage,
-    t.common_failed_load,
   ]);
 
   useEffect(() => {
-    const providerId = catalogPersonContext?.providerId ?? detail?.id ?? "";
-    const providerType = catalogPersonContext?.providerType ?? detail?.provider_type ?? "medical";
-    const shouldLoad =
-      permissions.canViewPage &&
-      doctorDialogOpen &&
-      !doctorForm.id &&
-      providerType === "medical" &&
-      Boolean(providerId);
-
-    if (!shouldLoad) {
-      setExistingDoctorOptions([]);
-      setExistingDoctorOptionsBusy(false);
-      setExistingDoctorOptionsError("");
+    if (!existingDoctorsKey) {
       return;
     }
 
     let cancelled = false;
+    const controller = new AbortController();
     const linkedDoctorIdentityIds =
-      providerId === detail?.id
+      existingDoctorProviderId === detail?.id
         ? new Set((detail.doctors ?? []).map((doctor) => doctor.shared_identity_id ?? doctor.id))
         : new Set<string>();
-    setExistingDoctorOptionsBusy(true);
-    setExistingDoctorOptionsError("");
 
-    void fetchProviderPeople({ personType: "doctor", providerType: "medical" })
+    void fetchProviderPeople(
+      { personType: "doctor", providerType: "medical" },
+      controller.signal,
+    )
       .then((rows) => {
         if (cancelled) return;
-        setExistingDoctorOptions(
-          existingDoctorLinkOptions(rows, providerId, linkedDoctorIdentityIds),
-        );
-        setExistingDoctorOptionsBusy(false);
+        setExistingDoctorsState({
+          key: existingDoctorsKey,
+          options: existingDoctorLinkOptions(
+            rows,
+            existingDoctorProviderId,
+            linkedDoctorIdentityIds,
+          ),
+          error: "",
+        });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setExistingDoctorOptions([]);
-        setExistingDoctorOptionsBusy(false);
-        setExistingDoctorOptionsError(
-          providerLoadErrorMessage(error, t.common_failed_load),
-        );
+        const { failedLoad, providerLoadErrorMessage: formatLoadError } = errorCopyRef.current;
+        setExistingDoctorsState({
+          key: existingDoctorsKey,
+          options: EMPTY_PEOPLE_ROWS,
+          error: formatLoadError(error, failedLoad),
+        });
       });
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [
-    catalogPersonContext?.providerId,
-    catalogPersonContext?.providerType,
-    detail?.doctors,
-    detail?.id,
-    detail?.provider_type,
-    doctorDialogOpen,
-    doctorForm.id,
-    permissions.canViewPage,
-    providerLoadErrorMessage,
-    t.common_failed_load,
-  ]);
+  }, [detail?.doctors, detail?.id, existingDoctorProviderId, existingDoctorsKey]);
 
   useEffect(() => {
     if (!permissions.canViewPage) return;
     let cancelled = false;
+    const controller = new AbortController();
     void Promise.all([
       fetchSpecializationsForAdmin(),
       fetchInsuranceProviders(true),
-      fetchProviders("/providers?active_only=false"),
+      fetchProviders("/providers?active_only=false", controller.signal),
       fetchProviderStaffRoles(true),
       canViewPatients ? fetchProviderPeoplePatients() : Promise.resolve([]),
-      fetchProviderTaxonomy(),
+      fetchProviderTaxonomy(undefined, controller.signal),
     ])
       .then(
         ([
@@ -523,6 +612,7 @@ export function useProvidersPageData({
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [canViewPatients, dispatchPageState, permissions.canViewPage]);
 
@@ -531,9 +621,10 @@ export function useProvidersPageData({
     if (!shouldLoadDetail || !selectedId) return;
 
     let cancelled = false;
+    const controller = new AbortController();
     startProviderDetailLoad();
 
-    void fetchProviderDetail(selectedId)
+    void fetchProviderDetail(selectedId, controller.signal)
       .then((item) => {
         if (cancelled) return;
         startTransition(() => {
@@ -552,6 +643,7 @@ export function useProvidersPageData({
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [
     applyProviderDetail,
@@ -565,93 +657,49 @@ export function useProvidersPageData({
   ]);
 
   useEffect(() => {
-    const shouldLoadSummary = canViewCompanyFinance && (detailOpen || detailPageMode) && selectedId;
-    if (!shouldLoadSummary) {
-      setProviderFinancialSummary(null);
-      setProviderFinancialSummaryBusy(false);
-      setProviderFinancialSummaryError("");
+    if (!financialSummaryKey || !selectedId) {
       return;
     }
 
     let cancelled = false;
-    setProviderFinancialSummaryBusy(true);
-    setProviderFinancialSummaryError("");
     void fetchCompanyProviderFinancialSummary(selectedId, "EUR", detailVersion > 0)
       .then((summary) => {
         if (cancelled) return;
-        setProviderFinancialSummary(summary);
+        setFinancialSummaryState({
+          key: financialSummaryKey,
+          summary,
+          error: "",
+        });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setProviderFinancialSummary(null);
-        setProviderFinancialSummaryError(
-          providerLoadErrorMessage(error, t.common_failed_load),
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setProviderFinancialSummaryBusy(false);
+        const { failedLoad, providerLoadErrorMessage: formatLoadError } = errorCopyRef.current;
+        setFinancialSummaryState({
+          key: financialSummaryKey,
+          summary: null,
+          error: formatLoadError(error, failedLoad),
+        });
       });
 
     return () => {
       cancelled = true;
     };
-  }, [
-    canViewCompanyFinance,
-    detailOpen,
-    detailPageMode,
-    detailVersion,
-    providerLoadErrorMessage,
-    selectedId,
-    t.common_failed_load,
-  ]);
+  }, [detailVersion, financialSummaryKey, selectedId]);
 
-  useEffect(() => {
-    dispatchPageState({
-      createForm: blankProviderForm(permissions.forceNonMedical ? "non_medical" : "medical"),
-    });
-    if (permissions.forceNonMedical) {
-      setFilters((current) =>
-        current.providerType === "non_medical"
-          ? current
-          : { ...current, providerType: "non_medical" },
-      );
-      setPeopleFilters((current) =>
-        normalizeProviderPeopleFiltersForScope(current, true),
-      );
-    }
-  }, [dispatchPageState, permissions.forceNonMedical, setFilters, setPeopleFilters]);
-
-  useEffect(() => {
-    if (!peopleFilters.providerId || parentProviderOptions.length === 0) return;
-    const selectedProvider = parentProviderOptions.find(
-      (provider) => provider.id === peopleFilters.providerId,
-    );
-    const selectedProviderFitsScope =
-      selectedProvider &&
-      (!permissions.forceNonMedical || selectedProvider.provider_type === "non_medical");
-    if (selectedProviderFitsScope) return;
-
-    setPeopleFilters((current) =>
-      current.providerId === peopleFilters.providerId
-        ? { ...current, providerId: "" }
-        : current,
-    );
-  }, [parentProviderOptions, peopleFilters.providerId, permissions.forceNonMedical, setPeopleFilters]);
-
-  function refreshList() {
+  const refreshList = useCallback(() => {
     dispatchPageState(createProvidersPageFieldPatch("listVersion", (current) => current + 1));
-  }
+  }, [dispatchPageState]);
 
-  function refreshDetail() {
+  const refreshDetail = useCallback(() => {
     dispatchPageState(createProvidersPageFieldPatch("detailVersion", (current) => current + 1));
-  }
+  }, [dispatchPageState]);
 
-  function refreshInsuranceProviderOptions() {
+  const refreshInsuranceProviderOptions = useCallback(() => {
     void fetchInsuranceProviders(true)
       .then((items) => dispatchPageState({ insuranceProviders: items }))
       .catch(() => {
       });
-  }
+  }, [dispatchPageState]);
 
   useDebouncedRealtimeSubscription(
     PROVIDER_REALTIME_EVENTS,
@@ -686,6 +734,7 @@ export function useProvidersPageData({
   );
 
   return {
+    effectivePeopleFilters,
     existingDoctorOptions,
     existingDoctorOptionsBusy,
     existingDoctorOptionsError,

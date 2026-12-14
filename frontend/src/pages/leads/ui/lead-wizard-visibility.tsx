@@ -13,7 +13,7 @@ export function ClientVisibleNote({ tx, className }: { tx: Tx; className?: strin
   return (
     <Tooltip.Root open={open} onOpenChange={setOpen}>
       <Tooltip.Trigger
-        render={<span role="img" tabIndex={0} />}
+        render={<button type="button" />}
         data-testid="client-visible-note"
         aria-label={label}
         aria-describedby={open ? tooltipId : undefined}

@@ -101,7 +101,12 @@ function AppointmentTimelineSection({
     }
 
     return groups;
-  }, [lang, visibleTimelineEvents]);
+  }, [
+    appointmentRuntimeLocale,
+    appointmentTimelineDateGroupLabel,
+    lang,
+    visibleTimelineEvents,
+  ]);
 
   const emptyLabel = appointmentText(
     "appointments_no_timeline_events_have_been_recorded_for_this_appointme",
@@ -155,7 +160,7 @@ function AppointmentTimelineSection({
               {group.items.map((item) => (
                 <div
                   key={item.id}
-                  className="flex w-full flex-wrap items-center gap-2.5 border-b border-border/50 px-3 py-2 last:border-b-0 sm:flex-nowrap"
+                  className="flex w-full flex-wrap items-center gap-2.5 border-b border-border/50 px-3 py-2 last:border-b-0 sm:flex-nowrap [content-visibility:auto] [contain-intrinsic-size:auto_42px]"
                 >
                   <span
                     className={cn(

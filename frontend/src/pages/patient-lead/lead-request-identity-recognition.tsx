@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { LoaderCircle, ScanText } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -31,7 +31,8 @@ type State =
   | { kind: "result"; documentId: string; result: IdentityRecognition }
   | { kind: "applied"; documentId: string };
 
-const normalNumber = (value: string) => value.trim().split(/\s+/).filter(Boolean).join(" ").toUpperCase();
+const WHITESPACE_SPLIT_RE = /\s+/;
+const normalNumber = (value: string) => value.trim().split(WHITESPACE_SPLIT_RE).filter(Boolean).join(" ").toUpperCase();
 
 export function recognitionRows(
   result: IdentityRecognition,
@@ -91,15 +92,15 @@ export function defaultRecognitionSelection(rows: readonly RecognitionRow[]): Do
   return rows.filter((row) => row.state === "fill" && row.verified).map((row) => row.field);
 }
 
-export function LeadRequestIdentityRecognition({
+export const LeadRequestIdentityRecognition = memo(function LeadRequestIdentityRecognition({
   leadId,
   documents,
   draft,
   onTake,
   text,
   lang,
-  disabled = false,
-  testId = "lead-request-recognition",
+  disabled: disabledProp,
+  testId: testIdProp,
 }: {
   leadId: string;
   documents: readonly LeadRequestDocument[];
@@ -110,6 +111,8 @@ export function LeadRequestIdentityRecognition({
   disabled?: boolean;
   testId?: string;
 }) {
+  const disabled = disabledProp ?? false;
+  const testId = testIdProp ?? "lead-request-recognition";
   const words = text.recognition;
   const [state, setState] = useState<State>({ kind: "idle" });
   const [selected, setSelected] = useState<ReadonlySet<DocumentField>>(() => new Set());
@@ -122,11 +125,18 @@ export function LeadRequestIdentityRecognition({
     };
   }, []);
 
+  const newestFirst = useMemo(
+    () => [...documents].sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at)),
+    [documents],
+  );
+  const fileNamesById = useMemo(
+    () => new Map(documents.map((document) => [document.id, document.file_name || "—"])),
+    [documents],
+  );
+
   if (documents.length === 0) return null;
 
-  const newestFirst = [...documents].sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at));
-  const fileName = (documentId: string) => documents.find((document) => document.id === documentId)?.file_name || "—";
-  const stateFile = state.kind === "idle" ? "" : fileName(state.documentId);
+  const stateFile = state.kind === "idle" ? "" : (fileNamesById.get(state.documentId) ?? "—");
   const running = state.kind === "running";
 
   const run = async (documentId: string) => {
@@ -136,7 +146,11 @@ export function LeadRequestIdentityRecognition({
     try {
       const result = normalizeIdentityRecognition(await recognizeLeadIdentityDocument(leadId, documentId));
       if (!current()) return;
-      if (!result || result.status === "not_found") {
+      if (!result) {
+        setState({ kind: "not_found", documentId });
+        return;
+      }
+      if (result.status === "not_found") {
         setState({ kind: "not_found", documentId });
         return;
       }
@@ -178,7 +192,7 @@ export function LeadRequestIdentityRecognition({
             {state.kind === "idle" ? words.run : words.again}
           </Button>
           <span className="min-w-0 text-xs leading-5 text-muted-foreground" data-testid={`${testId}-file`}>
-            {words.file}: <span className="font-medium text-foreground [overflow-wrap:anywhere]">{fileName(newestFirst[0].id)}</span>
+            {words.file}: <span className="font-medium text-foreground [overflow-wrap:anywhere]">{newestFirst[0].file_name || "—"}</span>
           </span>
         </div>
       ) : (
@@ -187,6 +201,7 @@ export function LeadRequestIdentityRecognition({
           <ul className="space-y-1">
             {newestFirst.map((document) => {
               const active = state.kind !== "idle" && state.documentId === document.id;
+              const name = document.file_name || "—";
               return (
                 <li key={document.id} className="flex flex-wrap items-center gap-2" data-active={active ? "true" : undefined}>
                   <Button
@@ -194,14 +209,14 @@ export function LeadRequestIdentityRecognition({
                     className="h-auto min-h-11 w-full justify-center gap-2 whitespace-normal px-4 py-2.5 text-center leading-snug sm:min-h-10 sm:w-auto sm:justify-start sm:py-2 sm:text-left"
                     disabled={disabled || running}
                     onClick={() => void run(document.id)}
-                    aria-label={`${words.read}: ${fileName(document.id)}`}
+                    aria-label={`${words.read}: ${name}`}
                     data-testid={`${testId}-run-${document.id}`}
                   >
                     {running && active ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : <ScanText aria-hidden="true" className="size-4 shrink-0" />}
                     {active && !running ? words.again : words.read}
                   </Button>
                   <span className={cn("min-w-0 text-xs [overflow-wrap:anywhere]", active ? "font-semibold text-foreground" : "text-muted-foreground")}>
-                    {fileName(document.id)}
+                    {name}
                   </span>
                 </li>
               );
@@ -278,4 +293,4 @@ export function LeadRequestIdentityRecognition({
       ) : null}
     </div>
   );
-}
+});

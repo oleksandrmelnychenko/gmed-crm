@@ -25,14 +25,19 @@ export function isInstitution(relation: string): boolean {
   return relation === "family_doctor" || relation === "clinic";
 }
 
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const WHITESPACE_RE = /\s+/g;
+const PHONE_CHARS_RE = /^[0-9+\-()/. ]+$/;
+const CONSENT_RECIPIENT_RELATION_SET: ReadonlySet<string> = new Set(CONSENT_RECIPIENT_RELATIONS);
+
 export function formatBirthDate(value: string | null | undefined): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value?.trim() ?? "");
+  const match = ISO_DATE_RE.exec(value?.trim() ?? "");
   return match ? `${match[3]}.${match[2]}.${match[1]}` : "";
 }
 
 export function birthDateValid(value: string, today = appDateKey()): boolean {
   const key = value.trim();
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  const match = ISO_DATE_RE.exec(key);
   if (!match) return false;
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
   const date = new Date(Date.UTC(year, month - 1, day));
@@ -57,14 +62,14 @@ export function personScope(person: Pick<ConsentRecipient, "scope" | "scope_code
   return codes.length > 0 ? cabinetScopeSummary(codes, lang) : person.scope?.trim() ?? "";
 }
 
-const normalizedName = (name: string) => name.trim().replace(/\s+/g, " ");
+const normalizedName = (name: string) => name.trim().replace(WHITESPACE_RE, " ");
 
 export function contactValid(contact: string): boolean {
   const value = contact.trim();
   if (!value) return true;
   if ([...value].length > 120) return false;
   if (value.includes("@")) return isValidEmailAddress(value);
-  return /^[0-9+\-()/. ]+$/.test(value) && isValidPhoneNumber(value);
+  return PHONE_CHARS_RE.test(value) && isValidPhoneNumber(value);
 }
 
 export function unchangedStored(person: RecipientDraft): ConsentRecipient | null {
@@ -109,7 +114,7 @@ export function recipientProblems(person: RecipientDraft, today = appDateKey()):
   const problems: RecipientField[] = [];
   const name = normalizedName(person.name);
   if (!name || [...name].length > 120) problems.push("name");
-  if (!CONSENT_RECIPIENT_RELATIONS.includes(person.relation as ConsentRecipientRelation)) problems.push("relation");
+  if (!CONSENT_RECIPIENT_RELATION_SET.has(person.relation)) problems.push("relation");
   const legacy = unchangedStored(person) !== null;
   if (!legacy && !isValidPersonPhone(person.phone)) problems.push("phone");
   if (!legacy && !isInstitution(person.relation) && !birthDateValid(person.birthDate, today)) problems.push("birth_date");
@@ -187,11 +192,20 @@ export function acceptedDefaultNo(draft: DisclosureDraft, request: Pick<LeadRequ
     : draft;
 }
 
+export function disclosureChangedFromSaved(
+  draft: DisclosureDraft,
+  saved: DisclosureDraft,
+  savedSentPersons: readonly ConsentRecipient[],
+  hasStoredDisclosure: boolean,
+): boolean {
+  if (draft.answered && !hasStoredDisclosure && draft.allowDisclosure !== null) return true;
+  return draft.allowDisclosure !== saved.allowDisclosure || draft.consentGiven !== saved.consentGiven ||
+    (draft.allowDisclosure !== false && !samePersons(recipientsToSend(draft.persons), savedSentPersons));
+}
+
 export function disclosureChanged(draft: DisclosureDraft, request: Pick<LeadRequest, "disclosure" | "disclosure_company_name" | "trusted_persons" | "consent_form">, viewerId?: string): boolean {
   const saved = disclosureDraft(request, viewerId);
-  if (draft.answered && !request.disclosure && draft.allowDisclosure !== null) return true;
-  return draft.allowDisclosure !== saved.allowDisclosure || draft.consentGiven !== saved.consentGiven ||
-    (draft.allowDisclosure !== false && !samePersons(recipientsToSend(draft.persons), recipientsToSend(saved.persons)));
+  return disclosureChangedFromSaved(draft, saved, recipientsToSend(saved.persons), Boolean(request.disclosure));
 }
 
 export function mergeDisclosureDraft(current: DisclosureDraft, sent: DisclosureDraft, fresh: DisclosureDraft, baseline: DisclosureDraft): DisclosureDraft {

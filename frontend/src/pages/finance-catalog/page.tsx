@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -84,27 +85,49 @@ function FinanceCatalogPageContent() {
   const [priceVersionTarget, setPriceVersionTarget] =
     useState<PriceVersionForm | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const data = await fetchFinanceCatalogData();
-      setTaxProfiles(data.taxProfiles);
-      setCatalogRows(data.catalogRows);
-      setServicePackages(data.servicePackages);
-      setAgencyServices(data.agencyServices);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : t.finance_catalog_error_load,
-      );
-    } finally {
-      setLoading(false);
-    }
+  const loadSeqRef = useRef(0);
+  const loadErrorTextRef = useRef(t.finance_catalog_error_load);
+  useEffect(() => {
+    loadErrorTextRef.current = t.finance_catalog_error_load;
   }, [t.finance_catalog_error_load]);
 
+  const applyCatalogFetch = useCallback((requestId: number) => {
+    return fetchFinanceCatalogData()
+      .then((data) => {
+        if (loadSeqRef.current !== requestId) return;
+        setTaxProfiles(data.taxProfiles);
+        setCatalogRows(data.catalogRows);
+        setServicePackages(data.servicePackages);
+        setAgencyServices(data.agencyServices);
+        setError("");
+      })
+      .catch((err: unknown) => {
+        if (loadSeqRef.current !== requestId) return;
+        setError(
+          err instanceof Error ? err.message : loadErrorTextRef.current,
+        );
+      })
+      .finally(() => {
+        if (loadSeqRef.current === requestId) {
+          setLoading(false);
+        }
+      });
+  }, []);
+
+  const load = useCallback(async () => {
+    const requestId = ++loadSeqRef.current;
+    setLoading(true);
+    setError("");
+    await applyCatalogFetch(requestId);
+  }, [applyCatalogFetch]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    const requestId = ++loadSeqRef.current;
+    void applyCatalogFetch(requestId);
+    return () => {
+      loadSeqRef.current += 1;
+    };
+  }, [applyCatalogFetch]);
 
   const selectedTaxProfile = useMemo(
     () =>

@@ -33,6 +33,7 @@ import {
   type LeadLoginEmailSent,
   type LeadPortalAccountIssued,
 } from "../data/leads-api";
+import { runWithErrorHandling } from "../model/async-runner";
 import {
   leadPortalMinor,
   leadPortalStatus,
@@ -130,7 +131,7 @@ export function LeadPortalAccessDetail({
   lead,
   lang,
   canIssue,
-  refreshVersion = 0,
+  refreshVersion: refreshVersionProp,
   onChanged,
 }: {
   lead: Lead;
@@ -139,6 +140,7 @@ export function LeadPortalAccessDetail({
   refreshVersion?: number;
   onChanged?: () => void;
 }) {
+  const refreshVersion = refreshVersionProp ?? 0;
   const de = lang === "de";
   const status = leadPortalStatus(lead.portal_account);
   const [busy, setBusy] = useState(false);
@@ -153,20 +155,24 @@ export function LeadPortalAccessDetail({
     issuingRef.current = true;
     setBusy(true);
     setError("");
-    try {
-      const requested = Boolean(lead.portal_account?.access_requested_at);
-      const result = await issueLeadPortalAccess(lead.id);
-      setConfirmOpen(false);
-      setIssuedOnRequest(requested);
-      setIssued(result);
-      if (result.reused) setEmailNotice(de ? "Bestehender Elternzugang verknüpft. Passwort und Zugang zu den Kindern bleiben erhalten." : "Подключён существующий аккаунт родителя. Пароль и доступ к детям сохранены.");
-      onChanged?.();
-    } catch (nextError) {
-      setError(leadErrorMessage(nextError, (ru, de) => (lang === "de" ? de : ru)));
-    } finally {
-      issuingRef.current = false;
-      setBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const requested = Boolean(lead.portal_account?.access_requested_at);
+        const result = await issueLeadPortalAccess(lead.id);
+        setConfirmOpen(false);
+        setIssuedOnRequest(requested);
+        setIssued(result);
+        if (result.reused) setEmailNotice(de ? "Bestehender Elternzugang verknüpft. Passwort und Zugang zu den Kindern bleiben erhalten." : "Подключён существующий аккаунт родителя. Пароль и доступ к детям сохранены.");
+        onChanged?.();
+      },
+      (nextError) => {
+        setError(leadErrorMessage(nextError, (ru, de) => (lang === "de" ? de : ru)));
+      },
+      () => {
+        issuingRef.current = false;
+        setBusy(false);
+      },
+    );
   }
 
   const lastLogin = lead.portal_account?.last_login_at;
@@ -192,24 +198,28 @@ export function LeadPortalAccessDetail({
     setSheetBusy(true);
     setError("");
     setSheetNotice("");
-    try {
-      const existing = await fetchDocuments(`/documents?lead_id=${encodeURIComponent(lead.id)}`);
-      const generated = await generateDocument(
-        gwgSheetRequest({
-          leadId: lead.id,
-          subject: "contract_partner",
-          replaceDocument: currentGwgSheet(existing, "contract_partner"),
-        }),
-      );
-      const at = formatAppDateTime(new Date().toISOString());
-      setSheetNotice(de ? `Erstellt am ${at}` : `Сформирован ${at}`);
-      await downloadDocumentFile(generated.id, generated.original_filename || generated.auto_name);
-    } catch (nextError) {
-      const tx = (ru: string, deText: string) => (de ? deText : ru);
-      setError(gwgSheetErrorText(nextError, tx) ?? leadErrorMessage(nextError, tx));
-    } finally {
-      setSheetBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const existing = await fetchDocuments(`/documents?lead_id=${encodeURIComponent(lead.id)}`);
+        const generated = await generateDocument(
+          gwgSheetRequest({
+            leadId: lead.id,
+            subject: "contract_partner",
+            replaceDocument: currentGwgSheet(existing, "contract_partner"),
+          }),
+        );
+        const at = formatAppDateTime(new Date().toISOString());
+        setSheetNotice(de ? `Erstellt am ${at}` : `Сформирован ${at}`);
+        await downloadDocumentFile(generated.id, generated.original_filename || generated.auto_name);
+      },
+      (nextError) => {
+        const tx = (ru: string, deText: string) => (de ? deText : ru);
+        setError(gwgSheetErrorText(nextError, tx) ?? leadErrorMessage(nextError, tx));
+      },
+      () => {
+        setSheetBusy(false);
+      },
+    );
   }
 
   return (
@@ -550,37 +560,40 @@ function PortalCredentialsContent({
     selectElementText(source);
   }
 
-  async function sendByEmail(autoAttemptKey?: string) {
-    if (!targetKind || !targetId || !userId) return;
-    await runPortalCredentialsEmailSend({
-      inFlightRef: sendInFlightRef,
-      mountedRef,
-      autoSentKeyRef,
-      autoAttemptKey,
-      send: () =>
-        sendPortalLoginEmail(
-          { kind: targetKind, id: targetId },
-          { user_id: userId, password: credentials.password, language },
-        ),
-      onStart: () => {
-        setEmailBusy(true);
-        setEmailError("");
-      },
-      onSuccess: (sent) => {
-        setEmailSent(sent);
-      },
-      onError: (error) => {
-        setEmailSent(null);
-        setEmailError(
-          loginEmailErrorMessage(error, lang)
-            ?? leadErrorMessage(error, (ru, deText) => (de ? deText : ru)),
-        );
-      },
-      onFinish: () => {
-        setEmailBusy(false);
-      },
-    });
-  }
+  const sendByEmail = useCallback(
+    async (autoAttemptKey?: string) => {
+      if (!targetKind || !targetId || !userId) return;
+      await runPortalCredentialsEmailSend({
+        inFlightRef: sendInFlightRef,
+        mountedRef,
+        autoSentKeyRef,
+        autoAttemptKey,
+        send: () =>
+          sendPortalLoginEmail(
+            { kind: targetKind, id: targetId },
+            { user_id: userId, password: credentials.password, language },
+          ),
+        onStart: () => {
+          setEmailBusy(true);
+          setEmailError("");
+        },
+        onSuccess: (sent) => {
+          setEmailSent(sent);
+        },
+        onError: (error) => {
+          setEmailSent(null);
+          setEmailError(
+            loginEmailErrorMessage(error, lang)
+              ?? leadErrorMessage(error, (ru, deText) => (de ? deText : ru)),
+          );
+        },
+        onFinish: () => {
+          setEmailBusy(false);
+        },
+      });
+    },
+    [credentials.password, de, lang, language, targetId, targetKind, userId],
+  );
 
   const canAutoSend = Boolean(
     credentials.autoSend && targetId && userId && emailInfo?.can_send && emailInfo.available,
@@ -591,7 +604,7 @@ function PortalCredentialsContent({
     if (autoSentKeyRef.current === key) return;
     autoSentKeyRef.current = key;
     void sendByEmail(key);
-  }, [canAutoSend, targetKind, targetId, userId]);
+  }, [canAutoSend, sendByEmail, targetKind, targetId, userId]);
 
   const loginUrl = typeof window === "undefined" ? "/login" : `${window.location.origin}/login`;
   const parent = credentials.audience === "parent";
@@ -723,7 +736,7 @@ export function LeadGuardianAccess({
   lead,
   lang,
   canIssue,
-  refreshVersion = 0,
+  refreshVersion: refreshVersionProp,
   onChanged,
   onIntake,
 }: {
@@ -734,6 +747,7 @@ export function LeadGuardianAccess({
   onChanged?: () => void;
   onIntake?: (intake: LeadPortalIntake | null) => void;
 }) {
+  const refreshVersion = refreshVersionProp ?? 0;
   const de = lang === "de";
   const tx = (ru: string, deText: string) => (de ? deText : ru);
   const [intake, setIntake] = useState<LeadPortalIntake | null>(null);
@@ -778,34 +792,38 @@ export function LeadGuardianAccess({
     setError("");
     setErrorLink(null);
     setNotice("");
-    try {
-      const result = await action();
-      if ("one_time_password" in result) {
-        if (result.one_time_password) {
-          setIssued({
-            email: result.email,
-            password: result.one_time_password,
-            created: result.created,
-            userId: result.user_id,
-            name: name?.trim() ?? "",
-            autoSend,
-          });
-        } else if (result.reused) {
-          setNotice(tx(
-            "У родителя уже есть вход: он войдёт со своим паролем и увидит эту заявку.",
-            "Der Elternteil hat bereits einen Zugang: Er meldet sich mit seinem Passwort an und sieht diese Anfrage.",
-          ));
+    await runWithErrorHandling(
+      async () => {
+        const result = await action();
+        if ("one_time_password" in result) {
+          if (result.one_time_password) {
+            setIssued({
+              email: result.email,
+              password: result.one_time_password,
+              created: result.created,
+              userId: result.user_id,
+              name: name?.trim() ?? "",
+              autoSend,
+            });
+          } else if (result.reused) {
+            setNotice(tx(
+              "У родителя уже есть вход: он войдёт со своим паролем и увидит эту заявку.",
+              "Der Elternteil hat bereits einen Zugang: Er meldet sich mit seinem Passwort an und sieht diese Anfrage.",
+            ));
+          }
         }
-      }
-      await load();
-      onChanged?.();
-    } catch (nextError) {
-      setError(leadErrorMessage(nextError, tx));
-      const own = guardianOwnLoginError(nextError);
-      setErrorLink(own?.href ? { href: own.href, target: own.target } : null);
-    } finally {
-      setBusy(null);
-    }
+        await load();
+        onChanged?.();
+      },
+      (nextError) => {
+        setError(leadErrorMessage(nextError, tx));
+        const own = guardianOwnLoginError(nextError);
+        setErrorLink(own?.href ? { href: own.href, target: own.target } : null);
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   const links = intake?.guardians.links.filter((link) => !link.revoked_at) ?? [];

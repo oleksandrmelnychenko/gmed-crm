@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   CalendarDays,
   Check,
@@ -33,6 +33,7 @@ import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
 import { SanctionsReasonDialog } from "@/pages/sanctions/components";
 
+import { runWithFinally } from "../model/async-runner";
 import type { Tx } from "../model/lead-payer";
 import { REPRESENTATIVE_COUNTRY_FIELDS, REPRESENTATIVE_QUESTIONS } from "@/pages/patient-lead/lead-request-representative-questions-model";
 import {
@@ -71,6 +72,8 @@ import type { LeadRiskController } from "../model/use-lead-risk-assessment";
 
 const SECTION_CLASS = "@container/risk rounded-xl border border-border/70 bg-card p-3";
 const WARNING_TEXT = "text-amber-700 dark:text-amber-300";
+const TRIGGER_TABLE_ROW_HEIGHT_OVERRIDES = { compact: 44 } as const;
+const TRIGGER_TABLE_MOBILE_DETAIL_COLUMNS = ["subject", "points", "state", "first_fired_at"];
 
 type DialogState =
   | { kind: "decide"; decision: RiskDecisionKind }
@@ -82,7 +85,7 @@ function Caption({ children, icon }: { children: string; icon: LucideIcon }) {
   return <h4><SectionHeading icon={icon}>{children}</SectionHeading></h4>;
 }
 
-function TriggerTable({ assessment, tx }: { assessment: LeadRiskAssessment; tx: Tx }) {
+const TriggerTable = memo(function TriggerTable({ assessment, tx }: { assessment: LeadRiskAssessment; tx: Tx }) {
   const score = riskDisplayedScore(assessment);
   const representatives = assessment.representatives ?? [];
   if (score.triggers.length === 0) {
@@ -153,18 +156,19 @@ function TriggerTable({ assessment, tx }: { assessment: LeadRiskAssessment; tx: 
         columns={columns}
         rowId={(trigger) => `${trigger.key}-${trigger.subject}`}
         density="compact"
-        rowHeightOverrides={{ compact: 44 }}
+        rowHeightOverrides={TRIGGER_TABLE_ROW_HEIGHT_OVERRIDES}
         mobilePrimaryColumnId="trigger"
-        mobileDetailColumnIds={["subject", "points", "state", "first_fired_at"]}
+        mobileDetailColumnIds={TRIGGER_TABLE_MOBILE_DETAIL_COLUMNS}
         className="shadow-none sm:max-h-[440px] [&_.data-table-row]:cursor-default"
       />
     </div>
   );
-}
+});
 
-function BlockRow({ block, requested, beforeSubmit = false, tx, representatives }: { block: RiskBlockState; requested: boolean; beforeSubmit?: boolean; tx: Tx; representatives: LeadRiskAssessment["representatives"] }) {
+const BlockRow = memo(function BlockRow({ block, requested, beforeSubmit: beforeSubmitProp, tx, representatives }: { block: RiskBlockState; requested: boolean; beforeSubmit?: boolean; tx: Tx; representatives: LeadRiskAssessment["representatives"] }) {
+  const beforeSubmit = beforeSubmitProp ?? false;
   return (
-    <li className="min-w-0 space-y-2 rounded-lg border border-border/60 bg-card px-3 py-2.5" data-testid={`lead-risk-block-${block.key}`}>
+    <li className="min-w-0 space-y-2 rounded-lg border border-border/60 bg-card px-3 py-2.5 [content-visibility:auto] [contain-intrinsic-size:auto_76px]" data-testid={`lead-risk-block-${block.key}`}>
       <div className="flex flex-wrap items-center gap-2">
         <StatusChip className="border-violet-200 bg-violet-50 font-mono text-violet-700 dark:border-violet-900 dark:bg-violet-950/30 dark:text-violet-200">{block.key}</StatusChip>
         <span className="text-sm font-semibold text-foreground">{riskBlockLabel(block.key, tx)}</span>
@@ -184,9 +188,9 @@ function BlockRow({ block, requested, beforeSubmit = false, tx, representatives 
       ) : null}
     </li>
   );
-}
+});
 
-function DecisionLine({ decision, tx }: { decision: RiskDecision; tx: Tx }) {
+const DecisionLine = memo(function DecisionLine({ decision, tx }: { decision: RiskDecision; tx: Tx }) {
   const proposalState = decision.proposal_state === "confirmed"
     ? tx("подтверждено", "bestätigt")
     : decision.proposal_state === "withdrawn"
@@ -200,7 +204,7 @@ function DecisionLine({ decision, tx }: { decision: RiskDecision; tx: Tx }) {
         ? `${tx("предложение", "Vorschlag")} · ${proposalState}`
         : null;
   return (
-    <li className="space-y-2 rounded-lg border border-border/60 bg-card p-3" data-testid="lead-risk-decision">
+    <li className="space-y-2 rounded-lg border border-border/60 bg-card p-3 [content-visibility:auto] [contain-intrinsic-size:auto_92px]" data-testid="lead-risk-decision">
       <div className="flex flex-wrap items-center gap-2 text-foreground">
         <span className="font-semibold">{riskDecisionLabel(decision.decision, tx)}</span>
         {kind ? <StatusChip className="text-foreground">{kind}</StatusChip> : null}
@@ -218,7 +222,7 @@ function DecisionLine({ decision, tx }: { decision: RiskDecision; tx: Tx }) {
       {decision.reason ? <div className="whitespace-pre-line text-sm leading-6 text-foreground">{decision.reason}</div> : null}
     </li>
   );
-}
+});
 
 export function UncountedParentRow({
   parent,
@@ -258,13 +262,18 @@ export function UncountedParentRow({
           onClick={async () => {
             setBusy(true);
             setError("");
-            try {
-              await onAcknowledge();
-            } catch {
-              setError(tx("Не удалось сохранить. Повторите попытку.", "Speichern fehlgeschlagen. Bitte erneut versuchen."));
-            } finally {
-              setBusy(false);
-            }
+            await runWithFinally(
+              async () => {
+                try {
+                  await onAcknowledge();
+                } catch {
+                  setError(tx("Не удалось сохранить. Повторите попытку.", "Speichern fehlgeschlagen. Bitte erneut versuchen."));
+                }
+              },
+              () => {
+                setBusy(false);
+              },
+            );
           }}
         >
           {busy ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden /> : <Check className="size-3.5" aria-hidden />}
@@ -287,8 +296,8 @@ export function LeadRiskAssessmentPanel({
   assessment,
   controller,
   tx,
-  disabled = false,
-  compactByDefault = false,
+  disabled: disabledProp,
+  compactByDefault: compactByDefaultProp,
 }: {
   assessment: LeadRiskAssessment | null;
   controller: LeadRiskController;
@@ -296,6 +305,8 @@ export function LeadRiskAssessmentPanel({
   disabled?: boolean;
   compactByDefault?: boolean;
 }) {
+  const disabled = disabledProp ?? false;
+  const compactByDefault = compactByDefaultProp ?? false;
   const [dialog, setDialog] = useState<DialogState>(null);
   const [blocks, setBlocks] = useState<string[]>([]);
   const [restarting, setRestarting] = useState(false);
@@ -331,13 +342,18 @@ export function LeadRiskAssessmentPanel({
   const restart = async () => {
     setRestarting(true);
     setRestartError("");
-    try {
-      await controller.restart();
-    } catch (error) {
-      setRestartError(riskDecisionErrorText(error, tx) ?? (error instanceof Error ? error.message : tx("Ошибка", "Fehler")));
-    } finally {
-      setRestarting(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await controller.restart();
+        } catch (error) {
+          setRestartError(riskDecisionErrorText(error, tx) ?? (error instanceof Error ? error.message : tx("Ошибка", "Fehler")));
+        }
+      },
+      () => {
+        setRestarting(false);
+      },
+    );
   };
 
   const dialogTitle = (() => {
@@ -663,74 +679,73 @@ export function LeadRiskAssessmentPanel({
         ) : null}
       </Section>
 
-      <SanctionsReasonDialog
-        open={dialog !== null}
-        title={dialogTitle}
-        maxWidthClassName={dialog?.kind === "decide" && dialog.decision === "request_more" ? "sm:max-w-[760px]" : undefined}
-        description={dialog?.kind === "decide" && dialog.decision === "request_more" ? (
-          <span className="mt-1 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-            <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-            <span>{dialogDescription}</span>
-          </span>
-        ) : dialogDescription}
-        confirmLabel={
-          dialog?.kind === "confirm"
-            ? tx("Подтвердить", "Bestätigen")
-            : dialog?.kind === "withdraw"
-              ? tx("Отозвать", "Zurücknehmen")
-              : dialog
-                ? riskDecisionLabel(dialog.decision, tx)
-                : ""
-        }
-        destructive={dialog?.kind === "decide" && dialog.decision === "reject"}
-        onConfirm={async (reason) => {
-          const current = dialog;
-          if (!current) return;
-          if (current.kind === "confirm") {
-            await run(() => controller.confirm(current.decisionId, reason));
-          } else if (current.kind === "withdraw") {
-            await run(() => controller.withdraw(current.decisionId, reason));
-          } else if (current.decision === "request_more") {
-            if (blocks.length === 0) throw new Error(tx("Выберите хотя бы один блок.", "Bitte mindestens einen Block auswählen."));
-            await run(() => controller.decide({ decision: "request_more", reason, blocks }));
-          } else {
-            await run(() => controller.decide({ decision: current.decision, reason }));
+      {dialog !== null ? (
+        <SanctionsReasonDialog
+          open
+          title={dialogTitle}
+          maxWidthClassName={dialog.kind === "decide" && dialog.decision === "request_more" ? "sm:max-w-[760px]" : undefined}
+          description={dialog.kind === "decide" && dialog.decision === "request_more" ? (
+            <span className="mt-1 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+              <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <span>{dialogDescription}</span>
+            </span>
+          ) : dialogDescription}
+          confirmLabel={
+            dialog.kind === "confirm"
+              ? tx("Подтвердить", "Bestätigen")
+              : dialog.kind === "withdraw"
+                ? tx("Отозвать", "Zurücknehmen")
+                : riskDecisionLabel(dialog.decision, tx)
           }
-        }}
-        onClose={() => setDialog(null)}
-      >
-        {dialog?.kind === "decide" && dialog.decision === "request_more" ? (
-          <fieldset className="min-w-0 rounded-xl border border-border/50 bg-card p-3.5" data-testid="lead-risk-block-chooser">
-            <legend className="sr-only">{tx("Какие сведения запросить", "Welche Angaben anfordern")}</legend>
-            <div className="mb-3 flex items-center justify-between gap-3" aria-hidden="true">
-              <SectionHeading icon={ListChecks}>{tx("Какие сведения запросить", "Welche Angaben anfordern")}</SectionHeading>
-              <StatusChip tone="info" className="font-mono">{blocks.length} / {RISK_BLOCK_KEYS.length}</StatusChip>
-            </div>
-            <div className="grid gap-1.5 sm:grid-cols-2">
-              {RISK_BLOCK_KEYS.map((key) => (
-                <label key={key} className={cn("flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-sm leading-5 transition-colors hover:bg-muted/60", blocks.includes(key) && "bg-muted/40")}>
-                  <input
-                    type="checkbox"
-                    className={cn(checkboxClass, "mt-0.5 shrink-0")}
-                    checked={blocks.includes(key)}
-                    onChange={(event) =>
-                      setBlocks((current) =>
-                        event.target.checked
-                          ? RISK_BLOCK_KEYS.filter((item) => item === key || current.includes(item))
-                          : current.filter((item) => item !== key),
-                      )
-                    }
-                  />
-                  <span className="flex min-w-0 items-start gap-2">
-                    <StatusChip className="shrink-0 border-violet-200 bg-violet-50 px-1.5 py-0 font-mono text-violet-700 dark:border-violet-900/50 dark:bg-violet-950/40 dark:text-violet-200">{key}</StatusChip>
-                    <span>{riskBlockLabel(key, tx)}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        ) : null}
-      </SanctionsReasonDialog>
+          destructive={dialog.kind === "decide" && dialog.decision === "reject"}
+          onConfirm={async (reason) => {
+            const current = dialog;
+            if (current.kind === "confirm") {
+              await run(() => controller.confirm(current.decisionId, reason));
+            } else if (current.kind === "withdraw") {
+              await run(() => controller.withdraw(current.decisionId, reason));
+            } else if (current.decision === "request_more") {
+              if (blocks.length === 0) throw new Error(tx("Выберите хотя бы один блок.", "Bitte mindestens einen Block auswählen."));
+              await run(() => controller.decide({ decision: "request_more", reason, blocks }));
+            } else {
+              await run(() => controller.decide({ decision: current.decision, reason }));
+            }
+          }}
+          onClose={() => setDialog(null)}
+        >
+          {dialog.kind === "decide" && dialog.decision === "request_more" ? (
+            <fieldset className="min-w-0 rounded-xl border border-border/50 bg-card p-3.5" data-testid="lead-risk-block-chooser">
+              <legend className="sr-only">{tx("Какие сведения запросить", "Welche Angaben anfordern")}</legend>
+              <div className="mb-3 flex items-center justify-between gap-3" aria-hidden="true">
+                <SectionHeading icon={ListChecks}>{tx("Какие сведения запросить", "Welche Angaben anfordern")}</SectionHeading>
+                <StatusChip tone="info" className="font-mono">{blocks.length} / {RISK_BLOCK_KEYS.length}</StatusChip>
+              </div>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {RISK_BLOCK_KEYS.map((key) => (
+                  <label key={key} className={cn("flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-sm leading-5 transition-colors hover:bg-muted/60", blocks.includes(key) && "bg-muted/40")}>
+                    <input
+                      type="checkbox"
+                      className={cn(checkboxClass, "mt-0.5 shrink-0")}
+                      checked={blocks.includes(key)}
+                      onChange={(event) =>
+                        setBlocks((current) =>
+                          event.target.checked
+                            ? RISK_BLOCK_KEYS.filter((item) => item === key || current.includes(item))
+                            : current.filter((item) => item !== key),
+                        )
+                      }
+                    />
+                    <span className="flex min-w-0 items-start gap-2">
+                      <StatusChip className="shrink-0 border-violet-200 bg-violet-50 px-1.5 py-0 font-mono text-violet-700 dark:border-violet-900/50 dark:bg-violet-950/40 dark:text-violet-200">{key}</StatusChip>
+                      <span>{riskBlockLabel(key, tx)}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : null}
+        </SanctionsReasonDialog>
+      ) : null}
     </div>
   );
 }

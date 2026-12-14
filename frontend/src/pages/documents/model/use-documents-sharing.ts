@@ -1,5 +1,4 @@
 import {
-  useEffect,
   useMemo,
   useState,
   type Dispatch,
@@ -18,6 +17,7 @@ import {
   revokeDocumentPortalRelease,
   revokeDocumentShare,
 } from "../data/document-api";
+import { runWithErrorHandling } from "./async-runner";
 import {
   canShareDocumentWithRole,
   detailToEditForm,
@@ -89,13 +89,6 @@ export function useDocumentsSharing({
   const [shareBusy, setShareBusy] = useState(false);
   const [shareError, setShareError] = useState("");
   const [portalBusy, setPortalBusy] = useState(false);
-
-  const selectedShareProvider = useMemo(
-    () =>
-      providers.find((provider) => provider.id === shareForm.providerId) ??
-      null,
-    [providers, shareForm.providerId],
-  );
 
   const shareTargetDocuments = useMemo(() => {
     const targetIds =
@@ -172,6 +165,39 @@ export function useDocumentsSharing({
       ),
     [shareTargetDocuments, staff],
   );
+
+  const effectiveShareForm = useMemo<ShareFormState>(() => {
+    if (
+      shareForm.targetType === "provider" &&
+      shareForm.providerId &&
+      !shareProviderOptions.some((provider) => provider.id === shareForm.providerId)
+    ) {
+      return {
+        ...shareForm,
+        providerId: "",
+        channel: DEFAULT_PROVIDER_SHARE_CHANNEL,
+      };
+    }
+    if (
+      shareForm.targetType === "user" &&
+      shareForm.userId &&
+      !shareUserOptions.some((member) => member.id === shareForm.userId)
+    ) {
+      return {
+        ...shareForm,
+        userId: "",
+      };
+    }
+    return shareForm;
+  }, [shareForm, shareProviderOptions, shareUserOptions]);
+
+  const selectedShareProvider = useMemo(
+    () =>
+      providers.find(
+        (provider) => provider.id === effectiveShareForm.providerId,
+      ) ?? null,
+    [providers, effectiveShareForm.providerId],
+  );
   const internalShareChannelOptions = useMemo(
     () => shareChannelOptions(INTERNAL_SHARE_CHANNEL_VALUES, lang),
     [lang],
@@ -184,32 +210,6 @@ export function useDocumentsSharing({
       ),
     [lang, selectedShareProvider],
   );
-
-  useEffect(() => {
-    if (
-      shareForm.targetType !== "provider" ||
-      !shareForm.providerId ||
-      shareProviderOptions.some((provider) => provider.id === shareForm.providerId)
-    ) {
-      return;
-    }
-    setShareForm((current) => ({
-      ...current,
-      providerId: "",
-      channel: DEFAULT_PROVIDER_SHARE_CHANNEL,
-    }));
-  }, [shareForm.providerId, shareForm.targetType, shareProviderOptions]);
-
-  useEffect(() => {
-    if (
-      shareForm.targetType !== "user" ||
-      !shareForm.userId ||
-      shareUserOptions.some((member) => member.id === shareForm.userId)
-    ) {
-      return;
-    }
-    setShareForm((current) => ({ ...current, userId: "" }));
-  }, [shareForm.targetType, shareForm.userId, shareUserOptions]);
 
   const activePortalShares = useMemo(
     () =>
@@ -248,18 +248,21 @@ export function useDocumentsSharing({
           ? [detail.id]
           : [];
     if (targetDocumentIds.length === 0) return;
-    if (shareForm.targetType === "user" && !shareForm.userId) {
+    if (effectiveShareForm.targetType === "user" && !effectiveShareForm.userId) {
       setShareError(t.documents_choose_user_target);
       return;
     }
-    if (shareForm.targetType === "provider" && !shareForm.providerId) {
+    if (
+      effectiveShareForm.targetType === "provider" &&
+      !effectiveShareForm.providerId
+    ) {
       setShareError(t.documents_choose_provider_target);
       return;
     }
     if (
-      shareForm.targetType === "provider" &&
+      effectiveShareForm.targetType === "provider" &&
       shareProviderContextIdSet &&
-      !shareProviderContextIdSet.has(shareForm.providerId)
+      !shareProviderContextIdSet.has(effectiveShareForm.providerId)
     ) {
       setShareError(
         shareProviderOptions.length === 0
@@ -268,14 +271,17 @@ export function useDocumentsSharing({
       );
       return;
     }
-    if (shareForm.targetType === "provider" && !shareForm.message.trim()) {
+    if (
+      effectiveShareForm.targetType === "provider" &&
+      !effectiveShareForm.message.trim()
+    ) {
       setShareError(t.documents_share_message_required);
       return;
     }
     if (
-      shareForm.targetType === "provider" &&
+      effectiveShareForm.targetType === "provider" &&
       !providerShareChannelOptions.some(
-        (option) => option.value === shareForm.channel,
+        (option) => option.value === effectiveShareForm.channel,
       )
     ) {
       setShareError(
@@ -285,52 +291,56 @@ export function useDocumentsSharing({
     }
     setShareBusy(true);
     setShareError("");
-    try {
-      const payload =
-        shareForm.targetType === "user"
-          ? {
-              shared_with_user_id: shareForm.userId,
-              channel: shareForm.channel || null,
-              message: shareForm.message.trim() || null,
-              requires_confirmation: shareForm.requiresConfirmation,
-            }
-          : {
-              shared_with_provider_id: shareForm.providerId,
-              channel: shareForm.channel || null,
-              message: shareForm.message.trim() || null,
-              requires_confirmation: shareForm.requiresConfirmation,
-            };
-      if (targetDocumentIds.length > 1) {
-        await createBulkDocumentShares(targetDocumentIds, payload);
-      } else {
-        await createDocumentShare(targetDocumentIds[0], payload);
-      }
-      if (detail) {
-        setShares(await fetchDocumentShares(detail.id));
-      }
-      setShareForm({
-        targetType: "user",
-        userId: "",
-        providerId: "",
-        channel: "email",
-        message: "",
-        requiresConfirmation: true,
-      });
-      setShareCreateOpen(false);
-      setNotice(
-        targetDocumentIds.length > 1
-          ? t.documents_shared_count.replace(
-              "{count}",
-              String(targetDocumentIds.length),
-            )
-          : t.documents_share_created_notice,
-      );
-      refresh();
-    } catch (nextError) {
-      setShareError(formatCreateShareError(nextError, t));
-    } finally {
-      setShareBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const payload =
+          effectiveShareForm.targetType === "user"
+            ? {
+                shared_with_user_id: effectiveShareForm.userId,
+                channel: effectiveShareForm.channel || null,
+                message: effectiveShareForm.message.trim() || null,
+                requires_confirmation: effectiveShareForm.requiresConfirmation,
+              }
+            : {
+                shared_with_provider_id: effectiveShareForm.providerId,
+                channel: effectiveShareForm.channel || null,
+                message: effectiveShareForm.message.trim() || null,
+                requires_confirmation: effectiveShareForm.requiresConfirmation,
+              };
+        if (targetDocumentIds.length > 1) {
+          await createBulkDocumentShares(targetDocumentIds, payload);
+        } else {
+          await createDocumentShare(targetDocumentIds[0], payload);
+        }
+        if (detail) {
+          setShares(await fetchDocumentShares(detail.id));
+        }
+        setShareForm({
+          targetType: "user",
+          userId: "",
+          providerId: "",
+          channel: "email",
+          message: "",
+          requiresConfirmation: true,
+        });
+        setShareCreateOpen(false);
+        setNotice(
+          targetDocumentIds.length > 1
+            ? t.documents_shared_count.replace(
+                "{count}",
+                String(targetDocumentIds.length),
+              )
+            : t.documents_share_created_notice,
+        );
+        refresh();
+      },
+      (nextError) => {
+        setShareError(formatCreateShareError(nextError, t));
+      },
+      () => {
+        setShareBusy(false);
+      },
+    );
   }
 
   async function handleRevokeShare(shareId: string) {
@@ -363,56 +373,64 @@ export function useDocumentsSharing({
     }
     setPortalBusy(true);
     setShareError("");
-    try {
-      await releaseDocumentToPortal(detail.id);
-      const [fresh, freshShares] = await Promise.all([
-        fetchDocument(detail.id),
-        fetchDocumentShares(detail.id),
-      ]);
-      setDetail(fresh);
-      setEditForm(detailToEditForm(fresh));
-      setShares(freshShares);
-      setNotice(t.documents_portal_released_notice);
-      refresh();
-    } catch (nextError) {
-      setShareError(
-        nextError instanceof Error
-          ? nextError.message
-          : t.documents_failed_release_portal,
-      );
-    } finally {
-      setPortalBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await releaseDocumentToPortal(detail.id);
+        const [fresh, freshShares] = await Promise.all([
+          fetchDocument(detail.id),
+          fetchDocumentShares(detail.id),
+        ]);
+        setDetail(fresh);
+        setEditForm(detailToEditForm(fresh));
+        setShares(freshShares);
+        setNotice(t.documents_portal_released_notice);
+        refresh();
+      },
+      (nextError) => {
+        setShareError(
+          nextError instanceof Error
+            ? nextError.message
+            : t.documents_failed_release_portal,
+        );
+      },
+      () => {
+        setPortalBusy(false);
+      },
+    );
   }
 
   async function handleRevokePortalRelease() {
     if (!detail) return;
     setPortalBusy(true);
     setShareError("");
-    try {
-      await revokeDocumentPortalRelease(detail.id);
-      const [fresh, freshShares] = await Promise.all([
-        fetchDocument(detail.id),
-        fetchDocumentShares(detail.id),
-      ]);
-      setDetail(fresh);
-      setEditForm(detailToEditForm(fresh));
-      setShares(freshShares);
-      setNotice(t.documents_portal_release_revoked_notice);
-      refresh();
-    } catch (nextError) {
-      setShareError(
-        nextError instanceof Error
-          ? nextError.message
-          : t.documents_failed_revoke_portal,
-      );
-    } finally {
-      setPortalBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await revokeDocumentPortalRelease(detail.id);
+        const [fresh, freshShares] = await Promise.all([
+          fetchDocument(detail.id),
+          fetchDocumentShares(detail.id),
+        ]);
+        setDetail(fresh);
+        setEditForm(detailToEditForm(fresh));
+        setShares(freshShares);
+        setNotice(t.documents_portal_release_revoked_notice);
+        refresh();
+      },
+      (nextError) => {
+        setShareError(
+          nextError instanceof Error
+            ? nextError.message
+            : t.documents_failed_revoke_portal,
+        );
+      },
+      () => {
+        setPortalBusy(false);
+      },
+    );
   }
 
   return {
-    shareForm,
+    shareForm: effectiveShareForm,
     setShareForm,
     shareBusy,
     shareError,

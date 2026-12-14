@@ -13,10 +13,28 @@ const HEADER_ICON_BUTTON_CLASS =
   "min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0";
 
 const DOCKED_PANEL_CLASS =
-  "fixed z-[1000] flex outline-none top-[max(0.5rem,var(--safe-area-top))] bottom-[max(0.5rem,var(--safe-area-bottom))] left-[max(0.5rem,var(--safe-area-left))] right-[max(0.5rem,var(--safe-area-right))] max-h-[calc(var(--vvh,100dvh)-max(0.5rem,var(--safe-area-top))-max(0.5rem,var(--safe-area-bottom)))] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl";
+  "fixed z-[1000] m-0 p-0 h-auto w-auto max-w-none flex outline-none top-[max(0.5rem,var(--safe-area-top))] bottom-[max(0.5rem,var(--safe-area-bottom))] left-[max(0.5rem,var(--safe-area-left))] right-[max(0.5rem,var(--safe-area-right))] max-h-[calc(var(--vvh,100dvh)-max(0.5rem,var(--safe-area-top))-max(0.5rem,var(--safe-area-bottom)))] flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-2xl";
 
 const FLOATING_PANEL_CLASS =
-  "fixed z-[1000] flex outline-none h-[min(calc(var(--vvh,100dvh)*0.7),44rem)] max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] min-h-[min(16rem,calc(var(--vvh,100dvh)-1rem))] w-[min(42rem,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))] max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] min-w-72 pointer-fine:resize flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl";
+  "fixed inset-auto z-[1000] m-0 p-0 flex outline-none h-[min(calc(var(--vvh,100dvh)*0.7),44rem)] max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] min-h-[min(16rem,calc(var(--vvh,100dvh)-1rem))] w-[min(42rem,calc(100vw-2rem-var(--safe-area-left)-var(--safe-area-right)))] max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] min-w-72 pointer-fine:resize flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-2xl";
+
+function safeSetPointerCapture(target: HTMLElement, pointerId: number) {
+  try {
+    target.setPointerCapture(pointerId);
+  } catch {
+    void 0;
+  }
+}
+
+function safeReleasePointerCapture(target: HTMLElement, pointerId: number) {
+  try {
+    if (target.hasPointerCapture?.(pointerId)) {
+      target.releasePointerCapture(pointerId);
+    }
+  } catch {
+    void 0;
+  }
+}
 
 export function isCompactFloatingViewport(viewport: { width: number; height: number }): boolean {
   return viewport.width <= COMPACT_VIEWPORT_MAX_WIDTH || viewport.height <= COMPACT_VIEWPORT_MAX_HEIGHT;
@@ -81,7 +99,7 @@ export function FloatingDocumentViewerPanel({
     initialCompact ?? isCompactFloatingViewport(readViewportSize()),
   );
   const [position, setPosition] = useState({ x: 0, y: DEFAULT_FLOATING_TOP, placed: false });
-  const panelRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -193,11 +211,7 @@ export function FloatingDocumentViewerPanel({
       left: rect.left,
       top: rect.top,
     };
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      void 0;
-    }
+    safeSetPointerCapture(event.currentTarget, event.pointerId);
   };
 
   const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -219,13 +233,7 @@ export function FloatingDocumentViewerPanel({
 
   const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (dragRef.current?.pointerId === event.pointerId) {
-      try {
-        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }
-      } catch {
-        void 0;
-      }
+      safeReleasePointerCapture(event.currentTarget, event.pointerId);
       dragRef.current = null;
     }
   };
@@ -243,13 +251,13 @@ export function FloatingDocumentViewerPanel({
         };
 
   return (
-    <div
+    <dialog
+      open
       ref={panelRef}
       data-overlay-interaction-root=""
       data-overlay-floating-window=""
       data-floating-mode={compact ? "docked" : "floating"}
       tabIndex={-1}
-      role="dialog"
       aria-modal="false"
       aria-label={title}
       data-testid="lead-document-floating-viewer"
@@ -311,7 +319,7 @@ export function FloatingDocumentViewerPanel({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] bg-muted/30">
         {children}
       </div>
-    </div>
+    </dialog>
   );
 }
 

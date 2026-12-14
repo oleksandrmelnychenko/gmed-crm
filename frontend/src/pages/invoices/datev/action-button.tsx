@@ -7,10 +7,14 @@ import { useDatevText } from "./text";
 
 const green = "border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800 focus-visible:border-emerald-600 focus-visible:ring-emerald-600/30 dark:border-emerald-600 dark:bg-emerald-700 dark:hover:bg-emerald-800 disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 h-auto min-h-8 whitespace-normal py-1.5";
 
-export function DatevActionButton({ title, description, context, contextKey = "", onConfirm, disabled, children, className = "", type = "button", ...props }: Omit<ComponentProps<typeof Button>, "onClick" | "title"> & {
+export function DatevActionButton(allProps: Omit<ComponentProps<typeof Button>, "onClick" | "title"> & {
   title: string; description: string; context?: ReactNode; contextKey?: string;
   onConfirm: () => void | Promise<void>;
 }) {
+  const { title, description, context, contextKey: contextKeyProp, onConfirm, disabled, children, className: classNameProp, type: typeProp, ...props } = allProps;
+  const contextKey = contextKeyProp ?? "";
+  const className = classNameProp ?? "";
+  const type = typeProp ?? "button";
   const { lang } = useDatevText(); const de = lang === "de";
   const [pending, setPending] = useState<string | null>(null);
   const [working, setWorking] = useState(false);

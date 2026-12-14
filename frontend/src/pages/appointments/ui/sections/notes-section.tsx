@@ -23,12 +23,15 @@ type NoteRow = {
   text: string | null | undefined;
 };
 
+const getNoteRowKey = (row: NoteRow) => row.key;
+
 function AppointmentNotesSection({
   detail,
   canViewNotes,
   emptyText,
-  hideWhenUnavailable = false,
+  hideWhenUnavailable: hideWhenUnavailableProp,
 }: AppointmentNotesSectionProps) {
+  const hideWhenUnavailable = hideWhenUnavailableProp ?? false;
   const { appointmentText } = useAppointmentLabels();
   const { t } = useLang();
 
@@ -74,7 +77,7 @@ function AppointmentNotesSection({
           ),
       },
     ],
-    [t],
+    [appointmentText, t],
   );
 
   if (!canViewNotes || detail.is_blocked) {
@@ -90,7 +93,7 @@ function AppointmentNotesSection({
     <DataTableSurface
       rows={rows}
       columns={columns}
-      rowId={(row) => row.key}
+      rowId={getNoteRowKey}
       dictionary={t as unknown as Record<string, string>}
       emptyState={<EmptyState text={emptyText} />}
       toolbarStart={

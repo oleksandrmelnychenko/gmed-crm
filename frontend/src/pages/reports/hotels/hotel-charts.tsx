@@ -1,8 +1,10 @@
+import { memo, use } from "react";
 import { ChartBar, ChartColumnStacked } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type * as RechartsModule from "recharts";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import type { Lang } from "@/lib/i18n";
+import { cachedNumberFormat } from "@/lib/intl-cache";
 import { formatMoneyAmount } from "@/lib/money";
 import { rankingAxisTickLabel, trendAxisTickLabel } from "./model";
 
@@ -10,8 +12,15 @@ const CHART_TOOLTIP_WRAPPER_STYLE = { maxWidth: "calc(100% - 16px)", zIndex: 20,
 const CHART_TOOLTIP_CONTENT_STYLE = { fontSize: "12px", borderRadius: "8px", padding: "6px 10px" } as const;
 const ACTUAL_COST_COLOR = "var(--theme-chart-1, #f97316)";
 const ESTIMATED_COST_COLOR = "var(--theme-chart-4, #fed7aa)";
-const DE_COMPACT_NUMBER = new Intl.NumberFormat("de-DE", { notation: "compact" });
-const RU_COMPACT_NUMBER = new Intl.NumberFormat("ru-RU", { notation: "compact" });
+const COMPACT_NUMBER_OPTIONS: Intl.NumberFormatOptions = { notation: "compact" };
+
+let rechartsPromise: Promise<typeof RechartsModule> | null = null;
+function loadRecharts() {
+  if (!rechartsPromise) {
+    rechartsPromise = import("recharts");
+  }
+  return rechartsPromise;
+}
 
 export type HotelMonthlyChartRow = {
   month: string;
@@ -45,7 +54,7 @@ type HotelChartsProps = {
   };
 };
 
-export default function HotelCharts({
+const HotelCharts = memo(function HotelCharts({
   panelClass,
   lang,
   currency,
@@ -56,7 +65,13 @@ export default function HotelCharts({
   ranking,
   labels,
 }: HotelChartsProps) {
-  const compactNumber = lang === "ru" ? RU_COMPACT_NUMBER : DE_COMPACT_NUMBER;
+  const { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } = use(
+    loadRecharts(),
+  );
+  const compactNumber = cachedNumberFormat(
+    lang === "ru" ? "ru-RU" : "de-DE",
+    COMPACT_NUMBER_OPTIONS,
+  );
 
   return (
     <div className="grid gap-3 xl:grid-cols-[1.3fr_1fr]">
@@ -146,4 +161,6 @@ export default function HotelCharts({
       </section>
     </div>
   );
-}
+});
+
+export default HotelCharts;

@@ -12,6 +12,7 @@ import { formatMoneyAmount, moneyInputProblem, normalizeMoneyInput, toCents } fr
 import { cn } from "@/lib/utils";
 
 import { createCreditTransfer, reverseCreditTransfer } from "../data/invoice-api";
+import { runAsyncAction } from "../model/async-action";
 import {
   creditTransferDefaultAmount,
   creditTransferDefaultsKey,
@@ -54,17 +55,18 @@ type CreditBalancePanelProps = {
   onChanged: () => void;
 };
 
-export function CreditBalancePanel({
-  invoiceId,
-  currency,
-  creditBalance,
-  transfers,
-  targets,
-  canManage,
-  released,
-  counterparty = false,
-  onChanged,
-}: CreditBalancePanelProps) {
+export function CreditBalancePanel(props: CreditBalancePanelProps) {
+  const {
+    invoiceId,
+    currency,
+    creditBalance,
+    transfers,
+    targets,
+    canManage,
+    released,
+    onChanged,
+  } = props;
+  const counterparty = props.counterparty ?? false;
   const { t, lang } = useLang();
   const locale = lang === "de" ? "de-DE" : "ru-RU";
   const money = (value: unknown) => formatMoneyAmount(value, currency);
@@ -98,18 +100,20 @@ export function CreditBalancePanel({
   async function send(payload: Parameters<typeof createCreditTransfer>[1]) {
     setBusy(true);
     setError(null);
-    try {
-      await createCreditTransfer(invoiceId, payload);
-      requestIdRef.current = null;
-      setNote("");
-      setAmountGross("");
-      setTransferredOn(appDateKey());
-      onChanged();
-    } catch (cause) {
-      setError(localizeInvoiceError(cause, lang, t.common_error, currency));
-    } finally {
-      setBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await createCreditTransfer(invoiceId, payload);
+        requestIdRef.current = null;
+        setNote("");
+        setAmountGross("");
+        setTransferredOn(appDateKey());
+        onChanged();
+      },
+      (cause) => {
+        setError(localizeInvoiceError(cause, lang, t.common_error, currency));
+      },
+      () => setBusy(false),
+    );
   }
 
   async function submit() {
@@ -129,16 +133,18 @@ export function CreditBalancePanel({
     if (!reversalReason.trim()) return;
     setBusy(true);
     setError(null);
-    try {
-      await reverseCreditTransfer(invoiceId, transferId, { reason: reversalReason.trim() });
-      setReversingId("");
-      setReversalReason("");
-      onChanged();
-    } catch (cause) {
-      setError(localizeInvoiceError(cause, lang, t.common_error, currency));
-    } finally {
-      setBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await reverseCreditTransfer(invoiceId, transferId, { reason: reversalReason.trim() });
+        setReversingId("");
+        setReversalReason("");
+        onChanged();
+      },
+      (cause) => {
+        setError(localizeInvoiceError(cause, lang, t.common_error, currency));
+      },
+      () => setBusy(false),
+    );
   }
 
   return (

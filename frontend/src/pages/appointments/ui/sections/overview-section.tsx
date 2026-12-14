@@ -27,6 +27,7 @@ import { useLang } from "@/lib/i18n";
 import { hasCapability } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { updateAppointmentStatus } from "@/pages/appointments/data/appointment-mutations";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import {
   billingReversalRequestFromError,
   requestAppointmentBillingReversal,
@@ -57,9 +58,9 @@ import {
 
 function AppointmentOverviewSection({
   detail,
-  canEdit = false,
-  canDelete = false,
-  canCancel = false,
+  canEdit: canEditProp,
+  canDelete: canDeleteProp,
+  canCancel: canCancelProp,
   onEdit,
   onDelete,
   onCancelled,
@@ -76,6 +77,9 @@ function AppointmentOverviewSection({
   onOpenDetail: (id: string) => void;
   statusControl?: ReactNode;
 }) {
+  const canEdit = canEditProp ?? false;
+  const canDelete = canDeleteProp ?? false;
+  const canCancel = canCancelProp ?? false;
   const {
     appointmentText,
     appointmentTypeLabel,
@@ -107,29 +111,36 @@ function AppointmentOverviewSection({
     : appointmentText("appointments_cancel_confirmation_action");
   async function handleCancelAppointment() {
     setCancelBusy(true);
-    try {
-      await updateAppointmentStatus(detail.id, "cancelled", "single");
-      setCancelConfirmOpen(false);
-      toast.success(appointmentText("appointments_cancelled_notice"));
-      onCancelled?.();
-    } catch (error) {
-      setCancelConfirmOpen(false);
-      const reversal = billingReversalRequestFromError(error, detail.id, "single", () =>
-        onCancelled?.(),
-      );
-      if (reversal) {
-        requestAppointmentBillingReversal(reversal);
-        return;
-      }
-      toast.error(
-        appointmentActionErrorMessage(
+    await runWithErrorHandling(
+      async () => {
+        await updateAppointmentStatus(detail.id, "cancelled", "single");
+        setCancelConfirmOpen(false);
+        toast.success(appointmentText("appointments_cancelled_notice"));
+        onCancelled?.();
+      },
+      (error) => {
+        setCancelConfirmOpen(false);
+        const reversal = billingReversalRequestFromError(
           error,
-          appointmentText("appointments_failed_to_change_status"),
-        ),
-      );
-    } finally {
-      setCancelBusy(false);
-    }
+          detail.id,
+          "single",
+          () => onCancelled?.(),
+        );
+        if (reversal) {
+          requestAppointmentBillingReversal(reversal);
+          return;
+        }
+        toast.error(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_change_status"),
+          ),
+        );
+      },
+      () => {
+        setCancelBusy(false);
+      },
+    );
   }
   const deletionLocked = detail.status === "in_progress" || detail.status === "completed";
   const deleteTitle = deletionLocked
@@ -578,12 +589,13 @@ const SERIES_BADGE_TONES = {
 function SeriesSummaryBadge({
   label,
   value,
-  tone = "neutral",
+  tone: toneProp,
 }: {
   label: string;
   value: number;
   tone?: keyof typeof SERIES_BADGE_TONES;
 }) {
+  const tone = toneProp ?? "neutral";
   return (
     <span
       className={cn(

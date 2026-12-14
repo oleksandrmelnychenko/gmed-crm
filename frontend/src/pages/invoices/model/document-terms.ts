@@ -1,3 +1,4 @@
+import { cachedNumberFormat } from "@/lib/intl-cache";
 import { normalizeMoneyInput, parseMoneyInput, roundCents, sameCents } from "@/lib/money";
 
 import { INVOICE_PAYMENT_METHODS } from "./payment-correction";
@@ -41,7 +42,7 @@ export function receivedPaymentFormFrom(payload: ReceivedPaymentPayload | null |
 }
 
 export function formatMoneyInput(amount: number): string {
-  return amount.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return cachedNumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount);
 }
 
 export type ReceivedPaymentProblem = "missing_date" | "future_date" | "invalid_amount" | "invalid_method";

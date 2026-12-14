@@ -161,20 +161,22 @@ function validationFieldLabel(subject: string, tx: LeadErrorTranslator) {
   return translation ? tx(translation[0], translation[1]) : "";
 }
 
+const FIELD_VALIDATION_RULES: ReadonlyArray<
+  readonly [pattern: RegExp, instruction: LeadErrorTranslation]
+> = [
+  [/^(.+?) must be (?:a )?(?:valid )?non-negative (?:decimal|number)$/i, ["укажите число не меньше нуля", "eine Zahl größer oder gleich null eingeben"]],
+  [/^(.+?) (?:must be non-negative|cannot be negative|amounts cannot be negative)$/i, ["укажите число не меньше нуля", "eine Zahl größer oder gleich null eingeben"]],
+  [/^(.+?) (?:must be (?:a )?positive (?:decimal|number)|must be greater than zero)$/i, ["укажите число больше нуля", "eine Zahl größer als null eingeben"]],
+  [/^(.+?) must be (?:a )?(?:valid )?(?:decimal|number|amount|finite amount)$/i, ["укажите корректное число", "eine gültige Zahl eingeben"]],
+  [/^(.+?) must be between 0 and 100$/i, ["укажите значение от 0 до 100", "einen Wert zwischen 0 und 100 eingeben"]],
+  [/^(.+?) (?:is required|cannot be empty|is missing)$/i, ["заполните обязательное поле", "Pflichtfeld ausfüllen"]],
+];
+
 function localizedFieldValidationMessage(
   message: string,
   tx: LeadErrorTranslator,
 ) {
-  const rules: Array<readonly [pattern: RegExp, instruction: LeadErrorTranslation]> = [
-    [/^(.+?) must be (?:a )?(?:valid )?non-negative (?:decimal|number)$/i, ["укажите число не меньше нуля", "eine Zahl größer oder gleich null eingeben"]],
-    [/^(.+?) (?:must be non-negative|cannot be negative|amounts cannot be negative)$/i, ["укажите число не меньше нуля", "eine Zahl größer oder gleich null eingeben"]],
-    [/^(.+?) (?:must be (?:a )?positive (?:decimal|number)|must be greater than zero)$/i, ["укажите число больше нуля", "eine Zahl größer als null eingeben"]],
-    [/^(.+?) must be (?:a )?(?:valid )?(?:decimal|number|amount|finite amount)$/i, ["укажите корректное число", "eine gültige Zahl eingeben"]],
-    [/^(.+?) must be between 0 and 100$/i, ["укажите значение от 0 до 100", "einen Wert zwischen 0 und 100 eingeben"]],
-    [/^(.+?) (?:is required|cannot be empty|is missing)$/i, ["заполните обязательное поле", "Pflichtfeld ausfüllen"]],
-  ];
-
-  for (const [pattern, instruction] of rules) {
+  for (const [pattern, instruction] of FIELD_VALIDATION_RULES) {
     const match = message.match(pattern);
     if (!match) continue;
     const label = validationFieldLabel(match[1] ?? "", tx);

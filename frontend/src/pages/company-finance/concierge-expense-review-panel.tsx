@@ -2,6 +2,7 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -46,6 +47,7 @@ import { appDateKey, formatAppDate, formatAppDateTime } from "@/lib/app-time-zon
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
+import { runAsyncAction } from "./async-action";
 import { localizeCompanyFinanceError } from "./errors";
 import { useFinanceAutoRefresh } from "./use-finance-auto-refresh";
 import { pdfPreviewBlob } from "@/pages/documents/data/document-api";
@@ -389,6 +391,7 @@ export function ConciergeExpenseReviewPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<ExpenseReviewFilter>("pending_review");
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [selected, setSelected] = useState<CompanyConciergeExpenseReviewRow | null>(null);
   const [context, setContext] = useState<CompanyConciergeExpenseContext | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
@@ -405,17 +408,35 @@ export function ConciergeExpenseReviewPanel({
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
-  const previewUrlRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
+  const queueRef = useRef<Awaited<ReturnType<typeof fetchCompanyConciergeExpenseQueue>> | null>(null);
   const queueRequestRef = useRef(0);
   const contextRequestRef = useRef(0);
   const previewRequestRef = useRef(0);
   const requestIdsRef = useRef(new Map<string, StableRequestIdEntry>());
   const openedRequestedExpenseRef = useRef(false);
+  const langRef = useRef(lang);
+  const textRef = useRef(text);
+  const onPendingCountChangeRef = useRef(onPendingCountChange);
+  const requestedExpenseIdRef = useRef(requestedExpenseId);
+  const accountsRef = useRef(accounts);
+  useEffect(() => {
+    langRef.current = lang;
+    textRef.current = text;
+    onPendingCountChangeRef.current = onPendingCountChange;
+    requestedExpenseIdRef.current = requestedExpenseId;
+    accountsRef.current = accounts;
+  }, [accounts, lang, onPendingCountChange, requestedExpenseId, text]);
+
+  const previewUrl = preview?.url ?? null;
+  useEffect(() => {
+    if (!previewUrl) return;
+    return () => {
+      URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   const revokePreview = useCallback(() => {
-    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-    previewUrlRef.current = null;
     setPreview(null);
   }, []);
 
@@ -423,49 +444,135 @@ export function ConciergeExpenseReviewPanel({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = null;
-      }
     };
   }, []);
+
+  const openExpense = useCallback(async (row: CompanyConciergeExpenseReviewRow) => {
+    const request = ++contextRequestRef.current;
+    previewRequestRef.current += 1;
+    revokePreview();
+    setSelected(row);
+    setContext(null);
+    setContextError(null);
+    setContextLoading(true);
+    setMutationError(null);
+    setSuccessMessage(null);
+    setPaidOnRefused(false);
+    setRejectReason("");
+    setReverseReason("");
+    setReversedOn(appDateKey());
+    setReversedOnRefused(false);
+    setReceiptError(null);
+    const defaultAccount = defaultExpenseAccount(accountsRef.current, row.currency);
+    setForm({
+      ...emptyForm,
+      orderId: row.order_id ?? "",
+      orderLeistungId: row.order_leistung_id ?? "",
+      paidOn: row.paid_by === "agency" ? appDateKey() : "",
+      financialAccountId: row.paid_by === "agency" ? defaultAccount?.id ?? "" : "",
+    });
+    await runAsyncAction(
+      async () => {
+        const result = await fetchCompanyConciergeExpenseContext(row.task_id);
+        if (mountedRef.current && contextRequestRef.current === request) {
+          setContext(result);
+          if (row.status === "pending_review" && !row.order_id) {
+            const proposed = proposedExpenseOrderId(row, result);
+            if (proposed) {
+              setForm((current) => (current.orderId ? current : { ...current, orderId: proposed }));
+            }
+          }
+        }
+      },
+      (error) => {
+        if (mountedRef.current && contextRequestRef.current === request) {
+          setContextError(
+            localizeCompanyFinanceError(error, langRef.current, textRef.current.contextFailed, row.currency),
+          );
+        }
+      },
+      () => {
+        if (mountedRef.current && contextRequestRef.current === request) {
+          setContextLoading(false);
+        }
+      },
+    );
+  }, [revokePreview]);
+
+  const fetchQueue = useCallback((request: number, forceFresh: boolean) => {
+    return runAsyncAction(
+      async () => {
+        const result = await fetchCompanyConciergeExpenseQueue(forceFresh);
+        if (queueRequestRef.current !== request) return;
+        setLoadError(null);
+        queueRef.current = result;
+        setQueue(result);
+        const pending = result.rows.reduce(
+          (count, row) => count + (row.status === "pending_review" ? 1 : 0),
+          0,
+        );
+        onPendingCountChangeRef.current(pending);
+        setSelected((current) => (
+          current ? result.rows.find((row) => row.id === current.id) ?? current : null
+        ));
+        const requestedId = requestedExpenseIdRef.current;
+        if (requestedId && !openedRequestedExpenseRef.current) {
+          const requested = result.rows.find((row) => row.id === requestedId);
+          if (requested) {
+            openedRequestedExpenseRef.current = true;
+            const url = new URL(window.location.href);
+            url.searchParams.delete("expense");
+            window.history.replaceState(
+              window.history.state,
+              "",
+              `${url.pathname}${url.search}${url.hash}`,
+            );
+            void openExpense(requested);
+          }
+        }
+      },
+      (error) => {
+        if (queueRequestRef.current !== request) return;
+        setLoadError(localizeCompanyFinanceError(error, langRef.current, textRef.current.loadFailed));
+      },
+      () => {
+        if (queueRequestRef.current === request) setLoading(false);
+      },
+    );
+  }, [openExpense]);
 
   const loadQueue = useCallback(async (forceFresh: boolean) => {
     const request = ++queueRequestRef.current;
     setLoading(true);
-    try {
-      const result = await fetchCompanyConciergeExpenseQueue(forceFresh);
-      if (queueRequestRef.current !== request) return;
-      setLoadError(null);
-      setQueue(result);
-      setSelected((current) => (
-        current ? result.rows.find((row) => row.id === current.id) ?? current : null
-      ));
-    } catch (error) {
-      if (queueRequestRef.current !== request) return;
-      setLoadError(localizeCompanyFinanceError(error, lang, text.loadFailed));
-    } finally {
-      if (queueRequestRef.current === request) setLoading(false);
-    }
-  }, [lang, text.loadFailed]);
+    await fetchQueue(request, forceFresh);
+  }, [fetchQueue]);
 
   useEffect(() => {
-    void loadQueue(true);
+    const request = ++queueRequestRef.current;
+    void fetchQueue(request, true);
     return () => { queueRequestRef.current += 1; };
-  }, [loadQueue]);
+  }, [fetchQueue]);
 
   useFinanceAutoRefresh(() => {
     void loadQueue(true);
   }, loading || mutationBusy !== null, true, EXPENSE_REALTIME_EVENTS);
 
-  const pendingCount = queue?.rows.filter((row) => row.status === "pending_review").length ?? 0;
-  useEffect(() => {
-    onPendingCountChange(pendingCount);
-  }, [onPendingCountChange, pendingCount]);
+  const statusCounts = useMemo(() => {
+    const counts = { pending_review: 0, posted: 0, rejected: 0, reversed: 0, total: 0 };
+    const rows = queue?.rows ?? [];
+    counts.total = rows.length;
+    for (const row of rows) {
+      if (row.status === "pending_review") counts.pending_review += 1;
+      else if (row.status === "posted") counts.posted += 1;
+      else if (row.status === "rejected") counts.rejected += 1;
+      else if (row.status === "reversed") counts.reversed += 1;
+    }
+    return counts;
+  }, [queue?.rows]);
 
   const filteredRows = useMemo(
-    () => filterConciergeExpenseQueue(queue?.rows ?? [], statusFilter, query),
-    [query, queue?.rows, statusFilter],
+    () => filterConciergeExpenseQueue(queue?.rows ?? [], statusFilter, deferredQuery),
+    [deferredQuery, queue?.rows, statusFilter],
   );
 
   const statusLabel = useCallback((status: CompanyConciergeExpenseReviewRow["status"]) => ({
@@ -584,65 +691,6 @@ export function ConciergeExpenseReviewPanel({
     },
   ], [locale, payerLabel, statusBadge, text]);
 
-  const openExpense = useCallback(async (row: CompanyConciergeExpenseReviewRow) => {
-    const request = ++contextRequestRef.current;
-    previewRequestRef.current += 1;
-    revokePreview();
-    setSelected(row);
-    setContext(null);
-    setContextError(null);
-    setContextLoading(true);
-    setMutationError(null);
-    setSuccessMessage(null);
-    setPaidOnRefused(false);
-    setRejectReason("");
-    setReverseReason("");
-    setReversedOn(appDateKey());
-    setReversedOnRefused(false);
-    setReceiptError(null);
-    const defaultAccount = defaultExpenseAccount(accounts, row.currency);
-    setForm({
-      ...emptyForm,
-      orderId: row.order_id ?? "",
-      orderLeistungId: row.order_leistung_id ?? "",
-      paidOn: row.paid_by === "agency" ? appDateKey() : "",
-      financialAccountId: row.paid_by === "agency" ? defaultAccount?.id ?? "" : "",
-    });
-    try {
-      const result = await fetchCompanyConciergeExpenseContext(row.task_id);
-      if (mountedRef.current && contextRequestRef.current === request) {
-        setContext(result);
-        if (row.status === "pending_review" && !row.order_id) {
-          const proposed = proposedExpenseOrderId(row, result);
-          if (proposed) {
-            setForm((current) => (current.orderId ? current : { ...current, orderId: proposed }));
-          }
-        }
-      }
-    } catch (error) {
-      if (mountedRef.current && contextRequestRef.current === request) {
-        setContextError(localizeCompanyFinanceError(error, lang, text.contextFailed, row.currency));
-      }
-    } finally {
-      if (mountedRef.current && contextRequestRef.current === request) setContextLoading(false);
-    }
-  }, [accounts, lang, revokePreview, text.contextFailed]);
-
-  useEffect(() => {
-    if (!requestedExpenseId || !queue || openedRequestedExpenseRef.current) return;
-    const requested = queue.rows.find((row) => row.id === requestedExpenseId);
-    if (!requested) return;
-    openedRequestedExpenseRef.current = true;
-    const url = new URL(window.location.href);
-    url.searchParams.delete("expense");
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${url.pathname}${url.search}${url.hash}`,
-    );
-    void openExpense(requested);
-  }, [openExpense, queue, requestedExpenseId]);
-
   function closeExpense() {
     contextRequestRef.current += 1;
     previewRequestRef.current += 1;
@@ -664,53 +712,66 @@ export function ConciergeExpenseReviewPanel({
     const request = ++previewRequestRef.current;
     setPreviewBusy(true);
     setReceiptError(null);
-    try {
-      const result = await fetchCompanyConciergeExpenseReceipt(
-        selected.task_id,
-        selected.id,
-      );
-      const receiptType = result.contentType || receipt.mime_type || "";
-      const pdf = receiptType === "application/pdf" ? await pdfPreviewBlob(result.blob) : null;
-      const pdfData = pdf ? await pdf.arrayBuffer() : undefined;
-      if (!mountedRef.current || previewRequestRef.current !== request) return;
-      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-      const url = URL.createObjectURL(pdf ?? result.blob);
-      previewUrlRef.current = url;
-      setPreview({
-        url,
-        contentType: receiptType === "application/pdf" && !pdf ? "application/octet-stream" : receiptType,
-        filename: result.filename || receipt.original_filename || "receipt",
-        pdfData,
-      });
-    } catch (error) {
-      if (mountedRef.current && previewRequestRef.current === request) {
-        setReceiptError(localizeCompanyFinanceError(error, lang, text.previewFailed, selected.currency));
-      }
-    } finally {
-      if (mountedRef.current && previewRequestRef.current === request) setPreviewBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        const result = await fetchCompanyConciergeExpenseReceipt(
+          selected.task_id,
+          selected.id,
+        );
+        const receiptType = result.contentType || receipt.mime_type || "";
+        const pdf = receiptType === "application/pdf" ? await pdfPreviewBlob(result.blob) : null;
+        const pdfData = pdf ? await pdf.arrayBuffer() : undefined;
+        if (!mountedRef.current || previewRequestRef.current !== request) return;
+        const url = URL.createObjectURL(pdf ?? result.blob);
+        setPreview({
+          url,
+          contentType: receiptType === "application/pdf" && !pdf ? "application/octet-stream" : receiptType,
+          filename: result.filename || receipt.original_filename || "receipt",
+          pdfData,
+        });
+      },
+      (error) => {
+        if (mountedRef.current && previewRequestRef.current === request) {
+          setReceiptError(localizeCompanyFinanceError(error, lang, text.previewFailed, selected.currency));
+        }
+      },
+      () => {
+        if (mountedRef.current && previewRequestRef.current === request) setPreviewBusy(false);
+      },
+    );
   }
 
   async function downloadReceipt() {
     const receipt = selected?.receipt;
     if (!selected || !receipt) return;
     setReceiptError(null);
-    try {
-      await downloadCompanyConciergeExpenseReceipt(
-        selected.task_id,
-        selected.id,
-        receipt.original_filename || "receipt",
-      );
-    } catch (error) {
-      setReceiptError(localizeCompanyFinanceError(error, lang, text.downloadFailed, selected.currency));
-    }
+    await runAsyncAction(
+      async () => {
+        await downloadCompanyConciergeExpenseReceipt(
+          selected.task_id,
+          selected.id,
+          receipt.original_filename || "receipt",
+        );
+      },
+      (error) => {
+        setReceiptError(localizeCompanyFinanceError(error, lang, text.downloadFailed, selected.currency));
+      },
+    );
   }
 
   function replaceReviewedItem(item: CompanyConciergeExpenseReviewRow) {
-    setQueue((current) => current ? {
-      ...current,
-      rows: current.rows.map((row) => row.id === item.id ? item : row),
-    } : current);
+    const current = queueRef.current;
+    if (current) {
+      const rows = current.rows.map((row) => (row.id === item.id ? item : row));
+      const nextQueue = { ...current, rows };
+      queueRef.current = nextQueue;
+      setQueue(nextQueue);
+      const pending = rows.reduce(
+        (count, row) => count + (row.status === "pending_review" ? 1 : 0),
+        0,
+      );
+      onPendingCountChangeRef.current(pending);
+    }
     setSelected(item);
   }
 
@@ -746,21 +807,23 @@ export function ConciergeExpenseReviewPanel({
     setMutationBusy("post");
     setMutationError(null);
     setSuccessMessage(null);
-    try {
-      const response = await postCompanyConciergeExpense(
-        selected.task_id,
-        selected.id,
-        { ...draft, request_id: requestId },
-      );
-      requestIdsRef.current.delete(`post:${selected.id}`);
-      replaceReviewedItem({ ...response.item, service: selected.service });
-      setSuccessMessage(text.approvedSuccess);
-      onChanged();
-    } catch (error) {
-      setMutationError(localizeCompanyFinanceError(error, lang, text.postFailed, selected.currency));
-    } finally {
-      setMutationBusy(null);
-    }
+    await runAsyncAction(
+      async () => {
+        const response = await postCompanyConciergeExpense(
+          selected.task_id,
+          selected.id,
+          { ...draft, request_id: requestId },
+        );
+        requestIdsRef.current.delete(`post:${selected.id}`);
+        replaceReviewedItem({ ...response.item, service: selected.service });
+        setSuccessMessage(text.approvedSuccess);
+        onChanged();
+      },
+      (error) => {
+        setMutationError(localizeCompanyFinanceError(error, lang, text.postFailed, selected.currency));
+      },
+      () => setMutationBusy(null),
+    );
   }
 
   async function rejectExpense() {
@@ -779,22 +842,24 @@ export function ConciergeExpenseReviewPanel({
     setMutationBusy("reject");
     setMutationError(null);
     setSuccessMessage(null);
-    try {
-      const response = await rejectCompanyConciergeExpense(
-        selected.task_id,
-        selected.id,
-        { request_id: requestId, reason },
-      );
-      requestIdsRef.current.delete(`reject:${selected.id}`);
-      replaceReviewedItem({ ...response.item, service: selected.service });
-      setRejectReason("");
-      setSuccessMessage(text.rejectedSuccess);
-      onChanged();
-    } catch (error) {
-      setMutationError(localizeCompanyFinanceError(error, lang, text.rejectFailed, selected.currency));
-    } finally {
-      setMutationBusy(null);
-    }
+    await runAsyncAction(
+      async () => {
+        const response = await rejectCompanyConciergeExpense(
+          selected.task_id,
+          selected.id,
+          { request_id: requestId, reason },
+        );
+        requestIdsRef.current.delete(`reject:${selected.id}`);
+        replaceReviewedItem({ ...response.item, service: selected.service });
+        setRejectReason("");
+        setSuccessMessage(text.rejectedSuccess);
+        onChanged();
+      },
+      (error) => {
+        setMutationError(localizeCompanyFinanceError(error, lang, text.rejectFailed, selected.currency));
+      },
+      () => setMutationBusy(null),
+    );
   }
 
   async function reverseExpense() {
@@ -817,23 +882,25 @@ export function ConciergeExpenseReviewPanel({
     setMutationBusy("reverse");
     setMutationError(null);
     setSuccessMessage(null);
-    try {
-      const response = await reverseCompanyConciergeExpense(
-        selected.task_id,
-        selected.id,
-        { request_id: requestId, reason, reversed_on: reversedOn },
-      );
-      requestIdsRef.current.delete(`reverse:${selected.id}`);
-      setReverseReason("");
-      setReversedOn(appDateKey());
-      replaceReviewedItem({ ...response.item, service: selected.service });
-      setSuccessMessage(text.reversedSuccess);
-      onChanged();
-    } catch (error) {
-      setMutationError(localizeCompanyFinanceError(error, lang, text.reverseFailed, selected.currency));
-    } finally {
-      setMutationBusy(null);
-    }
+    await runAsyncAction(
+      async () => {
+        const response = await reverseCompanyConciergeExpense(
+          selected.task_id,
+          selected.id,
+          { request_id: requestId, reason, reversed_on: reversedOn },
+        );
+        requestIdsRef.current.delete(`reverse:${selected.id}`);
+        setReverseReason("");
+        setReversedOn(appDateKey());
+        replaceReviewedItem({ ...response.item, service: selected.service });
+        setSuccessMessage(text.reversedSuccess);
+        onChanged();
+      },
+      (error) => {
+        setMutationError(localizeCompanyFinanceError(error, lang, text.reverseFailed, selected.currency));
+      },
+      () => setMutationBusy(null),
+    );
   }
 
   const availableOrders = selected && context ? eligibleExpenseOrders(selected, context) : [];
@@ -898,11 +965,11 @@ export function ConciergeExpenseReviewPanel({
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/70 bg-card p-2 sm:flex-row sm:items-center">
         <div className="flex min-w-0 flex-wrap gap-1">
           {([
-            ["pending_review", text.pending, pendingCount],
-            ["posted", text.posted, queue?.rows.filter((row) => row.status === "posted").length ?? 0],
-            ["rejected", text.rejected, queue?.rows.filter((row) => row.status === "rejected").length ?? 0],
-            ["reversed", text.reversed, queue?.rows.filter((row) => row.status === "reversed").length ?? 0],
-            ["all", text.all, queue?.rows.length ?? 0],
+            ["pending_review", text.pending, statusCounts.pending_review],
+            ["posted", text.posted, statusCounts.posted],
+            ["rejected", text.rejected, statusCounts.rejected],
+            ["reversed", text.reversed, statusCounts.reversed],
+            ["all", text.all, statusCounts.total],
           ] as const).map(([value, label, count]) => (
             <Button
               key={value}
@@ -937,7 +1004,7 @@ export function ConciergeExpenseReviewPanel({
               <button
                 key={row.id}
                 type="button"
-                className="w-full min-w-0 rounded-lg border border-border/70 bg-card p-3 text-left shadow-xs transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full min-w-0 rounded-lg border border-border/70 bg-card p-3 text-left shadow-xs transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [content-visibility:auto] [contain-intrinsic-size:auto_116px]"
                 onClick={() => void openExpense(row)}
               >
                 <div className="flex min-w-0 items-start justify-between gap-2">
@@ -967,7 +1034,7 @@ export function ConciergeExpenseReviewPanel({
               defaultDensity="compact"
               defaultSort={[{ field: "date", dir: "desc" }]}
               emptyState={text.empty}
-              pagination={{ pageSize: 25, resetKey: `${statusFilter}:${query}` }}
+              pagination={{ pageSize: 25, resetKey: `${statusFilter}:${deferredQuery}` }}
               onRowClick={(row) => void openExpense(row)}
             />
           </div>
@@ -1271,8 +1338,8 @@ export function ConciergeExpenseReviewPanel({
                     <section className="rounded-lg border border-border/70 bg-card p-3">
                       <h3 className="text-sm font-semibold"><SectionHeading icon={History}>{text.history}</SectionHeading></h3>
                       <ol className="mt-3 space-y-3">
-                        {selected.history.map((event, index) => (
-                          <li key={`${event.action}:${event.created_at ?? index}`} className="relative border-l border-border pl-3 text-xs">
+                        {selected.history.map((event) => (
+                          <li key={`${event.action}:${event.created_at ?? ""}:${event.actor.id ?? event.actor.display_name ?? ""}:${event.reason ?? ""}`} className="relative border-l border-border pl-3 text-xs">
                             <div className="flex flex-wrap items-center justify-between gap-1">
                               <span className="font-semibold">{event.action === "submitted" ? text.submitted : statusLabel(event.action)}</span>
                               <span className="text-muted-foreground">{formatDateTime(event.created_at)}</span>

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 
 import { appDateKey } from "@/lib/app-time-zone";
 
@@ -54,9 +54,11 @@ function shown(dateKey: string): string {
 
 export type DateLimits = { min?: string; max?: string };
 
+const EMPTY_LIMITS: DateLimits = {};
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_SECTIONS = '[role="spinbutton"], .MuiPickersSectionList-root';
 
-export function dateRefusalMessage(lang: string, reason: string, limits: DateLimits = {}, today: string = appDateKey()): string {
+export function dateRefusalMessage(lang: string, reason: string, limits: DateLimits = EMPTY_LIMITS, today: string = appDateKey()): string {
   const text = textOf(lang);
   if (reason === "maxDate" || reason === "disableFuture") {
     return !limits.max || limits.max === today ? text.future : text.after(shown(limits.max));
@@ -68,7 +70,7 @@ export function dateRefusalMessage(lang: string, reason: string, limits: DateLim
 }
 
 export function dateRangeMessage(lang: string, value: string, limits: DateLimits, today: string = appDateKey()): string | undefined {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  if (!ISO_DATE_RE.test(value)) return undefined;
   if (limits.max && value > limits.max) return dateRefusalMessage(lang, "maxDate", limits, today);
   if (limits.min && value < limits.min) return dateRefusalMessage(lang, "minDate", limits, today);
   return undefined;
@@ -88,23 +90,27 @@ export function DateRefusal({
   return <>{children(useDateRefusal(lang, value, limits))}</>;
 }
 
-export function useDateRefusal(lang: string, value: string, limits: DateLimits = {}) {
-  const [reason, setReason] = useState<string | null>(null);
-  const [left, setLeft] = useState(false);
-  const reasonRef = useRef(reason);
-  useEffect(() => {
+export function useDateRefusal(lang: string, value: string, limits?: DateLimits) {
+  const resolvedLimits = limits ?? EMPTY_LIMITS;
+  const resetKey = `${lang}\0${value}`;
+  const [state, setState] = useState<{ key: string; reason: string | null; left: boolean }>(() => ({
+    key: resetKey,
+    reason: null,
+    left: false,
+  }));
+  const reason = state.key === resetKey ? state.reason : null;
+  const left = state.key === resetKey ? state.left : false;
+  const reasonRef = useRef<string | null>(reason);
+  useLayoutEffect(() => {
     reasonRef.current = reason;
   }, [reason]);
-  useEffect(() => {
-    reasonRef.current = null;
-    setReason(null);
-    setLeft(false);
-  }, [lang, value]);
   const flushers = useContext(AutosaveFlushContext);
   useEffect(() => {
     const flush: AutosaveFlush = {
       save: () => {
-        if (reasonRef.current !== null) setLeft(true);
+        if (reasonRef.current !== null) {
+          setState((current) => ({ ...current, left: true }));
+        }
         return Promise.resolve(reasonRef.current === null);
       },
       version: () => undefined,
@@ -112,7 +118,7 @@ export function useDateRefusal(lang: string, value: string, limits: DateLimits =
     flushers?.add(flush);
     return () => { flushers?.delete(flush); };
   }, [flushers]);
-  const message = reason !== null && left ? dateRefusalMessage(lang, reason, limits) : undefined;
+  const message = reason !== null && left ? dateRefusalMessage(lang, reason, resolvedLimits) : undefined;
   const reportRefused = useContext(StepRefusedEntryContext);
   const refusalKey = useRef({});
   const refusalShown = message !== undefined;
@@ -122,19 +128,27 @@ export function useDateRefusal(lang: string, value: string, limits: DateLimits =
     reportRefused(key, refusalShown);
     return () => reportRefused(key, false);
   }, [reportRefused, refusalShown]);
-  const onBlur = (event: FocusEvent<HTMLElement>) => {
+  const onBlur = useCallback((event: FocusEvent<HTMLElement>) => {
     const next = event.relatedTarget;
     const typing = next instanceof Element && event.currentTarget.contains(next) && next.closest(DATE_SECTIONS) !== null;
     if (typing) return;
-    setLeft(true);
-  };
+    setState((current) => (
+      current.key === resetKey
+        ? (current.left ? current : { ...current, left: true })
+        : { key: resetKey, reason: null, left: true }
+    ));
+  }, [resetKey]);
+  const onPickerValidation = useCallback((next: string | null) => {
+    reasonRef.current = next;
+    setState((current) => ({
+      key: resetKey,
+      reason: next,
+      left: next === null ? false : (current.key === resetKey ? current.left : false),
+    }));
+  }, [resetKey]);
   return {
     message,
-    onPickerValidation: (next: string | null) => {
-      reasonRef.current = next;
-      setReason(next);
-      if (next === null) setLeft(false);
-    },
+    onPickerValidation,
     wrap: (input: ReactNode) => (
       <span className="contents" data-cabinet-invalid={message ? "true" : undefined} onBlur={onBlur}>
         {input}

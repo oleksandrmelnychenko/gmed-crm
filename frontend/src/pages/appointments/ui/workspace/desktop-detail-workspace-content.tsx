@@ -31,11 +31,8 @@ import { MemoizedAppointmentLinksSection } from "@/pages/appointments/ui/section
 import { MemoizedAppointmentOverviewSection } from "@/pages/appointments/ui/sections/overview-section";
 import { MemoizedAppointmentSnapshotSection } from "@/pages/appointments/ui/sections/snapshot-section";
 import { MemoizedAppointmentTimelineSection } from "@/pages/appointments/ui/sections/timeline-section";
-import {
-  AppointmentStatusToggleControl,
-  MemoizedAppointmentInterpreterSection,
-  MemoizedAppointmentWorkflowTab,
-} from "@/pages/appointments/ui/sections/workflow-surfaces";
+import { MemoizedAppointmentInterpreterSection } from "@/pages/appointments/ui/sections/workflow/interpreter-section";
+import { AppointmentStatusToggleControl } from "@/pages/appointments/ui/sections/workflow/status-section";
 import { EmptyState } from "@/pages/appointments/ui/shared/workspace-primitives";
 
 const loadClinicalSection = () =>
@@ -48,6 +45,8 @@ const loadNotesSection = () =>
   import("@/pages/appointments/ui/sections/notes-section");
 const loadServicesSection = () =>
   import("@/pages/appointments/ui/sections/services-section");
+const loadWorkflowTab = () =>
+  import("@/pages/appointments/ui/sections/workflow/workflow-tab");
 const LazyClinicalSection = lazy(async () => {
   const mod = await loadClinicalSection();
   return { default: mod.MemoizedAppointmentClinicalSection };
@@ -71,6 +70,11 @@ const LazyNotesSection = lazy(async () => {
 const LazyServicesSection = lazy(async () => {
   const mod = await loadServicesSection();
   return { default: mod.MemoizedAppointmentServicesSection };
+});
+
+const LazyAppointmentWorkflowTab = lazy(async () => {
+  const mod = await loadWorkflowTab();
+  return { default: mod.MemoizedAppointmentWorkflowTab };
 });
 
 function loadingSection(title: string, text: string) {
@@ -341,7 +345,7 @@ function useAppointmentDesktopDetailWorkspaceContentContent({
           ) : undefined
         }
       />
-      {permissions.canEditSchedule ? (
+      {permissions.canEditSchedule && overviewEditOpen ? (
         <Suspense fallback={null}>
           <LazyEditAppointmentSection
             detail={detail}
@@ -480,7 +484,13 @@ function useAppointmentDesktopDetailWorkspaceContentContent({
       {showWorkflowTab ? (
         hasWorkflowContent ? (
           extendedResourcesReady ? (
-              <MemoizedAppointmentWorkflowTab
+            <Suspense
+              fallback={loadingSection(
+                appointmentText("appointments_workflow_cockpit"),
+                appointmentText("appointments_loading_workflow_data"),
+              )}
+            >
+              <LazyAppointmentWorkflowTab
                 detail={detail}
                 detailReport={detailReport}
                 staff={staff}
@@ -504,24 +514,27 @@ function useAppointmentDesktopDetailWorkspaceContentContent({
                 taskAssignableStaff={taskAssignableStaff}
                 editAppointmentSection={
                   showWorkflowScheduleSection ? (
-                    <LazyEditAppointmentSection
-                      detail={detail}
-                      appointments={appointments}
-                      providers={providers}
-                      taxonomyNodes={taxonomyNodes}
-                      staff={staff}
-                      interpreters={interpreters}
-                      permissions={permissions}
-                      currentUserId={currentUserId}
-                      currentUserRole={currentUserRole}
-                      onSaved={onEditSaved}
-                    />
+                    <Suspense fallback={null}>
+                      <LazyEditAppointmentSection
+                        detail={detail}
+                        appointments={appointments}
+                        providers={providers}
+                        taxonomyNodes={taxonomyNodes}
+                        staff={staff}
+                        interpreters={interpreters}
+                        permissions={permissions}
+                        currentUserId={currentUserId}
+                        currentUserRole={currentUserRole}
+                        onSaved={onEditSaved}
+                      />
+                    </Suspense>
                   ) : null
                 }
                 onRefresh={onRefresh}
                 onError={onError}
                 onNotice={onNotice}
               />
+            </Suspense>
           ) : (
             loadingSection(
               appointmentText("appointments_workflow_cockpit"),

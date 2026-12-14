@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { Suspense, lazy, useMemo, type ComponentProps } from "react";
 
 import { DirtyDismissConfirmDialog } from "@/components/ui/dirty-dismiss-confirm-dialog";
 import { useLang } from "@/lib/i18n";
@@ -14,7 +14,6 @@ import type {
   StaffOption,
 } from "@/pages/appointments/model/types";
 import type { QuickCreateState } from "@/pages/appointments/ui/hooks/use-appointment-page-actions";
-import { AppointmentQuickCreate } from "@/pages/appointments/ui/scheduler/appointment-quick-create";
 import { CreateSheetLayer } from "@/pages/appointments/ui/sheets/create-sheet-layer";
 import {
   LinkedDocumentsSheetLayer,
@@ -26,6 +25,16 @@ import { MobileDetailSheet } from "@/pages/appointments/ui/sheets/mobile-detail-
 import type { AppointmentMobileDetailSheetContentProps } from "@/pages/appointments/ui/sheets/mobile-detail-sheet-content";
 import type { PatientsDictionary } from "@/pages/patients";
 import type { ProviderTaxonomyNode } from "@/pages/providers/model/types";
+
+const loadAppointmentQuickCreate = () =>
+  import("@/pages/appointments/ui/scheduler/appointment-quick-create");
+
+const LazyAppointmentQuickCreate = lazy(async () => {
+  const mod = await loadAppointmentQuickCreate();
+  return { default: mod.AppointmentQuickCreate };
+});
+
+const NOOP = () => undefined;
 
 type LinkedPatientProps = Omit<
   ComponentProps<typeof LinkedPatientSheetLayer>,
@@ -144,6 +153,16 @@ export function AppointmentsOverlayLayers({
   const { formatAppointmentDateTimeLabel: formatDateTimeLabel } =
     useAppointmentFormatters();
   const { canViewAssignments, ...linkedPatientRest } = linkedPatient;
+  const linkedPatientDetailControls = useMemo(
+    () => ({
+      canCreateEdit: false,
+      canViewAssignments,
+      canManageAssignments: false,
+      hideFooterActions: true,
+      hideWorkspaceActions: true,
+    }),
+    [canViewAssignments],
+  );
 
   return (
     <>
@@ -173,17 +192,11 @@ export function AppointmentsOverlayLayers({
       <LinkedPatientSheetLayer
         {...linkedPatientRest}
         dictionary={tr as unknown as PatientsDictionary}
-        detailControls={{
-          canCreateEdit: false,
-          canViewAssignments,
-          canManageAssignments: false,
-          hideFooterActions: true,
-          hideWorkspaceActions: true,
-        }}
-        onOpenOrders={() => undefined}
-        onOpenAppointments={() => undefined}
-        onOpenContracts={() => undefined}
-        onOpenDocuments={() => undefined}
+        detailControls={linkedPatientDetailControls}
+        onOpenOrders={NOOP}
+        onOpenAppointments={NOOP}
+        onOpenContracts={NOOP}
+        onOpenDocuments={NOOP}
       />
 
       <LinkedProviderSheetLayer
@@ -233,16 +246,18 @@ export function AppointmentsOverlayLayers({
       />
 
       {quickCreate ? (
-        <AppointmentQuickCreate
-          key={`${quickCreate.seed.date}-${quickCreate.seed.timeStart}`}
-          seed={quickCreate.seed}
-          anchor={quickCreate.anchor}
-          patients={patients}
-          lang={lang}
-          onClose={onCloseQuickCreate}
-          onCreated={onQuickCreateCreated}
-          onMore={onQuickCreateMore}
-        />
+        <Suspense fallback={null}>
+          <LazyAppointmentQuickCreate
+            key={`${quickCreate.seed.date}-${quickCreate.seed.timeStart}`}
+            seed={quickCreate.seed}
+            anchor={quickCreate.anchor}
+            patients={patients}
+            lang={lang}
+            onClose={onCloseQuickCreate}
+            onCreated={onQuickCreateCreated}
+            onMore={onQuickCreateMore}
+          />
+        </Suspense>
       ) : null}
     </>
   );

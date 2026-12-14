@@ -45,14 +45,7 @@ function FieldLabel({ children }: { children: ReactNode }) {
   );
 }
 
-function SelectField({
-  children,
-  disabled,
-  toolbar = false,
-  label,
-  value,
-  onChange,
-}: {
+function SelectField(props: {
   children: ReactNode;
   disabled?: boolean;
   toolbar?: boolean;
@@ -60,6 +53,8 @@ function SelectField({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const { children, disabled, label, value, onChange } = props;
+  const toolbar = props.toolbar ?? false;
   return (
     <label className={toolbar ? "w-full min-w-0" : "min-w-0"}>
       <FieldLabel>{label}</FieldLabel>
@@ -77,19 +72,15 @@ function SelectField({
   );
 }
 
-function TextFilterField({
-  toolbar = false,
-  label,
-  placeholder,
-  value,
-  onChange,
-}: {
+function TextFilterField(props: {
   toolbar?: boolean;
   label: string;
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
 }) {
+  const { label, placeholder, value, onChange } = props;
+  const toolbar = props.toolbar ?? false;
   return (
     <label className={toolbar ? "w-full min-w-0" : "min-w-0"}>
       <FieldLabel>{label}</FieldLabel>
@@ -104,23 +95,7 @@ function TextFilterField({
   );
 }
 
-export function FiltersBar({
-  forceNonMedical = false,
-  filters,
-  lang,
-  labels,
-  patients,
-  providerOptions,
-  providers,
-  insuranceProviders,
-  taxonomyNodes,
-  specializations,
-  staffRoles,
-  uiText,
-  onFiltersChange,
-  onResetFilters,
-  variant = "grid",
-}: {
+export function FiltersBar(props: {
   forceNonMedical?: boolean;
   filters: ProviderPeopleFilters;
   lang: Lang;
@@ -137,6 +112,23 @@ export function FiltersBar({
   onFiltersChange: (filters: ProviderPeopleFilters) => void;
   onResetFilters?: () => void;
 }) {
+  const {
+    filters,
+    lang,
+    labels,
+    patients,
+    providerOptions,
+    providers,
+    insuranceProviders,
+    taxonomyNodes,
+    specializations,
+    staffRoles,
+    uiText,
+    onFiltersChange,
+    onResetFilters,
+  } = props;
+  const forceNonMedical = props.forceNonMedical ?? false;
+  const variant = props.variant ?? "grid";
   const { buildRoleOptions: buildBoundRoleOptions } = useLanguageBound(
     FILTERS_LANGUAGE_HELPERS,
   );
@@ -147,7 +139,15 @@ export function FiltersBar({
     : filters.providerType;
   const providerLabel = providerCatalogLabel(labels, lang, forceNonMedical);
   const roleOptions = buildBoundRoleOptions(filters, labels, uiText, staffRoles, lang);
-  const selectedTaxonomyNode = taxonomyNodes.find((node) => node.id === filters.taxonomyNodeId);
+  const taxonomyNodeById = useMemo(
+    () => new Map(taxonomyNodes.map((node) => [node.id, node])),
+    [taxonomyNodes],
+  );
+  const providersById = useMemo(
+    () => new Map(providers.map((provider) => [provider.id, provider])),
+    [providers],
+  );
+  const selectedTaxonomyNode = taxonomyNodeById.get(filters.taxonomyNodeId);
   const showClinicalFilters =
     !forceNonMedical && effectiveProviderType !== "non_medical" && filters.personType !== "staff";
   const showPatientFilter = showClinicalFilters;
@@ -165,19 +165,27 @@ export function FiltersBar({
     );
     return providerOptions.filter((option) => matchingProviderIds.has(option.value));
   }, [effectiveProviderType, filters.taxonomyNodeId, providerOptions, providers]);
-  const activeSpecializationOptions = specializations.flatMap((item) => {
-    if (!item.is_active) return [];
-    return [{
-      id: item.id,
-      label: specializationLabelForItem(item, lang),
-      value: item.code || item.name_en,
-    }];
-  });
-  const activeInsuranceProviderOptions = insuranceProviders.flatMap((item) => {
-    const label = item.name.trim();
-    if (!label || item.is_active === false) return [];
-    return [{ id: item.id || label, label, value: label }];
-  });
+  const activeSpecializationOptions = useMemo(
+    () =>
+      specializations.flatMap((item) => {
+        if (!item.is_active) return [];
+        return [{
+          id: item.id,
+          label: specializationLabelForItem(item, lang),
+          value: item.code || item.name_en,
+        }];
+      }),
+    [lang, specializations],
+  );
+  const activeInsuranceProviderOptions = useMemo(
+    () =>
+      insuranceProviders.flatMap((item) => {
+        const label = item.name.trim();
+        if (!label || item.is_active === false) return [];
+        return [{ id: item.id || label, label, value: label }];
+      }),
+    [insuranceProviders],
+  );
   const setFilter = <K extends keyof ProviderPeopleFilters>(
     key: K,
     value: ProviderPeopleFilters[K],
@@ -188,7 +196,7 @@ export function FiltersBar({
     taxonomyNodeId: string,
   ) => {
     if (!providerId || providers.length === 0) return true;
-    const provider = providers.find((item) => item.id === providerId);
+    const provider = providersById.get(providerId);
     if (!provider) return false;
     return (
       (!providerType || provider.provider_type === providerType) &&
@@ -241,7 +249,7 @@ export function FiltersBar({
     onFiltersChange({ ...filters, ...patch });
   };
   const setTaxonomyNode = (value: string) => {
-    const selectedNode = taxonomyNodes.find((node) => node.id === value);
+    const selectedNode = taxonomyNodeById.get(value);
     const nextProviderType: ProviderPeopleFilters["providerType"] =
       forceNonMedical
         ? "non_medical"
@@ -320,7 +328,7 @@ export function FiltersBar({
             <FieldLabel>{labels.providers_category ?? allLabel}</FieldLabel>
             <ProviderTaxonomyCascadeSelect
               value={filters.taxonomyNodeId}
-              nodes={[...taxonomyNodes]}
+              nodes={taxonomyNodes}
               providerType={effectiveProviderType}
               mode="any"
               placeholder={labels.providers_category ?? allLabel}

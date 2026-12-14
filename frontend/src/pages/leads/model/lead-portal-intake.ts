@@ -168,8 +168,11 @@ export function useLeadPortalIntake(
   enabled: boolean,
   onPatientEvent?: (event: RealtimeEvent) => void,
 ) {
-  const [intake, setIntake] = useState<LeadPortalIntake | null>(null);
-  const [error, setError] = useState<unknown>(null);
+  const [state, setState] = useState<{
+    leadId: string;
+    intake: LeadPortalIntake | null;
+    error: unknown;
+  } | null>(null);
   const onPatientEventRef = useRef(onPatientEvent);
   useEffect(() => {
     onPatientEventRef.current = onPatientEvent;
@@ -179,32 +182,79 @@ export function useLeadPortalIntake(
   const reload = useCallback(async () => {
     const request = ++requestRef.current;
     if (!leadId) {
-      setIntake(null);
-      setError(null);
+      setState(null);
       return null;
     }
     try {
       const next = await fetchLeadPortalIntake(leadId);
       if (request !== requestRef.current) return next;
-      setIntake(next);
-      setError(null);
+      setState({ leadId, intake: next, error: null });
       return next;
     } catch (cause) {
-      if (request === requestRef.current) setError(cause);
+      const caught = cause;
+      if (request === requestRef.current) {
+        setState((current) => ({
+          leadId,
+          intake: current?.leadId === leadId ? current.intake : null,
+          error: caught,
+        }));
+      }
       return null;
     }
   }, [leadId]);
 
+  const setIntake = useCallback(
+    (updater: LeadPortalIntake | null | ((current: LeadPortalIntake | null) => LeadPortalIntake | null)) => {
+      if (!leadId) {
+        setState(null);
+        return;
+      }
+      setState((current) => {
+        const previous = current?.leadId === leadId ? current.intake : null;
+        const next = typeof updater === "function" ? updater(previous) : updater;
+        return {
+          leadId,
+          intake: next,
+          error: current?.leadId === leadId ? current.error : null,
+        };
+      });
+    },
+    [leadId],
+  );
+
   useEffect(() => {
-    if (!enabled) return;
-    void reload();
-  }, [enabled, reload]);
+    if (!enabled || !leadId) return;
+    const request = ++requestRef.current;
+    let active = true;
+    void fetchLeadPortalIntake(leadId)
+      .then((next) => {
+        if (active && request === requestRef.current) {
+          setState({ leadId, intake: next, error: null });
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active && request === requestRef.current) {
+          setState((current) => ({
+            leadId,
+            intake: current?.leadId === leadId ? current.intake : null,
+            error: cause,
+          }));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [enabled, leadId]);
 
   useRealtimeSubscription(["lead.portal_updated", "lead.updated"], (event) => {
     if (!enabled || !leadId || event.entity_id !== leadId) return;
     void reload();
     if (isPatientPortalEvent(event)) onPatientEventRef.current?.(event);
   });
+
+  const activeState = enabled && leadId && state?.leadId === leadId ? state : null;
+  const intake = activeState?.intake ?? null;
+  const error = activeState?.error ?? null;
 
   return { intake, reload, setIntake, error };
 }

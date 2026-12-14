@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { Fragment, useEffect, useState, type FormEvent, type ReactNode, type SetStateAction } from "react";
+import { Fragment, Suspense, lazy, useEffect, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { Building2, FilePlus2, ReceiptText, NotebookPen, Banknote, BookMarked, ListOrdered, Calculator, AlertCircle, FileText, LoaderCircle, CalendarRange, Wallet, CircleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { INTERNAL_NOTE_MAX_LENGTH } from "@/lib/internal-note";
 import { agencyServiceNameLabel } from "@/lib/agency-service-labels";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
+import { cachedNumberFormat } from "@/lib/intl-cache";
 import { hasCapability } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { transitLineRebilledWarning } from "@/pages/patients/ui/sections/patient-billing-double-billing";
@@ -64,9 +65,16 @@ import {
   servicePeriodProblemText,
   type ServicePeriodForm,
 } from "../model/document-terms";
-import { CreateCounterpartyInvoiceDialog } from "./create-counterparty-invoice-dialog";
 import { GuardedDateInput } from "./guarded-date-input";
 import { ReleaseDueDateField } from "./release-due-date-field";
+
+const LazyCreateCounterpartyInvoiceDialog = lazy(async () => {
+  const mod = await import("./create-counterparty-invoice-dialog");
+  return { default: mod.CreateCounterpartyInvoiceDialog };
+});
+
+const LINE_NOTES_TEXT_RE = /[\p{L}\p{N}]/u;
+const HTML_TAG_RE = /<[^>]*>/g;
 
 type OutgoingInvoiceMode = "quote" | "counterparty";
 
@@ -93,48 +101,52 @@ type Props = {
   };
 };
 
-export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, optionsError, form, quotes, selectedQuote, onOpenChange, onFormChange, onSubmit, onRetry, onOpenInvoice, counterparty }: Props) {
+export function CreateInvoiceDialog(props: Props) {
+  if (!props.open) return null;
+  return <CreateInvoiceDialogContent {...props} />;
+}
+
+function CreateInvoiceDialogContent({ open, busy, dirty, optionsBusy, error, optionsError, form, quotes, selectedQuote, onOpenChange, onFormChange, onSubmit, onRetry, onOpenInvoice, counterparty }: Props) {
   const { t, lang } = useLang();
   const { user } = useAuth();
   const de = lang === "de";
   const quoteEnabled = counterparty?.quoteEnabled ?? true;
   const counterpartyEnabled = Boolean(counterparty?.enabled);
   const showModeSwitch = quoteEnabled && counterpartyEnabled;
-  const [mode, setMode] = useState<OutgoingInvoiceMode>(quoteEnabled ? "quote" : "counterparty");
+  const [selectedMode, setMode] = useState<OutgoingInvoiceMode>(quoteEnabled ? "quote" : "counterparty");
+  const mode: OutgoingInvoiceMode = showModeSwitch ? selectedMode : quoteEnabled ? "quote" : "counterparty";
   const [counterpartyBusy, setCounterpartyBusy] = useState(false);
   const [counterpartyDirty, setCounterpartyDirty] = useState(false);
-
-  useEffect(() => {
-    if (open) {
-      setMode(quoteEnabled ? "quote" : "counterparty");
-      setCounterpartyBusy(false);
-      setCounterpartyDirty(false);
-    }
-  }, [open, quoteEnabled]);
 
   const activeBusy = mode === "counterparty" ? counterpartyBusy : busy;
   const money = (value: unknown) => formatCurrency(value, lang, selectedQuote?.currency);
   const orderId = selectedQuote?.order_id ?? "";
   const formBusy = busy;
 
+  const onRetryRef = useRef(onRetry);
+  const langRef = useRef({ lang, de });
   useEffect(() => {
-    if (!open) return;
-    const refresh = () => onRetry();
+    onRetryRef.current = onRetry;
+    langRef.current = { lang, de };
+  }, [onRetry, lang, de]);
+
+  useEffect(() => {
+    const refresh = () => onRetryRef.current();
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [open, onRetry]);
+  }, []);
 
   const [heldQuote, setHeldQuote] = useState<{ quoteNumber: string; draftId: string; invoiceType: InvoiceType } | null>(null);
-  useEffect(() => {
-    if (!open || optionsBusy || optionsError || !selectedQuote || isQuoteAvailableForInvoice(selectedQuote, form.invoiceType)) return;
-    const draft = quoteHeldByDraft(selectedQuote, form.invoiceType);
-    setHeldQuote(draft ? { quoteNumber: selectedQuote.quote_number, draftId: draft.id, invoiceType: form.invoiceType } : null);
-    onFormChange((current) => ({ ...current, quoteId: "", selectedLineIndexes: [], lineQuantities: {}, lineComments: {}, orderServiceQuantities: {} }));
-  }, [open, optionsBusy, optionsError, selectedQuote, form.invoiceType, onFormChange]);
-  useEffect(() => {
-    if (!open) setHeldQuote(null);
-  }, [open]);
-  const heldNotice = open && !selectedQuote && heldQuote?.invoiceType === form.invoiceType ? heldQuote : null;
+  const unavailableSelectedDraft =
+    !optionsBusy && !optionsError && selectedQuote && !isQuoteAvailableForInvoice(selectedQuote, form.invoiceType)
+      ? quoteHeldByDraft(selectedQuote, form.invoiceType)
+      : null;
+  const heldNotice =
+    unavailableSelectedDraft && selectedQuote
+      ? { quoteNumber: selectedQuote.quote_number, draftId: unavailableSelectedDraft.id, invoiceType: form.invoiceType }
+      : !selectedQuote && heldQuote?.invoiceType === form.invoiceType
+        ? heldQuote
+        : null;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -148,24 +160,25 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
   const prepaymentBlocked = prepaymentExceedsUnbilledQuote(selectedQuote);
   const prepaymentMode = prepaymentBasis && requiredPrepayment != null;
   const previewQuoteId = prepaymentMode ? selectedQuote?.id ?? "" : "";
-  const [preview, setPreview] = useState<{ quoteId: string; data?: PrepaymentAdvancePreview; error?: string } | null>(null);
+  const previewKey = previewQuoteId ? `${previewQuoteId}:${requiredPrepayment ?? ""}` : "";
+  const [preview, setPreview] = useState<{ key: string; data?: PrepaymentAdvancePreview; error?: string } | null>(null);
   useEffect(() => {
-    if (!open || !previewQuoteId) return;
+    if (!previewKey) return;
     let cancelled = false;
-    setPreview({ quoteId: previewQuoteId });
     fetchPrepaymentAdvancePreview(previewQuoteId)
-      .then((data) => { if (!cancelled) setPreview({ quoteId: previewQuoteId, data }); })
+      .then((data) => { if (!cancelled) setPreview({ key: previewKey, data }); })
       .catch((error: unknown) => {
         if (!cancelled) {
+          const { lang: currentLang, de: currentDe } = langRef.current;
           setPreview({
-            quoteId: previewQuoteId,
-            error: localizeInvoiceError(error, lang, de ? "Vorschau nicht verfügbar." : "Предпросмотр недоступен."),
+            key: previewKey,
+            error: localizeInvoiceError(error, currentLang, currentDe ? "Vorschau nicht verfügbar." : "Предпросмотр недоступен."),
           });
         }
       });
     return () => { cancelled = true; };
-  }, [open, previewQuoteId, requiredPrepayment, lang, de]);
-  const currentPreview = preview && preview.quoteId === previewQuoteId ? preview : null;
+  }, [previewKey, previewQuoteId]);
+  const currentPreview = preview && preview.key === previewKey ? preview : null;
   const prepaymentSplit = prepaymentMode && currentPreview?.data
     ? {
         lines: currentPreview.data.lines.map((line) => ({
@@ -240,16 +253,16 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
         ? "Kostenvoranschlag veraltet: Konditionen einer Position wurden geändert — erstellen Sie eine neue Version von KV/EA."
         : "Смета устарела: условия позиции изменены — создайте новую версию КВ/ЕА.")
     : null;
-  const footerMessage = error || optionsError || previewError || (selectedQuote && termsProblem ? termsProblem : null) || (selectedQuote ? termsOutdatedMessage : null) || (selectedQuote && !selectionValid && !(prepaymentMode && !prepaymentSplit)
+  const footerMessage = error || optionsError || previewError || (selectedQuote && termsProblem ? termsProblem : null) || (selectedQuote ? termsOutdatedMessage : null) || (heldNotice
+    ? (de
+        ? `${heldNotice.quoteNumber}: Die Positionen sind in einem Rechnungsentwurf. Entwurf ausstellen oder löschen.`
+        : `${heldNotice.quoteNumber}: позиции в черновике счёта. Выставьте или удалите черновик.`)
+    : null) || (selectedQuote && !selectionValid && !(prepaymentMode && !prepaymentSplit)
     ? overOpenAdvance
       ? (de
           ? `Die offene Vorauszahlungsrechnung fordert bereits ${money(interimLimit.openAdvance)} für dieses Angebot. Diese Zwischenrechnung darf höchstens ${money(interimLimit.maxGross)} betragen.`
           : `Неоплаченный счёт на предоплату уже требует ${money(interimLimit.openAdvance)} по этому предложению. Этот промежуточный счёт — не больше ${money(interimLimit.maxGross)}.`)
       : (de ? "Prüfen Sie die ausgewählten Positionen und Mengen." : "Проверьте выбранные позиции и количество.")
-    : null) || (heldNotice
-    ? (de
-        ? `${heldNotice.quoteNumber}: Die Positionen sind in einem Rechnungsentwurf. Entwurf ausstellen oder löschen.`
-        : `${heldNotice.quoteNumber}: позиции в черновике счёта. Выставьте или удалите черновик.`)
     : null);
   const footerError = Boolean(error || optionsError || previewError);
   const selectedTransitLines = prepaymentMode
@@ -305,7 +318,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
               value={raw}
               className={invoiceLineQuantityInputClass}
               onChange={(event) => onFormChange((current) => ({ ...current, orderServiceQuantities: { ...(current.orderServiceQuantities ?? {}), [extra.order_leistung_id]: event.target.value } }))} />
-            <p>{availableLabel}: {Number(extra.quantity).toLocaleString("de-DE", { maximumFractionDigits: 4 })}</p>
+            <p>{availableLabel}: {cachedNumberFormat("de-DE", { maximumFractionDigits: 4 }).format(Number(extra.quantity))}</p>
           </>
         )}
         amount={<InvoiceLineAmount gross={amounts.gross} net={amounts.net}
@@ -316,7 +329,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
         {rest > 0 ? (
           <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="invoice-interim-extra-rest">
             <span className="text-muted-foreground">
-              {de ? "Rest" : "Остаток"} <span className="font-mono tabular-nums">{rest.toLocaleString(de ? "de-DE" : "ru-RU", { maximumFractionDigits: 4 })}</span>:
+              {de ? "Rest" : "Остаток"} <span className="font-mono tabular-nums">{cachedNumberFormat(de ? "de-DE" : "ru-RU", { maximumFractionDigits: 4 }).format(rest)}</span>:
             </span>
             <div role="radiogroup" aria-label={de ? "Rest" : "Остаток"} className="inline-flex rounded-md border border-border/70 p-0.5">
               {(["open", "not_billable"] as const).map((choice) => (
@@ -371,7 +384,11 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                     aria-selected={mode === "quote"}
                     data-testid="outgoing-invoice-mode-quote"
                     disabled={activeBusy}
-                    onClick={() => setMode("quote")}
+                    onClick={() => {
+                      setMode("quote");
+                      setCounterpartyBusy(false);
+                      setCounterpartyDirty(false);
+                    }}
                     className={cn(
                       "inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
                       mode === "quote"
@@ -406,16 +423,24 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
           </div>
         </DialogHeader>
         {mode === "counterparty" && counterpartyEnabled && counterparty ? (
-          <CreateCounterpartyInvoiceDialog
-            embedded
-            open={open && mode === "counterparty"}
-            onOpenChange={onOpenChange}
-            lang={lang}
-            canLinkOrder={counterparty.canLinkOrder}
-            onBusyChange={setCounterpartyBusy}
-            onDirtyChange={setCounterpartyDirty}
-            onCreated={counterparty.onCreated}
-          />
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center p-8">
+                <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
+              </div>
+            }
+          >
+            <LazyCreateCounterpartyInvoiceDialog
+              embedded
+              open={open && mode === "counterparty"}
+              onOpenChange={onOpenChange}
+              lang={lang}
+              canLinkOrder={counterparty.canLinkOrder}
+              onBusyChange={setCounterpartyBusy}
+              onDirtyChange={setCounterpartyDirty}
+              onCreated={counterparty.onCreated}
+            />
+          </Suspense>
         ) : (
         <form className="flex min-h-0 flex-1 flex-col" onSubmit={handleSubmit}>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-muted">
@@ -464,6 +489,12 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                       value={form.invoiceType}
                       onChange={(event) => {
                         const invoiceType = event.target.value as InvoiceType;
+                        if (selectedQuote && !optionsBusy && !optionsError && !isQuoteAvailableForInvoice(selectedQuote, invoiceType)) {
+                          const draft = quoteHeldByDraft(selectedQuote, invoiceType);
+                          setHeldQuote(draft ? { quoteNumber: selectedQuote.quote_number, draftId: draft.id, invoiceType } : null);
+                          onFormChange((current) => ({ ...current, invoiceType, quoteId: "", selectedLineIndexes: [], lineQuantities: {}, lineComments: {}, orderServiceQuantities: {} }));
+                          return;
+                        }
                         onFormChange((current) => ({ ...current, invoiceType, ...createInvoiceLineSelection(lines, invoiceType, extras) }));
                       }}
                       className={selectClass}
@@ -660,14 +691,15 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                   ) : (
                     <div className="divide-y divide-border">
                       {lines.map((line, index) => {
+                        const lineKey = String(index);
                         const selected = selectedLineIndexSet.has(index);
                         const available = invoiceLineQuantityAvailable(line, form.invoiceType);
-                        const quantity = Number(form.lineQuantities[String(index)]);
+                        const quantity = Number(form.lineQuantities[lineKey]);
                         const invalid = selected && (!Number.isFinite(quantity) || quantity <= 0 || quantity > available);
-                        const availableText = available.toLocaleString("de-DE", { maximumFractionDigits: 4 });
+                        const availableText = cachedNumberFormat("de-DE", { maximumFractionDigits: 4 }).format(available);
                         const name = agencyServiceNameLabel(undefined, line.description, t);
                         const notes = line.notes?.trim();
-                        const hasNotes = /[\p{L}\p{N}]/u.test(notes?.replace(/<[^>]*>/g, "") ?? "");
+                        const hasNotes = LINE_NOTES_TEXT_RE.test(notes?.replace(HTML_TAG_RE, "") ?? "");
                         const amounts = selected ? invoiceSelectionLineAmounts(line, quantity) : null;
                         return (
                           <Fragment key={`${selectedQuote.id}-${index}`}>
@@ -683,7 +715,7 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                             )}
                             pills={{
                               unitPrice: line.unit_price, vatRate: line.vat_rate, discountPercent: line.discount_percent,
-                              origin: { kind: "estimate", quantity: Number(line.quantity).toLocaleString("de-DE", { maximumFractionDigits: 4 }) },
+                              origin: { kind: "estimate", quantity: cachedNumberFormat("de-DE", { maximumFractionDigits: 4 }).format(Number(line.quantity)) },
                               money,
                             }}
                             details={hasNotes && notes !== line.description.trim() ? (
@@ -697,18 +729,18 @@ export function CreateInvoiceDialog({ open, busy, dirty, optionsBusy, error, opt
                                 <Input type="number" required min="0.01" step="0.01" max={String(available)}
                                   disabled={busy || !selected || available <= 0}
                                   aria-label={`${quantityLabel}: ${name}`} aria-invalid={invalid || undefined}
-                                  value={form.lineQuantities[String(index)] ?? ""}
+                                  value={form.lineQuantities[lineKey] ?? ""}
                                   className={invoiceLineQuantityInputClass}
-                                  onChange={(event) => onFormChange((current) => ({ ...current, lineQuantities: { ...current.lineQuantities, [String(index)]: event.target.value } }))} />
+                                  onChange={(event) => onFormChange((current) => ({ ...current, lineQuantities: { ...current.lineQuantities, [lineKey]: event.target.value } }))} />
                                 <p>{availableLabel}: {availableText}</p>
                               </>
                             )}
                             amount={<InvoiceLineAmount gross={amounts?.gross ?? 0} net={amounts?.net ?? 0}
                               discount={amounts ? invoiceLineDiscountAmount(quantity, line.unit_price, amounts.net) : 0} money={money} />}
                             remark={selected ? {
-                              value: form.lineComments[String(index)] ?? "",
+                              value: form.lineComments[lineKey] ?? "",
                               busy,
-                              onChange: (value) => onFormChange((current) => ({ ...current, lineComments: { ...current.lineComments, [String(index)]: value } })),
+                              onChange: (value) => onFormChange((current) => ({ ...current, lineComments: { ...current.lineComments, [lineKey]: value } })),
                             } : null}>
                             {available <= 0 ? <StatusChip role="status" tone="warning" className="flex items-start"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>{lineBlockedText(line, form.invoiceType, de) ?? (isQuoteLineInDraft(selectedQuote, index)
                               ? (de ? "Im Rechnungsentwurf" : "В черновике счёта")

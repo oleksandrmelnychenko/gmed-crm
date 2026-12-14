@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -115,7 +115,7 @@ export function LeadWorkflowActionCard({
   );
 }
 
-export function LeadAttachmentsList({
+export const LeadAttachmentsList = memo(function LeadAttachmentsList({
   attachments,
   lang,
   t,
@@ -137,7 +137,7 @@ export function LeadAttachmentsList({
         return (
           <li
             key={file.id}
-            className="flex items-center justify-between rounded-xl border border-border bg-muted px-3 py-2 text-sm"
+            className="flex items-center justify-between rounded-xl border border-border bg-muted px-3 py-2 text-sm [content-visibility:auto] [contain-intrinsic-size:auto_56px]"
           >
             <div>
               <div className="font-medium text-foreground">{file.file_name}</div>
@@ -162,4 +162,4 @@ export function LeadAttachmentsList({
       })}
     </ul>
   );
-}
+});

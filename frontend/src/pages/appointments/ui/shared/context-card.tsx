@@ -4,13 +4,14 @@ export function ContextCard({
   label,
   value,
   meta,
-  variant = "default",
+  variant: variantProp,
 }: {
   label: string;
   value: string;
   meta: string;
   variant?: "default" | "snapshot";
 }) {
+  const variant = variantProp ?? "default";
   const isSnapshot = variant === "snapshot";
   return (
     <div

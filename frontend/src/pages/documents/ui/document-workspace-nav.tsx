@@ -19,13 +19,12 @@ type WorkspaceItem = {
   icon: LucideIcon;
 };
 
-export function DocumentWorkspaceNav({
-  showTranslationQueue = true,
-  showIntakeQueue = true,
-}: {
+export function DocumentWorkspaceNav(props: {
   showTranslationQueue?: boolean;
   showIntakeQueue?: boolean;
 }) {
+  const showTranslationQueue = props.showTranslationQueue ?? true;
+  const showIntakeQueue = props.showIntakeQueue ?? true;
   const { pathname } = useLocation();
   const { t } = useLang();
 

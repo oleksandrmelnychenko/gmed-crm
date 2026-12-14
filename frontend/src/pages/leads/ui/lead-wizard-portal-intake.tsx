@@ -38,13 +38,16 @@ type Step1PortalState = {
 
 const Step1PortalContext = createContext<Step1PortalState | null>(null);
 
+const EMPTY_FILLED_DRAFT_KEYS: readonly string[] = [];
+const DEFAULT_PENDING_MISSING: ReadonlyArray<"birthDate" | "legalSex"> = ["birthDate", "legalSex"];
+
 export function Step1PortalProvider({
   mode,
   intake,
   errorIdByDraftKey,
   patientFilledKeys,
   portalFieldByDraftKey,
-  filledDraftKeys = [],
+  filledDraftKeys: filledDraftKeysProp,
   tx,
   children,
 }: {
@@ -57,6 +60,7 @@ export function Step1PortalProvider({
   tx: Tx;
   children: ReactNode;
 }) {
+  const filledDraftKeys = filledDraftKeysProp ?? EMPTY_FILLED_DRAFT_KEYS;
   const filledKey = filledDraftKeys.join("|");
   const value = useMemo<Step1PortalState>(() => {
     const markerByErrorId = new Map<string, PatientFieldMarker>();
@@ -101,7 +105,8 @@ export function useStep1PortalField(errorId?: string, portalField?: string) {
   return { patientFills, filled, marker, tx: state.tx };
 }
 
-export function Step1PortalFieldNote({ errorId, portalField, compact = false }: { errorId?: string; portalField?: string; compact?: boolean }) {
+export function Step1PortalFieldNote({ errorId, portalField, compact: compactProp }: { errorId?: string; portalField?: string; compact?: boolean }) {
+  const compact = compactProp ?? false;
   const { patientFills, filled, marker, tx } = useStep1PortalField(errorId, portalField);
   const hint = patientFills && !marker && !filled;
   if (!tx || (!hint && !marker)) return null;
@@ -125,7 +130,8 @@ export function useMarkerKind(key: string | undefined): PatientFieldMarker["acce
   return kind === "self" || kind === "guardian" || kind === "staff" ? kind : null;
 }
 
-export function PatientFieldBadge({ marker: given, markerKey, tx, compact = false }: { marker: PatientFieldMarker; markerKey?: string; tx: Tx; compact?: boolean }) {
+export function PatientFieldBadge({ marker: given, markerKey, tx, compact: compactProp }: { marker: PatientFieldMarker; markerKey?: string; tx: Tx; compact?: boolean }) {
+  const compact = compactProp ?? false;
   const kindOfKey = useMarkerKind(markerKey);
   const marker = given.access_kind ? given : { ...given, access_kind: kindOfKey };
   const source = marker.access_kind === "staff" ? tx("внёс сотрудник", "von Mitarbeitenden") : tx("от пациента", "vom Patienten");
@@ -167,7 +173,7 @@ export function PatientFieldBadge({ marker: given, markerKey, tx, compact = fals
 export function Step1FillModeSwitch({
   mode,
   onChange,
-  disabled = false,
+  disabled: disabledProp,
   tx,
 }: {
   mode: Step1FillMode;
@@ -175,6 +181,7 @@ export function Step1FillModeSwitch({
   disabled?: boolean;
   tx: Tx;
 }) {
+  const disabled = disabledProp ?? false;
   const options: Array<{ value: Step1FillMode; label: string; icon: typeof BriefcaseBusiness }> = [
     { value: "staff", label: tx("Заполняю сам", "Ich fülle aus"), icon: BriefcaseBusiness },
     { value: "patient", label: tx("Заполнит пациент", "Patient füllt aus"), icon: Smartphone },
@@ -277,18 +284,18 @@ export const PENDING_BIRTH_DATE_ID = "lead-wizard-pending-birth-date";
 export function PatientDataPendingNotice({
   onOpenStep1,
   tx,
-  missing = ["birthDate", "legalSex"],
-  patientCanFill = true,
-  legalSex = "",
+  missing: missingProp,
+  patientCanFill: patientCanFillProp,
+  legalSex: legalSexProp,
   onLegalSexChange,
-  birthDate = "",
+  birthDate: birthDateProp,
   onBirthDateChange,
   onBirthDateBlur,
   onBirthDatePickerValidation,
   birthDateError,
   birthDateMin,
   birthDateMax,
-  disabled = false,
+  disabled: disabledProp,
 }: {
   onOpenStep1: () => void;
   tx: Tx;
@@ -305,6 +312,11 @@ export function PatientDataPendingNotice({
   birthDateMax?: string;
   disabled?: boolean;
 }) {
+  const missing = missingProp ?? DEFAULT_PENDING_MISSING;
+  const patientCanFill = patientCanFillProp ?? true;
+  const legalSex = legalSexProp ?? "";
+  const birthDate = birthDateProp ?? "";
+  const disabled = disabledProp ?? false;
   const needsBirthDate = missing.includes("birthDate");
   const needsLegalSex = missing.includes("legalSex");
   const what = needsBirthDate && needsLegalSex

@@ -70,6 +70,10 @@ export const PERSONAL_FIELDS: PersonalField[] = [
   "insurance_covers_germany",
 ];
 
+const PERSONAL_FIELD_SET: ReadonlySet<string> = new Set(PERSONAL_FIELDS);
+const WHITESPACE_RE = /\s+/g;
+const GERMAN_ZIP_RE = /^\d{5}$/;
+
 export function draftFromPersonalData(data: LeadRequestPersonalData): PersonalDraft {
   return {
     first_name: data.first_name ?? "",
@@ -113,7 +117,7 @@ export function withInsuranceAnswer(draft: PersonalDraft, answer: string): Perso
 
 function normalized(field: PersonalField, draft: PersonalDraft): string {
   const value = draft[field];
-  return Array.isArray(value) ? value.join(",") : value.trim().replace(/\s+/g, " ");
+  return Array.isArray(value) ? value.join(",") : value.trim().replace(WHITESPACE_RE, " ");
 }
 
 export type RejectedValue = { field: PersonalField; value: string };
@@ -136,7 +140,7 @@ export function personalDataPatch(
 }
 
 export function rejectedValue(field: string, draft: PersonalDraft): RejectedValue | null {
-  if (!PERSONAL_FIELDS.includes(field as PersonalField)) return null;
+  if (!PERSONAL_FIELD_SET.has(field)) return null;
   return { field: field as PersonalField, value: normalized(field as PersonalField, draft) };
 }
 
@@ -158,7 +162,7 @@ export function insuranceDetailsMissing(data: {
 
 export function germanZipRefused(draft: Pick<PersonalDraft, "country" | "zip_code">): boolean {
   const zip = draft.zip_code.trim();
-  return draft.country === "DE" && zip !== "" && !/^\d{5}$/.test(zip);
+  return draft.country === "DE" && zip !== "" && !GERMAN_ZIP_RE.test(zip);
 }
 
 export const PAYER_BORN_AFTER_PATIENT = "payer_born_after_patient";
@@ -310,7 +314,7 @@ function booleanFromAnswer(answer: string): boolean | null {
 }
 
 function oneLine(value: string | null | undefined): string {
-  return (value ?? "").trim().replace(/\s+/g, " ");
+  return (value ?? "").trim().replace(WHITESPACE_RE, " ");
 }
 
 export function knowsPayerType(request: Pick<LeadRequest, "payer" | "payer_self_template">): boolean {
@@ -737,6 +741,7 @@ export function payerAnswerSavable(saved: PayerDraft, draft: PayerDraft, typed =
 }
 
 export const LEGAL_QUESTIONS = ["pep_self", "pep_related", "sanctions_links"] as const;
+const LEGAL_QUESTION_SET: ReadonlySet<string> = new Set(LEGAL_QUESTIONS);
 
 export type LegalQuestion = (typeof LEGAL_QUESTIONS)[number];
 
@@ -811,6 +816,7 @@ export const IDENTIFICATION_FIELDS: IdentificationField[] = [
   "sanctions_link_since_extent",
   "request_reason",
 ];
+const IDENTIFICATION_FIELD_SET: ReadonlySet<string> = new Set(IDENTIFICATION_FIELDS);
 
 export const CONTACT_CHANNELS = ["email", "phone", "messenger"] as const;
 
@@ -915,7 +921,7 @@ export function identificationPatch(
     if (rejected[field] === next) continue;
     if (field === "contact_channels") patch[field] = contactChannels(draft.contact_channels);
     else if (field === "former_citizenships") patch[field] = countryCodes(draft.former_citizenships);
-    else if ((LEGAL_QUESTIONS as readonly string[]).includes(field)) patch[field] = booleanFromAnswer(next);
+    else if (LEGAL_QUESTION_SET.has(field)) patch[field] = booleanFromAnswer(next);
     else patch[field] = next;
   }
   return patch;
@@ -926,7 +932,7 @@ export function withRejectedIdentification(
   field: string,
   draft: IdentificationDraft,
 ): RejectedIdentification | null {
-  if (!IDENTIFICATION_FIELDS.includes(field as IdentificationField)) return null;
+  if (!IDENTIFICATION_FIELD_SET.has(field)) return null;
   const key = field as IdentificationField;
   return { ...rejected, [key]: identificationValue(key, draft) };
 }

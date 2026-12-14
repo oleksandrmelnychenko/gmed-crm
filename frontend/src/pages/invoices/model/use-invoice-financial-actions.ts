@@ -23,6 +23,7 @@ import {
   reverseInvoicePayment,
   reverseInvoiceRefund,
 } from "../data/invoice-api";
+import { runAsyncAction } from "./async-action";
 import {
   creditNoteLimit,
   creditNoteSelectionPayload,
@@ -53,6 +54,8 @@ import {
   type PaymentSplitValues,
 } from "./payment-split";
 import type { InvoiceItem } from "./types";
+
+const EMPTY_PAYMENT_ACCOUNTS: CompanyFinancialAccount[] = [];
 
 type UseInvoiceFinancialActionsParams = {
   detail: InvoiceItem | null;
@@ -90,7 +93,10 @@ export function useInvoiceFinancialActions({
     newPaymentDraft(undefined),
   );
   const paymentForm = paymentDraft.draft;
-  const [paymentAccounts, setPaymentAccounts] = useState<CompanyFinancialAccount[]>([]);
+  const [loadedPaymentAccounts, setLoadedPaymentAccounts] = useState<{
+    currency: string;
+    items: CompanyFinancialAccount[];
+  } | null>(null);
   const [pickedPaymentAccountId, setPickedPaymentAccountId] = useState("");
   const [paymentSplit, setPaymentSplit] = useState<PaymentSplitValues | null>(null);
   const [paymentBusy, setPaymentBusy] = useState(false);
@@ -145,53 +151,96 @@ export function useInvoiceFinancialActions({
   const [reversingRefundId, setReversingRefundId] = useState("");
   const [refundReversalReason, setRefundReversalReason] = useState("");
 
-  useEffect(() => {
-    const firstAvailable = creditablePrepayments(detail?.available_prepayments)[0];
-    const prefilled: InvoicePrepaymentDraft = {
-      invoiceId: firstAvailable?.invoice_id ?? "",
-      amount: firstAvailable
-        ? cappedPrepaymentAmount(firstAvailable.available_amount, detail?.balance_due)
-        : "",
-    };
-    setPrepaymentInvoiceId(prefilled.invoiceId);
-    setPrepaymentAmount(prefilled.amount);
-    setPrepaymentBaseline(prefilled);
-    setPrepaymentRequestId(crypto.randomUUID());
-    setPrepaymentError(null);
-    setAdvanceRestError(null);
-  }, [detail?.id, detail?.available_prepayments]);
+  const syncedDetailRef = useRef<{
+    id: string | undefined;
+    availablePrepayments: InvoiceItem["available_prepayments"];
+    balanceDue: InvoiceItem["balance_due"];
+  }>({
+    id: undefined,
+    availablePrepayments: undefined,
+    balanceDue: undefined,
+  });
 
-  useEffect(() => {
-    setCreditNoteNotice(null);
-  }, [detail?.id]);
+  const syncForDetail = useCallback(
+    (nextDetail: InvoiceItem | null) => {
+      const prev = syncedDetailRef.current;
+      const nextId = nextDetail?.id;
+      const nextPrepayments = nextDetail?.available_prepayments;
+      const nextBalanceDue = nextDetail?.balance_due;
 
-  useEffect(() => {
-    resetPaymentForm(newPaymentDraft(detail?.balance_due));
-    setPickedPaymentAccountId("");
-    setPaymentSplit(null);
-    setPaymentError(null);
-    setReversingPaymentId("");
-    setReversalNote("");
-  }, [detail?.id, detail?.balance_due, resetPaymentForm]);
+      if (
+        prev.id !== nextId ||
+        prev.availablePrepayments !== nextPrepayments ||
+        prev.balanceDue !== nextBalanceDue
+      ) {
+        if (prev.id !== nextId || prev.availablePrepayments !== nextPrepayments) {
+          const firstAvailable = creditablePrepayments(nextPrepayments)[0];
+          const prefilled: InvoicePrepaymentDraft = {
+            invoiceId: firstAvailable?.invoice_id ?? "",
+            amount: firstAvailable
+              ? cappedPrepaymentAmount(firstAvailable.available_amount, nextBalanceDue)
+              : "",
+          };
+          setPrepaymentInvoiceId(prefilled.invoiceId);
+          setPrepaymentAmount(prefilled.amount);
+          setPrepaymentBaseline(prefilled);
+          setPrepaymentRequestId(crypto.randomUUID());
+          setPrepaymentError(null);
+          setAdvanceRestError(null);
+        }
+
+        if (prev.id !== nextId) {
+          setCreditNoteNotice(null);
+        }
+
+        if (prev.id !== nextId || prev.balanceDue !== nextBalanceDue) {
+          resetPaymentForm(newPaymentDraft(nextBalanceDue));
+          setPickedPaymentAccountId("");
+          setPaymentSplit(null);
+          setPaymentError(null);
+          setReversingPaymentId("");
+          setReversalNote("");
+        }
+
+        syncedDetailRef.current = {
+          id: nextId,
+          availablePrepayments: nextPrepayments,
+          balanceDue: nextBalanceDue,
+        };
+      }
+    },
+    [resetPaymentForm],
+  );
 
   const paymentAccountCurrency = detail?.currency;
   useEffect(() => {
-    if (!paymentAccountCurrency || !canManage) {
-      setPaymentAccounts([]);
-      return;
-    }
+    if (!paymentAccountCurrency || !canManage) return;
     let active = true;
     void fetchCompanyFinancialAccounts(paymentAccountCurrency, true)
       .then((payload) => {
-        if (active) setPaymentAccounts(payload.items ?? []);
+        if (active) {
+          setLoadedPaymentAccounts({
+            currency: paymentAccountCurrency,
+            items: payload.items ?? [],
+          });
+        }
       })
       .catch(() => {
-        if (active) setPaymentAccounts([]);
+        if (active) {
+          setLoadedPaymentAccounts({ currency: paymentAccountCurrency, items: [] });
+        }
       });
     return () => {
       active = false;
     };
   }, [paymentAccountCurrency, canManage]);
+
+  const paymentAccounts =
+    paymentAccountCurrency &&
+    canManage &&
+    loadedPaymentAccounts?.currency === paymentAccountCurrency
+      ? loadedPaymentAccounts.items
+      : EMPTY_PAYMENT_ACCOUNTS;
 
   const resetDetailTransactionForms = useCallback(() => {
     setCreditNoteError(null);
@@ -219,21 +268,24 @@ export function useInvoiceFinancialActions({
     prepaymentInFlight.current = true;
     setPrepaymentBusy(true);
     setPrepaymentError(null);
-    try {
-      const updated = await applyInvoicePrepayment(detail.id, {
-        request_id: prepaymentRequestId,
-        advance_invoice_id: prepaymentInvoiceId,
-        amount_gross: parseMoneyInput(prepaymentAmount),
-      });
-      onDetailUpdated(updated);
-      setPrepaymentRequestId(crypto.randomUUID());
-      onReload();
-    } catch (error) {
-      setPrepaymentError(localizeInvoiceError(error, lang, t.common_error));
-    } finally {
-      prepaymentInFlight.current = false;
-      setPrepaymentBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        const updated = await applyInvoicePrepayment(detail.id, {
+          request_id: prepaymentRequestId,
+          advance_invoice_id: prepaymentInvoiceId,
+          amount_gross: parseMoneyInput(prepaymentAmount),
+        });
+        syncForDetail(updated);
+        onDetailUpdated(updated);
+        setPrepaymentRequestId(crypto.randomUUID());
+        onReload();
+      },
+      (error) => setPrepaymentError(localizeInvoiceError(error, lang, t.common_error)),
+      () => {
+        prepaymentInFlight.current = false;
+        setPrepaymentBusy(false);
+      },
+    );
   }
 
   async function handleReleasePrepayment(allocationId: string) {
@@ -241,16 +293,19 @@ export function useInvoiceFinancialActions({
     prepaymentInFlight.current = true;
     setPrepaymentBusy(true);
     setPrepaymentError(null);
-    try {
-      const updated = await releaseInvoicePrepayment(detail.id, allocationId);
-      onDetailUpdated(updated);
-      onReload();
-    } catch (error) {
-      setPrepaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
-    } finally {
-      prepaymentInFlight.current = false;
-      setPrepaymentBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        const updated = await releaseInvoicePrepayment(detail.id, allocationId);
+        syncForDetail(updated);
+        onDetailUpdated(updated);
+        onReload();
+      },
+      (error) => setPrepaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency)),
+      () => {
+        prepaymentInFlight.current = false;
+        setPrepaymentBusy(false);
+      },
+    );
   }
 
   async function handleCloseAdvanceRest() {
@@ -258,15 +313,17 @@ export function useInvoiceFinancialActions({
     advanceRestInFlight.current = true;
     setAdvanceRestBusy(true);
     setAdvanceRestError(null);
-    try {
-      await closeAdvanceRest(detail.id);
-      onReload();
-    } catch (error) {
-      setAdvanceRestError(localizeInvoiceError(error, lang, t.common_error));
-    } finally {
-      advanceRestInFlight.current = false;
-      setAdvanceRestBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await closeAdvanceRest(detail.id);
+        onReload();
+      },
+      (error) => setAdvanceRestError(localizeInvoiceError(error, lang, t.common_error)),
+      () => {
+        advanceRestInFlight.current = false;
+        setAdvanceRestBusy(false);
+      },
+    );
   }
 
   const paymentSplitShown = Boolean(
@@ -308,42 +365,46 @@ export function useInvoiceFinancialActions({
     paymentInFlight.current = true;
     setPaymentBusy(true);
     setPaymentError(null);
-    try {
-      await createInvoicePayment(detail.id, {
-        request_id: paymentForm.requestId,
-        amount_gross: parseMoneyInput(paymentForm.amountGross),
-        payment_method: paymentForm.paymentMethod,
-        payment_reference: paymentForm.paymentReference.trim() || null,
-        received_on: paymentForm.receivedOn,
-        note: paymentForm.note.trim() || null,
-        payer_name: paymentForm.payerName.trim() || null,
-        accept_overpayment:
-          overpaymentConfirmed(overpaymentAcceptedFor, paymentForm.amountGross) &&
-          paymentOverpayment(paymentForm.amountGross, detail.balance_due) > 0,
-        ...(paymentSplitShown && paymentSplit
-          ? {
-              category_split: paymentSplitPayload(
-                detail.advance_categories?.categories,
-                paymentSplit,
-              ),
-            }
-          : {}),
-        ...(paymentAccountId ? { financial_account_id: paymentAccountId } : {}),
-      });
-      setPaymentSplit(null);
-      setPickedPaymentAccountId("");
-      resetPaymentForm(newPaymentDraft(undefined));
-      setOverpaymentAcceptedFor(null);
-      onReload();
-    } catch (error) {
-      setPaymentError(
-        localizeReceiptAccountError(error, lang) ??
-          localizeInvoiceError(error, lang, t.common_error, detail.currency),
-      );
-    } finally {
-      paymentInFlight.current = false;
-      setPaymentBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await createInvoicePayment(detail.id, {
+          request_id: paymentForm.requestId,
+          amount_gross: parseMoneyInput(paymentForm.amountGross),
+          payment_method: paymentForm.paymentMethod,
+          payment_reference: paymentForm.paymentReference.trim() || null,
+          received_on: paymentForm.receivedOn,
+          note: paymentForm.note.trim() || null,
+          payer_name: paymentForm.payerName.trim() || null,
+          accept_overpayment:
+            overpaymentConfirmed(overpaymentAcceptedFor, paymentForm.amountGross) &&
+            paymentOverpayment(paymentForm.amountGross, detail.balance_due) > 0,
+          ...(paymentSplitShown && paymentSplit
+            ? {
+                category_split: paymentSplitPayload(
+                  detail.advance_categories?.categories,
+                  paymentSplit,
+                ),
+              }
+            : {}),
+          ...(paymentAccountId ? { financial_account_id: paymentAccountId } : {}),
+        });
+        setPaymentSplit(null);
+        setPickedPaymentAccountId("");
+        resetPaymentForm(newPaymentDraft(undefined));
+        setOverpaymentAcceptedFor(null);
+        onReload();
+      },
+      (error) => {
+        setPaymentError(
+          localizeReceiptAccountError(error, lang) ??
+            localizeInvoiceError(error, lang, t.common_error, detail.currency),
+        );
+      },
+      () => {
+        paymentInFlight.current = false;
+        setPaymentBusy(false);
+      },
+    );
   }
 
   async function handleReversePayment(paymentId: string) {
@@ -351,21 +412,23 @@ export function useInvoiceFinancialActions({
     paymentInFlight.current = true;
     setPaymentBusy(true);
     setPaymentError(null);
-    try {
-      await reverseInvoicePayment(detail.id, paymentId, {
-        reversed_on: appDateKey(),
-        note: reversalNote.trim(),
-      });
-      setReversingPaymentId("");
-      setReversalNote("");
-      setRefundError(null);
-      onReload();
-    } catch (error) {
-      setPaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
-    } finally {
-      paymentInFlight.current = false;
-      setPaymentBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await reverseInvoicePayment(detail.id, paymentId, {
+          reversed_on: appDateKey(),
+          note: reversalNote.trim(),
+        });
+        setReversingPaymentId("");
+        setReversalNote("");
+        setRefundError(null);
+        onReload();
+      },
+      (error) => setPaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency)),
+      () => {
+        paymentInFlight.current = false;
+        setPaymentBusy(false);
+      },
+    );
   }
 
   async function handleCorrectPayment(
@@ -376,16 +439,18 @@ export function useInvoiceFinancialActions({
     paymentInFlight.current = true;
     setPaymentBusy(true);
     setPaymentError(null);
-    try {
-      await correctInvoicePayment(detail.id, paymentId, payload);
-      setEditingPaymentId("");
-      onReload();
-    } catch (error) {
-      setPaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
-    } finally {
-      paymentInFlight.current = false;
-      setPaymentBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await correctInvoicePayment(detail.id, paymentId, payload);
+        setEditingPaymentId("");
+        onReload();
+      },
+      (error) => setPaymentError(localizeInvoiceError(error, lang, t.common_error, detail.currency)),
+      () => {
+        paymentInFlight.current = false;
+        setPaymentBusy(false);
+      },
+    );
   }
 
   async function handleCreateCreditNote() {
@@ -401,42 +466,44 @@ export function useInvoiceFinancialActions({
     setCreditNoteBusy(true);
     setCreditNoteError(null);
     setCreditNoteNotice(null);
-    try {
-      const created = (await createInvoiceCreditNote(detail.id, {
-        request_id: creditNoteForm.requestId,
-        ...creditNoteSelectionPayload(detail.creditable_lines, creditNoteSelection),
-        reason: creditNoteForm.reason.trim(),
-        issued_on: creditNoteForm.issuedOn,
-        portal_visible: isCounterpartyInvoice(detail) ? false : creditNoteForm.portalVisible,
-      })) as {
-        advance_credit_notes?: {
-          document_number: string;
-          invoice_number: string | null;
-          amount_gross: string;
-        }[];
-      } | null;
-      const followUps = created?.advance_credit_notes ?? [];
-      if (followUps.length > 0) {
-        const listed = followUps
-          .map(
-            (credit) =>
-              `${credit.document_number} (${credit.invoice_number ?? "—"}, ${formatMoney(credit.amount_gross, detail.currency)})`,
-          )
-          .join(", ");
-        setCreditNoteNotice(
-          lang === "de"
-            ? `Zusätzlich ausgestellt: ${listed}. Das freigewordene Geld der Anzahlung wird zuerst mit dieser Rechnung verrechnet, nur der Rest ist erstattbar.`
-            : `Дополнительно выставлено: ${listed}. Освободившиеся деньги аванса сначала зачтены в этот счёт, к возврату только остаток.`,
-        );
-      }
-      resetCreditNoteForm(newCreditNoteDraft());
-      onReload();
-    } catch (error) {
-      setCreditNoteError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
-    } finally {
-      creditNoteInFlight.current = false;
-      setCreditNoteBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        const created = (await createInvoiceCreditNote(detail.id, {
+          request_id: creditNoteForm.requestId,
+          ...creditNoteSelectionPayload(detail.creditable_lines, creditNoteSelection),
+          reason: creditNoteForm.reason.trim(),
+          issued_on: creditNoteForm.issuedOn,
+          portal_visible: isCounterpartyInvoice(detail) ? false : creditNoteForm.portalVisible,
+        })) as {
+          advance_credit_notes?: {
+            document_number: string;
+            invoice_number: string | null;
+            amount_gross: string;
+          }[];
+        } | null;
+        const followUps = created?.advance_credit_notes ?? [];
+        if (followUps.length > 0) {
+          const listed = followUps
+            .map(
+              (credit) =>
+                `${credit.document_number} (${credit.invoice_number ?? "—"}, ${formatMoney(credit.amount_gross, detail.currency)})`,
+            )
+            .join(", ");
+          setCreditNoteNotice(
+            lang === "de"
+              ? `Zusätzlich ausgestellt: ${listed}. Das freigewordene Geld der Anzahlung wird zuerst mit dieser Rechnung verrechnet, nur der Rest ist erstattbar.`
+              : `Дополнительно выставлено: ${listed}. Освободившиеся деньги аванса сначала зачтены в этот счёт, к возврату только остаток.`,
+          );
+        }
+        resetCreditNoteForm(newCreditNoteDraft());
+        onReload();
+      },
+      (error) => setCreditNoteError(localizeInvoiceError(error, lang, t.common_error, detail.currency)),
+      () => {
+        creditNoteInFlight.current = false;
+        setCreditNoteBusy(false);
+      },
+    );
   }
 
   async function handleReverseCreditNote(creditNoteId: string) {
@@ -450,20 +517,22 @@ export function useInvoiceFinancialActions({
     creditNoteInFlight.current = true;
     setCreditNoteBusy(true);
     setCreditNoteError(null);
-    try {
-      await reverseInvoiceCreditNote(detail.id, creditNoteId, {
-        reason: creditNoteReversalReason.trim(),
-        issued_on: appDateKey(),
-      });
-      setReversingCreditNoteId("");
-      setCreditNoteReversalReason("");
-      onReload();
-    } catch (error) {
-      setCreditNoteError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
-    } finally {
-      creditNoteInFlight.current = false;
-      setCreditNoteBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await reverseInvoiceCreditNote(detail.id, creditNoteId, {
+          reason: creditNoteReversalReason.trim(),
+          issued_on: appDateKey(),
+        });
+        setReversingCreditNoteId("");
+        setCreditNoteReversalReason("");
+        onReload();
+      },
+      (error) => setCreditNoteError(localizeInvoiceError(error, lang, t.common_error, detail.currency)),
+      () => {
+        creditNoteInFlight.current = false;
+        setCreditNoteBusy(false);
+      },
+    );
   }
 
   async function handleRecordRefund() {
@@ -478,24 +547,26 @@ export function useInvoiceFinancialActions({
     refundInFlight.current = true;
     setRefundBusy(true);
     setRefundError(null);
-    try {
-      await createInvoiceRefund(detail.id, {
-        request_id: refundForm.requestId,
-        amount_gross: parseMoneyInput(refundForm.amountGross),
-        payment_method: refundForm.paymentMethod,
-        payment_reference: refundForm.paymentReference.trim() || null,
-        refunded_on: refundForm.refundedOn,
-        reason: refundForm.reason.trim(),
-        note: refundForm.note.trim() || null,
-      });
-      resetRefundForm(newRefundDraft());
-      onReload();
-    } catch (error) {
-      setRefundError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
-    } finally {
-      refundInFlight.current = false;
-      setRefundBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await createInvoiceRefund(detail.id, {
+          request_id: refundForm.requestId,
+          amount_gross: parseMoneyInput(refundForm.amountGross),
+          payment_method: refundForm.paymentMethod,
+          payment_reference: refundForm.paymentReference.trim() || null,
+          refunded_on: refundForm.refundedOn,
+          reason: refundForm.reason.trim(),
+          note: refundForm.note.trim() || null,
+        });
+        resetRefundForm(newRefundDraft());
+        onReload();
+      },
+      (error) => setRefundError(localizeInvoiceError(error, lang, t.common_error, detail.currency)),
+      () => {
+        refundInFlight.current = false;
+        setRefundBusy(false);
+      },
+    );
   }
 
   async function handleReverseRefund(refundId: string) {
@@ -503,21 +574,23 @@ export function useInvoiceFinancialActions({
     refundInFlight.current = true;
     setRefundBusy(true);
     setRefundError(null);
-    try {
-      await reverseInvoiceRefund(detail.id, refundId, {
-        reversed_on: appDateKey(),
-        reason: refundReversalReason.trim(),
-      });
-      setReversingRefundId("");
-      setRefundReversalReason("");
-      setPaymentError(null);
-      onReload();
-    } catch (error) {
-      setRefundError(localizeInvoiceError(error, lang, t.common_error, detail.currency));
-    } finally {
-      refundInFlight.current = false;
-      setRefundBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        await reverseInvoiceRefund(detail.id, refundId, {
+          reversed_on: appDateKey(),
+          reason: refundReversalReason.trim(),
+        });
+        setReversingRefundId("");
+        setRefundReversalReason("");
+        setPaymentError(null);
+        onReload();
+      },
+      (error) => setRefundError(localizeInvoiceError(error, lang, t.common_error, detail.currency)),
+      () => {
+        refundInFlight.current = false;
+        setRefundBusy(false);
+      },
+    );
   }
 
   const refundProblem = computeRefundProblem(detail, refundForm, lang, formatMoney);
@@ -592,6 +665,7 @@ export function useInvoiceFinancialActions({
     setRefundReversalReason,
     setInternalNoteDirty,
     detailHasUnsavedInput,
+    syncForDetail,
     resetDetailTransactionForms,
     handleApplyPrepayment,
     handleReleasePrepayment,

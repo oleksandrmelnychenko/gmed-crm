@@ -253,19 +253,21 @@ export function InvoiceDetailContextSections({
                 }
               />
             ) : null}
-            {counterpartyDetail ? null : (
-              <MiniMetric
-                label={t.revenue_invoices_relationship}
-                value={
-                  invoicePayerRelationshipLabel(
-                    detail.payer?.contact_relationship,
-                    detail.payer?.relation_type,
-                    patientRelationTypeLabel,
-                    lang === "de" ? "de" : "ru",
-                  ) || t.common_not_set
-                }
-              />
-            )}
+            {counterpartyDetail ? null : (() => {
+              const payer = detail.payer;
+              const relationshipLabel = invoicePayerRelationshipLabel(
+                payer?.contact_relationship,
+                payer?.relation_type,
+                patientRelationTypeLabel,
+                lang === "de" ? "de" : "ru",
+              );
+              return (
+                <MiniMetric
+                  label={t.revenue_invoices_relationship}
+                  value={relationshipLabel || t.common_not_set}
+                />
+              );
+            })()}
             <MiniMetric
               label={t.revenue_invoices_email}
               value={detail.payer?.contact_email ?? t.common_not_set}

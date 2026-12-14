@@ -35,19 +35,22 @@ function verificationStatusLabel(
   return translations.cases_medications_status_unknown;
 }
 
-export function MedicationEquivalentsPanel({
-  medicationName,
-  medicationSubstance,
-  candidates,
-  includeCandidates = false,
-  searchCompleted = false,
-  loading = false,
-  error,
-  verifyingEquivalentId = null,
-  onFind,
-  onToggleCandidates,
-  onVerifyEquivalent,
-}: MedicationEquivalentsPanelProps) {
+export function MedicationEquivalentsPanel(
+  props: MedicationEquivalentsPanelProps,
+) {
+  const {
+    medicationName,
+    medicationSubstance,
+    candidates,
+    error,
+    onFind,
+    onToggleCandidates,
+    onVerifyEquivalent,
+  } = props;
+  const includeCandidates = props.includeCandidates ?? false;
+  const searchCompleted = props.searchCompleted ?? false;
+  const loading = props.loading ?? false;
+  const verifyingEquivalentId = props.verifyingEquivalentId ?? null;
   const { t } = useLang();
 
   return (

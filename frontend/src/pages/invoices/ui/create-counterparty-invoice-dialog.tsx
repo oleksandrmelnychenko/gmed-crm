@@ -17,6 +17,7 @@ import {
   fetchInvoiceTaxProfiles,
   searchInvoiceRecipientDirectory,
 } from "../data/invoice-api";
+import { runAsyncAction } from "../model/async-action";
 import {
   blankFreeFormLine,
   draftFreeFormRunningTotals,
@@ -332,16 +333,15 @@ function recipientDetails(item: RecipientDirectoryItem) {
   return [...new Set([item.subtitle, item.address_city, item.email].filter(Boolean))].join(" · ");
 }
 
-export function CreateCounterpartyInvoiceDialog({
-  open,
-  onOpenChange,
-  lang,
-  canLinkOrder = false,
-  onCreated,
-  embedded = false,
-  onBusyChange,
-  onDirtyChange,
-}: Props) {
+export function CreateCounterpartyInvoiceDialog(props: Props) {
+  if (!props.open) return null;
+  return <CreateCounterpartyInvoiceDialogContent {...props} />;
+}
+
+function CreateCounterpartyInvoiceDialogContent(props: Props) {
+  const { open, onOpenChange, lang, onCreated, onBusyChange, onDirtyChange } = props;
+  const canLinkOrder = props.canLinkOrder ?? false;
+  const embedded = props.embedded ?? false;
   const uiLang: "de" | "ru" = lang === "de" ? "de" : "ru";
   const de = uiLang === "de";
 
@@ -359,15 +359,19 @@ export function CreateCounterpartyInvoiceDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef<string>("");
-
-  useEffect(() => {
-    onBusyChange?.(busy);
-  }, [busy, onBusyChange]);
+  const lastDirtyRef = useRef(false);
+  const nextLineSeqRef = useRef(1);
 
   const dirty = counterpartyFormDirty(form);
-  useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+
+  function commitForm(next: CounterpartyInvoiceFormState) {
+    setForm(next);
+    const nextDirty = counterpartyFormDirty(next);
+    if (nextDirty !== lastDirtyRef.current) {
+      lastDirtyRef.current = nextDirty;
+      onDirtyChange?.(nextDirty);
+    }
+  }
 
   const { selectedRecord } = form;
   const directoryQuery = searchQuery.trim();
@@ -378,18 +382,10 @@ export function CreateCounterpartyInvoiceDialog({
   const summary = counterpartyRecipientSummary(form, uiLang);
 
   useEffect(() => {
-    if (!open) return;
     requestIdRef.current =
       typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    setForm(blankCounterpartyInvoiceForm());
-    setRecipientEntry("search");
-    setRecipientFieldsOpen(false);
-    setOpenLineExtras(new Set());
-    setSearchQuery("");
-    setDirectory(null);
-    setError(null);
     let cancelled = false;
     fetchInvoiceTaxProfiles()
       .then((profiles) => {
@@ -416,10 +412,10 @@ export function CreateCounterpartyInvoiceDialog({
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, []);
 
   useEffect(() => {
-    if (!open || !searching) return;
+    if (!searching) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       searchInvoiceRecipientDirectory(
@@ -438,30 +434,44 @@ export function CreateCounterpartyInvoiceDialog({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, searching, directoryQuery]);
+  }, [searching, directoryQuery]);
 
+  const standardTaxProfile = useMemo(
+    () => taxProfiles.find((p) => Number(p.vat_rate) === 19 && p.vat_category === "standard"),
+    [taxProfiles],
+  );
   const totals = useMemo(() => draftFreeFormRunningTotals(form.lines), [form.lines]);
   const problem = useMemo(() => counterpartyInvoiceFormProblem(form, uiLang), [form, uiLang]);
   const money = (value: unknown) => formatMoneyAmount(value, form.currency || "EUR");
 
-  const setField = (patch: Partial<CounterpartyInvoiceFormState>) =>
-    setForm((current) => ({ ...current, ...patch }));
+  const setField = (patch: Partial<CounterpartyInvoiceFormState>) => {
+    commitForm({ ...form, ...patch });
+  };
 
-  const setLine = (index: number, patch: Partial<DraftFreeFormLineForm>) =>
-    setForm((current) => ({
-      ...current,
-      lines: current.lines.map((line, i) => (i === index ? { ...line, ...patch } : line)),
-    }));
+  const setLine = (index: number, patch: Partial<DraftFreeFormLineForm>) => {
+    commitForm({
+      ...form,
+      lines: form.lines.map((line, i) => (i === index ? { ...line, ...patch } : line)),
+    });
+  };
+
+  const removeLine = (index: number) => {
+    commitForm({
+      ...form,
+      lines: form.lines.filter((_, i) => i !== index),
+    });
+  };
 
   const addLine = () => {
-    const standard = taxProfiles.find((p) => Number(p.vat_rate) === 19 && p.vat_category === "standard");
-    const next = blankFreeFormLine(`line-${Date.now()}-${form.lines.length}`);
-    if (standard) {
-      next.taxProfileId = standard.id;
-      next.vatRate = String(standard.vat_rate).replace(".", ",");
-      next.vatCategory = standard.vat_category;
+    const nextSeq = nextLineSeqRef.current;
+    nextLineSeqRef.current = nextSeq + 1;
+    const next = blankFreeFormLine(`line-${nextSeq}`);
+    if (standardTaxProfile) {
+      next.taxProfileId = standardTaxProfile.id;
+      next.vatRate = String(standardTaxProfile.vat_rate).replace(".", ",");
+      next.vatCategory = standardTaxProfile.vat_category;
     }
-    setForm((current) => ({ ...current, lines: [...current.lines, next] }));
+    commitForm({ ...form, lines: [...form.lines, next] });
   };
 
   const toggleLineExtras = (key: string, show: boolean) =>
@@ -474,13 +484,13 @@ export function CreateCounterpartyInvoiceDialog({
 
   function pickRecord(item: RecipientDirectoryItem) {
     const next = applyDirectoryRecordToForm(form, item);
-    setForm(next);
+    commitForm(next);
     setRecipientFieldsOpen(counterpartyRecipientAddressIncomplete(next));
     setSearchQuery("");
   }
 
   function backToSearch() {
-    setForm((current) => clearCounterpartyRecipient(current));
+    commitForm(clearCounterpartyRecipient(form));
     setRecipientEntry("search");
     setRecipientFieldsOpen(false);
     setSearchQuery("");
@@ -491,7 +501,7 @@ export function CreateCounterpartyInvoiceDialog({
   }
 
   function enterManually() {
-    setForm((current) => clearCounterpartyRecipient(current, searchQuery.trim()));
+    commitForm(clearCounterpartyRecipient(form, searchQuery.trim()));
     setRecipientEntry("manual");
     setRecipientFieldsOpen(false);
   }
@@ -499,28 +509,36 @@ export function CreateCounterpartyInvoiceDialog({
   async function handleSubmit() {
     if (busy || problem) return;
     setBusy(true);
+    onBusyChange?.(true);
     setError(null);
-    try {
-      const payload = buildCounterpartyInvoicePayload(form, requestIdRef.current);
-      const created = await createCounterpartyInvoice(payload);
-      onOpenChange(false);
-      onCreated(created);
-    } catch (err) {
-      if (selectedRecord && RECIPIENT_REFUSAL.test(err instanceof Error ? err.message : "")) {
-        setRecipientFieldsOpen(true);
-      }
-      setError(
-        localizeInvoiceError(
-          err,
-          uiLang,
-          de
-            ? "Die Rechnung konnte nicht erstellt werden."
-            : "Не удалось создать счёт контрагенту.",
-        ),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runAsyncAction(
+      async () => {
+        const payload = buildCounterpartyInvoicePayload(form, requestIdRef.current);
+        const created = await createCounterpartyInvoice(payload);
+        lastDirtyRef.current = false;
+        onDirtyChange?.(false);
+        onOpenChange(false);
+        onCreated(created);
+      },
+      (err) => {
+        if (selectedRecord && RECIPIENT_REFUSAL.test(err instanceof Error ? err.message : "")) {
+          setRecipientFieldsOpen(true);
+        }
+        setError(
+          localizeInvoiceError(
+            err,
+            uiLang,
+            de
+              ? "Die Rechnung konnte nicht erstellt werden."
+              : "Не удалось создать счёт контрагенту.",
+          ),
+        );
+      },
+      () => {
+        setBusy(false);
+        onBusyChange?.(false);
+      },
+    );
   }
 
   const recipientFields = (
@@ -760,6 +778,7 @@ export function CreateCounterpartyInvoiceDialog({
               {form.lines.map((line, index) => {
                 const extrasOpen = openLineExtras.has(line.key) || counterpartyLineHasExtras(line);
                 const lineTotals = draftFreeFormTotals([line]);
+                const vatChoices = taxProfiles.length > 0 ? freeFormVatChoices(taxProfiles, line, uiLang) : [];
                 return (
                   <div
                     key={line.key}
@@ -805,13 +824,13 @@ export function CreateCounterpartyInvoiceDialog({
                             aria-label={de ? "Steuerprofil" : "Налоговый профиль"}
                             value={freeFormVatValue(line)}
                             onChange={(event) => {
-                              const choice = freeFormVatChoices(taxProfiles, line, uiLang).find(
+                              const choice = vatChoices.find(
                                 (item) => item.value === event.target.value,
                               );
                               if (choice) setLine(index, choice.patch);
                             }}
                           >
-                            {freeFormVatChoices(taxProfiles, line, uiLang).map((choice) => (
+                            {vatChoices.map((choice) => (
                               <option key={choice.value} value={choice.value}>
                                 {choice.label}
                               </option>
@@ -892,12 +911,7 @@ export function CreateCounterpartyInvoiceDialog({
                           size="icon-sm"
                           className="text-muted-foreground hover:text-destructive"
                           disabled={form.lines.length <= 1}
-                          onClick={() =>
-                            setForm((current) => ({
-                              ...current,
-                              lines: current.lines.filter((_, i) => i !== index),
-                            }))
-                          }
+                          onClick={() => removeLine(index)}
                           title={de ? "Position entfernen" : "Удалить позицию"}
                           aria-label={de ? "Position entfernen" : "Удалить позицию"}
                         >
@@ -937,6 +951,7 @@ export function CreateCounterpartyInvoiceDialog({
             <div className="grid gap-3 sm:grid-cols-3">
               <Field htmlFor="counterparty-dueDate" label={de ? "Zahlbar bis" : "Оплатить до"}>
                 <ReleaseDueDateField
+                  id="counterparty-dueDate"
                   ariaLabel={de ? "Zahlbar bis" : "Оплатить до"}
                   disabled={busy}
                   value={form.dueDate}

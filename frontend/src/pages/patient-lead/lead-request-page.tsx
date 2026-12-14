@@ -2,7 +2,7 @@ import { portalTabTone } from "@/components/ui/portal-tab-style";
 import { HeadingMarker, SectionHeading } from "@/components/ui/section-heading";
 import { LeadRequestSwitcher, flushAndSwitchRequest } from "./lead-request-switcher";
 import "./lead-request-wizard.css";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Suspense, createContext, lazy, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   ArrowRight,
   Check,
@@ -41,7 +41,6 @@ import { LEAD_PORTAL_ACCESS_ENDED_EVENT } from "@/pages/leads/model/lead-time-ev
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { cn } from "@/lib/utils";
-import { ServicesStep } from "./lead-request-services-step";
 
 import {
   LEAD_REQUEST_ACCESS_CHANGED,
@@ -52,8 +51,6 @@ import {
   type LeadRequest,
 } from "./lead-request-api";
 import { ServerConflictContext, useServerConflictRegistry } from "./lead-request-server-sync";
-import { FollowUpStep } from "./lead-request-follow-up";
-import { DisclosureStep } from "./lead-request-disclosure-step";
 import {
   AutosaveFlushContext,
   AutosaveSavedContext,
@@ -61,6 +58,7 @@ import {
   RequestPatchContext,
   SaveBlockedContext,
   createRequestQueue,
+  runWithCleanup,
   type AutosaveFlush,
   type CabinetGoTo,
   type RequestPatch,
@@ -69,17 +67,8 @@ import {
 import { draftFromRecipient, recipientPayerOpenKeys } from "./lead-request-recipient-model";
 import { insuranceDetailsMissing } from "./lead-request-model";
 import { findCabinetTarget, firstCabinetTarget, firstProblemIn, keyLockedForViewer, revealCabinetTarget, type CabinetTarget } from "./lead-request-field-target";
-import { SendStep } from "./lead-request-send-step";
-import {
-  BillingStep,
-  ContactStep,
-  DeclarationsStep,
-  DocumentsStep,
-  IdentityStep,
-  PersonStep,
-  type StepNav,
-  type StepProps,
-} from "./lead-request-step-forms";
+import { ContactStep, PersonStep } from "./lead-request-person-step";
+import type { StepNav, StepProps } from "./lead-request-step-frame";
 import {
   initialStep,
   closedByHealthConsent,
@@ -126,12 +115,89 @@ type LeadSession = {
  * decision 2026-10-29; `/leads/{id}/client-form`, or `embedded` in a dialog of
  * the wizard).
  */
-export function LeadRequestPage({
-  staffLeadId = null,
-  initialStep: startStep = null,
-  embedded = false,
-  saveRef,
-}: {
+const LEAD_PORTAL_ACCESS_ENDED_EVENTS = [LEAD_PORTAL_ACCESS_ENDED_EVENT] as const;
+const LEAD_PORTAL_UPDATED_EVENTS = ["lead.portal_updated"] as const;
+
+const loadIdentityStep = () => import("./lead-request-identity-step");
+const loadBillingStep = () => import("./lead-request-billing-step");
+const loadDocumentsStep = () => import("./lead-request-documents-step");
+const loadServicesStep = () => import("./lead-request-services-step-view");
+const loadDisclosureStep = () => import("./lead-request-disclosure-step");
+const loadFollowUpStep = () => import("./lead-request-follow-up");
+const loadSendStep = () => import("./lead-request-send-step");
+
+const LazyIdentityStep = lazy(() => loadIdentityStep().then((module) => ({ default: module.IdentityStep })));
+const LazyBillingStep = lazy(() => loadBillingStep().then((module) => ({ default: module.BillingStep })));
+const LazyDeclarationsStep = lazy(() => loadDocumentsStep().then((module) => ({ default: module.DeclarationsStep })));
+const LazyDocumentsStep = lazy(() => loadDocumentsStep().then((module) => ({ default: module.DocumentsStep })));
+const LazyServicesStep = lazy(() => loadServicesStep().then((module) => ({ default: module.ServicesStep })));
+const LazyDisclosureStep = lazy(() => loadDisclosureStep().then((module) => ({ default: module.DisclosureStep })));
+const LazyFollowUpStep = lazy(() => loadFollowUpStep().then((module) => ({ default: module.FollowUpStep })));
+const LazySendStep = lazy(() => loadSendStep().then((module) => ({ default: module.SendStep })));
+
+const STEP_PRELOADERS: Partial<Record<StepId, () => Promise<unknown>>> = {
+  identity: loadIdentityStep,
+  billing: loadBillingStep,
+  declarations: loadDocumentsStep,
+  documents: loadDocumentsStep,
+  services: loadServicesStep,
+  disclosure: loadDisclosureStep,
+  follow_up: loadFollowUpStep,
+  send: loadSendStep,
+};
+
+function preloadStep(stepId: StepId | null | undefined): void {
+  if (!stepId) return;
+  const loader = STEP_PRELOADERS[stepId];
+  if (loader) void loader().catch(() => undefined);
+}
+
+function StepLoadingFallback() {
+  return (
+    <div role="status" data-lead-step-loading="true" className="flex flex-1 items-center justify-center py-12 text-muted-foreground">
+      <LoaderCircle aria-hidden="true" className="size-5 animate-spin" />
+    </div>
+  );
+}
+
+function scheduleFrameLookup(
+  find: () => ReturnType<typeof findCabinetTarget>,
+  onExhausted?: () => void,
+  waitTwoFrames = false,
+  isPendingLoad?: () => boolean,
+): () => void {
+  let frame = 0;
+  let tries = 0;
+  let loadingFrames = 0;
+  const reveal = () => {
+    if (isPendingLoad?.() && loadingFrames < 300) {
+      loadingFrames += 1;
+      frame = window.requestAnimationFrame(reveal);
+      return;
+    }
+    const found = find();
+    if (found) {
+      revealCabinetTarget(found);
+      return;
+    }
+    tries += 1;
+    if (tries < 20) {
+      frame = window.requestAnimationFrame(reveal);
+      return;
+    }
+    onExhausted?.();
+  };
+  if (waitTwoFrames) {
+    frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(reveal);
+    });
+  } else {
+    reveal();
+  }
+  return () => window.cancelAnimationFrame(frame);
+}
+
+type LeadRequestPageProps = {
   staffLeadId?: string | null;
   /** The step to open with instead of `?step=` / the request's own first step. */
   initialStep?: StepId | null;
@@ -142,7 +208,24 @@ export function LeadRequestPage({
   embedded?: boolean;
   /** Set to a function that saves every open entry; false when one could not be saved. */
   saveRef?: RefObject<(() => Promise<boolean>) | null>;
-} = {}) {
+};
+
+type LoadedLeadRequests =
+  | { kind: "staff"; leadId: string; request: LeadRequest }
+  | { kind: "list"; result: Awaited<ReturnType<typeof fetchMyLeadRequestList>> };
+
+async function fetchInitialLeadRequests(staffLeadId: string | null): Promise<LoadedLeadRequests> {
+  if (staffLeadId) {
+    return { kind: "staff", leadId: staffLeadId, request: await fetchMyLeadRequest(staffLeadId) };
+  }
+  return { kind: "list", result: await fetchMyLeadRequestList() };
+}
+
+export function LeadRequestPage(pageProps?: LeadRequestPageProps) {
+  const staffLeadId = pageProps?.staffLeadId ?? null;
+  const startStep = pageProps?.initialStep ?? null;
+  const embedded = pageProps?.embedded ?? false;
+  const saveRef = pageProps?.saveRef;
   const staffMode = Boolean(staffLeadId);
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
@@ -152,7 +235,7 @@ export function LeadRequestPage({
   useLayoutEffect(() => {
     addressLeadRef.current = addressLead;
   }, [addressLead]);
-  const seenAddressLead = useRef(addressLead);
+  const [seenAddressLead, setSeenAddressLead] = useState(addressLead);
   const { staffGo } = useStaffNavigate();
   const { lang: portalLang, setLang: setPortalLang } = useLang();
   const { user, refreshUser, logout } = useAuth();
@@ -164,8 +247,9 @@ export function LeadRequestPage({
   // explicit choice is remembered, otherwise the language the person entered for the request is
   // used, then the portal language.
   // Remembered per login (QA 2026-10-25, G F-G5): another login of this browser starts in its own language.
-  const [chosen, setChosen] = useState<{ userId: string | null; lang: LeadCabinetLang | null }>(() => ({ userId, lang: readStoredLeadCabinetLang(userId) }));
-  const chosenLang = chosen.userId === userId ? chosen.lang : readStoredLeadCabinetLang(userId);
+  const storedLang = useMemo(() => readStoredLeadCabinetLang(userId), [userId]);
+  const [chosen, setChosen] = useState<{ userId: string | null; lang: LeadCabinetLang | null }>(() => ({ userId, lang: storedLang }));
+  const chosenLang = chosen.userId === userId ? chosen.lang : storedLang;
   const [requestLang, setRequestLang] = useState<LeadCabinetLang | null>(null);
   // An EN choice saved on the account also holds on another device.
   // Staff's own language stays as it is, so German or Russian chosen for the form is not the
@@ -220,7 +304,7 @@ export function LeadRequestPage({
     let next: Record<string, LeadSession> | null = null;
     for (const leadId of leadIds) {
       if (!current[leadId]) {
-        next ??= { ...current };
+        if (!next) next = { ...current };
         next[leadId] = {
           enqueue: createRequestQueue(),
           flushers: new Set(),
@@ -236,9 +320,9 @@ export function LeadRequestPage({
   const switchAfterSave = useCallback(async (leadId: string, action: () => void, onBlocked?: () => void) => {
     if (leaving.current) return;
     leaving.current = true;
-    try {
+    await runWithCleanup(async () => {
       const flushers = sessionsRef.current[leadId]?.flushers ?? new Set<AutosaveFlush>();
-      for (;;) {
+      while (true) {
         const versions = new Map(Array.from(flushers, (flush) => [flush, flush.version()] as const));
         const refusedBefore = sentRefusals.current;
         const saving = Array.from(versions.keys());
@@ -270,9 +354,9 @@ export function LeadRequestPage({
         action();
         break;
       }
-    } finally {
+    }, () => {
       leaving.current = false;
-    }
+    });
   }, []);
   // Switching between family requests (parent ↔ child) always succeeds: valid
   // edits are flushed first, but an incomplete, held, or rejected field on one
@@ -281,7 +365,7 @@ export function LeadRequestPage({
     if (fromLeadId === toLeadId) return;
     const token = ++switchRequestToken.current;
     setSwitchingToId(toLeadId);
-    try {
+    await runWithCleanup(async () => {
       await flushAndSwitchRequest({
         fromLeadId,
         toLeadId,
@@ -291,7 +375,7 @@ export function LeadRequestPage({
           setSaveBlocked(false);
           setSelected(targetLeadId);
           if (embedded) return;
-          seenAddressLead.current = targetLeadId;
+          setSeenAddressLead(targetLeadId);
           setSearchParams((current) => {
             const params = new URLSearchParams(current);
             params.set("lead", targetLeadId);
@@ -299,23 +383,23 @@ export function LeadRequestPage({
           }, { replace: true });
         },
       });
-    } finally {
+    }, () => {
       if (switchRequestToken.current === token) setSwitchingToId(null);
-    }
+    });
   }, [embedded, setSearchParams]);
   // The wizard's dialog saves every open entry before it closes (owner 2026-10-29).
-  useEffect(() => {
-    if (!saveRef) return;
-    saveRef.current = () => {
+  useImperativeHandle(
+    saveRef,
+    () => () => {
       const leadId = selected;
       if (!leadId || !sessionsRef.current[leadId]) return Promise.resolve(true);
       return new Promise<boolean>((resolve) => {
         // Resolved by the first of: saved, blocked, or a step change already under way (not saved yet).
         void switchAfterSave(leadId, () => resolve(true), () => resolve(false)).then(() => resolve(false));
       });
-    };
-    return () => { saveRef.current = null; };
-  }, [saveRef, selected, switchAfterSave]);
+    },
+    [selected, switchAfterSave],
+  );
 
   const chooseLang = useCallback(
     (next: LeadCabinetLang) => {
@@ -333,30 +417,67 @@ export function LeadRequestPage({
     [setPortalLang, staffMode, userId],
   );
 
-  const load = useCallback(async () => {
-    setError("");
-    if (staffLeadId) {
-      try {
-        const one = await fetchMyLeadRequest(staffLeadId);
+  const langInitRef = useRef({
+    userId,
+    chosenLang,
+    accountLang,
+    portalLang,
+    staffMode,
+    chooseLang,
+  });
+  useLayoutEffect(() => {
+    langInitRef.current = {
+      userId,
+      chosenLang,
+      accountLang,
+      portalLang,
+      staffMode,
+      chooseLang,
+    };
+  }, [accountLang, chooseLang, chosenLang, portalLang, staffMode, userId]);
+
+  const applyLoadedRequests = useCallback(
+    (outcome: LoadedLeadRequests) => {
+      const initLanguage = (primaryLanguage: string | null | undefined) => {
+        const nextRequestLang = offeredLeadCabinetLang(primaryLanguage);
+        setRequestLang(nextRequestLang);
+        const ctx = langInitRef.current;
+        if (ctx.chosenLang || ctx.accountLang) return;
+        // First visit of a request in German or Russian: the whole portal takes that language once,
+        // unless the account already has a language of its own; afterwards the person's own choice counts.
+        if (nextRequestLang === "de" || nextRequestLang === "ru") {
+          ctx.chooseLang(nextRequestLang);
+          return;
+        }
+        // The language the cabinet first opened in stays in this browser: afterwards only the switch
+        // changes it (QA 2026-11-10, finding 12).
+        if (!ctx.staffMode && ctx.userId) {
+          const initialLang = resolveLeadCabinetLang(null, nextRequestLang, ctx.portalLang);
+          storeLeadCabinetLang(ctx.userId, initialLang);
+          setChosen({ userId: ctx.userId, lang: initialLang });
+        }
+      };
+
+      if (outcome.kind === "staff") {
+        const one = outcome.request;
+        setError("");
         ensureSessions([one.lead_id]);
-        setRequestLang(offeredLeadCabinetLang(one.personal_data.primary_language));
+        initLanguage(one.personal_data.primary_language);
         setRequests([one]);
-        setSelected(staffLeadId);
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        setSelected(outcome.leadId);
+        return;
       }
-      return;
-    }
-    try {
+
       const {
         requests: loaded,
         ownAccessClosed: closed,
         guardianAccessEnded: ended,
         guardianAccessEndedReason: endedReason,
         requestArchived: archived,
-      } = await fetchMyLeadRequestList();
+      } = outcome.result;
+      setError("");
       ensureSessions(loaded.map((item) => item.lead_id));
-      setRequestLang(offeredLeadCabinetLang(loaded[0]?.personal_data.primary_language));
+      initLanguage(loaded[0]?.personal_data.primary_language);
       setOwnAccessClosed(closed);
       setGuardianAccessEnded(ended);
       setRequestArchived(archived);
@@ -374,30 +495,47 @@ export function LeadRequestPage({
       // record. The account then reaches the patient portal, which `/me`
       // says; the app switches to it on its own (H6, 2026-10-20).
       if (loaded.length === 0) void refreshUser().catch(() => { /* The page stays as it is. */ });
+    },
+    [ensureSessions, refreshUser],
+  );
+
+  const load = useCallback(async () => {
+    try {
+      const outcome = await fetchInitialLeadRequests(staffLeadId);
+      applyLoadedRequests(outcome);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-  }, [ensureSessions, refreshUser, staffLeadId]);
+  }, [applyLoadedRequests, staffLeadId]);
 
   // Loaded again when the account changes between the cabinet and the patient portal.
   useEffect(() => {
-    void load();
-  }, [load, leadMode]);
+    let active = true;
+    void fetchInitialLeadRequests(staffLeadId).then(
+      (outcome) => {
+        if (active) applyLoadedRequests(outcome);
+      },
+      (cause) => {
+        if (active) setError(cause instanceof Error ? cause.message : String(cause));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [applyLoadedRequests, leadMode, staffLeadId]);
   // Keep selection in sync when `?lead=` changes via link navigation or browser history.
-  useEffect(() => {
-    if (embedded || !requests) return;
-    if (seenAddressLead.current === addressLead) return;
-    seenAddressLead.current = addressLead;
+  if (!embedded && requests && seenAddressLead !== addressLead) {
+    setSeenAddressLead(addressLead);
     if (addressLead && requests.some((item) => item.lead_id === addressLead)) {
       setSaveBlocked(false);
       setSelected(addressLead);
     }
-  }, [addressLead, embedded, requests]);
+  }
   // A request is gone for this login behind its back (owner request
   // 2026-10-26): the retention sweep deleted it, or the parents' access ended
   // on the 18th birthday. The event reaches only the logins that lost it; the
   // list read again shows the closed state the server words.
-  useRealtimeSubscription([LEAD_PORTAL_ACCESS_ENDED_EVENT], () => {
+  useRealtimeSubscription(LEAD_PORTAL_ACCESS_ENDED_EVENTS, () => {
     void load();
   });
 
@@ -429,31 +567,19 @@ export function LeadRequestPage({
     setLeadPortalClosed(userId, leadMode && requests.length === 0 && (guardianAccessEnded || requestArchived));
   }, [guardianAccessEnded, leadMode, requestArchived, requests, userId]);
 
-  // First visit of a request in German or Russian: the whole portal takes that
-  // language once, unless the account already has a language of its own (a
-  // patient with the full portal); afterwards the person's own choice counts.
-  useEffect(() => {
-    if (chosenLang || accountLang) return;
-    if (requestLang === "de" || requestLang === "ru") chooseLang(requestLang);
-  }, [accountLang, chosenLang, requestLang, chooseLang]);
-  // The language the cabinet first opened in stays in this browser: afterwards only the switch
-  // changes it. The "preferred language" the person enters in the form is the language GMED
-  // speaks with them, not a choice of the interface (QA 2026-11-10, finding 12: choosing German
-  // there turned the whole cabinet German on the next load). Kept in the browser only: the
-  // account's language, which the e-mails follow, stays the person's own choice.
-  const requestsLoaded = requests !== null;
-  useEffect(() => {
-    if (staffMode || !userId || !requestsLoaded || chosenLang || accountLang) return;
-    if (requestLang === "de" || requestLang === "ru") return;
-    storeLeadCabinetLang(userId, lang);
-    setChosen({ userId, lang });
-  }, [accountLang, chosenLang, lang, requestLang, requestsLoaded, staffMode, userId]);
-
   const replaceRequest = useCallback((next: LeadRequest) => {
     setRequests((current) =>
       current ? current.map((request) => (request.lead_id === next.lead_id ? next : request)) : current,
     );
   }, []);
+  const selectedRef = useRef(selected);
+  useLayoutEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
+  const handleSelectRequest = useCallback((nextLeadId: string) => {
+    const fromLeadId = selectedRef.current;
+    if (fromLeadId) void switchRequest(fromLeadId, nextLeadId);
+  }, [switchRequest]);
 
   if (error) {
     return (
@@ -464,7 +590,10 @@ export function LeadRequestPage({
             type="button"
             variant="outline"
             className="h-auto min-h-11 w-full gap-2 whitespace-normal py-2.5 sm:min-h-9 sm:w-auto sm:py-1.5"
-            onClick={() => void load()}
+            onClick={() => {
+              setError("");
+              void load();
+            }}
           >
             <RotateCw aria-hidden="true" className="size-4 shrink-0" />
             {text.retry}
@@ -576,7 +705,7 @@ export function LeadRequestPage({
         selectedLeadId={request.lead_id}
         switchingToId={switchingToId}
         text={text}
-        onSelect={(nextLeadId) => { void switchRequest(request.lead_id, nextLeadId); }}
+        onSelect={handleSelectRequest}
       />
       {saveBlocked ? <div role="alert" data-testid="lead-request-save-blocked"><Banner tone="error">{text.saveBeforeLeaving}</Banner></div> : null}
       <AutosaveFlushContext.Provider value={session.flushers}>
@@ -632,7 +761,7 @@ type CabinetLanguageSwitchContext = {
 const CabinetLanguageContext = createContext<CabinetLanguageSwitchContext | null>(null);
 
 /** DE / EN / RU of the cabinet. */
-function CabinetLanguageSwitch({ lang, onLang }: { lang: LeadCabinetLang; onLang: (lang: LeadCabinetLang) => void }) {
+const CabinetLanguageSwitch = memo(function CabinetLanguageSwitch({ lang, onLang }: { lang: LeadCabinetLang; onLang: (lang: LeadCabinetLang) => void }) {
   return (
     <div
       role="radiogroup"
@@ -661,7 +790,7 @@ function CabinetLanguageSwitch({ lang, onLang }: { lang: LeadCabinetLang; onLang
       ))}
     </div>
   );
-}
+});
 
 function LeadRequestView({
   request,
@@ -671,8 +800,8 @@ function LeadRequestView({
   onAccessLost,
   enqueue,
   switchAfterSave,
-  startStep = null,
-  syncAddress = true,
+  startStep: startStepProp,
+  syncAddress: syncAddressProp,
 }: {
   request: LeadRequest;
   text: LeadRequestText;
@@ -686,6 +815,8 @@ function LeadRequestView({
   /** Whether the step is kept in the address (`?lead=` / `?step=`); not inside the wizard's dialog. */
   syncAddress?: boolean;
 }) {
+  const startStep = startStepProp ?? null;
+  const syncAddress = syncAddressProp ?? true;
   const onHome = useLocation().pathname === "/";
   const guardian = request.access_kind === "guardian";
   const patientName = [request.personal_data.first_name, request.personal_data.last_name].filter(Boolean).join(" ");
@@ -716,7 +847,7 @@ function LeadRequestView({
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const refresh = useRef({ running: false, again: false, last: 0 });
-  const refreshFromServer = useCallback(function reread(cause: "focus" | "event") {
+  const refreshFromServer = useCallback((cause: "focus" | "event") => {
     const state = refresh.current;
     if (state.running) {
       state.again = true;
@@ -726,22 +857,26 @@ function LeadRequestView({
     if (cause === "focus" && Date.now() - state.last < 1000) return;
     state.running = true;
     state.last = Date.now();
-    const leadId = latestRequest.current.lead_id;
-    void enqueue(() => fetchMyLeadRequest(leadId))
-      .then((fresh) => {
-        if (fresh.lead_id === latestRequest.current.lead_id && JSON.stringify(fresh) !== JSON.stringify(latestRequest.current)) {
+    void runWithCleanup(async () => {
+      while (true) {
+        const leadId = latestRequest.current.lead_id;
+        let fresh: LeadRequest | null = null;
+        try {
+          fresh = await enqueue(() => fetchMyLeadRequest(leadId));
+        } catch {
+          /* The next focus or event reads it again. */
+        }
+        if (fresh && fresh.lead_id === latestRequest.current.lead_id && JSON.stringify(fresh) !== JSON.stringify(latestRequest.current)) {
           // A re-read is no action of the lead: it leaves the refusal notice alone.
           applyRequest(fresh);
         }
-      })
-      .catch(() => { /* The next focus or event reads it again. */ })
-      .finally(() => {
-        state.running = false;
-        if (state.again) {
-          state.again = false;
-          reread("event");
-        }
-      });
+        if (!state.again) break;
+        state.again = false;
+        state.last = Date.now();
+      }
+    }, () => {
+      state.running = false;
+    });
   }, [enqueue, applyRequest]);
   useEffect(() => {
     const onVisible = () => { if (document.visibilityState === "visible") refreshFromServer("focus"); };
@@ -759,7 +894,7 @@ function LeadRequestView({
   useEffect(() => {
     refreshOnOpenRef.current("event");
   }, []);
-  useRealtimeSubscription(["lead.portal_updated"], (event) => {
+  useRealtimeSubscription(LEAD_PORTAL_UPDATED_EVENTS, (event) => {
     if (event.entity_id !== latestRequest.current.lead_id) return;
     // The own saves already answered with the request.
     if (userId && event.actor_user_id === userId) return;
@@ -795,14 +930,14 @@ function LeadRequestView({
     return () => window.removeEventListener(LEAD_REQUEST_ACCESS_CHANGED, reload);
   }, [onAccessLost]);
   const deadline = request.retention_deadline_at ? formatAppDate(request.retention_deadline_at) : "";
-  const steps = visibleSteps(request);
+  const steps = useMemo(() => visibleSteps(request), [request]);
   const staffMode = useCabinetStaffMode();
   // "Ergänzende Angaben" exists only while the server opened blocks.
   const openStep: StepId = steps.includes(chosenStep) ? chosenStep : "send";
   // Without the health consent (never given or withdrawn) no step after "documents" opens for the
   // client, also not from the address or a tab (owner 2026-11-14). Staff go through the steps.
   const step: StepId = !staffMode && closedByHealthConsent(request, openStep) ? "documents" : openStep;
-  const missing = cabinetMissing(request);
+  const missing = useMemo(() => cabinetMissing(request), [request]);
   const position = steps.indexOf(step);
   const topRef = useRef<HTMLElement | null>(null);
   const languageSwitch = useContext(CabinetLanguageContext);
@@ -838,18 +973,12 @@ function LeadRequestView({
   const [pendingTarget, setPendingTarget] = useState<CabinetTarget | null>(null);
   useEffect(() => {
     if (!pendingTarget) return;
-    let frame = 0;
-    let tries = 0;
-    const reveal = () => {
-      const found = findCabinetTarget(pendingTarget, stepRef.current ?? document);
-      if (found) {
-        revealCabinetTarget(found);
-        return;
-      }
-      if (++tries < 20) frame = window.requestAnimationFrame(reveal);
-    };
-    reveal();
-    return () => window.cancelAnimationFrame(frame);
+    return scheduleFrameLookup(
+      () => findCabinetTarget(pendingTarget, stepRef.current ?? document),
+      undefined,
+      false,
+      () => Boolean(stepRef.current?.querySelector('[data-lead-step-loading="true"]')),
+    );
   }, [pendingTarget]);
 
   // A step that "Next" (or a tab, Back, Forward) could not leave takes the person to what holds
@@ -861,28 +990,22 @@ function LeadRequestView({
   const requiredMessage = text.required;
   useEffect(() => {
     if (!pendingHold) return;
-    let frame = 0;
-    let tries = 0;
-    const reveal = () => {
-      const root = stepRef.current;
-      const found = "missing" in pendingHold
-        ? firstCabinetTarget(pendingHold.missing, root ?? document)
-        : firstProblemIn(root, requiredMessage);
-      if (found) {
-        revealCabinetTarget(found);
-        return;
-      }
-      if (++tries < 20) {
-        frame = window.requestAnimationFrame(reveal);
-        return;
-      }
-      // Nothing on the step is marked (the connection failed): the notice above the card says so.
-      if ("problem" in pendingHold) {
-        document.querySelector('[data-testid="lead-request-save-blocked"]')?.scrollIntoView?.({ block: "nearest" });
-      }
-    };
-    frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(reveal); });
-    return () => window.cancelAnimationFrame(frame);
+    return scheduleFrameLookup(
+      () => {
+        const root = stepRef.current;
+        return "missing" in pendingHold
+          ? firstCabinetTarget(pendingHold.missing, root ?? document)
+          : firstProblemIn(root, requiredMessage);
+      },
+      "problem" in pendingHold
+        ? () => {
+          // Nothing on the step is marked (the connection failed): the notice above the card says so.
+          document.querySelector('[data-testid="lead-request-save-blocked"]')?.scrollIntoView?.({ block: "nearest" });
+        }
+        : undefined,
+      true,
+      () => Boolean(stepRef.current?.querySelector('[data-lead-step-loading="true"]')),
+    );
   }, [pendingHold, requiredMessage]);
   // What the last held press of "Next" listed as missing, for the step on screen (see `nextHeldByMissing`).
   const warned = useRef<{ step: StepId; keys: ReadonlySet<string> } | null>(null);
@@ -901,6 +1024,7 @@ function LeadRequestView({
   // The step the address named when the page last looked at it, or last wrote itself.
   const seenAddressStep = useRef(addressStep);
   const go = useCallback((next: StepId, validateCurrent = false, target?: CabinetTarget) => {
+    preloadStep(next);
     if (validateCurrent) setNextPressed(true);
     // A link into the step on screen needs no saving and no step change: it only shows the field.
     if (next === step && target) {
@@ -1073,16 +1197,33 @@ function LeadRequestView({
     });
   }, [addressStep, popCount, setSearchParams, showMissingOf, startStep, switchAfterSave, syncAddress, staffMode, getHeldKeys]);
 
-  const nav: StepNav = {
+  const missingShownForStep = missingShownSteps.has(step);
+  const prevStep = position > 0 ? steps[position - 1] : null;
+  const nextStep = position < steps.length - 1 ? steps[position + 1] : null;
+  useEffect(() => {
+    if (!nextStep || !STEP_PRELOADERS[nextStep]) return;
+    const timer = window.setTimeout(() => preloadStep(nextStep), 250);
+    return () => window.clearTimeout(timer);
+  }, [nextStep]);
+  const handleBack = useCallback(() => {
+    if (prevStep) go(prevStep);
+  }, [go, prevStep]);
+  const handleNext = useCallback(() => {
+    if (nextStep) go(nextStep, true);
+  }, [go, nextStep]);
+  const handleShowMissing = useCallback(() => {
+    showMissingOf(step);
+  }, [showMissingOf, step]);
+  const nav: StepNav = useMemo(() => ({
     index: position + 1,
     total: steps.length,
-    onBack: position > 0 ? () => go(steps[position - 1]) : null,
-    onNext: position < steps.length - 1 ? () => go(steps[position + 1], true) : null,
-    missingShown: missingShownSteps.has(step),
-    onShowMissing: () => showMissingOf(step),
-  };
+    onBack: prevStep ? handleBack : null,
+    onNext: nextStep ? handleNext : null,
+    missingShown: missingShownForStep,
+    onShowMissing: handleShowMissing,
+  }), [handleBack, handleNext, handleShowMissing, missingShownForStep, nextStep, position, prevStep, steps.length]);
   const props: StepProps = { request, text, lang, enqueue, onChange: updateRequest, missing: missing[step], nav };
-  const goTo: CabinetGoTo = (next, target) => go(next, false, target);
+  const goTo = useCallback<CabinetGoTo>((next, target) => go(next, false, target), [go]);
 
   return (
     <ServerConflictContext.Provider value={conflictRegistry}>
@@ -1139,6 +1280,7 @@ function LeadRequestView({
             missing={missing}
             badgesFor={badgesFor}
             onSelect={go}
+            onPreload={preloadStep}
           />
           {/* A short step keeps its footer at the bottom of the column; a new step fades in instead of jumping. */}
           <CabinetGoToContext.Provider value={goTo}>
@@ -1158,34 +1300,38 @@ function LeadRequestView({
             {/* No "send again" since 2026-10-26 (owner): the sent request is read-only; each step says so. */}
             {step === "person" ? <PersonStep {...props} /> : null}
             {step === "contact" ? <ContactStep {...props} /> : null}
-            {step === "identity" ? <IdentityStep {...props} /> : null}
-            {step === "billing" ? <BillingStep {...props} /> : null}
-            {step === "declarations" ? <DeclarationsStep {...props} /> : null}
-            {step === "follow_up" ? (
-              <FollowUpStep
-                request={request}
-                text={text}
-                lang={lang}
-                enqueue={enqueue}
-                onChange={updateRequest}
-                onBack={() => nav.onBack?.()}
-                onNext={() => nav.onNext?.()}
-                missingShown={nav.missingShown || (!request.submitted_at && sendOpened)}
-                onShowMissing={nav.onShowMissing}
-              />
-            ) : null}
-            {step === "documents" ? <DocumentsStep {...props} /> : null}
-            {step === "services" ? <ServicesStep {...props} /> : null}
-            {step === "disclosure" ? <DisclosureStep {...props} /> : null}
-            {step === "send" ? (
-              <SendStep
-                request={request}
-                text={text}
-                lang={lang}
-                enqueue={enqueue}
-                onChange={updateRequest}
-                onEdit={goTo}
-              />
+            {step !== "person" && step !== "contact" ? (
+              <Suspense fallback={<StepLoadingFallback />}>
+                {step === "identity" ? <LazyIdentityStep {...props} /> : null}
+                {step === "billing" ? <LazyBillingStep {...props} /> : null}
+                {step === "declarations" ? <LazyDeclarationsStep {...props} /> : null}
+                {step === "follow_up" ? (
+                  <LazyFollowUpStep
+                    request={request}
+                    text={text}
+                    lang={lang}
+                    enqueue={enqueue}
+                    onChange={updateRequest}
+                    onBack={handleBack}
+                    onNext={handleNext}
+                    missingShown={missingShownForStep || (!request.submitted_at && sendOpened)}
+                    onShowMissing={handleShowMissing}
+                  />
+                ) : null}
+                {step === "documents" ? <LazyDocumentsStep {...props} /> : null}
+                {step === "services" ? <LazyServicesStep {...props} /> : null}
+                {step === "disclosure" ? <LazyDisclosureStep {...props} /> : null}
+                {step === "send" ? (
+                  <LazySendStep
+                    request={request}
+                    text={text}
+                    lang={lang}
+                    enqueue={enqueue}
+                    onChange={updateRequest}
+                    onEdit={goTo}
+                  />
+                ) : null}
+              </Suspense>
             ) : null}
           </div>
           </CabinetGoToContext.Provider>
@@ -1206,8 +1352,9 @@ function cabinetMissing(request: LeadRequest): Record<StepId, string[]> {
   const missing = missingByStep(request);
   if (request.submitted_at) return missing;
   // The insurance first, as in the form; an older server does not list its details yet.
-  const insurance = insuranceDetailsMissing(request.personal_data).filter((key) => !missing.billing.includes(key));
-  const own = recipientPayerOpenKeys(draftFromRecipient(request.billing)).filter((key) => !missing.billing.includes(key));
+  const billingMissingSet = new Set(missing.billing);
+  const insurance = insuranceDetailsMissing(request.personal_data).filter((key) => !billingMissingSet.has(key));
+  const own = recipientPayerOpenKeys(draftFromRecipient(request.billing)).filter((key) => !billingMissingSet.has(key));
   return insurance.length + own.length > 0 ? { ...missing, billing: [...insurance, ...missing.billing, ...own] } : missing;
 }
 
@@ -1224,7 +1371,7 @@ const STEP_ICONS = {
   services: ConciergeBell, send: ClipboardCheck,
 };
 
-function StepNavBar({
+const StepNavBar = memo(function StepNavBar({
   request,
   text,
   steps,
@@ -1232,6 +1379,7 @@ function StepNavBar({
   missing,
   badgesFor,
   onSelect,
+  onPreload,
 }: {
   request: LeadRequest;
   text: LeadRequestText;
@@ -1240,6 +1388,7 @@ function StepNavBar({
   missing: Record<StepId, string[]>;
   badgesFor: (step: StepId) => boolean;
   onSelect: (step: StepId) => void;
+  onPreload: (step: StepId) => void;
 }) {
   const position = steps.indexOf(current);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -1304,6 +1453,8 @@ function StepNavBar({
                   ? "max-sm:border-primary/40 max-sm:bg-primary/10 max-sm:text-foreground"
                   : "max-sm:border-border/70 max-sm:bg-background/60",
               )}
+              onPointerEnter={() => onPreload(id)}
+              onFocus={() => onPreload(id)}
               onClick={() => onSelect(id)}
             >
               <Icon aria-hidden="true" className="size-4 shrink-0 text-foreground" strokeWidth={1.75} />
@@ -1337,4 +1488,4 @@ function StepNavBar({
       </div>
     </nav>
   );
-}
+});

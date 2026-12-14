@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -61,7 +62,7 @@ export type WizardFooterProps = {
   onConvert: () => void;
 };
 
-export function WizardFooter({
+export const WizardFooter = memo(function WizardFooter({
   hasDraft,
   error,
   autosaveStatus,
@@ -241,4 +242,4 @@ export function WizardFooter({
       </div>
     </footer>
   );
-}
+});

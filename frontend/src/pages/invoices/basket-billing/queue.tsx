@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw, ShoppingBasket } from "lucide-react";
 
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
@@ -7,7 +7,6 @@ import type { ColumnDef } from "@/components/data-table/types";
 import { StaffLink } from "@/components/staff-link";
 import { Button } from "@/components/ui/button";
 import { Banner } from "@/components/ui-shell";
-import { apiFetch } from "@/lib/api";
 import { formatAppDate } from "@/lib/app-time-zone";
 import { useAuth } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
@@ -15,51 +14,24 @@ import { formatMoneyAmount } from "@/lib/money";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { cn } from "@/lib/utils";
 
+import { fetchBasketBillingQueue } from "./api";
 import {
   basketQueuePatientLabel,
   basketQueuePeriod,
   canReadBasketBillingQueue,
   orderBasketHref,
   patientBillingHref,
-  type BasketBillingQueue as BasketBillingQueueData,
   type BasketBillingQueueItem,
 } from "./model";
 
-export function fetchBasketBillingQueue(patientId?: string) {
-  const query = patientId ? `?patient_id=${encodeURIComponent(patientId)}` : "";
-  return apiFetch<BasketBillingQueueData>(`/basket-billing-queue${query}`, { forceFresh: true });
-}
-
-export function useBasketBillingQueueCount(reloadToken: number): number {
-  const { user } = useAuth();
-  const allowed = canReadBasketBillingQueue(user?.role);
-  const [count, setCount] = useState(0);
-  useEffect(() => {
-    if (!allowed) return;
-    let active = true;
-    fetchBasketBillingQueue()
-      .then((data) => {
-        if (active) setCount(data.items.length);
-      })
-      .catch(() => {
-        if (active) setCount(0);
-      });
-    return () => {
-      active = false;
-    };
-  }, [allowed, reloadToken]);
-  return allowed ? count : 0;
-}
-
-export function BasketBillingQueue({
-  patientId = "",
-  reloadToken = 0,
-  onCount,
-}: {
+export function BasketBillingQueue(props: {
   patientId?: string;
   reloadToken?: number;
   onCount?: (count: number) => void;
 }) {
+  const patientId = props.patientId ?? "";
+  const reloadToken = props.reloadToken ?? 0;
+  const { onCount } = props;
   const { lang, t } = useLang();
   const { user } = useAuth();
   const { staffGo } = useStaffNavigate();
@@ -67,29 +39,37 @@ export function BasketBillingQueue({
   const allowed = canReadBasketBillingQueue(user?.role);
   const [rows, setRows] = useState<BasketBillingQueueItem[]>([]);
   const [truncated, setTruncated] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(allowed);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
-  const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const reload = useCallback(() => {
+    setBusy(true);
+    setRevision((value) => value + 1);
+  }, []);
   const loadFailed = tx(
     "Не удалось загрузить корзины к выставлению счёта.",
     "Abzurechnende Leistungskörbe konnten nicht geladen werden.",
   );
+  const loadFailedRef = useRef(loadFailed);
+  const onCountRef = useRef(onCount);
+  useEffect(() => {
+    loadFailedRef.current = loadFailed;
+    onCountRef.current = onCount;
+  }, [loadFailed, onCount]);
 
   useEffect(() => {
     if (!allowed) return;
     let active = true;
-    setBusy(true);
     fetchBasketBillingQueue(patientId || undefined)
       .then((data) => {
         if (!active) return;
         setRows(data.items);
         setTruncated(data.truncated);
         setError(null);
-        if (!patientId) onCount?.(data.items.length);
+        if (!patientId) onCountRef.current?.(data.items.length);
       })
       .catch(() => {
-        if (active) setError(loadFailed);
+        if (active) setError(loadFailedRef.current);
       })
       .finally(() => {
         if (active) setBusy(false);
@@ -97,7 +77,7 @@ export function BasketBillingQueue({
     return () => {
       active = false;
     };
-  }, [allowed, patientId, revision, reloadToken, loadFailed, onCount]);
+  }, [allowed, patientId, revision, reloadToken]);
 
   if (!allowed) return null;
 

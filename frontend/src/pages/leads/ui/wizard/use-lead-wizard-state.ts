@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 
 const RESOLVED_PROMISE: Promise<void> = Promise.resolve();
+const EMPTY_ATTACHMENT_REFUSALS: LeadAttachmentImportRefusal[] = [];
 
 import {
   CONFIRMED_DISMISS_REASON,
@@ -44,6 +53,8 @@ import { useLeadWizardCommercialActions } from "../../model/lead-wizard-commerci
 import { useLeadWizardDocumentActions } from "../../model/lead-wizard-document-actions";
 import {
   autosaveSnapshotSignature,
+  blankDraft,
+  draftFromExistingPatient,
   errorText,
   isConvertedLead,
   readinessReasonFieldId,
@@ -110,11 +121,11 @@ import { renderRepresentativeFileRows } from "./wizard-representative-files";
 export function useLeadWizardState({
   leadId: requestedLeadId,
   open,
-  createMode = false,
+  createMode: createModeProp,
   entryPoint,
   creationKey,
-  existingPatient = null,
-  sourcePerson = null,
+  existingPatient: existingPatientProp,
+  sourcePerson: sourcePersonProp,
   onNewRequestForPerson,
   onOpenChange,
   onCreated,
@@ -124,6 +135,9 @@ export function useLeadWizardState({
   onShowDetails,
   onOrderCreated,
 }: LeadWizardProps) {
+  const createMode = createModeProp ?? false;
+  const existingPatient = existingPatientProp ?? null;
+  const sourcePerson = sourcePersonProp ?? null;
   const onContactsSavedRef = useRef(onContactsSaved);
   useEffect(() => {
     onContactsSavedRef.current = onContactsSaved;
@@ -151,11 +165,47 @@ export function useLeadWizardState({
   }, [leadId]);
 
   const [lead, setLead] = useState<LeadDetail | null>(null);
-  const [convertedByServer, setConvertedByServer] = useState(false);
+  const [convertedByServerState, setConvertedByServerState] = useState<{
+    leadId: string | null;
+    value: boolean;
+  }>({ leadId: null, value: false });
+  const convertedByServer =
+    convertedByServerState.leadId === leadId
+      ? convertedByServerState.value
+      : false;
+  const setConvertedByServer: Dispatch<SetStateAction<boolean>> = useCallback(
+    (update) => {
+      setConvertedByServerState((current) => {
+        const base = current.leadId === leadId ? current.value : false;
+        const next = typeof update === "function" ? update(base) : update;
+        return { leadId, value: next };
+      });
+    },
+    [leadId],
+  );
   const leadConverted = convertedByServer || isConvertedLead(lead);
-  const [attachmentImportRefused, setAttachmentImportRefused] = useState<
-    LeadAttachmentImportRefusal[]
-  >([]);
+  const [attachmentImportRefusedState, setAttachmentImportRefusedState] =
+    useState<{
+      leadId: string | null;
+      value: LeadAttachmentImportRefusal[];
+    }>({ leadId: null, value: EMPTY_ATTACHMENT_REFUSALS });
+  const attachmentImportRefused =
+    attachmentImportRefusedState.leadId === leadId
+      ? attachmentImportRefusedState.value
+      : EMPTY_ATTACHMENT_REFUSALS;
+  const setAttachmentImportRefused: Dispatch<
+    SetStateAction<LeadAttachmentImportRefusal[]>
+  > = useCallback(
+    (update) => {
+      setAttachmentImportRefusedState((current) => {
+        const base =
+          current.leadId === leadId ? current.value : EMPTY_ATTACHMENT_REFUSALS;
+        const next = typeof update === "function" ? update(base) : update;
+        return { leadId, value: next };
+      });
+    },
+    [leadId],
+  );
   const refusedAttachments = useMemo(
     () => refusedLeadAttachments(lead?.attachments, attachmentImportRefused),
     [attachmentImportRefused, lead?.attachments],
@@ -163,12 +213,24 @@ export function useLeadWizardState({
   const [signatureEnabled, setSignatureEnabled] = useState<boolean | null>(
     null,
   );
-  const [purgedByRetention, setPurgedByRetention] = useState(false);
-  useEffect(() => {
-    setConvertedByServer(false);
-    setAttachmentImportRefused([]);
-    setPurgedByRetention(false);
-  }, [leadId]);
+  const [purgedByRetentionState, setPurgedByRetentionState] = useState<{
+    leadId: string | null;
+    value: boolean;
+  }>({ leadId: null, value: false });
+  const purgedByRetention =
+    purgedByRetentionState.leadId === leadId
+      ? purgedByRetentionState.value
+      : false;
+  const setPurgedByRetention: Dispatch<SetStateAction<boolean>> = useCallback(
+    (update) => {
+      setPurgedByRetentionState((current) => {
+        const base = current.leadId === leadId ? current.value : false;
+        const next = typeof update === "function" ? update(base) : update;
+        return { leadId, value: next };
+      });
+    },
+    [leadId],
+  );
 
   const payer = useLeadPayerDeclaration(open ? leadId : null);
   const goToPayerLabel = tx("Перейти к плательщику", "Zur zahlenden Person");
@@ -185,22 +247,70 @@ export function useLeadWizardState({
     [payer.data],
   );
   const reloadPayer = payer.reload;
-  const payerSyncKey = lead ? `${lead.id}:${lead.updated_at ?? ""}` : "";
+  const payerSyncLeadId = open && lead ? lead.id : null;
+  const payerSyncKey = open && lead ? `${lead.id}:${lead.updated_at ?? ""}` : "";
+  const lastPayerSyncRef = useRef<{ leadId: string; key: string } | null>(null);
   useEffect(() => {
-    if (payerSyncKey) void reloadPayer();
-  }, [payerSyncKey, reloadPayer]);
+    if (!payerSyncLeadId || !payerSyncKey) {
+      lastPayerSyncRef.current = null;
+      return;
+    }
+    const previous = lastPayerSyncRef.current;
+    lastPayerSyncRef.current = { leadId: payerSyncLeadId, key: payerSyncKey };
+    if (
+      previous &&
+      previous.leadId === payerSyncLeadId &&
+      previous.key !== payerSyncKey
+    ) {
+      void reloadPayer();
+    }
+  }, [payerSyncKey, payerSyncLeadId, reloadPayer]);
 
-  const enhancedCheckVersion = useMemo(
-    () => [lead, payer.data],
-    [lead, payer.data],
-  );
-  const enhancedCheckState = useLeadEnhancedCheck(
-    open ? leadId : null,
-    enhancedCheckVersion,
-  );
+  const enhancedCheckState = useLeadEnhancedCheck(open ? leadId : null);
   const enhancedCheck = enhancedCheckState.check;
   const riskCountryLists = useRiskCountryLists(open);
   const reloadEnhancedCheck = enhancedCheckState.reload;
+  const prevEnhancedSyncRef = useRef<{
+    leadId: string;
+    lead: LeadDetail | null;
+    payerData: typeof payer.data;
+    payerSettled: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!open || !leadId) {
+      prevEnhancedSyncRef.current = null;
+      return;
+    }
+    const matchingLead = lead?.id === leadId ? lead : null;
+    const payerSettledNow = !payer.loading || payer.data !== null;
+    const previous = prevEnhancedSyncRef.current;
+    if (!previous || previous.leadId !== leadId) {
+      prevEnhancedSyncRef.current = {
+        leadId,
+        lead: matchingLead,
+        payerData: payer.data,
+        payerSettled: payerSettledNow,
+      };
+      return;
+    }
+    const leadChanged =
+      previous.lead !== null &&
+      matchingLead !== null &&
+      previous.lead !== matchingLead;
+    const payerChanged =
+      previous.payerSettled &&
+      payer.data !== null &&
+      previous.payerData !== payer.data;
+    prevEnhancedSyncRef.current = {
+      leadId,
+      lead: matchingLead ?? previous.lead,
+      payerData: payer.data ?? previous.payerData,
+      payerSettled: previous.payerSettled || payerSettledNow,
+    };
+    if (leadChanged || payerChanged) {
+      void reloadEnhancedCheck();
+    }
+  }, [lead, leadId, open, payer.data, payer.loading, reloadEnhancedCheck]);
   const retentionDeadline = lead?.retention_deadline_at ?? null;
   const retentionDays = daysUntilRetentionDeadline(retentionDeadline);
 
@@ -223,7 +333,25 @@ export function useLeadWizardState({
     lead?.id ?? null,
   );
 
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [initialNewLead] = useState(() => {
+    if (!open || !createMode || requestedLeadId) return null;
+    const nextDraft = existingPatient
+      ? draftFromExistingPatient(existingPatient)
+      : blankDraft();
+    const signature = autosaveSnapshotSignature({
+      draft: nextDraft,
+      lines: [],
+      paidAmount: "",
+      prepayment: false,
+      prepaymentAmount: "",
+      step: "client",
+    });
+    return { draft: nextDraft, signature };
+  });
+
+  const [draft, setDraft] = useState<Draft | null>(
+    () => initialNewLead?.draft ?? null,
+  );
   const [step, setStep] = useState<StepId>("client");
   const [orderDocsSubtab, setOrderDocsSubtab] =
     useState<OrderDocsSubtab>("services");
@@ -391,14 +519,16 @@ export function useLeadWizardState({
     useState(false);
   const [validationContext, setValidationContext] =
     useState<ValidationContext | null>(null);
-  const hydratedRef = useRef<string | null>(null);
+  const hydratedRef = useRef<string | null>(
+    initialNewLead ? "__new__" : null,
+  );
   const stepNavRef = useRef<HTMLElement | null>(null);
   const stepPanelRef = useRef<HTMLElement | null>(null);
   const stepTabsRef = useRef<HTMLDivElement | null>(null);
   const stepPillRef = useRef<HTMLSpanElement | null>(null);
   const wizardStateBaseRef = useRef<Record<string, unknown>>({});
-  const currentAutosaveSignatureRef = useRef("");
-  const lastSavedAutosaveSignatureRef = useRef("");
+  const currentAutosaveSignatureRef = useRef(initialNewLead?.signature ?? "");
+  const lastSavedAutosaveSignatureRef = useRef(initialNewLead?.signature ?? "");
   const saveQueueRef = useRef<Promise<void>>(RESOLVED_PROMISE);
   const flushLeadAutosaveRef = useRef<() => Promise<void>>(async () => {});
   const stepNavigationInFlightRef = useRef(false);
@@ -615,7 +745,6 @@ export function useLeadWizardState({
     documents,
     payer,
     payerLink,
-    enhancedCheckVersion,
     reloadEnhancedCheck,
     canEditPayerLink,
     representationVersion,
@@ -752,108 +881,25 @@ export function useLeadWizardState({
     openValidationIssue,
     showWizardError,
     clearServerValidation,
-    resetLookupsForNewLead: lookups.resetLookupsForNewLead,
-    resetClinicalState: clinical.resetClinicalState,
     setCreatedLeadId,
     setLead,
     setDraft,
     setConvertedByServer,
     setTrustedContactsBase,
-    setNewLeadCustody,
     setRepresentationVersion,
     setStep,
-    setOrderDocsSubtab,
-    setDocuments,
     setCases,
-    setContracts,
-    setOrders,
-    setQuotes,
-    setLines,
-    setPrepayment,
-    setPrepaymentAmount,
-    setPrepaymentDeadline,
-    setSignedPatient,
-    setSignedAgency,
-    setPaidAmount,
-    setLoading,
     setBusy,
     setError,
-    setCommercialDocumentErrors,
-    setCommercialQuoteError,
     setAutosaveStatus,
     setAutosaveError,
     setTouchedMasterFields,
     setMasterValidationAttempted,
     setServerMasterError,
     setServerContactError,
-    setBirthDateEntryError,
     setOrderValidationAttempted,
     setValidationContext,
-    setInitialServiceOptions,
   });
-
-  const { resetLookupsOnClose } = lookups;
-  const { resetClinicalState } = clinical;
-  const { resetAutosaveOnClose } = autosave;
-  useEffect(() => {
-    if (open) return;
-    reloadVersionRef.current += 1;
-    resetLookupsOnClose();
-    setCreatedLeadId(null);
-    hydratedRef.current = null;
-    setLead(null);
-    setDraft(null);
-    setDocuments([]);
-    setCases([]);
-    setContracts([]);
-    setOrders([]);
-    setQuotes([]);
-    setError("");
-    setCommercialDocumentErrors({});
-    setCommercialQuoteError("");
-    setAutosaveError("");
-    setAutosaveStatus("idle");
-    setArchiveConfirmOpen(false);
-    setServiceReportOpen(false);
-    setWorkTypesExpanded(true);
-    setReportWorkTypesExpanded(true);
-    setDeleteServiceLine(null);
-    setDeleteDocument(null);
-    setDeleteReason("");
-    setDeleteError("");
-    setTrustedContactEditor(null);
-    setTrustedContactEditorError("");
-    setTrustedContactRemoval(null);
-    setGwgDataRemoval(null);
-    setNotQualifiedReason(null);
-    setStaffPersonTarget(null);
-    setConversionConfirmed(false);
-    setPortalAccessOpen(false);
-    setStep("client");
-    setOrderDocsSubtab("services");
-    setAmlSheetOpen(false);
-    setAmlSheetError("");
-    replaceDocumentPreview(null);
-    setTouchedMasterFields(new Set());
-    setMasterValidationAttempted(false);
-    setServerMasterError(null);
-    setBirthDateEntryError(null);
-    setOrderValidationAttempted(false);
-    setValidationContext(null);
-    currentAutosaveSignatureRef.current = "";
-    lastSavedAutosaveSignatureRef.current = "";
-    wizardStateBaseRef.current = {};
-    resetClinicalState();
-    lastPersistedLeadIdRef.current = null;
-    resetAutosaveOnClose();
-    setInitialServiceOptions([]);
-  }, [
-    open,
-    replaceDocumentPreview,
-    resetAutosaveOnClose,
-    resetClinicalState,
-    resetLookupsOnClose,
-  ]);
 
   useWizardStepPill({
     open,
@@ -1327,18 +1373,6 @@ export function useLeadWizardState({
       .catch((nextError) => setError(errorText(nextError, tx)));
   };
 
-  const handleRepresentativeDetailsDraftChange = (
-    contactId: string,
-    details: RepresentativeDetails,
-    loaded: RepresentativeDetails,
-  ) => {
-    trustedContactDetailsDraftRef.current = {
-      contactId,
-      draft: details,
-      loaded,
-    };
-  };
-
   const anySecondaryDialogOpen = Boolean(
     (leadId && portalSync.clientForm.open) ||
       deleteServiceLine ||
@@ -1522,7 +1556,7 @@ export function useLeadWizardState({
     handleShowDetails,
     handleRefresh,
     handleReopen,
-    handleRepresentativeDetailsDraftChange,
+    trustedContactDetailsDraftRef,
   };
 }
 

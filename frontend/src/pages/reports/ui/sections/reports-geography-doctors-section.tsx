@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { ContactRound, Eye, Globe2 } from "lucide-react";
 
 import { AdminTableCard } from "@/components/admin-page-patterns";
@@ -37,7 +37,10 @@ import {
   ReportTaxonomyBadge,
 } from "./reports-primitives";
 
-export function ReportsGeographyDoctorsSection({
+const countryRowId = (row: CountryReportRow) => row.country;
+const doctorRowId = (row: DoctorReportRow) => row.doctor_id;
+
+export const ReportsGeographyDoctorsSection = memo(function ReportsGeographyDoctorsSection({
   countries,
   doctors,
   showCountries,
@@ -45,7 +48,7 @@ export function ReportsGeographyDoctorsSection({
   allowedSectionsList,
   financialMetricsVisible,
   selectedClinic,
-  detail,
+  activeDoctorId,
   exportingSection,
   lang,
   locale,
@@ -62,7 +65,7 @@ export function ReportsGeographyDoctorsSection({
   allowedSectionsList: string[];
   financialMetricsVisible: boolean;
   selectedClinic: ClinicReportRow | null;
-  detail: ReportDetailState;
+  activeDoctorId: string | null;
   exportingSection: string;
   lang: Lang;
   locale: string;
@@ -72,6 +75,10 @@ export function ReportsGeographyDoctorsSection({
   onSelectDetail: (detail: ReportDetailState) => void;
   onExport: (section: ReportExportSection) => void;
 }) {
+  const handleSelectDoctorRow = useCallback(
+    (row: DoctorReportRow) => onSelectDetail({ kind: "doctor", row }),
+    [onSelectDetail],
+  );
   const countryColumns = useMemo<ColumnDef<CountryReportRow>[]>(
     () => [
       {
@@ -271,7 +278,7 @@ export function ReportsGeographyDoctorsSection({
             <DataTable
               rows={countries}
               columns={countryColumns}
-              rowId={(row) => row.country}
+              rowId={countryRowId}
               mobilePrimaryColumnId="country"
               mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.countries}
               emptyState={<ReportTableEmpty message={text.countries.empty} />}
@@ -307,11 +314,11 @@ export function ReportsGeographyDoctorsSection({
             <DataTable
               rows={doctors}
               columns={doctorColumns}
-              rowId={(row) => row.doctor_id}
+              rowId={doctorRowId}
               mobilePrimaryColumnId="doctor"
               mobileDetailColumnIds={REPORTS_TABLE_MOBILE_DETAIL_COLUMNS.doctors}
-              activeRowId={detail?.kind === "doctor" ? detail.row.doctor_id : null}
-              onRowClick={(row) => onSelectDetail({ kind: "doctor", row })}
+              activeRowId={activeDoctorId}
+              onRowClick={handleSelectDoctorRow}
               rowActions={(row) => (
                 <StaffLink to={`/providers/${row.provider_id}?return_to=/reports`}>
                   <Button variant="outline" size="sm" className="pointer-coarse:min-h-10">
@@ -345,4 +352,4 @@ export function ReportsGeographyDoctorsSection({
       </AdminTableCard>
     </>
   );
-}
+});

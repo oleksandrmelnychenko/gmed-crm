@@ -1,5 +1,5 @@
 import { ClipboardPenLine, UserRound } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { portalProfileTabClass } from "@/components/app-shell/portal-patient-switcher";
 import { StaffLink } from "@/components/staff-link";
@@ -12,6 +12,8 @@ import { useInterfaceLang } from "./lead-cabinet-language";
 import { fetchMyLeadRequests } from "./lead-request-api";
 import { leadRequestText } from "./lead-request-text";
 
+const CHILD_FORM_EVENTS = [LEAD_PORTAL_ACCESS_ENDED_EVENT, "lead.portal_updated"] as const;
+
 type ChildForm = { id: string; name: string; submitted: boolean };
 
 /** The forms of the parent's minor children; only the request API grants access to a form. */
@@ -21,12 +23,12 @@ function useChildQuestionnaireForms() {
   const [forms, setForms] = useState<ChildForm[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
-  const refresh = () => {
+  const refresh = useCallback(() => {
     setForms(null);
     setFailed(false);
     setRevision((current) => current + 1);
-  };
-  useRealtimeSubscription([LEAD_PORTAL_ACCESS_ENDED_EVENT, "lead.portal_updated"], refresh);
+  }, []);
+  useRealtimeSubscription(CHILD_FORM_EVENTS, refresh);
   useEffect(() => {
     if (!count) return;
     let active = true;

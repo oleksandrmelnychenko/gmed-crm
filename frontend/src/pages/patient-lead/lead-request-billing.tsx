@@ -1,5 +1,5 @@
 import { ReceiptText, Route, Landmark } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { CountrySelect } from "@/components/ui/country-select";
@@ -59,7 +59,7 @@ import {
 import type { SaveState } from "./lead-request-model";
 import { CabinetSection as Section, LabeledField, RequiredMark, YesNoSelect, errorBody, useAutosave, runDraftSave, type RequestQueue } from "./lead-request-parts";
 import { invoiceToLabel, type LeadRequestText } from "./lead-request-text";
-import { serverDraftChanges, useServerConflicts } from "./lead-request-server-sync";
+import { serverDraftChanges, useServerConflicts, useServerDraftMerge } from "./lead-request-server-sync";
 
 type BillingForm = {
   draft: BillingDraft;
@@ -74,6 +74,12 @@ type RefusedValues = { values: RejectedBilling; codes: Partial<Record<BillingFie
 const OWN_ROUTE_SET_ASIDE = new Map<string, { routeBy: PaymentRouteBy; route: Partial<BillingDraft> }>();
 
 const EMAIL_DOMAIN_NO_MAIL = "email_domain_no_mail";
+
+const billingFieldId = (field: string) => `lead-request-${field}`;
+
+function diffBillingExtras(saved: BillingExtrasDraft, incoming: BillingExtrasDraft): BillingExtrasField[] {
+  return BILLING_EXTRAS_FIELDS.filter((field) => billingExtrasValue(field, incoming) !== billingExtrasValue(field, saved));
+}
 
 function useBillingForm({
   request,
@@ -92,46 +98,52 @@ function useBillingForm({
   onChange: (request: LeadRequest) => void;
   onSaveState: (state: SaveState) => void;
 }): BillingForm {
+  const incomingBilling = useMemo(() => draftFromBilling(billing), [billing]);
   const [draft, setDraft] = useState<BillingDraft>(() => draftFromBilling(billing));
   const savedRef = useRef<BillingDraft>(draft);
   const queuedDraftRef = useRef<BillingDraft>(draft);
   const refusedRef = useRef<RefusedValues>({ values: {}, codes: {} });
   const failedRef = useRef(false);
-  const [refused, setRefused] = useState<RefusedValues>(refusedRef.current);
-  const [routeRefused, setRouteRefused] = useState(false);
+  const [refused, setRefused] = useState<RefusedValues>(() => ({ values: {}, codes: {} }));
+  const [routeRefusedFor, setRouteRefusedFor] = useState<LeadRequestBilling | null>(null);
+  const routeRefused = routeRefusedFor === billing;
   const routeBy: PaymentRouteBy = routeRefused && billing.payment_route_by !== "payer" ? "payer" : billing.payment_route_by;
   const routeByRef = useRef(routeBy);
+  const billingRef = useRef(billing);
   const lastRouteByRef = useRef<PaymentRouteBy>(billing.payment_route_by);
   const draftNowRef = useRef(draft);
-  useEffect(() => {
+  useLayoutEffect(() => {
     routeByRef.current = routeBy;
+    billingRef.current = billing;
     draftNowRef.current = draft;
-  }, [routeBy, draft]);
-  const reportConflicts = useServerConflicts(draft, (field) => `lead-request-${field}`);
-  useEffect(() => {
-    setRouteRefused(false);
-    const incoming = draftFromBilling(billing);
-    const changed = changedOnServer(savedRef.current, incoming);
-    if (changed.length > 0) {
-      const baseline = savedRef.current;
+  }, [routeBy, billing, draft]);
+  const reportConflicts = useServerConflicts(draft, billingFieldId);
+  useServerDraftMerge({
+    incoming: incomingBilling,
+    savedRef,
+    queuedDraftRef,
+    setDraft,
+    diff: changedOnServer,
+    syncKey: `${request.lead_id}\0${billing.payment_route_by}`,
+    onServerChange: (baseline, incoming) => {
       reportConflicts(serverDraftChanges(baseline, incoming, draftNowRef.current).conflicts);
-      const cleared = clearedOwnRoute(savedRef.current, lastRouteByRef.current, incoming);
+      const cleared = clearedOwnRoute(baseline, lastRouteByRef.current, incoming);
       if (cleared) OWN_ROUTE_SET_ASIDE.set(request.lead_id, { routeBy: lastRouteByRef.current, route: cleared });
-      savedRef.current = incoming;
-      queuedDraftRef.current = mergeSavedDraft(queuedDraftRef.current, baseline, incoming, baseline, changed);
-      setDraft((current) => mergeSavedDraft(current, baseline, incoming, baseline, changed));
-    }
-    lastRouteByRef.current = billing.payment_route_by;
-    const kept = OWN_ROUTE_SET_ASIDE.get(request.lead_id);
-    if (kept && hasPaymentRoute(incoming)) {
+    },
+    onAfterSync: (incoming, applyDraft) => {
+      const currentRouteBy = billingRef.current.payment_route_by;
+      lastRouteByRef.current = currentRouteBy;
+      const kept = OWN_ROUTE_SET_ASIDE.get(request.lead_id);
+      if (kept && hasPaymentRoute(incoming)) {
+        OWN_ROUTE_SET_ASIDE.delete(request.lead_id);
+        return;
+      }
+      const restore = ownRouteToRestore(kept, currentRouteBy, incoming);
+      if (!restore) return;
       OWN_ROUTE_SET_ASIDE.delete(request.lead_id);
-      return;
-    }
-    const restore = ownRouteToRestore(kept, billing.payment_route_by, incoming);
-    if (!restore) return;
-    OWN_ROUTE_SET_ASIDE.delete(request.lead_id);
-    setDraft((current) => ({ ...current, ...restore }));
-  }, [billing, request.lead_id, reportConflicts]);
+      applyDraft((current) => ({ ...current, ...restore }));
+    },
+  });
 
   const save = useCallback(
     (snapshot: BillingDraft) => {
@@ -143,7 +155,7 @@ function useBillingForm({
         let routeTold = false;
         let rejected = stillRejectedBilling(refusedRef.current.values, snapshot);
         const codes = { ...refusedRef.current.codes };
-        for (;;) {
+        while (true) {
           const patch = scopedDraftPatch(billingPatch(savedRef.current, snapshot, routeByRef.current, rejected), fields);
           if (Object.keys(patch).length === 0) break;
           const typedEmail = (patch as Record<string, unknown>).invoice_email;
@@ -178,7 +190,7 @@ function useBillingForm({
             if (body?.code === "payment_route_by_payer" && !routeTold) {
               routeTold = true;
               routeByRef.current = "payer";
-              setRouteRefused(true);
+              setRouteRefusedFor(billingRef.current);
               try {
                 const fresh = await fetchMyLeadRequest(request.lead_id);
                 if (fresh) onChange(fresh);
@@ -206,7 +218,7 @@ function useBillingForm({
         return !failedRef.current;
       });
     },
-    [billing.payer_declared, billing.payment_route_by, enqueue, onChange, onSaveState, request.lead_id],
+    [enqueue, onChange, onSaveState, request.lead_id],
   );
 
   useAutosave(draft, save);
@@ -225,7 +237,7 @@ function useBillingForm({
   };
 }
 
-export function BillingSections({
+export const BillingSections = memo(function BillingSections({
   request,
   billing,
   text,
@@ -234,7 +246,7 @@ export function BillingSections({
   onChange,
   onSaveState,
   part,
-  bare = false,
+  bare: bareProp,
 }: {
   request: LeadRequest;
   billing: LeadRequestBilling;
@@ -246,6 +258,7 @@ export function BillingSections({
   part: "invoice" | "method" | "route";
   bare?: boolean;
 }) {
+  const bare = bareProp ?? false;
   const guardian = request.access_kind === "guardian";
   const form = useBillingForm({ request, billing, text, lang, enqueue, onChange, onSaveState });
   const routeNote = guardian && request.payer?.payer_kind === "representative" ? text.paymentRouteByOtherParent : text.paymentRouteByPayer;
@@ -474,7 +487,7 @@ export function BillingSections({
       ) : null}
     </>
   );
-}
+});
 
 function BillingExtras({
   request,
@@ -493,21 +506,20 @@ function BillingExtras({
   onChange: (request: LeadRequest) => void;
   onSaveState: (state: SaveState) => void;
 }) {
+  const incomingExtras = useMemo(() => draftFromBillingExtras(billing), [billing]);
   const [draft, setDraft] = useState<BillingExtrasDraft>(() => draftFromBillingExtras(billing));
   const savedRef = useRef<BillingExtrasDraft>(draft);
   const queuedDraftRef = useRef<BillingExtrasDraft>(draft);
   const refusedRef = useRef<Partial<Record<BillingExtrasField, string>>>({});
   const [refused, setRefused] = useState<Partial<Record<BillingExtrasField, string>>>({});
 
-  useEffect(() => {
-    const incoming = draftFromBillingExtras(billing);
-    const saved = savedRef.current;
-    const changed = BILLING_EXTRAS_FIELDS.filter((field) => billingExtrasValue(field, incoming) !== billingExtrasValue(field, saved));
-    if (changed.length === 0) return;
-    savedRef.current = incoming;
-    queuedDraftRef.current = mergeSavedDraft(queuedDraftRef.current, saved, incoming, saved, changed);
-    setDraft((current) => mergeSavedDraft(current, saved, incoming, saved, changed));
-  }, [billing]);
+  useServerDraftMerge({
+    incoming: incomingExtras,
+    savedRef,
+    queuedDraftRef,
+    setDraft,
+    diff: diffBillingExtras,
+  });
 
   const save = useCallback(
     (snapshot: BillingExtrasDraft) => {

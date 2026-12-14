@@ -9,6 +9,7 @@ import { useAuth } from "@/lib/auth";
 import type { Lang } from "@/lib/i18n";
 import { generateDocument } from "@/pages/documents/data/document-api";
 import type { TemplateCatalogResponse } from "@/pages/documents/model/types";
+import { runWithFinally } from "../model/async-runner";
 
 const GENERATING_ROLES = ["ceo", "patient_manager"];
 
@@ -17,7 +18,7 @@ type ImportedTemplateOption = { id: string; label: string; language: string };
 export function LeadTemplateDocument({
   leadId,
   lang,
-  disabled = false,
+  disabled: disabledProp,
   onGenerated,
 }: {
   leadId: string;
@@ -25,6 +26,7 @@ export function LeadTemplateDocument({
   disabled?: boolean;
   onGenerated: (documentId: string) => void;
 }) {
+  const disabled = disabledProp ?? false;
   const { user } = useAuth();
   const allowed = GENERATING_ROLES.includes(user?.role ?? "");
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
@@ -65,27 +67,32 @@ export function LeadTemplateDocument({
     if (!template) return;
     setBusy(true);
     setError("");
-    try {
-      const generated = await generateDocument({
-        template_id: template.id,
-        lead_id: leadId,
-        language: template.language,
-        document_language: template.language,
-        document_direction: "outgoing",
-        document_variant: "original",
-        status: "active",
-      });
-      if (generated.id) onGenerated(generated.id);
-    } catch (cause) {
-      const fallback = tx("Не удалось создать документ.", "Das Dokument konnte nicht erstellt werden.");
-      setError(
-        isLocalizedApiError(cause) || (cause instanceof ApiRequestError && cause.body?.message?.trim())
-          ? (cause as Error).message || fallback
-          : fallback,
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const generated = await generateDocument({
+            template_id: template.id,
+            lead_id: leadId,
+            language: template.language,
+            document_language: template.language,
+            document_direction: "outgoing",
+            document_variant: "original",
+            status: "active",
+          });
+          if (generated.id) onGenerated(generated.id);
+        } catch (cause) {
+          const fallback = tx("Не удалось создать документ.", "Das Dokument konnte nicht erstellt werden.");
+          setError(
+            isLocalizedApiError(cause) || (cause instanceof ApiRequestError && cause.body?.message?.trim())
+              ? (cause as Error).message || fallback
+              : fallback,
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

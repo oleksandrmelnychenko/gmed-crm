@@ -1,8 +1,12 @@
 const PASSPORT_NAME = /^[\p{Script=Latin}\p{M}\s'’.-]*$/u;
+const HAS_LETTER_RE = /\p{L}/u;
+const CYRILLIC_RE = /\p{Script=Cyrillic}/u;
+const WORD_SPLIT_RE = /(\s+|-)/;
+const SEPARATOR_RE = /^(\s+|-)$/;
 
 export function nameNeedsLatinSpelling(value: string): boolean {
   const trimmed = value.trim();
-  return trimmed.length > 0 && (!PASSPORT_NAME.test(trimmed) || !/\p{L}/u.test(trimmed));
+  return trimmed.length > 0 && (!PASSPORT_NAME.test(trimmed) || !HAS_LETTER_RE.test(trimmed));
 }
 
 const RUSSIAN: Record<string, string> = {
@@ -50,11 +54,11 @@ function transliterateWord(word: string, ukrainian: boolean): string {
 
 export function suggestPassportSpelling(value: string, lang: string | null | undefined): string | null {
   const trimmed = value.trim();
-  if (!/\p{Script=Cyrillic}/u.test(trimmed)) return null;
+  if (!CYRILLIC_RE.test(trimmed)) return null;
   const ukrainian = lang === "uk" || lang === "ua";
   const latin = trimmed
-    .split(/(\s+|-)/)
-    .map((part) => (/^(\s+|-)$/.test(part) ? part : transliterateWord(part, ukrainian)))
+    .split(WORD_SPLIT_RE)
+    .map((part) => (SEPARATOR_RE.test(part) ? part : transliterateWord(part, ukrainian)))
     .join("");
   return nameNeedsLatinSpelling(latin) ? null : latin;
 }

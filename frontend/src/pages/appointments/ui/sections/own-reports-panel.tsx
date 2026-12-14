@@ -110,17 +110,26 @@ export function OwnInterpreterReportsPanel({
 }) {
   const { t } = useLang();
   const [reports, setReports] = useState<OwnInterpreterReport[] | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  const [loadErrorState, setLoadErrorState] = useState<{
+    token: unknown;
+    failed: boolean;
+  }>({ token: undefined, failed: false });
+  const loadError =
+    loadErrorState.failed && Object.is(loadErrorState.token, reloadToken);
 
   useEffect(() => {
     let cancelled = false;
-    setLoadError(false);
     apiFetch<OwnInterpreterReport[]>("/appointments/my-reports", { forceFresh: true })
       .then((items) => {
-        if (!cancelled) setReports(items);
+        if (!cancelled) {
+          setReports(items);
+          setLoadErrorState({ token: reloadToken, failed: false });
+        }
       })
       .catch(() => {
-        if (!cancelled) setLoadError(true);
+        if (!cancelled) {
+          setLoadErrorState({ token: reloadToken, failed: true });
+        }
       });
     return () => {
       cancelled = true;

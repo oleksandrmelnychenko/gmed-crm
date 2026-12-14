@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FileSignature, LoaderCircle } from "lucide-react";
 import { cabinetStaffText, useCabinetStaffMode } from "./lead-request-staff-mode";
 import { StaffConsentRecordFields } from "./lead-request-staff-consent";
@@ -23,7 +23,7 @@ import {
 import { actsAsGuardian } from "./lead-request-access";
 import { consentFormText } from "./lead-request-consent-form-text";
 import { leadRequestText } from "./lead-request-text";
-import { AutosaveFlushContext, CabinetGoToContext, CabinetSection as Section, ConsentGivenChip, InfoNote, RequiredMark, errorBody, errorMessage, useAutosave, type AutosaveFlush, type RequestQueue } from "./lead-request-parts";
+import { AutosaveFlushContext, CabinetGoToContext, CabinetSection as Section, ConsentGivenChip, InfoNote, RequiredMark, errorBody, errorMessage, runWithCleanup, useAutosave, type AutosaveFlush, type RequestQueue } from "./lead-request-parts";
 import type { SaveState } from "./lead-request-model";
 
 import { disclosureDefaultsToNo, storedTrustedPersons, trustedPersonsPath } from "./lead-trusted-persons-model";
@@ -60,7 +60,7 @@ export function sentConsentText(lang: string): string {
   }
 }
 
-export function ConsentFormChoicesSection({
+export const ConsentFormChoicesSection = memo(function ConsentFormChoicesSection({
   request,
   lang,
   enqueue,
@@ -76,7 +76,7 @@ export function ConsentFormChoicesSection({
   const form = request.consent_form;
   const forChild = choosesForChild(request);
   const guardianship = request.representation?.custody === "guardian";
-  const text = useMemo(() => consentFormText(lang, forChild, guardianship), [lang, forChild, guardianship]);
+  const text = consentFormText(lang, forChild, guardianship);
   const [draft, setDraft] = useState<ConsentFormChoices>(form?.choices ?? NO_CONSENT_FORM_CHOICES);
   const recipients = storedTrustedPersons(request);
   const personsText = trustedPersonsText(lang);
@@ -128,7 +128,7 @@ export function ConsentFormChoicesSection({
   }, [flushers, staffMode]);
   const leadId = request.lead_id;
   const outdatedMessage = personsText.outdated;
-  const save = async (snapshot: ConsentFormChoices, recorded: StaffConsentRecord | null = null): Promise<boolean> => {
+  const save = useCallback(async (snapshot: ConsentFormChoices, recorded: StaffConsentRecord | null = null): Promise<boolean> => {
     if (!version || ownMinor) return true;
     if (!editedRef.current && !recorded) return true;
     if (!consentFormChanged(snapshot, savedRef.current?.choices)) return true;
@@ -137,43 +137,50 @@ export function ConsentFormChoicesSection({
       if (sentRef.current && !recorded) {
         editedRef.current = false;
         setDraft(savedRef.current?.choices ?? NO_CONSENT_FORM_CHOICES);
-        onSaveState?.("idle");
+        onSaveStateRef.current?.("idle");
         return true;
       }
       if (!consentFormChanged(snapshot, savedRef.current?.choices)) return true;
       if (!hasCoreConsents(snapshot)) {
-        onSaveState?.(attemptedRef.current ? "error" : "idle");
+        onSaveStateRef.current?.(attemptedRef.current ? "error" : "idle");
         return false;
       }
       setBusy(true);
       setError("");
-      onSaveState?.("saving");
-      try {
-        const saved = await saveLeadConsentFormChoicesAndRefresh(
-          leadId, { ...snapshot, named_recipients: namedRecipients }, version, lang, [], recorded,
-        );
-        savedRef.current = saved.consent_form;
-        setBaseline(saved.consent_form);
-        setDraft((current) => consentFormChanged(current, snapshot) ? current : saved.consent_form?.choices ?? snapshot);
-        if (!consentFormChanged(draftRef.current, snapshot)) editedRef.current = false;
-        onChange(saved);
-        onSaveState?.("saved");
-        return true;
-      } catch (cause) {
-        const code = errorBody(cause)?.code;
-        setError(code === "disclosure_choice_changed" ? outdatedMessage
-          : code === "consent_core_required" ? text.coreRequired
-          : code === CONSENT_CHOICE_BY_GUARDIAN ? text.byGuardianOnly
-          : code === CONSENT_RECIPIENTS_REQUIRED ? text.recipientsRequired
-          : code === CONSENT_RECIPIENTS_INVALID ? text.recipientsInvalid
-          : errorMessage(cause, leadRequestText(lang)));
-        onSaveState?.("error");
-        return false;
-      } finally {
+      onSaveStateRef.current?.("saving");
+      return runWithCleanup(async () => {
+        try {
+          const saved = await saveLeadConsentFormChoicesAndRefresh(
+            leadId, { ...snapshot, named_recipients: namedRecipients }, version, lang, [], recorded,
+          );
+          savedRef.current = saved.consent_form;
+          setBaseline(saved.consent_form);
+          let nextChoices: ConsentFormChoices | null = null;
+          if (saved.consent_form) {
+            nextChoices = saved.consent_form.choices;
+          }
+          setDraft((current) => consentFormChanged(current, snapshot) ? current : (nextChoices ?? snapshot));
+          if (!consentFormChanged(draftRef.current, snapshot)) editedRef.current = false;
+          onChange(saved);
+          const notifySaved = onSaveStateRef.current;
+          if (notifySaved) notifySaved("saved");
+          return true;
+        } catch (cause) {
+          const code = errorBody(cause)?.code;
+          setError(code === "disclosure_choice_changed" ? outdatedMessage
+            : code === "consent_core_required" ? text.coreRequired
+            : code === CONSENT_CHOICE_BY_GUARDIAN ? text.byGuardianOnly
+            : code === CONSENT_RECIPIENTS_REQUIRED ? text.recipientsRequired
+            : code === CONSENT_RECIPIENTS_INVALID ? text.recipientsInvalid
+            : errorMessage(cause, leadRequestText(lang)));
+          onSaveStateRef.current?.("error");
+          return false;
+        }
+      }, () => {
         setBusy(false);
-      }
+      });
     });
-  };
+  }, [enqueue, lang, leadId, namedRecipients, onChange, outdatedMessage, ownMinor, text, version]);
   const staffAutosave = useCallback((snapshot: ConsentFormChoices): boolean =>
     !version || ownMinor || !consentFormChanged(snapshot, savedRef.current?.choices), [version, ownMinor]);
   useAutosave(draft, staffMode ? staffAutosave : save);
@@ -310,4 +317,4 @@ export function ConsentFormChoicesSection({
       </Section>
     </div>
   );
-}
+});

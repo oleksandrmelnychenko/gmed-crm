@@ -20,6 +20,7 @@ import {
   type LeadIdentificationStatus,
   type Tx,
 } from "../model/lead-identification";
+import { runWithFinally } from "../model/async-runner";
 import type { LeadIdentificationStatusState } from "../model/use-lead-identification-status";
 import { PARENT_ROLE_CHIP_CLASS } from "./trusted-contact-role";
 
@@ -43,7 +44,7 @@ export function LeadIdentificationStatusView({
   busy,
   errorMessage,
   tx,
-  paymentRoute = null,
+  paymentRoute: paymentRouteProp,
   onSetOwnAccountPayment,
 }: {
   status: LeadIdentificationStatus;
@@ -55,6 +56,7 @@ export function LeadIdentificationStatusView({
   paymentRoute?: DeclaredPaymentRoute | null;
   onSetOwnAccountPayment: (subject: IdentificationSubject, confirmed: boolean) => void;
 }) {
+  const paymentRoute = paymentRouteProp ?? null;
   const hinted = ownAccountHintSubjects(status, paymentRoute);
   const namedLines = status.minor || status.acting_persons.length > 0;
   const persons = identificationPersons(status, tx);
@@ -166,7 +168,7 @@ export function LeadIdentificationStatus({
   disabled,
   tx,
   errorText,
-  paymentRoute = null,
+  paymentRoute: paymentRouteProp,
 }: {
   identification: Pick<LeadIdentificationStatusState, "status" | "setOwnAccountPayment">;
   canEdit: boolean;
@@ -175,6 +177,7 @@ export function LeadIdentificationStatus({
   errorText: (error: unknown) => string;
   paymentRoute?: DeclaredPaymentRoute | null;
 }) {
+  const paymentRoute = paymentRouteProp ?? null;
   const { status, setOwnAccountPayment } = identification;
   const [busy, setBusy] = useState<IdentificationSubject | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
@@ -184,13 +187,18 @@ export function LeadIdentificationStatus({
   async function change(subject: IdentificationSubject, confirmed: boolean) {
     setBusy(subject);
     setErrorMessage("");
-    try {
-      await setOwnAccountPayment(subject, confirmed);
-    } catch (error) {
-      setErrorMessage(errorText(error));
-    } finally {
-      setBusy(null);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await setOwnAccountPayment(subject, confirmed);
+        } catch (error) {
+          setErrorMessage(errorText(error));
+        }
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   return (

@@ -10,6 +10,7 @@ import {
   type DocumentComplianceKind,
 } from "../data/document-api";
 import { signatureGateErrorText } from "../data/document-signature-api";
+import { runWithErrorHandling } from "../model/async-runner";
 import { signatureNeedsProof } from "../model/signature-proof";
 import type { DocumentItem } from "../model/types";
 import { PaperSignatureConfirmButton } from "./paper-signature-confirm";
@@ -101,20 +102,24 @@ export function MarkComplianceSignedControl({
   async function submit() {
     setBusy(true);
     setError("");
-    try {
-      await markDocumentSigned(documentId, kind);
-      setDone(true);
-      onDone?.();
-    } catch (nextError) {
-      setError(
-        signatureGateErrorText(nextError, tx)
-          ?? (nextError instanceof Error
-            ? nextError.message
-            : tx("Не удалось отметить", "Konnte nicht erfassen")),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await markDocumentSigned(documentId, kind);
+        setDone(true);
+        onDone?.();
+      },
+      (nextError) => {
+        setError(
+          signatureGateErrorText(nextError, tx)
+            ?? (nextError instanceof Error
+              ? nextError.message
+              : tx("Не удалось отметить", "Konnte nicht erfassen")),
+        );
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

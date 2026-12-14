@@ -4,12 +4,12 @@ export type ProviderTaxonomySelectionMode = "any" | "leaf";
 
 export type ProviderTaxonomyScope = ProviderType | "" | null | undefined;
 
-const TAXONOMY_LEVEL_ORDER: ProviderTaxonomyNode["level"][] = [
-  "category",
-  "group",
-  "subgroup",
-  "type",
-];
+const TAXONOMY_LEVEL_RANK: Record<ProviderTaxonomyNode["level"], number> = {
+  category: 0,
+  group: 1,
+  subgroup: 2,
+  type: 3,
+};
 
 export function providerTaxonomyNodeLabel(
   node: Pick<ProviderTaxonomyNode, "code" | "name_de" | "name_en" | "name_ru">,
@@ -32,7 +32,7 @@ export function providerTaxonomyMatchesScope(
 }
 
 export function providerTaxonomyKindRoot(
-  nodes: ProviderTaxonomyNode[],
+  nodes: readonly ProviderTaxonomyNode[],
   providerType: ProviderTaxonomyScope,
 ) {
   if (providerType !== "medical" && providerType !== "non_medical") return null;
@@ -49,7 +49,7 @@ export function providerTaxonomyKindRoot(
 }
 
 export function providerTaxonomyPathForNodeId(
-  nodes: ProviderTaxonomyNode[],
+  nodes: readonly ProviderTaxonomyNode[],
   nodeId: string,
 ) {
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
@@ -67,7 +67,7 @@ export function providerTaxonomyPathForNodeId(
 }
 
 export function providerTaxonomyVisiblePathForNodeId(
-  nodes: ProviderTaxonomyNode[],
+  nodes: readonly ProviderTaxonomyNode[],
   nodeId: string,
   providerType: ProviderTaxonomyScope,
 ) {
@@ -79,14 +79,19 @@ export function providerTaxonomyVisiblePathForNodeId(
   return path;
 }
 
+function compareTaxonomySiblings(left: ProviderTaxonomyNode, right: ProviderTaxonomyNode) {
+  return (
+    TAXONOMY_LEVEL_RANK[left.level] - TAXONOMY_LEVEL_RANK[right.level] ||
+    left.sort_order - right.sort_order ||
+    left.code.localeCompare(right.code)
+  );
+}
+
 export function providerTaxonomyChildren(
-  nodes: ProviderTaxonomyNode[],
+  nodes: readonly ProviderTaxonomyNode[],
   parentId: string | null,
   providerType: ProviderTaxonomyScope,
 ) {
-  const localeAwareLevel = (node: ProviderTaxonomyNode) =>
-    TAXONOMY_LEVEL_ORDER.indexOf(node.level);
-
   return nodes
     .filter(
       (node) =>
@@ -94,16 +99,65 @@ export function providerTaxonomyChildren(
         node.parent_id === parentId &&
         providerTaxonomyMatchesScope(node, providerType),
     )
-    .toSorted(
-      (left, right) =>
-        localeAwareLevel(left) - localeAwareLevel(right) ||
-        left.sort_order - right.sort_order ||
-        left.code.localeCompare(right.code),
-    );
+    .toSorted(compareTaxonomySiblings);
+}
+
+export type ProviderTaxonomyTreeOption = {
+  node: ProviderTaxonomyNode;
+  depth: number;
+  label: string;
+  searchText: string;
+};
+
+export function buildProviderTaxonomyTreeOptions(
+  nodes: readonly ProviderTaxonomyNode[],
+  providerType: ProviderTaxonomyScope,
+  lang: "de" | "ru",
+): ProviderTaxonomyTreeOption[] {
+  const root = providerTaxonomyKindRoot(nodes, providerType);
+  const childrenByParentId = new Map<string | null, ProviderTaxonomyNode[]>();
+
+  for (const node of nodes) {
+    if (!node.is_active || !providerTaxonomyMatchesScope(node, providerType)) continue;
+    const key = node.parent_id ?? null;
+    const bucket = childrenByParentId.get(key);
+    if (bucket) {
+      bucket.push(node);
+    } else {
+      childrenByParentId.set(key, [node]);
+    }
+  }
+
+  for (const siblings of childrenByParentId.values()) {
+    siblings.sort(compareTaxonomySiblings);
+  }
+
+  const result: ProviderTaxonomyTreeOption[] = [];
+  const visited = new Set<string>();
+  const appendChildren = (parentId: string | null, depth: number, pathPrefix: string) => {
+    const children = childrenByParentId.get(parentId);
+    if (!children) return;
+    for (const child of children) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      const label = providerTaxonomyNodeLabel(child, lang);
+      const pathText = pathPrefix ? `${pathPrefix} ${label}` : label;
+      result.push({
+        node: child,
+        depth,
+        label,
+        searchText: `${child.code} ${pathText}`,
+      });
+      appendChildren(child.id, depth + 1, pathText);
+    }
+  };
+
+  appendChildren(root?.id ?? null, 0, "");
+  return result;
 }
 
 export function providerTaxonomyHasChildren(
-  nodes: ProviderTaxonomyNode[],
+  nodes: readonly ProviderTaxonomyNode[],
   nodeId: string,
 ) {
   return nodes.some((node) => node.is_active && node.parent_id === nodeId);

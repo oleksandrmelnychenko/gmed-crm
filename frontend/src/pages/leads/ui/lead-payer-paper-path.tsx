@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Check, CircleAlert, ClipboardPen, FileText, LoaderCircle, Upload, Printer } from "lucide-react";
 
@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import type { DocumentItem } from "@/pages/documents/model/types";
 import { PaperSignatureConfirmButton } from "@/pages/documents/ui/paper-signature-confirm";
 
+import { runWithErrorHandling } from "../model/async-runner";
 import {
   fetchPayerPaperDocuments,
   generatePaperSelfDisclosure,
@@ -33,21 +34,25 @@ import {
   type PayerIdentificationStatus,
   type PayerIdentityFields,
 } from "../model/lead-payer-paper";
-import { LeadPayerPaperQuestionnaireDialog } from "./lead-payer-paper-questionnaire-dialog";
+const LazyLeadPayerPaperQuestionnaireDialog = lazy(() =>
+  import("./lead-payer-paper-questionnaire-dialog").then((module) => ({
+    default: module.LeadPayerPaperQuestionnaireDialog,
+  })),
+);
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024;
 const ACCEPTED_TYPES = "application/pdf,image/jpeg,image/png";
 const FILING_ROLES = new Set(["ceo", "patient_manager"]);
 
 export function LeadPayerPaperPath({
-  embedded = false,
+  embedded: embeddedProp,
   onDocumentCountChange,
   leadId,
   identification,
   payerName,
-  organisation = false,
+  organisation: organisationProp,
   canEdit,
-  disabled = false,
+  disabled: disabledProp,
   lang,
   tx,
   errorText,
@@ -68,9 +73,16 @@ export function LeadPayerPaperPath({
   onChanged?: () => void;
   onOpenDocument?: (documentId: string, title: string) => void;
 }) {
+  const embedded = embeddedProp ?? false;
+  const organisation = organisationProp ?? false;
+  const disabled = disabledProp ?? false;
   const { user } = useAuth();
   const mayFile = canEdit && Boolean(user && FILING_ROLES.has(user.role));
-  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [documentsState, setDocumentsState] = useState<{ leadId: string; documents: DocumentItem[] } | null>(null);
+  const documents = useMemo(
+    () => (documentsState?.leadId === leadId ? documentsState.documents : []),
+    [documentsState, leadId],
+  );
   const [busy, setBusy] = useState<"upload" | "generate" | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -80,31 +92,47 @@ export function LeadPayerPaperPath({
   const [answersOpen, setAnswersOpen] = useState(false);
   const activeLead = useRef(leadId);
   const countCallback = useRef(onDocumentCountChange);
+  const payerSinceRef = useRef(identification.payer_since);
   useLayoutEffect(() => {
     activeLead.current = leadId;
     countCallback.current = onDocumentCountChange;
-  }, [leadId, onDocumentCountChange]);
+    payerSinceRef.current = identification.payer_since;
+  }, [identification.payer_since, leadId, onDocumentCountChange]);
 
   const reload = useCallback(async () => {
-    try {
-      const next = await fetchPayerPaperDocuments(leadId);
-      if (activeLead.current === leadId) setDocuments(next);
-    } catch {
-      void 0;
-    }
+    await runWithErrorHandling(
+      async () => {
+        const next = await fetchPayerPaperDocuments(leadId);
+        if (activeLead.current === leadId) {
+          setDocumentsState({ leadId, documents: next });
+          const classified = payerPaperDocuments(next, payerSinceRef.current);
+          countCallback.current?.(classified.identity.length + (classified.selfDisclosure ? 1 : 0));
+        }
+      },
+      () => undefined,
+    );
   }, [leadId]);
 
   useEffect(() => {
-    setDocuments([]);
-    void reload();
-  }, [reload]);
+    let active = true;
+    void fetchPayerPaperDocuments(leadId)
+      .then((next) => {
+        if (!active || activeLead.current !== leadId) return;
+        setDocumentsState({ leadId, documents: next });
+        const classified = payerPaperDocuments(next, payerSinceRef.current);
+        countCallback.current?.(classified.identity.length + (classified.selfDisclosure ? 1 : 0));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [leadId]);
 
   const { selfDisclosure, identity, previous } = useMemo(
     () => payerPaperDocuments(documents, identification.payer_since),
     [documents, identification.payer_since],
   );
   const documentCount = identity.length + (selfDisclosure ? 1 : 0);
-  useEffect(() => { countCallback.current?.(documentCount); }, [leadId, documentCount]);
   const onlyPreviousPapers = previous.length > 0 && documentCount === 0 && !identification.statement_sent;
   const line = onlyPreviousPapers ? payerPreviousPapersLine(tx) : payerIdentificationLine(identification, tx);
   const disclosureDone = identification.statement_sent
@@ -129,42 +157,50 @@ export function LeadPayerPaperPath({
     setBusy("upload");
     setError("");
     setNotice("");
-    try {
-      await uploadPayerIdentity(leadId, file, payerName, fields, organisation);
-      const answers: Record<string, string> = payerIdentityAnswersPatch(fields);
-      const holder = fields.holder?.trim() ?? "";
-      if (organisation && holder && !fields.registerExtract) {
-        const parts = holder.split(/\s+/);
-        answers.representative_last_name = parts.pop() ?? holder;
-        if (parts.length > 0) answers.representative_first_name = parts.join(" ");
-      }
-      if (Object.keys(answers).length > 0) await saveStaffPayerAnswers(leadId, answers).catch(() => undefined);
-      setUploadOpen(false);
-      setFile(null);
-      setFields(EMPTY_PAYER_IDENTITY_FIELDS);
-      await changed(tx("Документ плательщика загружен", "Ausweis des Zahlers hochgeladen"));
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy(null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await uploadPayerIdentity(leadId, file, payerName, fields, organisation);
+        const answers: Record<string, string> = payerIdentityAnswersPatch(fields);
+        const holder = fields.holder?.trim() ?? "";
+        if (organisation && holder && !fields.registerExtract) {
+          const parts = holder.split(/\s+/);
+          answers.representative_last_name = parts.pop() ?? holder;
+          if (parts.length > 0) answers.representative_first_name = parts.join(" ");
+        }
+        if (Object.keys(answers).length > 0) await saveStaffPayerAnswers(leadId, answers).catch(() => undefined);
+        setUploadOpen(false);
+        setFile(null);
+        setFields(EMPTY_PAYER_IDENTITY_FIELDS);
+        await changed(tx("Документ плательщика загружен", "Ausweis des Zahlers hochgeladen"));
+      },
+      (cause) => {
+        setError(errorText(cause));
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   async function generate() {
     setBusy("generate");
     setError("");
     setNotice("");
-    try {
-      await generatePaperSelfDisclosure(leadId, selfDisclosure && !selfDisclosure.signed_at ? selfDisclosure.id : null);
-      await changed(tx(
-        "Selbstauskunft создана — распечатайте, дайте плательщику заполнить и подписать, затем загрузите скан",
-        "Selbstauskunft erstellt – ausdrucken, vom Zahler ausfüllen und unterschreiben lassen, dann den Scan hochladen",
-      ));
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy(null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await generatePaperSelfDisclosure(leadId, selfDisclosure && !selfDisclosure.signed_at ? selfDisclosure.id : null);
+        await changed(tx(
+          "Selbstauskunft создана — распечатайте, дайте плательщику заполнить и подписать, затем загрузите скан",
+          "Selbstauskunft erstellt – ausdrucken, vom Zahler ausfüllen und unterschreiben lassen, dann den Scan hochladen",
+        ));
+      },
+      (cause) => {
+        setError(errorText(cause));
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   }
 
   const patchField = <K extends keyof PayerIdentityFields>(key: K, value: PayerIdentityFields[K]) =>
@@ -502,15 +538,17 @@ export function LeadPayerPaperPath({
       ) : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
       {answersOpen ? (
-        <LeadPayerPaperQuestionnaireDialog
-          leadId={leadId}
-          lang={lang}
-          tx={tx}
-          errorText={errorText}
-          onChanged={() => void changed(tx("Ответы плательщика сохранены", "Angaben des Zahlers gespeichert"))}
-          onClose={() => setAnswersOpen(false)}
-          paperIdentityCopies={identity}
-        />
+        <Suspense fallback={null}>
+          <LazyLeadPayerPaperQuestionnaireDialog
+            leadId={leadId}
+            lang={lang}
+            tx={tx}
+            errorText={errorText}
+            onChanged={() => void changed(tx("Ответы плательщика сохранены", "Angaben des Zahlers gespeichert"))}
+            onClose={() => setAnswersOpen(false)}
+            paperIdentityCopies={identity}
+          />
+        </Suspense>
       ) : null}
       {notice ? (
         <p role="status" className="text-xs text-emerald-700" data-testid="lead-payer-paper-notice">

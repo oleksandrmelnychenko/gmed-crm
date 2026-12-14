@@ -15,10 +15,10 @@ export function Field({
   label,
   children,
   className,
-  keepMarkerInline = false,
+  keepMarkerInline: keepMarkerInlineProp,
   error,
   errorId,
-  required = false,
+  required: requiredProp,
   portalField,
   htmlFor,
   note,
@@ -34,6 +34,8 @@ export function Field({
   portalField?: string;
   htmlFor?: string;
 }) {
+  const keepMarkerInline = keepMarkerInlineProp ?? false;
+  const required = requiredProp ?? false;
   const { patientFills, marker } = useStep1PortalField(errorId, portalField);
   const singleLine = keepMarkerInline && Boolean(marker);
   const caption = (
@@ -87,7 +89,7 @@ export function ToggleRow({
   label,
   onChange,
   disabled,
-  withDivider = true,
+  withDivider: withDividerProp,
 }: {
   id?: string;
   checked: boolean;
@@ -96,6 +98,7 @@ export function ToggleRow({
   disabled?: boolean;
   withDivider?: boolean;
 }) {
+  const withDivider = withDividerProp ?? true;
   return (
     <label className={cn(
       "flex min-h-10 items-center gap-2 py-2",

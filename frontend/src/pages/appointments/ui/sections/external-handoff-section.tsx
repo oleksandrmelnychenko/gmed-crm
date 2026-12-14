@@ -30,6 +30,7 @@ import {
   appointmentWhiteInputClassName,
 } from "@/pages/appointments/appearance/surface-appearance";
 import { shiftLocalDateTime } from "@/pages/appointments/model/date-time";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import {
   useAppointmentFormatters,
@@ -135,6 +136,8 @@ function createExternalHandoffFieldAction<K extends keyof ExternalHandoffSection
   };
 }
 
+const getCommunicationId = (item: AppointmentCommunicationEntry) => item.id;
+
 function withEllipsis(text: string) {
   return text.trim().endsWith("...") ? text : `${text.trim()}...`;
 }
@@ -168,8 +171,11 @@ function useAppointmentExternalHandoffSectionContent({
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
   const { t } = useLang();
   const tr = t as unknown as Record<string, string>;
-  const appointmentText = (key: string, values?: UiTextValues) =>
-    formatUiText(t.uiText[key] ?? appointmentTextBase(key), values);
+  const appointmentText = useCallback(
+    (key: string, values?: UiTextValues) =>
+      formatUiText(t.uiText[key] ?? appointmentTextBase(key), values),
+    [appointmentTextBase, t.uiText],
+  );
   const { staffGo } = useStaffNavigate();
 
   const assigneeIndex = useMemo(
@@ -182,16 +188,25 @@ function useAppointmentExternalHandoffSectionContent({
   );
   const buildDefaultForm = useCallback(
     (
-      formAssigneeId = initialAssigneeId,
-      formDueAt = shiftLocalDateTime(appointmentAnchorDateTime(detail), {
-        days: 1,
-      }),
-      formTarget: ExternalHandoffFormState["target"] = detail.doctor_id
-        ? "doctor"
-        : detail.type === "non_medical"
-          ? "service_provider"
-          : "clinic",
-    ) => blankExternalHandoffForm(formAssigneeId, formDueAt, formTarget),
+      formAssigneeIdArg?: string,
+      formDueAtArg?: string,
+      formTargetArg?: ExternalHandoffFormState["target"],
+    ) => {
+      const formAssigneeId = formAssigneeIdArg ?? initialAssigneeId;
+      const formDueAt =
+        formDueAtArg ??
+        shiftLocalDateTime(appointmentAnchorDateTime(detail), {
+          days: 1,
+        });
+      const formTarget: ExternalHandoffFormState["target"] =
+        formTargetArg ??
+        (detail.doctor_id
+          ? "doctor"
+          : detail.type === "non_medical"
+            ? "service_provider"
+            : "clinic");
+      return blankExternalHandoffForm(formAssigneeId, formDueAt, formTarget);
+    },
     [detail, initialAssigneeId],
   );
 
@@ -297,70 +312,74 @@ function useAppointmentExternalHandoffSectionContent({
     ].filter(Boolean);
 
     setSubmitBusy(true);
-    try {
-      const requests: Array<Promise<unknown>> = [
-        apiFetch<{ id: string }>(`/appointments/${detail.id}/communications`, {
-          method: "POST",
-          body: JSON.stringify({
-            target_type: form.target,
-            direction: form.direction,
-            channel: form.channel,
-            status: form.status,
-            subject: form.title.trim(),
-            message: form.notes.trim() || null,
-            contact_name: form.contactName.trim() || null,
-            due_at: form.dueAt ? toRfc3339(form.dueAt) : null,
-          }),
-        }),
-      ];
-
-      if (form.assigneeId && form.dueAt) {
-        requests.push(
-          apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
+    await runWithErrorHandling(
+      async () => {
+        const requests: Array<Promise<unknown>> = [
+          apiFetch<{ id: string }>(`/appointments/${detail.id}/communications`, {
             method: "POST",
             body: JSON.stringify({
-              user_id: form.assigneeId,
-              remind_at: toRfc3339(form.dueAt),
-              title: handoffTitle,
-              description: descriptionParts.join("\n"),
+              target_type: form.target,
+              direction: form.direction,
+              channel: form.channel,
+              status: form.status,
+              subject: form.title.trim(),
+              message: form.notes.trim() || null,
+              contact_name: form.contactName.trim() || null,
+              due_at: form.dueAt ? toRfc3339(form.dueAt) : null,
             }),
           }),
-        );
+        ];
 
-        if (form.createTask && canCreateTasks) {
+        if (form.assigneeId && form.dueAt) {
           requests.push(
-            apiFetch<{ id: string }>("/tasks", {
+            apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
               method: "POST",
               body: JSON.stringify({
+                user_id: form.assigneeId,
+                remind_at: toRfc3339(form.dueAt),
                 title: handoffTitle,
                 description: descriptionParts.join("\n"),
-                assigned_to: form.assigneeId,
-                patient_id: detail.patient_id,
-                order_id: detail.order_id,
-                appointment_id: detail.id,
-                due_date: toRfc3339(form.dueAt),
-                priority: form.taskPriority,
               }),
             }),
           );
-        }
-      }
 
-      await Promise.all(requests);
-      setForm(
-        buildDefaultForm(
-          form.assigneeId,
-          form.dueAt ? shiftLocalDateTime(form.dueAt, { days: 1 }) : "",
-          form.target,
-        ),
-      );
-      setSheetOpen(false);
-      onRefresh();
-    } catch (error) {
-      onError(appointmentActionErrorMessage(error, tr.common_failed_create));
-    } finally {
-      setSubmitBusy(false);
-    }
+          if (form.createTask && canCreateTasks) {
+            requests.push(
+              apiFetch<{ id: string }>("/tasks", {
+                method: "POST",
+                body: JSON.stringify({
+                  title: handoffTitle,
+                  description: descriptionParts.join("\n"),
+                  assigned_to: form.assigneeId,
+                  patient_id: detail.patient_id,
+                  order_id: detail.order_id,
+                  appointment_id: detail.id,
+                  due_date: toRfc3339(form.dueAt),
+                  priority: form.taskPriority,
+                }),
+              }),
+            );
+          }
+        }
+
+        await Promise.all(requests);
+        setForm(
+          buildDefaultForm(
+            form.assigneeId,
+            form.dueAt ? shiftLocalDateTime(form.dueAt, { days: 1 }) : "",
+            form.target,
+          ),
+        );
+        setSheetOpen(false);
+        onRefresh();
+      },
+      (error) => {
+        onError(appointmentActionErrorMessage(error, tr.common_failed_create));
+      },
+      () => {
+        setSubmitBusy(false);
+      },
+    );
   }
 
   async function handleCommunicationStatusUpdate(
@@ -368,20 +387,24 @@ function useAppointmentExternalHandoffSectionContent({
     status: AppointmentCommunicationStatus,
   ) {
     setActionBusy(`communication:${communicationId}:${status}`);
-    try {
-      await apiFetch(
-        `/appointments/${detail.id}/communications/${communicationId}/status`,
-        {
-          method: "POST",
-          body: JSON.stringify({ status }),
-        },
-      );
-      onRefresh();
-    } catch (error) {
-      onError(appointmentActionErrorMessage(error, tr.common_failed_update));
-    } finally {
-      setActionBusy("");
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch(
+          `/appointments/${detail.id}/communications/${communicationId}/status`,
+          {
+            method: "POST",
+            body: JSON.stringify({ status }),
+          },
+        );
+        onRefresh();
+      },
+      (error) => {
+        onError(appointmentActionErrorMessage(error, tr.common_failed_update));
+      },
+      () => {
+        setActionBusy("");
+      },
+    );
   }
 
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -532,7 +555,17 @@ function useAppointmentExternalHandoffSectionContent({
         ),
       },
     ],
-    [appointmentText, detail, t, tr],
+    [
+      appointmentText,
+      communicationChannelLabel,
+      communicationDirectionLabel,
+      communicationStatusLabel,
+      communicationTargetLabel,
+      detail,
+      formatDateTimeLabel,
+      t,
+      tr,
+    ],
   );
 
   return (
@@ -540,7 +573,7 @@ function useAppointmentExternalHandoffSectionContent({
       <DataTableSurface
         rows={communications}
         columns={communicationColumns}
-        rowId={(item) => item.id}
+        rowId={getCommunicationId}
         dictionary={tr}
         pagination={{
           pageSize: DEFAULT_DATA_TABLE_PAGE_SIZE,

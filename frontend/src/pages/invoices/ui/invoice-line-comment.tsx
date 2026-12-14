@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { inputClass } from "@/components/ui-shell";
 import { cn } from "@/lib/utils";
+import { runAsyncAction } from "../model/async-action";
 import { INVOICE_LINE_COMMENT_MAX_LENGTH } from "../model/invoice-model";
 
 type Props = {
@@ -39,13 +40,11 @@ export function InvoiceLineComment({ comment, editable, label, placeholder, onSa
     if (busy || next === stored) return;
     setBusy(true);
     setError(null);
-    try {
-      await onSave(next);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
+    await runAsyncAction(
+      () => onSave(next),
+      (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
+      () => setBusy(false),
+    );
   }
 
   return (

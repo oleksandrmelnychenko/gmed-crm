@@ -40,15 +40,19 @@ const EMPTY_INTERPRETER_HISTORY: InterpreterHistoryItem[] = [];
 export function InterpreterSuggestionsPanel({
   suggestions,
   selectedInterpreterId,
-  loading = false,
+  loading: loadingProp,
   error,
-  history = EMPTY_INTERPRETER_HISTORY,
-  historyLoading = false,
+  history: historyProp,
+  historyLoading: historyLoadingProp,
   historyError,
-  preferenceSavingId = null,
+  preferenceSavingId: preferenceSavingIdProp,
   onSelect,
   onSetPreference,
 }: InterpreterSuggestionsPanelProps) {
+  const loading = loadingProp ?? false;
+  const history = historyProp ?? EMPTY_INTERPRETER_HISTORY;
+  const historyLoading = historyLoadingProp ?? false;
+  const preferenceSavingId = preferenceSavingIdProp ?? null;
   const {
     interpreterLanguageStatusLabel,
     interpreterPreferenceLabel,

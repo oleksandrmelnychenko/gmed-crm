@@ -1,6 +1,7 @@
 import {
   startTransition,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -19,6 +20,7 @@ import {
   updateTranslationRequest,
   type TranslationQueueStatusFilter,
 } from "../data/document-api";
+import { runWithErrorHandling } from "./async-runner";
 import {
   formatTranslationStatusLabel,
   type DocumentsPageTranslations,
@@ -36,6 +38,8 @@ import type {
   TranslationRequest,
   TranslationWorkspaceDraft,
 } from "./types";
+
+const EMPTY_TRANSLATION_REQUESTS: TranslationRequest[] = [];
 
 export type UseDocumentsTranslationsParams = {
   detail: DocumentItem | null;
@@ -66,14 +70,18 @@ export function useDocumentsTranslations({
   const [translationRequests, setTranslationRequests] = useState<
     TranslationRequest[]
   >([]);
-  const [translationQueue, setTranslationQueue] = useState<TranslationRequest[]>(
-    [],
-  );
-  const [translationQueueBusy, setTranslationQueueBusy] = useState(false);
-  const [translationQueueError, setTranslationQueueError] = useState("");
+  const [translationQueueResult, setTranslationQueueResult] = useState<{
+    key: string;
+    rows: TranslationRequest[];
+    error: string;
+  } | null>(null);
+  const [translationQueueMutating, setTranslationQueueMutating] =
+    useState(false);
+  const [translationQueueMutationError, setTranslationQueueMutationError] =
+    useState("");
   const [translationQueueStatus, setTranslationQueueStatus] =
     useState<TranslationQueueStatusFilter>("open");
-  const [translationDrafts, setTranslationDrafts] = useState<
+  const [translationDraftOverrides, setTranslationDraftOverrides] = useState<
     Record<string, TranslationWorkspaceDraft>
   >({});
   const translationDraftsRef = useRef<
@@ -94,6 +102,44 @@ export function useDocumentsTranslations({
     note: "",
   });
 
+  const failedLoadDocumentTextRef = useRef(t.documents_failed_load_document);
+  useEffect(() => {
+    failedLoadDocumentTextRef.current = t.documents_failed_load_document;
+  }, [t.documents_failed_load_document]);
+
+  const translationQueueRequestKey = canViewQueue
+    ? `${translationQueueStatus}:${version}`
+    : null;
+  const translationQueue = canViewQueue
+    ? (translationQueueResult?.rows ?? EMPTY_TRANSLATION_REQUESTS)
+    : EMPTY_TRANSLATION_REQUESTS;
+  const translationQueueBusy =
+    translationQueueMutating ||
+    Boolean(
+      translationQueueRequestKey &&
+        translationQueueResult?.key !== translationQueueRequestKey,
+    );
+  const translationQueueError = canViewQueue
+    ? translationQueueMutationError ||
+      (translationQueueResult?.key === translationQueueRequestKey
+        ? translationQueueResult.error
+        : "")
+    : "";
+
+  const translationDrafts = useMemo(() => {
+    const next: Record<string, TranslationWorkspaceDraft> = {};
+    for (const request of translationRequests) {
+      next[request.id] =
+        translationDraftOverrides[request.id] ??
+        translationWorkspaceDraftFromRequest(request);
+    }
+    return next;
+  }, [translationDraftOverrides, translationRequests]);
+
+  useEffect(() => {
+    translationDraftsRef.current = translationDrafts;
+  }, [translationDrafts]);
+
   useEffect(() => {
     if (!canUpdateTranslation) return;
     let active = true;
@@ -110,53 +156,42 @@ export function useDocumentsTranslations({
   }, [canUpdateTranslation]);
 
   useEffect(() => {
-    if (!canViewQueue) {
-      setTranslationQueue([]);
-      setTranslationQueueBusy(false);
-      setTranslationQueueError("");
-      return;
-    }
+    if (!translationQueueRequestKey) return;
+    const requestKey = translationQueueRequestKey;
+    const controller = new AbortController();
     let active = true;
     async function loadTranslationQueue() {
-      setTranslationQueueBusy(true);
-      setTranslationQueueError("");
-      try {
-        const rows = await fetchTranslationRequestQueue(translationQueueStatus);
-        if (!active) return;
-        startTransition(() => setTranslationQueue(rows));
-      } catch (nextError) {
-        if (!active) return;
-        setTranslationQueue([]);
-        setTranslationQueueError(
-          nextError instanceof Error
-            ? nextError.message
-            : t.documents_failed_load_document,
-        );
-      } finally {
-        if (active) setTranslationQueueBusy(false);
-      }
+      await runWithErrorHandling(
+        async () => {
+          const rows = await fetchTranslationRequestQueue(
+            translationQueueStatus,
+            controller.signal,
+          );
+          if (!active) return;
+          startTransition(() => {
+            setTranslationQueueMutationError("");
+            setTranslationQueueResult({ key: requestKey, rows, error: "" });
+          });
+        },
+        (nextError) => {
+          if (!active || controller.signal.aborted) return;
+          setTranslationQueueResult({
+            key: requestKey,
+            rows: [],
+            error:
+              nextError instanceof Error
+                ? nextError.message
+                : failedLoadDocumentTextRef.current,
+          });
+        },
+      );
     }
     void loadTranslationQueue();
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [
-    canViewQueue,
-    translationQueueStatus,
-    t.documents_failed_load_document,
-    version,
-  ]);
-
-  useEffect(() => {
-    const next: Record<string, TranslationWorkspaceDraft> = {};
-    for (const request of translationRequests) {
-      next[request.id] =
-        translationDraftsRef.current[request.id] ??
-        translationWorkspaceDraftFromRequest(request);
-    }
-    translationDraftsRef.current = next;
-    setTranslationDrafts(next);
-  }, [translationRequests]);
+  }, [translationQueueRequestKey, translationQueueStatus]);
 
   async function reloadTranslationRequests(documentId: string) {
     const rows = await fetchTranslationRequests(documentId);
@@ -181,7 +216,7 @@ export function useDocumentsTranslations({
       ...translationDraftsRef.current,
       [requestId]: nextDraft,
     };
-    setTranslationDrafts((current) => ({
+    setTranslationDraftOverrides((current) => ({
       ...current,
       [requestId]: nextDraft,
     }));
@@ -194,49 +229,57 @@ export function useDocumentsTranslations({
     if (!detail) return;
     setTranslationBusy(true);
     setTranslationError("");
-    try {
-      await createTranslationRequest(detail.id, {
-        requested_language: translationForm.requestedLanguage,
-        note: translationForm.note.trim() || null,
-      });
-      await reloadTranslationRequests(detail.id);
-      clearApiCache("/documents/translation-requests");
-      clearApiCache(
-        "/documents/translation-requests?status=pending,in_progress",
-      );
-      setVersion((current) => current + 1);
-      setTranslationForm({ requestedLanguage: "de", note: "" });
-      setTranslationRequestOpen(false);
-      setNotice(t.documents_translation_created);
-    } catch (nextError) {
-      setTranslationError(
-        nextError instanceof Error
-          ? nextError.message
-          : t.documents_failed_create_translation,
-      );
-    } finally {
-      setTranslationBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await createTranslationRequest(detail.id, {
+          requested_language: translationForm.requestedLanguage,
+          note: translationForm.note.trim() || null,
+        });
+        await reloadTranslationRequests(detail.id);
+        clearApiCache("/documents/translation-requests");
+        clearApiCache(
+          "/documents/translation-requests?status=pending,in_progress",
+        );
+        setVersion((current) => current + 1);
+        setTranslationForm({ requestedLanguage: "de", note: "" });
+        setTranslationRequestOpen(false);
+        setNotice(t.documents_translation_created);
+      },
+      (nextError) => {
+        setTranslationError(
+          nextError instanceof Error
+            ? nextError.message
+            : t.documents_failed_create_translation,
+        );
+      },
+      () => {
+        setTranslationBusy(false);
+      },
+    );
   }
 
   async function handleRunTextExtraction() {
     if (!detail) return;
     setTextExtractionBusy(true);
     setTextExtractionError("");
-    try {
-      const response = await runDocumentTextExtraction(detail.id);
-      setTextExtraction(response);
-      await reloadTranslationRequests(detail.id);
-      setNotice(t.documents_extraction_updated);
-    } catch (nextError) {
-      setTextExtractionError(
-        nextError instanceof Error
-          ? nextError.message
-          : t.documents_failed_extract,
-      );
-    } finally {
-      setTextExtractionBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const response = await runDocumentTextExtraction(detail.id);
+        setTextExtraction(response);
+        await reloadTranslationRequests(detail.id);
+        setNotice(t.documents_extraction_updated);
+      },
+      (nextError) => {
+        setTextExtractionError(
+          nextError instanceof Error
+            ? nextError.message
+            : t.documents_failed_extract,
+        );
+      },
+      () => {
+        setTextExtractionBusy(false);
+      },
+    );
   }
 
   async function handleUpdateTranslationRequest(
@@ -249,98 +292,102 @@ export function useDocumentsTranslations({
     if (!detail) return;
     setTranslationBusy(true);
     setTranslationError("");
-    try {
-      const existingDraft = translationDraftsRef.current[requestId];
-      const currentRequest = translationRequests.find(
-        (request) => request.id === requestId,
-      );
-      const assignedToProvided =
-        Boolean(options && "assignedTo" in options) ||
-        Boolean(patch && "assignedTo" in patch);
-      const assignedTo =
-        options && "assignedTo" in options
-          ? (options.assignedTo ?? null)
-          : patch && "assignedTo" in patch
-            ? (patch.assignedTo ?? null)
-            : existingDraft?.assignedTo ?? currentRequest?.assigned_to ?? null;
-      const draft: TranslationWorkspaceDraft = {
-        assignedTo,
-        note: patch?.note ?? existingDraft?.note ?? currentRequest?.note ?? "",
-        sourceLanguage:
-          patch?.sourceLanguage ??
-          existingDraft?.sourceLanguage ??
-          currentRequest?.source_language ??
-          "",
-        sourceText:
-          patch?.sourceText ??
-          existingDraft?.sourceText ??
-          currentRequest?.source_text ??
-          "",
-        translatedText:
-          patch?.translatedText ??
-          existingDraft?.translatedText ??
-          currentRequest?.translated_text ??
-          "",
-      };
-      const shouldSendWorkspaceFields =
-        options?.includeWorkspaceFields === true || status === "completed";
-      const updatedRequest = await updateTranslationRequest(requestId, {
-        status,
-        ...(shouldSendWorkspaceFields
-          ? {
-              note: draft.note.trim() || null,
-              source_language: draft.sourceLanguage || null,
-              source_text: draft.sourceText.trim() || null,
-              translated_text: draft.translatedText.trim() || null,
-            }
-          : {}),
-        assigned_to: assignedToProvided ? draft.assignedTo : undefined,
-        create_translated_document:
-          options?.createTranslatedDocument || undefined,
-        translated_document_auto_name:
-          options?.translatedDocumentAutoName || undefined,
-      });
-      setTranslationRequests((current) => {
-        const hasRequest = current.some(
-          (request) => request.id === updatedRequest.id,
+    await runWithErrorHandling(
+      async () => {
+        const existingDraft = translationDraftsRef.current[requestId];
+        const currentRequest = translationRequests.find(
+          (request) => request.id === requestId,
         );
-        if (!hasRequest) {
-          return [updatedRequest, ...current];
-        }
-        return current.map((request) =>
-          request.id === updatedRequest.id ? updatedRequest : request,
+        const assignedToProvided =
+          Boolean(options && "assignedTo" in options) ||
+          Boolean(patch && "assignedTo" in patch);
+        const assignedTo =
+          options && "assignedTo" in options
+            ? (options.assignedTo ?? null)
+            : patch && "assignedTo" in patch
+              ? (patch.assignedTo ?? null)
+              : existingDraft?.assignedTo ?? currentRequest?.assigned_to ?? null;
+        const draft: TranslationWorkspaceDraft = {
+          assignedTo,
+          note: patch?.note ?? existingDraft?.note ?? currentRequest?.note ?? "",
+          sourceLanguage:
+            patch?.sourceLanguage ??
+            existingDraft?.sourceLanguage ??
+            currentRequest?.source_language ??
+            "",
+          sourceText:
+            patch?.sourceText ??
+            existingDraft?.sourceText ??
+            currentRequest?.source_text ??
+            "",
+          translatedText:
+            patch?.translatedText ??
+            existingDraft?.translatedText ??
+            currentRequest?.translated_text ??
+            "",
+        };
+        const shouldSendWorkspaceFields =
+          options?.includeWorkspaceFields === true || status === "completed";
+        const updatedRequest = await updateTranslationRequest(requestId, {
+          status,
+          ...(shouldSendWorkspaceFields
+            ? {
+                note: draft.note.trim() || null,
+                source_language: draft.sourceLanguage || null,
+                source_text: draft.sourceText.trim() || null,
+                translated_text: draft.translatedText.trim() || null,
+              }
+            : {}),
+          assigned_to: assignedToProvided ? draft.assignedTo : undefined,
+          create_translated_document:
+            options?.createTranslatedDocument || undefined,
+          translated_document_auto_name:
+            options?.translatedDocumentAutoName || undefined,
+        });
+        setTranslationRequests((current) => {
+          const hasRequest = current.some(
+            (request) => request.id === updatedRequest.id,
+          );
+          if (!hasRequest) {
+            return [updatedRequest, ...current];
+          }
+          return current.map((request) =>
+            request.id === updatedRequest.id ? updatedRequest : request,
+          );
+        });
+        const serverDraft = translationWorkspaceDraftFromRequest(updatedRequest);
+        const liveDraft = translationDraftsRef.current[updatedRequest.id];
+        const nextDraft = reconcileTranslationWorkspaceDraftAfterSave({
+          draftAtDispatch: draft,
+          liveDraft,
+          serverDraft,
+          includeWorkspaceFields: shouldSendWorkspaceFields,
+        });
+        updateTranslationDraft(updatedRequest.id, nextDraft);
+        clearApiCache("/documents/translation-requests");
+        clearApiCache(
+          "/documents/translation-requests?status=pending,in_progress",
         );
-      });
-      const serverDraft = translationWorkspaceDraftFromRequest(updatedRequest);
-      const liveDraft = translationDraftsRef.current[updatedRequest.id];
-      const nextDraft = reconcileTranslationWorkspaceDraftAfterSave({
-        draftAtDispatch: draft,
-        liveDraft,
-        serverDraft,
-        includeWorkspaceFields: shouldSendWorkspaceFields,
-      });
-      updateTranslationDraft(updatedRequest.id, nextDraft);
-      clearApiCache("/documents/translation-requests");
-      clearApiCache(
-        "/documents/translation-requests?status=pending,in_progress",
-      );
-      setVersion((current) => current + 1);
-      setNotice(
-        successMessage ??
-          t.documents_translation_marked.replace(
-            "{status}",
-            formatTranslationStatusLabel(status, t).toLocaleLowerCase(),
-          ),
-      );
-    } catch (nextError) {
-      setTranslationError(
-        nextError instanceof Error
-          ? nextError.message
-          : t.documents_failed_update_translation,
-      );
-    } finally {
-      setTranslationBusy(false);
-    }
+        setVersion((current) => current + 1);
+        setNotice(
+          successMessage ??
+            t.documents_translation_marked.replace(
+              "{status}",
+              formatTranslationStatusLabel(status, t).toLowerCase(),
+            ),
+        );
+      },
+      (nextError) => {
+        setTranslationError(
+          nextError instanceof Error
+            ? nextError.message
+            : t.documents_failed_update_translation,
+        );
+      },
+      () => {
+        setTranslationBusy(false);
+      },
+    );
   }
 
   async function handleUpdateQueuedTranslationRequest(
@@ -348,41 +395,45 @@ export function useDocumentsTranslations({
     status: string,
     options?: TranslationUpdateOptions,
   ) {
-    setTranslationQueueBusy(true);
-    setTranslationQueueError("");
-    try {
-      await updateTranslationRequest(request.id, {
-        status,
-        assigned_to:
-          options && "assignedTo" in options ? options.assignedTo : undefined,
-        create_translated_document:
-          options?.createTranslatedDocument || undefined,
-        translated_document_auto_name:
-          options?.translatedDocumentAutoName || undefined,
-      });
-      clearApiCache("/documents/translation-requests");
-      clearApiCache(
-        "/documents/translation-requests?status=pending,in_progress",
-      );
-      if (detail?.id === request.document_id) {
-        await reloadTranslationRequests(detail.id);
-      }
-      setVersion((current) => current + 1);
-      setNotice(
-        t.documents_translation_marked.replace(
-          "{status}",
-          formatTranslationStatusLabel(status, t).toLocaleLowerCase(),
-        ),
-      );
-    } catch (nextError) {
-      setTranslationQueueError(
-        nextError instanceof Error
-          ? nextError.message
-          : t.documents_failed_update_translation,
-      );
-    } finally {
-      setTranslationQueueBusy(false);
-    }
+    setTranslationQueueMutating(true);
+    setTranslationQueueMutationError("");
+    await runWithErrorHandling(
+      async () => {
+        await updateTranslationRequest(request.id, {
+          status,
+          assigned_to:
+            options && "assignedTo" in options ? options.assignedTo : undefined,
+          create_translated_document:
+            options?.createTranslatedDocument || undefined,
+          translated_document_auto_name:
+            options?.translatedDocumentAutoName || undefined,
+        });
+        clearApiCache("/documents/translation-requests");
+        clearApiCache(
+          "/documents/translation-requests?status=pending,in_progress",
+        );
+        if (detail?.id === request.document_id) {
+          await reloadTranslationRequests(detail.id);
+        }
+        setVersion((current) => current + 1);
+        setNotice(
+          t.documents_translation_marked.replace(
+            "{status}",
+            formatTranslationStatusLabel(status, t).toLowerCase(),
+          ),
+        );
+      },
+      (nextError) => {
+        setTranslationQueueMutationError(
+          nextError instanceof Error
+            ? nextError.message
+            : t.documents_failed_update_translation,
+        );
+      },
+      () => {
+        setTranslationQueueMutating(false);
+      },
+    );
   }
 
   async function handleSaveTranslationWorkspace(requestId: string) {
@@ -425,27 +476,31 @@ export function useDocumentsTranslations({
     }
     setTranslationBusy(true);
     setTranslationError("");
-    try {
-      const result = await createMachineTranslationDraft(requestId, {
-        source_text: sourceText,
-        source_language: draft?.sourceLanguage || null,
-      });
-      updateTranslationDraft(requestId, {
-        translatedText: result.translated_text,
-        ...(!draft?.sourceLanguage && result.detected_source_language
-          ? { sourceLanguage: result.detected_source_language }
-          : {}),
-      });
-      setNotice(t.documents_machine_translation_inserted);
-    } catch (nextError) {
-      setTranslationError(
-        nextError instanceof Error
-          ? nextError.message
-          : t.documents_machine_translation_failed,
-      );
-    } finally {
-      setTranslationBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const result = await createMachineTranslationDraft(requestId, {
+          source_text: sourceText,
+          source_language: draft?.sourceLanguage || null,
+        });
+        updateTranslationDraft(requestId, {
+          translatedText: result.translated_text,
+          ...(!draft?.sourceLanguage && result.detected_source_language
+            ? { sourceLanguage: result.detected_source_language }
+            : {}),
+        });
+        setNotice(t.documents_machine_translation_inserted);
+      },
+      (nextError) => {
+        setTranslationError(
+          nextError instanceof Error
+            ? nextError.message
+            : t.documents_machine_translation_failed,
+        );
+      },
+      () => {
+        setTranslationBusy(false);
+      },
+    );
   }
 
   return {
@@ -459,7 +514,7 @@ export function useDocumentsTranslations({
     translationQueueStatus,
     setTranslationQueueStatus,
     translationDrafts,
-    setTranslationDrafts,
+    setTranslationDrafts: setTranslationDraftOverrides,
     textExtraction,
     setTextExtraction,
     textExtractionBusy,

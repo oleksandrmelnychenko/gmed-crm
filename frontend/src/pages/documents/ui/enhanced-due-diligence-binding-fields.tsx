@@ -33,17 +33,14 @@ type EnhancedDueDiligenceBindingFieldsProps = {
   onChange: (key: string, value: string) => void;
 };
 
-function AmlField({
-  children,
-  label,
-  required = false,
-  className,
-}: {
+function AmlField(props: {
   children: ReactNode;
   label: string;
   required?: boolean;
   className?: string;
 }) {
+  const { children, label, className } = props;
+  const required = props.required ?? false;
   return (
     <label className={cn("block min-w-0", className)}>
       <span className="mb-1.5 block text-[11px] font-medium text-muted-foreground">

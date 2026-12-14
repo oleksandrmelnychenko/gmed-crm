@@ -15,6 +15,7 @@ import {
   selectClass,
 } from "@/components/ui-shell";
 
+import { runWithErrorHandling } from "../model/async-runner";
 import {
   TRANSLATION_GLOSSARY_KINDS,
   TRANSLATION_GLOSSARY_LANGUAGES,
@@ -90,15 +91,7 @@ function quickGlossaryCopy(lang: string) {
   };
 }
 
-function QuickGlossaryEntryDialogBody({
-  lang,
-  defaultSourceLanguage,
-  defaultTargetLanguage,
-  defaultSourceText = "",
-  defaultTargetText = "",
-  onClose,
-  onCreated,
-}: {
+function QuickGlossaryEntryDialogBody(props: {
   lang: string;
   defaultSourceLanguage?: string | null;
   defaultTargetLanguage?: string | null;
@@ -107,6 +100,15 @@ function QuickGlossaryEntryDialogBody({
   onClose: () => void;
   onCreated?: (entry: TranslationGlossaryEntry) => void;
 }) {
+  const {
+    lang,
+    defaultSourceLanguage,
+    defaultTargetLanguage,
+    onClose,
+    onCreated,
+  } = props;
+  const defaultSourceText = props.defaultSourceText ?? "";
+  const defaultTargetText = props.defaultTargetText ?? "";
   const copy = quickGlossaryCopy(lang);
   const [entryKind, setEntryKind] = useState<TranslationGlossaryEntryKind>("term");
   const [sourceLanguage, setSourceLanguage] =
@@ -150,25 +152,29 @@ function QuickGlossaryEntryDialogBody({
 
     setBusy(true);
     setError("");
-    try {
-      const created = await createTranslationGlossaryEntry({
-        entry_kind: entryKind,
-        source_language: sourceLanguage,
-        target_language: targetLanguage || null,
-        source_text: sourceText.trim(),
-        target_text: targetText.trim(),
-        case_sensitive: caseSensitive,
-        is_active: true,
-        notes: notes.trim() || null,
-      });
-      toast.success(copy.savedToast);
-      onCreated?.(created);
-      onClose();
-    } catch (caught) {
-      setError(localizeTranslationGlossaryError(caught, lang));
-    } finally {
-      setBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const created = await createTranslationGlossaryEntry({
+          entry_kind: entryKind,
+          source_language: sourceLanguage,
+          target_language: targetLanguage || null,
+          source_text: sourceText.trim(),
+          target_text: targetText.trim(),
+          case_sensitive: caseSensitive,
+          is_active: true,
+          notes: notes.trim() || null,
+        });
+        toast.success(copy.savedToast);
+        onCreated?.(created);
+        onClose();
+      },
+      (caught) => {
+        setError(localizeTranslationGlossaryError(caught, lang));
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (
@@ -344,20 +350,19 @@ export function QuickGlossaryEntryDialog({
   defaultTargetText,
   onCreated,
 }: QuickGlossaryEntryDialogProps) {
+  if (!open) return null;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      {open ? (
-        <QuickGlossaryEntryDialogBody
-          key={`${defaultSourceLanguage ?? "de"}:${defaultTargetLanguage ?? "ru"}:${defaultSourceText ?? ""}:${defaultTargetText ?? ""}`}
-          lang={lang}
-          defaultSourceLanguage={defaultSourceLanguage}
-          defaultTargetLanguage={defaultTargetLanguage}
-          defaultSourceText={defaultSourceText}
-          defaultTargetText={defaultTargetText}
-          onClose={() => onOpenChange(false)}
-          onCreated={onCreated}
-        />
-      ) : null}
+    <Dialog open onOpenChange={onOpenChange}>
+      <QuickGlossaryEntryDialogBody
+        key={`${defaultSourceLanguage ?? "de"}:${defaultTargetLanguage ?? "ru"}:${defaultSourceText ?? ""}:${defaultTargetText ?? ""}`}
+        lang={lang}
+        defaultSourceLanguage={defaultSourceLanguage}
+        defaultTargetLanguage={defaultTargetLanguage}
+        defaultSourceText={defaultSourceText}
+        defaultTargetText={defaultTargetText}
+        onClose={() => onOpenChange(false)}
+        onCreated={onCreated}
+      />
     </Dialog>
   );
 }

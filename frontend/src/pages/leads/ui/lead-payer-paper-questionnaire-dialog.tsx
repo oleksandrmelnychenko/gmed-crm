@@ -16,6 +16,7 @@ import {
   reopenStaffPayerQuestionnaire,
   type StaffPayerQuestionnaire,
 } from "../data/lead-payer-paper-questionnaire-api";
+import { runWithFinally } from "../model/async-runner";
 import type { Tx } from "../model/lead-payer";
 import { withPaperIdentityCopies } from "../model/lead-payer-paper";
 
@@ -28,7 +29,7 @@ export function LeadPayerPaperQuestionnaireDialog({
   errorText,
   onChanged,
   onClose,
-  paperIdentityCopies = NO_COPIES,
+  paperIdentityCopies: paperIdentityCopiesProp,
 }: {
   leadId: string;
   lang: "de" | "ru";
@@ -38,6 +39,7 @@ export function LeadPayerPaperQuestionnaireDialog({
   onClose: () => void;
   paperIdentityCopies?: readonly DocumentItem[];
 }) {
+  const paperIdentityCopies = paperIdentityCopiesProp ?? NO_COPIES;
   const client = useMemo(() => createStaffPayerClient(leadId), [leadId]);
   const text = useMemo(() => payerLinkText(lang), [lang]);
   const [loaded, setQuestionnaire] = useState<StaffPayerQuestionnaire | null>(null);
@@ -70,13 +72,18 @@ export function LeadPayerPaperQuestionnaireDialog({
   async function reopen() {
     setBusy(true);
     setError("");
-    try {
-      changed(await reopenStaffPayerQuestionnaire(leadId));
-    } catch (cause) {
-      setError(errorText(asPayerLinkError(cause)));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          changed(await reopenStaffPayerQuestionnaire(leadId));
+        } catch (cause) {
+          setError(errorText(asPayerLinkError(cause)));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   const submitted = questionnaire?.state === "submitted";

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, lazy, useDeferredValue, useState } from "react";
 import { ArrowUpRight, Building2, Cable, Check, Eye, FileText, FlaskConical, Link2, RefreshCw, Search, Unplug } from "lucide-react";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Button } from "@/components/ui/button";
@@ -7,20 +7,27 @@ import { Input } from "@/components/ui/input";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { DataTableSurface } from "@/components/data-table/data-table-surface";
 import type { ColumnDef } from "@/components/data-table/types";
-import { DatevInvoiceDialog } from "./invoice-dialog";
 import { DATEV_DEMO_INVOICES, DATEV_DEMO_PATIENTS, datevDate, datevMoney, filterDemoInvoices, isValidDemoBinding, suggestDemoPatient, type DatevBindingFilter, type DatevDemoBinding, type DatevDemoInvoice } from "./model";
 import { useDatevText } from "./text";
+
+const LazyDatevInvoiceDialog = lazy(async () => {
+  const mod = await import("./invoice-dialog");
+  return { default: mod.DatevInvoiceDialog };
+});
+
+const DEMO_PATIENTS_BY_ID = new Map(DATEV_DEMO_PATIENTS.map((item) => [item.id, item] as const));
 
 export function DatevWorkspace({ active, demo, onModeChange, onConnection }: {
   active: boolean; demo: boolean; onModeChange: (demo: boolean) => void; onConnection?: () => void;
 }) {
   const { text, lang } = useDatevText();
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [filter, setFilter] = useState<DatevBindingFilter>("all");
   const [bindings, setBindings] = useState<Record<string, DatevDemoBinding>>({});
   const [selected, setSelected] = useState<DatevDemoInvoice | null>(null);
   const [notice, setNotice] = useState<"saved" | "refreshed" | null>(null);
-  const rows = filterDemoInvoices(search, filter, bindings);
+  const rows = filterDemoInvoices(deferredSearch, filter, bindings);
   const linkedCount = DATEV_DEMO_INVOICES.filter((invoice) => bindings[invoice.id] && isValidDemoBinding(invoice.id, bindings[invoice.id])).length;
   const columns: ColumnDef<DatevDemoInvoice>[] = [
     { id: "number", label: text.number, accessor: (row) => row.number, required: true, width: 190, sortable: true, render: (row) => <button type="button" className="inline-flex items-center gap-2 text-left font-medium text-foreground hover:underline" onClick={(event) => { event.stopPropagation(); setSelected(row); }}><FileText className="size-3.5 text-muted-foreground" />{row.number}</button> },
@@ -30,7 +37,7 @@ export function DatevWorkspace({ active, demo, onModeChange, onConnection }: {
     { id: "total", label: text.total, accessor: (row) => row.grossCents, width: 145, sortable: true, render: (row) => <span className="font-medium tabular-nums">{datevMoney(row.grossCents)}</span> },
     { id: "binding", label: text.binding, width: 200, accessor: (row) => bindings[row.id] ? text.linked : suggestDemoPatient(row) ? text.suggested : text.needsClient, render: (row) => {
       const binding = bindings[row.id];
-      const patient = binding ? DATEV_DEMO_PATIENTS.find((item) => item.id === binding.patientId) : undefined;
+      const patient = binding ? DEMO_PATIENTS_BY_ID.get(binding.patientId) : undefined;
       return patient ? <div><Badge variant="secondary"><Check className="mr-1 size-3" />{text.linked}</Badge><div className="mt-1 text-xs text-muted-foreground">{patient.first_name} {patient.last_name}</div></div> : <Badge variant="outline">{suggestDemoPatient(row) ? text.suggested : text.needsClient}</Badge>;
     } },
   ];
@@ -72,11 +79,15 @@ export function DatevWorkspace({ active, demo, onModeChange, onConnection }: {
         emptyState={<div className="space-y-2 py-10 text-center"><p className="font-medium">{text.empty}</p><p className="text-sm text-muted-foreground">{text.emptyHint}</p><Button type="button" variant="outline" size="sm" onClick={() => { setSearch(""); setFilter("all"); }}>{text.clear}</Button></div>}
       />
     </>}
-    {active && demo && selected ? <DatevInvoiceDialog key={selected.id} invoice={selected} binding={bindings[selected.id]} onClose={() => setSelected(null)} onSave={(binding) => {
-      if (!isValidDemoBinding(selected.id, binding)) return;
-      setBindings((current) => ({ ...current, [selected.id]: binding }));
-      setNotice("saved");
-      setSelected(null);
-    }} /> : null}
+    {active && demo && selected ? (
+      <Suspense fallback={null}>
+        <LazyDatevInvoiceDialog key={selected.id} invoice={selected} binding={bindings[selected.id]} onClose={() => setSelected(null)} onSave={(binding) => {
+          if (!isValidDemoBinding(selected.id, binding)) return;
+          setBindings((current) => ({ ...current, [selected.id]: binding }));
+          setNotice("saved");
+          setSelected(null);
+        }} />
+      </Suspense>
+    ) : null}
   </div>;
 }

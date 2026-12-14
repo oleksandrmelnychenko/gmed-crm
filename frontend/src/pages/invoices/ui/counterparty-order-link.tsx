@@ -4,6 +4,7 @@ import { StaffLink } from "@/components/staff-link";
 import { useLang } from "@/lib/i18n";
 
 import { updateInvoiceRelatedOrder } from "../data/invoice-api";
+import { runAsyncAction } from "../model/async-action";
 import { localizeInvoiceError } from "../model/invoice-errors";
 import { invoiceRelatedOrder, relatedOrderLabel } from "../model/related-order";
 import type { InvoiceItem, OrderOption } from "../model/types";
@@ -26,14 +27,18 @@ export function CounterpartyOrderLink({ invoice, canManage, onUpdated }: {
     inFlight.current = true;
     setSaving(true);
     setError(null);
-    try {
-      onUpdated(await updateInvoiceRelatedOrder(invoice.id, order?.id ?? null));
-    } catch (failure) {
-      setError(localizeInvoiceError(failure, lang, t.common_error, invoice.currency));
-    } finally {
-      inFlight.current = false;
-      setSaving(false);
-    }
+    await runAsyncAction(
+      async () => {
+        onUpdated(await updateInvoiceRelatedOrder(invoice.id, order?.id ?? null));
+      },
+      (failure) => {
+        setError(localizeInvoiceError(failure, lang, t.common_error, invoice.currency));
+      },
+      () => {
+        inFlight.current = false;
+        setSaving(false);
+      },
+    );
   }
 
   const orderLink = linked && linked.patient_id ? (

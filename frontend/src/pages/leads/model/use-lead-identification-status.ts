@@ -11,34 +11,41 @@ export function identificationStatusChanged(event: { type: string; payload?: Rec
   return event.payload?.change === "payer" || event.payload?.change === "representation";
 }
 
+type IdentificationLoadState = {
+  leadId: string;
+  status: LeadIdentificationStatus | null;
+  error: unknown;
+  loaded: boolean;
+};
+
 export function useLeadIdentificationStatus(
   leadId: string | null | undefined,
   documents?: unknown,
   payerVersion?: string | null,
   representationVersion?: unknown,
 ) {
-  const [status, setStatus] = useState<LeadIdentificationStatus | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [state, setState] = useState<IdentificationLoadState | null>(null);
   const requestRef = useRef(0);
 
   const reload = useCallback(async () => {
     if (!leadId) {
-      setStatus(null);
-      setLoaded(false);
+      setState(null);
       return;
     }
     const request = ++requestRef.current;
     try {
       const next = await fetchLeadIdentificationStatus(leadId);
       if (request !== requestRef.current) return;
-      setStatus(next);
-      setError(null);
-      setLoaded(true);
+      setState({ leadId, status: next, error: null, loaded: true });
     } catch (nextError) {
+      const caught = nextError;
       if (request !== requestRef.current) return;
-      setError(nextError);
-      setLoaded(true);
+      setState((current) => ({
+        leadId,
+        status: current?.leadId === leadId ? current.status : null,
+        error: caught,
+        loaded: true,
+      }));
     }
   }, [leadId]);
 
@@ -47,24 +54,43 @@ export function useLeadIdentificationStatus(
     const request = ++requestRef.current;
     const next = await setLeadOwnAccountPayment(leadId, subject, confirmed);
     if (request !== requestRef.current) return;
-    setStatus(next);
-    setError(null);
+    setState({ leadId, status: next, error: null, loaded: true });
   }, [leadId]);
 
   useEffect(() => {
-    setStatus(null);
-    setError(null);
-    setLoaded(false);
-  }, [leadId]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload, documents, payerVersion, representationVersion]);
+    if (!leadId) return;
+    const request = ++requestRef.current;
+    let active = true;
+    void fetchLeadIdentificationStatus(leadId)
+      .then((next) => {
+        if (active && request === requestRef.current) {
+          setState({ leadId, status: next, error: null, loaded: true });
+        }
+      })
+      .catch((nextError: unknown) => {
+        if (active && request === requestRef.current) {
+          setState((current) => ({
+            leadId,
+            status: current?.leadId === leadId ? current.status : null,
+            error: nextError,
+            loaded: true,
+          }));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [leadId, documents, payerVersion, representationVersion]);
 
   useRealtimeSubscription(["lead.updated", "lead.portal_updated"], (event) => {
     if (!leadId || event.entity_id !== leadId) return;
     if (identificationStatusChanged(event)) void reload();
   });
+
+  const activeState = leadId && state?.leadId === leadId ? state : null;
+  const status = activeState?.status ?? null;
+  const error = activeState?.error ?? null;
+  const loaded = activeState?.loaded ?? false;
 
   return { status, error, loaded, reload, setOwnAccountPayment };
 }

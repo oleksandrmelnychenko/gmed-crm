@@ -57,23 +57,39 @@ export function AppointmentQuickCreate({
   const { appointmentText } = useAppointmentLabels();
   const { buildScheduleNotice, formatScheduleConflictError } = useScheduleWarnings();
   const [patientId, setPatientId] = useState(seed.patientId);
-  const [orderId, setOrderId] = useState(seed.orderId);
+  const [orderChoice, setOrderChoice] = useState<{
+    patientId: string;
+    orderId: string;
+    touched: boolean;
+  }>({ patientId: seed.patientId, orderId: seed.orderId, touched: false });
   const [doctor, setDoctor] = useState<PlanningDoctor | null>(null);
   const [title, setTitle] = useState("");
   const [titleTouched, setTitleTouched] = useState(false);
   const [duration, setDuration] = useState(() => quickCreateDuration(seed.timeStart, seed.timeEnd));
   const [interpreterNeeded, setInterpreterNeeded] = useState(false);
-  const [conflictLines, setConflictLines] = useState<string[]>([]);
+  const [conflictState, setConflictState] = useState<{
+    key: string;
+    conflicts: ConflictSummary | null;
+  }>({ key: "", conflicts: null });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const busyRef = useRef(false);
   const { orders, loaded: ordersLoaded } = usePatientOrderOptionsState(patientId);
 
-  useEffect(() => {
-    if (!ordersLoaded) return;
-    if (orderId && orders.some((order) => order.id === orderId)) return;
-    setOrderId(orders.length === 1 ? orders[0].id : "");
-  }, [orders, ordersLoaded, orderId]);
+  const orderId = useMemo(() => {
+    const choiceOrderId =
+      orderChoice.patientId === patientId ? orderChoice.orderId : "";
+    const choiceTouched =
+      orderChoice.patientId === patientId && orderChoice.touched;
+    if (!ordersLoaded) return choiceOrderId;
+    if (choiceOrderId && orders.some((order) => order.id === choiceOrderId)) {
+      return choiceOrderId;
+    }
+    if (choiceTouched && choiceOrderId === "") {
+      return "";
+    }
+    return orders.length === 1 ? orders[0].id : "";
+  }, [orderChoice.orderId, orderChoice.patientId, orderChoice.touched, orders, ordersLoaded, patientId]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -106,9 +122,14 @@ export function AppointmentQuickCreate({
     [seed, isMedical, patientId, orderId, doctor, effectiveTitle, timeEnd, interpreterNeeded],
   );
 
+  const doctorId = doctor?.doctorId ?? "";
+  const conflictQueryKey =
+    patientId && seed.date && seed.timeStart && timeEnd
+      ? `${patientId}|${seed.date}|${seed.timeStart}|${timeEnd}|${doctorId}`
+      : "";
+
   useEffect(() => {
-    if (!patientId || !seed.date || !seed.timeStart || !timeEnd) {
-      setConflictLines([]);
+    if (!conflictQueryKey) {
       return;
     }
     let cancelled = false;
@@ -118,21 +139,32 @@ export function AppointmentQuickCreate({
       time_start: seed.timeStart,
       time_end: timeEnd,
     });
-    if (doctor?.doctorId) params.set("doctor_id", doctor.doctorId);
+    if (doctorId) params.set("doctor_id", doctorId);
     const timer = window.setTimeout(() => {
       apiFetch<ConflictSummary>(`/appointments/meta/conflicts?${params.toString()}`)
         .then((conflicts) => {
-          if (!cancelled) setConflictLines(namedConflictLines(conflicts, lang));
+          if (!cancelled) {
+            setConflictState({ key: conflictQueryKey, conflicts });
+          }
         })
         .catch(() => {
-          if (!cancelled) setConflictLines([]);
+          if (!cancelled) {
+            setConflictState({ key: conflictQueryKey, conflicts: null });
+          }
         });
     }, 300);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [patientId, doctor, seed.date, seed.timeStart, timeEnd, lang]);
+  }, [conflictQueryKey, doctorId, patientId, seed.date, seed.timeStart, timeEnd]);
+
+  const conflictLines = useMemo(() => {
+    if (!conflictQueryKey || conflictState.key !== conflictQueryKey || !conflictState.conflicts) {
+      return [];
+    }
+    return namedConflictLines(conflictState.conflicts, lang);
+  }, [conflictQueryKey, conflictState.conflicts, conflictState.key, lang]);
 
   const save = () => {
     if (busyRef.current) return;
@@ -177,11 +209,11 @@ export function AppointmentQuickCreate({
   });
 
   return (
-    <div
-      role="dialog"
+    <dialog
+      open
       aria-label={tx("Новый приём", "Neuer Termin")}
       data-testid="appointment-quick-create"
-      className="fixed z-50 max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-80 max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] space-y-2 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] rounded-xl border border-border bg-card p-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] text-[13px] shadow-2xl"
+      className="fixed inset-auto z-50 m-0 max-h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-80 max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] space-y-2 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] rounded-xl border border-border bg-card p-3 pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] text-[13px] text-foreground shadow-2xl"
       style={{ left: position.left, top: position.top }}
     >
       <div className="flex items-start justify-between gap-2">
@@ -205,7 +237,15 @@ export function AppointmentQuickCreate({
       <NativeComboboxSelect
         aria-label={t.orders_patient}
         value={patientId}
-        onChange={(event) => setPatientId(event.target.value)}
+        onChange={(event) => {
+          const nextPatientId = event.target.value;
+          setPatientId(nextPatientId);
+          setOrderChoice({
+            patientId: nextPatientId,
+            orderId: "",
+            touched: false,
+          });
+        }}
         className={appointmentSelectControlClassName}
       >
         <option value="">{t.orders_patient}</option>
@@ -268,7 +308,13 @@ export function AppointmentQuickCreate({
         <NativeComboboxSelect
           aria-label={tx("Заказ", "Auftrag")}
           value={orderId}
-          onChange={(event) => setOrderId(event.target.value)}
+          onChange={(event) =>
+            setOrderChoice({
+              patientId,
+              orderId: event.target.value,
+              touched: true,
+            })
+          }
           className={appointmentSelectControlClassName}
         >
           <option value="">{tx("Без заказа", "Ohne Auftrag")}</option>
@@ -334,6 +380,6 @@ export function AppointmentQuickCreate({
           </Button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

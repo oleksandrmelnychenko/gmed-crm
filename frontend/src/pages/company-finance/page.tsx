@@ -1,4 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  createContext,
+  lazy,
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
   ArrowLeftRight,
@@ -37,11 +49,8 @@ import { fetchDocumentBlob, openDocumentPreview } from "@/pages/documents/data/d
 
 import { IssuerTaxRegistrationBanner } from "@/components/issuer-tax-registration-banner";
 
-import { CompanyAccountsWorkspace } from "./accounts-workspace";
+import { runAsyncAction } from "./async-action";
 import { localizeCompanyFinanceError } from "./errors";
-import { ConciergeExpenseReviewPanel } from "./concierge-expense-review-panel";
-import { ProviderSettlementDialog } from "./provider-settlement-dialog";
-import { ProviderStatementDialog } from "./provider-statement-dialog";
 import { useFinanceAutoRefresh } from "./use-finance-auto-refresh";
 import { cashMovementIsInflow, describeCashMovement, filterCounterpartyBalances, filterPatientPositions, filterProviderDocuments, filterProviderPositions, providerDisplayName, providerGroupKey, type PatientSideFilter, type ProviderSettlementFilter } from "./table-model";
 import {
@@ -51,6 +60,7 @@ import {
   fetchCompanyFinancialPosition,
 } from "./data";
 import type {
+  CompanyFinancialAccount,
   CompanyFinancialAccountsPayload,
   CompanyFinancialFilters,
   CompanyFinancialPosition,
@@ -60,6 +70,26 @@ import type {
   CompanyProviderLiability,
   CompanyProviderPosition,
 } from "./types";
+
+const LazyCompanyAccountsWorkspace = lazy(async () => {
+  const mod = await import("./accounts-workspace");
+  return { default: mod.CompanyAccountsWorkspace };
+});
+
+const LazyConciergeExpenseReviewPanel = lazy(async () => {
+  const mod = await import("./concierge-expense-review-panel");
+  return { default: mod.ConciergeExpenseReviewPanel };
+});
+
+const LazyProviderSettlementDialog = lazy(async () => {
+  const mod = await import("./provider-settlement-dialog");
+  return { default: mod.ProviderSettlementDialog };
+});
+
+const LazyProviderStatementDialog = lazy(async () => {
+  const mod = await import("./provider-statement-dialog");
+  return { default: mod.ProviderStatementDialog };
+});
 
 type ProviderView = "providers" | "documents";
 
@@ -317,15 +347,13 @@ function formatDate(value: string | null) {
   return formatAppDate(value) || value;
 }
 
-function SummaryCard({
-  label,
-  value,
-  tone = "default",
-}: {
+function SummaryCard(props: {
   label: string;
   value: string;
   tone?: "default" | "positive" | "negative" | "warning" | "info";
 }) {
+  const { label, value } = props;
+  const tone = props.tone ?? "default";
   return (
     <div className="min-w-0">
       <p className="text-xs leading-4 text-muted-foreground" title={label}>{label}</p>
@@ -341,6 +369,117 @@ function SummaryCard({
       >
         {value}
       </p>
+    </div>
+  );
+}
+
+type ProviderDocumentCellContextValue = {
+  openingDocumentId: string | null;
+  onOpenDocument: (documentId: string) => void;
+};
+
+const ProviderDocumentCellContext = createContext<ProviderDocumentCellContextValue>({
+  openingDocumentId: null,
+  onOpenDocument: () => undefined,
+});
+
+function ProviderDocumentCell({
+  row,
+  openOriginalLabel,
+  previewOriginalLabel,
+}: {
+  row: CompanyProviderLiability;
+  openOriginalLabel: string;
+  previewOriginalLabel: string;
+}) {
+  const { openingDocumentId, onOpenDocument } = useContext(ProviderDocumentCellContext);
+  if (!row.source_document_id) {
+    return (
+      <div className="truncate font-medium" title={row.external_invoice_number}>
+        {row.external_invoice_number}
+      </div>
+    );
+  }
+  const sourceDocumentId = row.source_document_id;
+  const isOpening = openingDocumentId === sourceDocumentId;
+  return (
+    <div className="flex min-w-0 max-w-full items-center gap-1">
+      <button
+        type="button"
+        className="min-w-0 truncate rounded text-left font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+        title={`${openOriginalLabel}: ${row.source_document_name || row.external_invoice_number}`}
+        aria-label={`${openOriginalLabel}: ${row.external_invoice_number}`}
+        aria-busy={isOpening}
+        disabled={Boolean(openingDocumentId)}
+        onKeyDown={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onClick={(event) => { event.stopPropagation(); onOpenDocument(sourceDocumentId); }}
+      >
+        {row.external_invoice_number}
+      </button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        title={previewOriginalLabel}
+        aria-label={`${previewOriginalLabel}: ${row.external_invoice_number}`}
+        data-document-preview-id={sourceDocumentId}
+        aria-busy={isOpening}
+        disabled={Boolean(openingDocumentId)}
+        onKeyDown={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onClick={(event) => { event.stopPropagation(); onOpenDocument(sourceDocumentId); }}
+      >
+        {isOpening ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : <Eye aria-hidden className="size-4" />}
+      </Button>
+    </div>
+  );
+}
+
+type CashAccountCellContextValue = {
+  accounts: readonly CompanyFinancialAccount[];
+  assignmentBusyId: string;
+  readOnly: boolean;
+  onAssign: (entryId: string, financialAccountId: string) => void;
+};
+
+const EMPTY_ACCOUNTS: readonly CompanyFinancialAccount[] = [];
+
+const CashAccountCellContext = createContext<CashAccountCellContextValue>({
+  accounts: EMPTY_ACCOUNTS,
+  assignmentBusyId: "",
+  readOnly: true,
+  onAssign: () => undefined,
+});
+
+function CashMovementAccountCell({
+  row,
+  financialAccountLabel,
+  unassignedAccountLabel,
+  inactiveLabel,
+}: {
+  row: CompanyCashMovement;
+  financialAccountLabel: string;
+  unassignedAccountLabel: string;
+  inactiveLabel: string;
+}) {
+  const { accounts, assignmentBusyId, readOnly, onAssign } = useContext(CashAccountCellContext);
+  return (
+    <div className="min-w-0" onClick={(event) => event.stopPropagation()}>
+      <NativeComboboxSelect
+        className={cn(shellSelectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:min-w-44 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
+        value={row.financial_account_id ?? ""}
+        disabled={readOnly || assignmentBusyId === row.id}
+        aria-label={financialAccountLabel}
+        onChange={(event) => onAssign(row.id, event.target.value)}
+      >
+        <option value="" disabled>{unassignedAccountLabel}</option>
+        {accounts.map((account) => (
+          <option key={account.id} value={account.id} disabled={!account.is_active}>
+            {account.name}{account.is_active ? "" : ` · ${inactiveLabel}`}
+          </option>
+        ))}
+      </NativeComboboxSelect>
     </div>
   );
 }
@@ -429,6 +568,15 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     };
   }, [activeTab, reloadToken]);
 
+  const langRef = useRef(lang);
+  const loadFailedRef = useRef(text.loadFailed);
+  const consumedProviderInvoiceRef = useRef(false);
+  const consumedProviderRef = useRef(false);
+  useEffect(() => {
+    langRef.current = lang;
+    loadFailedRef.current = text.loadFailed;
+  }, [lang, text.loadFailed]);
+
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
@@ -445,10 +593,54 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
           if (!filters.currency && result.currency) {
             setFilters((current) => ({ ...current, currency: result.currency }));
           }
+          const url = new URL(window.location.href);
+          let urlChanged = false;
+          if (!consumedProviderInvoiceRef.current) {
+            const requestedId = url.searchParams.get("provider_invoice");
+            if (requestedId) {
+              consumedProviderInvoiceRef.current = true;
+              const requested = result.provider_liabilities.find((item) => item.id === requestedId);
+              url.searchParams.delete("provider_invoice");
+              urlChanged = true;
+              if (requested) {
+                setActiveTab("providers");
+                setProviderView("documents");
+                setSelectedProviderId(providerGroupKey(requested));
+                setProviderFilter("all");
+                setSelectedProviderLiability(requested);
+              }
+            }
+          }
+          if (!consumedProviderRef.current) {
+            const requestedProviderId = url.searchParams.get("provider");
+            if (requestedProviderId) {
+              consumedProviderRef.current = true;
+              const shouldOpenStatement = url.searchParams.get("statement") === "1";
+              const requestedProvider = result.provider_positions.find(
+                (item) => item.provider_id === requestedProviderId,
+              );
+              url.searchParams.delete("provider");
+              url.searchParams.delete("statement");
+              urlChanged = true;
+              setActiveTab("providers");
+              setProviderView("providers");
+              setSelectedProviderId(requestedProviderId);
+              if (shouldOpenStatement && requestedProvider) {
+                setStatementProvider(requestedProvider);
+              }
+            }
+          }
+          if (urlChanged) {
+            window.history.replaceState(
+              window.history.state,
+              "",
+              `${url.pathname}${url.search}${url.hash}`,
+            );
+          }
         })
         .catch((requestError: unknown) => {
           if (!active) return;
-          setError(localizeCompanyFinanceError(requestError, lang, text.loadFailed, filters.currency || "EUR"));
+          setError(localizeCompanyFinanceError(requestError, langRef.current, loadFailedRef.current, filters.currency || "EUR"));
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -458,46 +650,10 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [filters, lang, reloadToken, text.loadFailed]);
-
-  useEffect(() => {
-    if (!position || selectedProviderLiability) return;
-    const url = new URL(window.location.href);
-    const requestedId = url.searchParams.get("provider_invoice");
-    if (!requestedId) return;
-    const requested = position.provider_liabilities.find((item) => item.id === requestedId);
-    url.searchParams.delete("provider_invoice");
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-    if (requested) {
-      setActiveTab("providers");
-      setProviderView("documents");
-      setSelectedProviderId(providerGroupKey(requested));
-      setProviderFilter("all");
-      setSelectedProviderLiability(requested);
-    }
-  }, [position, selectedProviderLiability]);
-
-  useEffect(() => {
-    if (!position) return;
-    const url = new URL(window.location.href);
-    const requestedProviderId = url.searchParams.get("provider");
-    if (!requestedProviderId) return;
-    const shouldOpenStatement = url.searchParams.get("statement") === "1";
-    const requestedProvider = position.provider_positions.find(
-      (item) => item.provider_id === requestedProviderId,
-    );
-    url.searchParams.delete("provider");
-    url.searchParams.delete("statement");
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-    setActiveTab("providers");
-    setProviderView("providers");
-    setSelectedProviderId(requestedProviderId);
-    if (shouldOpenStatement && requestedProvider) {
-      setStatementProvider(requestedProvider);
-    }
-  }, [position]);
+  }, [filters, reloadToken]);
 
   const currency = position?.currency || filters.currency || "EUR";
+  const deferredSearch = useDeferredValue(filters.search);
 
   function handleActiveTabChange(value: string) {
     setActiveTab(value);
@@ -511,16 +667,38 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     );
   }
 
-  const money = (value: string | null | undefined) => formatMoney(value, currency, locale);
-  const signedMoney = (value: string | null | undefined) => {
-    const amount = parseAmount(value);
-    return amount < 0 ? `− ${formatMoneyAmount(-amount, currency)}` : money(value);
-  };
-  const patientRows = useMemo(() => filterPatientPositions(position?.patient_positions ?? [], patientSide, filters.search), [patientSide, position?.patient_positions, filters.search]);
+  const money = useCallback(
+    (value: string | null | undefined) => formatMoney(value, currency, locale),
+    [currency, locale],
+  );
+  const signedMoney = useCallback(
+    (value: string | null | undefined) => {
+      const amount = parseAmount(value);
+      return amount < 0 ? `− ${formatMoneyAmount(-amount, currency)}` : formatMoney(value, currency, locale);
+    },
+    [currency, locale],
+  );
+  const patientRows = useMemo(
+    () => filterPatientPositions(position?.patient_positions ?? [], patientSide, deferredSearch),
+    [patientSide, position?.patient_positions, deferredSearch],
+  );
   const counterpartyBalances = position?.counterparty_balances ?? [];
-  const counterpartyRows = useMemo(() => filterCounterpartyBalances(position?.counterparty_balances ?? [], counterpartySide, filters.search), [counterpartySide, position?.counterparty_balances, filters.search]);
-  const providerRows = useMemo(() => filterProviderDocuments(position?.provider_liabilities ?? [], providerFilter, selectedProviderId, filters.search), [position?.provider_liabilities, providerFilter, selectedProviderId, filters.search]);
-  const providerPositionRows = useMemo(() => filterProviderPositions(position?.provider_positions ?? [], position?.provider_liabilities ?? [], providerFilter, selectedProviderId, filters.search), [position?.provider_positions, position?.provider_liabilities, providerFilter, selectedProviderId, filters.search]);
+  const counterpartyRows = useMemo(
+    () => filterCounterpartyBalances(position?.counterparty_balances ?? [], counterpartySide, deferredSearch),
+    [counterpartySide, position?.counterparty_balances, deferredSearch],
+  );
+  const providerRows = useMemo(
+    () => filterProviderDocuments(position?.provider_liabilities ?? [], providerFilter, selectedProviderId, deferredSearch),
+    [position?.provider_liabilities, providerFilter, selectedProviderId, deferredSearch],
+  );
+  const providerPositionRows = useMemo(
+    () => filterProviderPositions(position?.provider_positions ?? [], position?.provider_liabilities ?? [], providerFilter, selectedProviderId, deferredSearch),
+    [position?.provider_positions, position?.provider_liabilities, providerFilter, selectedProviderId, deferredSearch],
+  );
+  const providerLiabilitiesById = useMemo(
+    () => new Map((position?.provider_liabilities ?? []).map((item) => [item.id, item] as const)),
+    [position?.provider_liabilities],
+  );
   const selectedProviderName = selectedProviderId === null
     ? null
     : position?.provider_positions.find((row) => providerGroupKey(row) === selectedProviderId)?.provider_name?.trim()
@@ -678,7 +856,7 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     { id: "settled_count", label: text.settledDocuments, accessor: (row) => row.settled_invoice_count, filterType: "number", sortable: true, width: 170 },
     { id: "latest_payment", label: text.latestPayment, accessor: (row) => row.latest_payment_on, filterType: "date", sortable: true, width: 160, render: (row) => formatDate(row.latest_payment_on) },
     { id: "statement", label: text.providerStatement, accessor: (row) => row.provider_id ?? "", width: 150, render: (row) => row.provider_id ? <Button type="button" size="xs" variant="outline" className="min-h-9 pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-0" onClick={(event) => { event.stopPropagation(); setStatementProvider(row); }}>{text.providerStatement}</Button> : "—" },
-  ], [locale, money, text]);
+  ], [money, text]);
 
   const openProviderDocument = useCallback(async (documentId: string) => {
     if (documentPreviewBusy.current) return;
@@ -692,19 +870,39 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     if (previewWindow) previewWindow.opener = null;
     documentPreviewBusy.current = true;
     setOpeningDocumentId(documentId);
-    try {
-      if (standalonePwa) {
-        await downloadProviderDocument(documentId);
-      } else {
-        await openDocumentPreview(documentId, text.documentPopupBlocked, previewWindow);
-      }
-    } catch {
-      previewWindow?.close();
-      setDocumentError(text.documentOpenError);
-    }
-    documentPreviewBusy.current = false;
-    setOpeningDocumentId(null);
+    await runAsyncAction(
+      async () => {
+        if (standalonePwa) {
+          await downloadProviderDocument(documentId);
+        } else {
+          await openDocumentPreview(documentId, text.documentPopupBlocked, previewWindow);
+        }
+      },
+      () => {
+        previewWindow?.close();
+        setDocumentError(text.documentOpenError);
+      },
+      () => {
+        documentPreviewBusy.current = false;
+        setOpeningDocumentId(null);
+      },
+    );
   }, [text.documentOpenError, text.documentPopupBlocked]);
+
+  const handleOpenProviderDocument = useCallback(
+    (documentId: string) => {
+      void openProviderDocument(documentId);
+    },
+    [openProviderDocument],
+  );
+
+  const providerDocumentCellContextValue = useMemo<ProviderDocumentCellContextValue>(
+    () => ({
+      openingDocumentId,
+      onOpenDocument: handleOpenProviderDocument,
+    }),
+    [handleOpenProviderDocument, openingDocumentId],
+  );
 
   const providerColumns = useMemo<ColumnDef<CompanyProviderLiability>[]>(() => [
     {
@@ -717,38 +915,13 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       required: true,
       pinned: "left",
       width: 190,
-      render: (row) => row.source_document_id ? (
-        <div className="flex min-w-0 max-w-full items-center gap-1">
-        <button
-          type="button"
-          className="min-w-0 truncate rounded text-left font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-          title={`${text.openOriginal}: ${row.source_document_name || row.external_invoice_number}`}
-          aria-label={`${text.openOriginal}: ${row.external_invoice_number}`}
-          aria-busy={openingDocumentId === row.source_document_id}
-          disabled={Boolean(openingDocumentId)}
-          onKeyDown={(event) => event.stopPropagation()}
-          onDoubleClick={(event) => event.stopPropagation()}
-          onClick={(event) => { event.stopPropagation(); void openProviderDocument(row.source_document_id!); }}
-        >
-          {row.external_invoice_number}
-        </button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          title={text.previewOriginal}
-          aria-label={`${text.previewOriginal}: ${row.external_invoice_number}`}
-          data-document-preview-id={row.source_document_id}
-          aria-busy={openingDocumentId === row.source_document_id}
-          disabled={Boolean(openingDocumentId)}
-          onKeyDown={(event) => event.stopPropagation()}
-          onDoubleClick={(event) => event.stopPropagation()}
-          onClick={(event) => { event.stopPropagation(); void openProviderDocument(row.source_document_id!); }}
-        >
-          {openingDocumentId === row.source_document_id ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : <Eye aria-hidden className="size-4" />}
-        </Button>
-        </div>
-      ) : <div className="truncate font-medium" title={row.external_invoice_number}>{row.external_invoice_number}</div>,
+      render: (row) => (
+        <ProviderDocumentCell
+          row={row}
+          openOriginalLabel={text.openOriginal}
+          previewOriginalLabel={text.previewOriginal}
+        />
+      ),
     },
     {
       id: "status",
@@ -798,17 +971,50 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
     { id: "due_date", label: text.dueDate, accessor: (row) => row.due_date, filterType: "date", sortable: true, width: 140, render: (row) => formatDate(row.due_date) },
     { id: "patient", label: text.patient, accessor: (row) => `${row.patient_name} ${row.patient_pid ?? ""}`, filterType: "text", searchable: true, sortable: true, width: 210, render: (row) => row.patient_id ? <StaffLink className="hover:text-primary hover:underline" to={`/patients/${row.patient_id}?tab=invoices`}>{row.patient_name || row.patient_pid || "—"}</StaffLink> : "—" },
     { id: "order", label: text.order, accessor: (row) => row.order_number ?? (row.patient_id ? text.noOrder : ""), filterType: "text", searchable: true, sortable: true, width: 150, render: (row) => row.order_id ? <StaffLink className="hover:text-primary hover:underline" to={`/orders/${row.order_id}`}>{row.order_number || "—"}</StaffLink> : row.patient_id ? <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400">{text.noOrder}</Badge> : "—" },
-  ], [locale, money, openProviderDocument, openingDocumentId, text]);
+  ], [money, text]);
 
   const openExternalInvoice = useCallback((externalInvoiceId: string) => {
-    const liability = position?.provider_liabilities.find((item) => item.id === externalInvoiceId);
+    const liability = providerLiabilitiesById.get(externalInvoiceId);
     if (!liability) return;
     setActiveTab("providers");
     setProviderView("documents");
     setSelectedProviderId(providerGroupKey(liability));
     setProviderFilter("all");
     setSelectedProviderLiability(liability);
-  }, [position?.provider_liabilities]);
+  }, [providerLiabilitiesById]);
+
+  const handleAssignMovement = useCallback(async (entryId: string, financialAccountId: string) => {
+    setAssignmentBusyId(entryId);
+    setAssignmentError(null);
+    await runAsyncAction(
+      async () => {
+        await assignAccountingEntryFinancialAccount(entryId, financialAccountId);
+        setReloadToken((current) => current + 1);
+      },
+      (requestError) => {
+        const targetCurrency = accounts?.items.find((account) => account.id === financialAccountId)?.currency || currency;
+        setAssignmentError(localizeCompanyFinanceError(requestError, lang, text.assignmentFailed, targetCurrency));
+      },
+      () => setAssignmentBusyId(""),
+    );
+  }, [accounts?.items, currency, lang, text.assignmentFailed]);
+
+  const handleAssignMovementClick = useCallback(
+    (entryId: string, financialAccountId: string) => {
+      void handleAssignMovement(entryId, financialAccountId);
+    },
+    [handleAssignMovement],
+  );
+
+  const cashAccountCellContextValue = useMemo<CashAccountCellContextValue>(
+    () => ({
+      accounts: accounts?.items ?? EMPTY_ACCOUNTS,
+      assignmentBusyId,
+      readOnly,
+      onAssign: handleAssignMovementClick,
+    }),
+    [accounts?.items, assignmentBusyId, handleAssignMovementClick, readOnly],
+  );
 
   const cashColumns = useMemo<ColumnDef<CompanyCashMovement>[]>(() => [
     { id: "date", label: text.date, accessor: (row) => row.entry_date, filterType: "date", sortable: true, pinned: "left", width: 130, render: (row) => formatDate(row.entry_date) },
@@ -876,38 +1082,18 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
       sortable: true,
       width: 210,
       render: (row) => (
-        <div className="min-w-0" onClick={(event) => event.stopPropagation()}>
-        <NativeComboboxSelect
-          className={cn(shellSelectClassName, "min-h-9 w-full min-w-0 rounded-md bg-field text-xs pointer-coarse:min-h-11 sm:min-w-44 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
-          value={row.financial_account_id ?? ""}
-          disabled={readOnly || assignmentBusyId === row.id}
-          aria-label={text.financialAccount}
-          onChange={(event) => void handleAssignMovement(row.id, event.target.value)}
-        >
-          <option value="" disabled>{text.unassignedAccount}</option>
-          {(accounts?.items ?? []).map((account) => <option key={account.id} value={account.id} disabled={!account.is_active}>{account.name}{account.is_active ? "" : ` · ${text.inactive}`}</option>)}
-        </NativeComboboxSelect>
-        </div>
+        <CashMovementAccountCell
+          row={row}
+          financialAccountLabel={text.financialAccount}
+          unassignedAccountLabel={text.unassignedAccount}
+          inactiveLabel={text.inactive}
+        />
       ),
     },
     { id: "net", label: text.net, accessor: (row) => parseAmount(row.amount_net), filterType: "number", sortable: true, width: 130, render: (row) => <span className="money">{cashMovementIsInflow(row) ? "+" : "−"} {money(row.amount_net)}</span> },
     { id: "vat", label: text.vat, accessor: (row) => parseAmount(row.amount_vat), filterType: "number", sortable: true, width: 120, render: (row) => <span className="money">{cashMovementIsInflow(row) ? "+" : "−"} {money(row.amount_vat)}</span> },
     { id: "gross", label: text.gross, accessor: (row) => parseAmount(row.amount_gross), filterType: "number", sortable: true, width: 150, render: (row) => <span className={cn("money font-semibold", cashMovementIsInflow(row) ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>{cashMovementIsInflow(row) ? "+" : "−"} {money(row.amount_gross)}</span> },
-  ], [accounts?.items, assignmentBusyId, lang, locale, money, openExternalInvoice, readOnly, text]);
-
-  async function handleAssignMovement(entryId: string, financialAccountId: string) {
-    setAssignmentBusyId(entryId);
-    setAssignmentError(null);
-    try {
-      await assignAccountingEntryFinancialAccount(entryId, financialAccountId);
-      setReloadToken((current) => current + 1);
-    } catch (requestError) {
-      const targetCurrency = accounts?.items.find((account) => account.id === financialAccountId)?.currency || currency;
-      setAssignmentError(localizeCompanyFinanceError(requestError, lang, text.assignmentFailed, targetCurrency));
-    } finally {
-      setAssignmentBusyId("");
-    }
-  }
+  ], [accounts?.items, lang, money, openExternalInvoice, text]);
 
   return (
     <div className="space-y-4">
@@ -1152,97 +1338,121 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
                 )}
               />
             ) : (
-              <DataTableSurface
-                key="provider-documents"
-                rows={providerRows}
-                columns={providerColumns}
-                rowId={(row) => row.id}
-                storageKey="company-finance-provider-documents"
-                toolbarClassName="sm:flex-wrap"
-                defaultDensity="compact"
-                mobilePrimaryColumnId="document"
-                mobileDetailColumnIds={["status", "provider", "amount", "company_paid", "remaining", "order"]}
-                rowActionsWidth={185}
-                rowActions={(row) => {
-                  const pay = !readOnly && row.liability_kind === "payable" && Number(row.remaining_gross) > 0;
-                  return <Button type="button" size="sm" variant={pay ? "default" : "outline"} onClick={(event) => { event.stopPropagation(); setSelectedProviderLiability(row); }}>{pay ? text.recordPayment : text.providerSettlements}</Button>;
-                }}
-                defaultSort={[{ field: "due_date", dir: "asc" }]}
-                emptyState={text.noRows}
-                pagination={{ pageSize: 50, resetKey: `${providerFilter}:${selectedProviderId ?? "all"}` }}
-                onRowClick={setSelectedProviderLiability}
-                toolbarStart={(
-                  <div className="flex min-w-0 flex-wrap items-center gap-1">
-                    {([
-                      ["open", text.openProviderPayments],
-                      ["in_review", text.inReview],
-                      ["partial", text.partiallyPaid],
-                      ["settled", text.settledProvider],
-                      ["expected", text.expected],
-                      ["all", text.all],
-                    ] as const).map(([value, label]) => (
-                      <Button key={value} type="button" size="sm" className="min-h-9 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" variant="ghost" data-workspace-tab aria-pressed={providerFilter === value} onClick={() => setProviderFilter(value)}>{label}</Button>
-                    ))}
-                    <span className="self-center px-1 text-[10px] tabular-nums text-muted-foreground">{text.shown(providerRows.length, selectedProviderDocumentCount)}</span>
-                  </div>
-                )}
-              />
+              <ProviderDocumentCellContext value={providerDocumentCellContextValue}>
+                <DataTableSurface
+                  key="provider-documents"
+                  rows={providerRows}
+                  columns={providerColumns}
+                  rowId={(row) => row.id}
+                  storageKey="company-finance-provider-documents"
+                  toolbarClassName="sm:flex-wrap"
+                  defaultDensity="compact"
+                  mobilePrimaryColumnId="document"
+                  mobileDetailColumnIds={["status", "provider", "amount", "company_paid", "remaining", "order"]}
+                  rowActionsWidth={185}
+                  rowActions={(row) => {
+                    const pay = !readOnly && row.liability_kind === "payable" && Number(row.remaining_gross) > 0;
+                    return <Button type="button" size="sm" variant={pay ? "default" : "outline"} onClick={(event) => { event.stopPropagation(); setSelectedProviderLiability(row); }}>{pay ? text.recordPayment : text.providerSettlements}</Button>;
+                  }}
+                  defaultSort={[{ field: "due_date", dir: "asc" }]}
+                  emptyState={text.noRows}
+                  pagination={{ pageSize: 50, resetKey: `${providerFilter}:${selectedProviderId ?? "all"}` }}
+                  onRowClick={setSelectedProviderLiability}
+                  toolbarStart={(
+                    <div className="flex min-w-0 flex-wrap items-center gap-1">
+                      {([
+                        ["open", text.openProviderPayments],
+                        ["in_review", text.inReview],
+                        ["partial", text.partiallyPaid],
+                        ["settled", text.settledProvider],
+                        ["expected", text.expected],
+                        ["all", text.all],
+                      ] as const).map(([value, label]) => (
+                        <Button key={value} type="button" size="sm" className="min-h-9 rounded-md px-2.5 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0" variant="ghost" data-workspace-tab aria-pressed={providerFilter === value} onClick={() => setProviderFilter(value)}>{label}</Button>
+                      ))}
+                      <span className="self-center px-1 text-[10px] tabular-nums text-muted-foreground">{text.shown(providerRows.length, selectedProviderDocumentCount)}</span>
+                    </div>
+                  )}
+                />
+              </ProviderDocumentCellContext>
             )}
           </TabsContent>
 
           <TabsContent value="accounts">
-            <CompanyAccountsWorkspace
-              payload={accounts}
-              currency={currency}
-              locale={locale}
-              money={money}
-              onChanged={() => setReloadToken((current) => current + 1)}
-            />
+            {activeTab === "accounts" ? (
+              <Suspense
+                fallback={
+                  <div className="rounded-lg bg-card px-4 py-6 text-center text-sm text-muted-foreground">
+                    {text.loading}
+                  </div>
+                }
+              >
+                <LazyCompanyAccountsWorkspace
+                  payload={accounts}
+                  currency={currency}
+                  locale={locale}
+                  money={money}
+                  onChanged={() => setReloadToken((current) => current + 1)}
+                />
+              </Suspense>
+            ) : null}
           </TabsContent>
 
           <TabsContent value="concierge-expenses">
-            <ConciergeExpenseReviewPanel
-              accounts={accounts.items}
-              locale={locale}
-              onChanged={() => setReloadToken((current) => current + 1)}
-              onPendingCountChange={setConciergeExpensePendingCount}
-              requestedExpenseId={requestedExpenseId}
-            />
+            {activeTab === "concierge-expenses" ? (
+              <Suspense
+                fallback={
+                  <div className="rounded-lg bg-card px-4 py-6 text-center text-sm text-muted-foreground">
+                    {text.loading}
+                  </div>
+                }
+              >
+                <LazyConciergeExpenseReviewPanel
+                  accounts={accounts.items}
+                  locale={locale}
+                  onChanged={() => setReloadToken((current) => current + 1)}
+                  onPendingCountChange={setConciergeExpensePendingCount}
+                  requestedExpenseId={requestedExpenseId}
+                />
+              </Suspense>
+            ) : null}
           </TabsContent>
 
           <TabsContent value="cash" className="space-y-2">
             {assignmentError ? <ShellBanner tone="error">{assignmentError}</ShellBanner> : null}
-            <DataTableSurface
-              rows={position.cash_movements}
-              columns={cashColumns}
-              rowId={(row) => row.id}
-              storageKey="company-finance-cash"
-              className="[&_article_dl>div:has([role=combobox])]:col-span-2"
-              defaultDensity="compact"
-              defaultSort={[{ field: "date", dir: "desc" }]}
-              defaultFrozenColumns={["date"]}
-              mobilePrimaryColumnId="operation"
-              mobileDetailColumnIds={["date", "document", "patient", "account", "net", "vat", "gross"]}
-              emptyState={text.noRows}
-              pagination={{ pageSize: 50, resetKey: filters.movement }}
-              toolbarStart={(
-                <ToolbarField label={text.movement} className="w-full shrink-0 sm:w-[180px]">
-                  <NativeComboboxSelect
-                    className={cn(shellSelectClassName, "min-h-9 rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
-                    value={filters.movement}
-                    data-readonly="exempt"
-                    onChange={(event) => setFilters((current) => ({
-                      ...current,
-                      movement: event.target.value as CompanyFinancialFilters["movement"],
-                    }))}
-                  >
-                    <option value="all">{text.allMovements}</option>
-                    <option value="inflow">{text.inflow}</option>
-                    <option value="outflow">{text.outflow}</option>
-                  </NativeComboboxSelect>
-                </ToolbarField>
-              )}
-            />
+            <CashAccountCellContext value={cashAccountCellContextValue}>
+              <DataTableSurface
+                rows={position.cash_movements}
+                columns={cashColumns}
+                rowId={(row) => row.id}
+                storageKey="company-finance-cash"
+                className="[&_article_dl>div:has([role=combobox])]:col-span-2"
+                defaultDensity="compact"
+                defaultSort={[{ field: "date", dir: "desc" }]}
+                defaultFrozenColumns={["date"]}
+                mobilePrimaryColumnId="operation"
+                mobileDetailColumnIds={["date", "document", "patient", "account", "net", "vat", "gross"]}
+                emptyState={text.noRows}
+                pagination={{ pageSize: 50, resetKey: filters.movement }}
+                toolbarStart={(
+                  <ToolbarField label={text.movement} className="w-full shrink-0 sm:w-[180px]">
+                    <NativeComboboxSelect
+                      className={cn(shellSelectClassName, "min-h-9 rounded-md bg-field text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0")}
+                      value={filters.movement}
+                      data-readonly="exempt"
+                      onChange={(event) => setFilters((current) => ({
+                        ...current,
+                        movement: event.target.value as CompanyFinancialFilters["movement"],
+                      }))}
+                    >
+                      <option value="all">{text.allMovements}</option>
+                      <option value="inflow">{text.inflow}</option>
+                      <option value="outflow">{text.outflow}</option>
+                    </NativeComboboxSelect>
+                  </ToolbarField>
+                )}
+              />
+            </CashAccountCellContext>
             {position.cash_movements_truncated ? (
               <p className="text-xs text-muted-foreground">{text.shown(position.cash_movements.length, position.cash_movement_count)}</p>
             ) : null}
@@ -1250,25 +1460,33 @@ function CompanyFinancePageContent({ readOnly }: { readOnly: boolean }) {
         </Tabs>
       ) : null}
 
-      <ProviderSettlementDialog
-        liability={selectedProviderLiability}
-        accounts={accounts?.items ?? []}
-        locale={locale}
-        onClose={() => setSelectedProviderLiability(null)}
-        onChanged={() => setReloadToken((current) => current + 1)}
-      />
-      <ProviderStatementDialog
-        provider={statementProvider}
-        filters={filters}
-        locale={locale}
-        onClose={() => setStatementProvider(null)}
-        onOpenInvoice={(externalInvoiceId) => {
-          const liability = position?.provider_liabilities.find((item) => item.id === externalInvoiceId);
-          if (!liability) return;
-          setStatementProvider(null);
-          setSelectedProviderLiability(liability);
-        }}
-      />
+      {selectedProviderLiability ? (
+        <Suspense fallback={null}>
+          <LazyProviderSettlementDialog
+            liability={selectedProviderLiability}
+            accounts={accounts?.items ?? []}
+            locale={locale}
+            onClose={() => setSelectedProviderLiability(null)}
+            onChanged={() => setReloadToken((current) => current + 1)}
+          />
+        </Suspense>
+      ) : null}
+      {statementProvider ? (
+        <Suspense fallback={null}>
+          <LazyProviderStatementDialog
+            provider={statementProvider}
+            filters={filters}
+            locale={locale}
+            onClose={() => setStatementProvider(null)}
+            onOpenInvoice={(externalInvoiceId) => {
+              const liability = providerLiabilitiesById.get(externalInvoiceId);
+              if (!liability) return;
+              setStatementProvider(null);
+              setSelectedProviderLiability(liability);
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

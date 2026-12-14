@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Scale, RefreshCw } from "lucide-react";
 
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
@@ -37,19 +37,25 @@ export function TerminationSettlementQueue({
   const canView = useCan("invoices.view");
   const [filter, setFilter] = useState<TerminationSettlementFilter>("open");
   const [rows, setRows] = useState<TerminationSettlement[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(canView);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
-  const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const reload = useCallback(() => {
+    setBusy(true);
+    setRevision((value) => value + 1);
+  }, []);
   const loadFailed = tx(
     "Не удалось загрузить расчёты при расторжении.",
     "Abrechnungen bei Kündigung konnten nicht geladen werden.",
   );
+  const loadFailedRef = useRef(loadFailed);
+  useEffect(() => {
+    loadFailedRef.current = loadFailed;
+  }, [loadFailed]);
 
   useEffect(() => {
     if (!canView) return;
     let active = true;
-    setBusy(true);
     fetchTerminationSettlementQueue(filter)
       .then((data) => {
         if (!active) return;
@@ -57,7 +63,7 @@ export function TerminationSettlementQueue({
         setError(null);
       })
       .catch(() => {
-        if (active) setError(loadFailed);
+        if (active) setError(loadFailedRef.current);
       })
       .finally(() => {
         if (active) setBusy(false);
@@ -65,7 +71,7 @@ export function TerminationSettlementQueue({
     return () => {
       active = false;
     };
-  }, [canView, filter, revision, loadFailed]);
+  }, [canView, filter, revision]);
 
   if (!canView) return null;
 
@@ -190,7 +196,10 @@ export function TerminationSettlementQueue({
               aria-label={tx("Статус расчёта", "Status der Abrechnung")}
               className="h-8 w-40 rounded-md bg-field text-xs"
               value={filter}
-              onChange={(event) => setFilter(event.target.value as TerminationSettlementFilter)}
+              onChange={(event) => {
+                setBusy(true);
+                setFilter(event.target.value as TerminationSettlementFilter);
+              }}
             >
               <option value="open">{tx("Открытые", "Offen")}</option>
               <option value="settled">{tx("Закрытые", "Abgeschlossen")}</option>

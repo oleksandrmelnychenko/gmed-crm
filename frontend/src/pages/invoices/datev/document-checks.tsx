@@ -14,6 +14,7 @@ import { ApiRequestError } from "@/lib/api";
 import { formatRecognizedMoney } from "@/lib/money";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 import { parseInvoiceFile } from "../data/invoice-import-api";
+import { runAsyncAction, runSequentially } from "../model/async-action";
 import { checkableInvoiceFile, documentCheckReport, invoiceCheckSummary, matchingInvoice, MAX_CHECK_FILES, type DocumentCheck } from "./document-check-model";
 import { useDocumentCheckText } from "./document-check-text";
 import { DatevSetupSection } from "./setup-section";
@@ -49,39 +50,46 @@ export function DatevDocumentChecks() {
     for (const item of records.current) {
       if (!recordsById.has(item.id)) recordsById.set(item.id, item);
     }
-    try {
-      for (const id of ids) {
-        if (controller.signal.aborted) break;
-        const row = recordsById.get(id)!;
-        update(id, { status: "processing", failure: undefined, summary: undefined, duplicateOf: undefined, relatedId: undefined, checkedAt: undefined });
-        const file = checkableInvoiceFile(row.file);
-        if (!file) { update(id, { status: "error", failure: "file", checkedAt: new Date().toISOString() }); continue; }
-        try {
-          const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-          if (controller.signal.aborted) break;
-          const sha256 = [...new Uint8Array(hash)].map((value) => value.toString(16).padStart(2, "0")).join("");
-          const duplicate = records.current.find((item) => item.id !== id && item.sha256 === sha256 && ["parsed", "review"].includes(item.status));
-          update(id, { sha256 });
-          if (duplicate) { update(id, { status: "duplicate", duplicateOf: duplicate.id, checkedAt: new Date().toISOString() }); continue; }
-          const preview = await parseInvoiceFile(file, controller.signal);
-          if (controller.signal.aborted) break;
-          const summary = invoiceCheckSummary(file, preview);
-          const related = matchingInvoice(summary, records.current.filter((item) => item.id !== id));
-          if (related) summary.issues.push("matching_invoice");
-          update(id, { summary, relatedId: related?.id, status: summary.issues.length ? "review" : "parsed", checkedAt: new Date().toISOString() });
-        } catch (cause) {
-          if (controller.signal.aborted) break;
-          const status = cause instanceof ApiRequestError ? cause.status : undefined;
-          update(id, { status: "error", checkedAt: new Date().toISOString(), failure: status === 429 ? "busy" : status === 401 || status === 403 ? "access" : status === 404 || status === 502 || status === 503 || status === 504 ? "unavailable" : "parse" });
+    await runAsyncAction(
+      () =>
+        runSequentially(ids, async (id) => {
+          if (controller.signal.aborted) return false;
+          const row = recordsById.get(id)!;
+          update(id, { status: "processing", failure: undefined, summary: undefined, duplicateOf: undefined, relatedId: undefined, checkedAt: undefined });
+          const file = checkableInvoiceFile(row.file);
+          if (!file) { update(id, { status: "error", failure: "file", checkedAt: new Date().toISOString() }); return true; }
+          await runAsyncAction(
+            async () => {
+              const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+              if (controller.signal.aborted) return;
+              const sha256 = [...new Uint8Array(hash)].map((value) => value.toString(16).padStart(2, "0")).join("");
+              const duplicate = records.current.find((item) => item.id !== id && item.sha256 === sha256 && ["parsed", "review"].includes(item.status));
+              update(id, { sha256 });
+              if (duplicate) { update(id, { status: "duplicate", duplicateOf: duplicate.id, checkedAt: new Date().toISOString() }); return; }
+              const preview = await parseInvoiceFile(file, controller.signal);
+              if (controller.signal.aborted) return;
+              const summary = invoiceCheckSummary(file, preview);
+              const related = matchingInvoice(summary, records.current.filter((item) => item.id !== id));
+              if (related) summary.issues.push("matching_invoice");
+              update(id, { summary, relatedId: related?.id, status: summary.issues.length ? "review" : "parsed", checkedAt: new Date().toISOString() });
+            },
+            (cause) => {
+              if (controller.signal.aborted) return;
+              const status = cause instanceof ApiRequestError ? cause.status : undefined;
+              update(id, { status: "error", checkedAt: new Date().toISOString(), failure: status === 429 ? "busy" : status === 401 || status === 403 ? "access" : status === 404 || status === 502 || status === 503 || status === 504 ? "unavailable" : "parse" });
+            },
+          );
+          return !controller.signal.aborted;
+        }),
+      undefined,
+      () => {
+        if (controller.signal.aborted) {
+          records.current = records.current.map((row) => idSet.has(row.id) && (row.status === "queued" || row.status === "processing") ? { ...row, status: "cancelled" } : row);
         }
-      }
-    } finally {
-      if (controller.signal.aborted) {
-        records.current = records.current.map((row) => idSet.has(row.id) && (row.status === "queued" || row.status === "processing") ? { ...row, status: "cancelled" } : row);
-      }
-      active.current = null;
-      if (mounted.current) { setRows(records.current); setRunning(false); }
-    }
+        active.current = null;
+        if (mounted.current) { setRows(records.current); setRunning(false); }
+      },
+    );
   }
 
   function choose(files: File[]) {

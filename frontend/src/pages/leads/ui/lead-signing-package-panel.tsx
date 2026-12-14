@@ -12,6 +12,8 @@ import { OutdatedSignatureDocuments, signatureStatusText } from "@/pages/documen
 import type { DocumentItem } from "@/pages/documents/model/types";
 import { DocumentSignatureAction, SIGNING_ROLES } from "@/pages/documents/ui/document-signature-action";
 
+const EMPTY_STRINGS: readonly string[] = [];
+
 export function LeadSigningPackagePanel({
   leadId,
   contractDocument,
@@ -19,8 +21,8 @@ export function LeadSigningPackagePanel({
   contractSigned,
   inheritedContract,
   onDone,
-  demoChecks = [],
-  outdatedDocumentIds = [],
+  demoChecks: demoChecksProp,
+  outdatedDocumentIds: outdatedDocumentIdsProp,
 }: {
   leadId: string;
   contractDocument: DocumentItem | null;
@@ -31,6 +33,8 @@ export function LeadSigningPackagePanel({
   demoChecks?: readonly string[];
   outdatedDocumentIds?: readonly string[];
 }) {
+  const demoChecks = demoChecksProp ?? EMPTY_STRINGS;
+  const outdatedDocumentIds = outdatedDocumentIdsProp ?? EMPTY_STRINGS;
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const contractOutdated = contractDocument?.terms_current === false;
@@ -122,8 +126,8 @@ export function LeadSigningPackageSendButton({
   leadId,
   contractDocument,
   orderDocument,
-  outdatedDocumentIds = [],
-  paperCopies = false,
+  outdatedDocumentIds: outdatedDocumentIdsProp,
+  paperCopies: paperCopiesProp,
   onDone,
 }: {
   leadId: string;
@@ -133,6 +137,8 @@ export function LeadSigningPackageSendButton({
   paperCopies?: boolean;
   onDone: () => void;
 }) {
+  const outdatedDocumentIds = outdatedDocumentIdsProp ?? EMPTY_STRINGS;
+  const paperCopies = paperCopiesProp ?? false;
   const { lang } = useLang();
   const { user } = useAuth();
   const [open, setOpen] = useState(false);

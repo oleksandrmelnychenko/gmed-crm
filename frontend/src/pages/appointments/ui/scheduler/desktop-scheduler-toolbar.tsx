@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { ListOrdered, Search, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
@@ -96,3 +97,5 @@ export function DesktopSchedulerToolbar({
     </div>
   );
 }
+
+export const MemoizedDesktopSchedulerToolbar = memo(DesktopSchedulerToolbar);

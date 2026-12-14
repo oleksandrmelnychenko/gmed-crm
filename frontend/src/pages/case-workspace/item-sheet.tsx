@@ -27,25 +27,26 @@ type CaseItemEditSheetProps = {
   presentation?: "sheet" | "dialog";
 };
 
-export function CaseItemEditSheet({
-  open,
-  dirty,
-  onOpenChange,
-  mode,
-  icon,
-  title,
-  description,
-  submitLabel,
-  busy = false,
-  error,
-  canSubmit = true,
-  canDelete = true,
-  onSubmit,
-  onDelete,
-  children,
-  width = "default",
-  presentation = "sheet",
-}: CaseItemEditSheetProps) {
+export function CaseItemEditSheet(props: CaseItemEditSheetProps) {
+  const {
+    open,
+    dirty,
+    onOpenChange,
+    mode,
+    icon,
+    title,
+    description,
+    submitLabel,
+    error,
+    onSubmit,
+    onDelete,
+    children,
+  } = props;
+  const busy = props.busy ?? false;
+  const canSubmit = props.canSubmit ?? true;
+  const canDelete = props.canDelete ?? true;
+  const width = props.width ?? "default";
+  const presentation = props.presentation ?? "sheet";
   const { t } = useLang();
   const defaultSubmit =
     mode === "create"

@@ -4,6 +4,12 @@ export type FixedDropdownAlign = "start" | "end";
 
 type FixedDropdownPosition = { left: number; top: number };
 
+const HIDDEN_DROPDOWN_STYLE: { left: number; top: number; visibility: "hidden" } = {
+  left: 0,
+  top: 0,
+  visibility: "hidden",
+};
+
 export function useFixedDropdownPosition(
   anchorRef: RefObject<HTMLElement | null>,
   menuRef: RefObject<HTMLElement | null>,
@@ -35,13 +41,13 @@ export function useFixedDropdownPosition(
       );
     };
     update();
-    const observer = new ResizeObserver(update);
-    if (anchorRef.current) observer.observe(anchorRef.current);
-    if (menuRef.current) observer.observe(menuRef.current);
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    if (observer && anchorRef.current) observer.observe(anchorRef.current);
+    if (observer && menuRef.current) observer.observe(menuRef.current);
+    window.addEventListener("resize", update, { passive: true });
+    window.addEventListener("scroll", update, { capture: true, passive: true });
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
@@ -53,5 +59,5 @@ export function useFixedDropdownPosition(
 export function fixedDropdownStyle(
   position: FixedDropdownPosition | null,
 ): { left: number; top: number; visibility?: "hidden" } {
-  return position ?? { left: 0, top: 0, visibility: "hidden" };
+  return position ?? HIDDEN_DROPDOWN_STYLE;
 }

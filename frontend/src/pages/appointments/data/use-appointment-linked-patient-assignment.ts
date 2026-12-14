@@ -6,6 +6,7 @@ import {
 } from "react";
 
 import { assignLinkedPatient } from "@/pages/appointments/data/appointment-mutations";
+import { runWithFinally } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 
 type UseAppointmentLinkedPatientAssignmentOptions = {
@@ -88,24 +89,30 @@ export function useAppointmentLinkedPatientAssignment({
       linkedPatientAssignmentError: "",
     });
 
-    try {
-      await assignLinkedPatient(
-        linkedPatientDetailId,
-        linkedPatientSelectedAssignee,
-      );
-      dispatchAssignmentState({ linkedPatientSelectedAssignee: "" });
-      onAssigned();
-    } catch (error) {
-      dispatchAssignmentState({
-        linkedPatientAssignmentError: appointmentActionErrorMessage(
-          error,
-          failedAssignMessage,
-        ),
-      });
-    } finally {
-      dispatchAssignmentState({ linkedPatientAssignmentBusy: false });
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await assignLinkedPatient(
+            linkedPatientDetailId,
+            linkedPatientSelectedAssignee,
+          );
+          dispatchAssignmentState({ linkedPatientSelectedAssignee: "" });
+          onAssigned();
+        } catch (error) {
+          dispatchAssignmentState({
+            linkedPatientAssignmentError: appointmentActionErrorMessage(
+              error,
+              failedAssignMessage,
+            ),
+          });
+        }
+      },
+      () => {
+        dispatchAssignmentState({ linkedPatientAssignmentBusy: false });
+      },
+    );
   }, [
+    appointmentActionErrorMessage,
     failedAssignMessage,
     linkedPatientDetailId,
     linkedPatientSelectedAssignee,

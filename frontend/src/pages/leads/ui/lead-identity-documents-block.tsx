@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Download, Eye, LoaderCircle, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import {
 } from "@/pages/documents/data/document-api";
 import { DocumentPreviewSurface } from "@/pages/documents/ui/document-preview-surface";
 
+import { runWithErrorHandling } from "../model/async-runner";
 import { fetchLeadPayerLink, type StaffPayerQuestionnaire } from "../data/lead-payer-link-api";
 import { fetchLeadPortalIntake, type LeadPortalIntake, type LeadRepresentative } from "../data/lead-portal-intake-api";
 import type { RepresentativeUploadKind } from "../data/lead-risk-api";
@@ -33,7 +34,7 @@ type LoadState =
   | { kind: "error"; message: string }
   | { kind: "ready"; intake: LeadPortalIntake | null; payer: StaffPayerQuestionnaire | null };
 
-function FileRow({
+const FileRow = memo(function FileRow({
   file,
   tx,
   busy,
@@ -50,7 +51,7 @@ function FileRow({
   const downloading = busy === `download-${file.id}`;
   return (
     <li
-      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-border/70 bg-muted/20 px-3 py-2 text-sm"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-border/70 bg-muted/20 px-3 py-2 text-sm [content-visibility:auto] [contain-intrinsic-size:auto_56px]"
       data-testid={`lead-identity-file-${file.id}`}
     >
       <div className="min-w-0 flex-1">
@@ -80,7 +81,7 @@ function FileRow({
       </div>
     </li>
   );
-}
+});
 
 export function LeadIdentityDocumentsBlock({
   leadId,
@@ -111,20 +112,38 @@ export function LeadIdentityDocumentsBlock({
 
   const load = useCallback(async () => {
     setState({ kind: "loading" });
-    try {
-      const [intake, payerLink] = await Promise.all([
-        fetchLeadPortalIntake(leadId),
-        fetchLeadPayerLink(leadId).catch(() => null),
-      ]);
-      setState({ kind: "ready", intake, payer: payerLink?.questionnaire ?? null });
-    } catch (error) {
-      setState({ kind: "error", message: leadErrorMessage(error, tx, tx("Не удалось загрузить документы", "Dokumente konnten nicht geladen werden")) });
-    }
+    await runWithErrorHandling(
+      async () => {
+        const [intake, payerLink] = await Promise.all([
+          fetchLeadPortalIntake(leadId),
+          fetchLeadPayerLink(leadId).catch(() => null),
+        ]);
+        setState({ kind: "ready", intake, payer: payerLink?.questionnaire ?? null });
+      },
+      (error) => {
+        setState({ kind: "error", message: leadErrorMessage(error, tx, tx("Не удалось загрузить документы", "Dokumente konnten nicht geladen werden")) });
+      },
+    );
   }, [leadId, tx]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    void Promise.all([
+      fetchLeadPortalIntake(leadId),
+      fetchLeadPayerLink(leadId).catch(() => null),
+    ])
+      .then(([intake, payerLink]) => {
+        if (active) setState({ kind: "ready", intake, payer: payerLink?.questionnaire ?? null });
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setState({ kind: "error", message: leadErrorMessage(error, tx, tx("Не удалось загрузить документы", "Dokumente konnten nicht geladen werden")) });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [leadId, tx]);
 
   const groups = useMemo(
     () => (state.kind === "ready" ? identityDocumentGroups(state.intake, state.payer, tx) : []),
@@ -135,27 +154,35 @@ export function LeadIdentityDocumentsBlock({
   const open = async (file: IdentityDocumentFile) => {
     setBusy(`open-${file.id}`);
     setActionError("");
-    try {
-      const next = await createDocumentPreviewObjectUrl(file.id);
-      closePreview();
-      previewUrlRef.current = next.url;
-      setPreview({ ...next, id: file.id, title: file.file_name || "—" });
-    } catch (error) {
-      setActionError(leadErrorMessage(error, tx, tx("Не удалось открыть файл", "Datei konnte nicht geöffnet werden")));
-    } finally {
-      setBusy(null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const next = await createDocumentPreviewObjectUrl(file.id);
+        closePreview();
+        previewUrlRef.current = next.url;
+        setPreview({ ...next, id: file.id, title: file.file_name || "—" });
+      },
+      (error) => {
+        setActionError(leadErrorMessage(error, tx, tx("Не удалось открыть файл", "Datei konnte nicht geöffnet werden")));
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   };
   const download = async (file: IdentityDocumentFile) => {
     setBusy(`download-${file.id}`);
     setActionError("");
-    try {
-      await downloadDocumentFile(file.id, file.file_name || "document");
-    } catch (error) {
-      setActionError(leadErrorMessage(error, tx, tx("Не удалось скачать файл", "Datei konnte nicht heruntergeladen werden")));
-    } finally {
-      setBusy(null);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await downloadDocumentFile(file.id, file.file_name || "document");
+      },
+      (error) => {
+        setActionError(leadErrorMessage(error, tx, tx("Не удалось скачать файл", "Datei konnte nicht heruntergeladen werden")));
+      },
+      () => {
+        setBusy(null);
+      },
+    );
   };
 
   const rows = (files: readonly IdentityDocumentFile[]) => (
@@ -231,22 +258,22 @@ export function LeadIdentityDocumentsBlock({
           <p role="alert" className={cn("text-xs font-medium text-destructive")}>{actionError}</p>
         ) : null}
       </div>
-      <Dialog open={Boolean(preview)} onOpenChange={(nextOpen) => !nextOpen && closePreview()}>
-        <DialogContent
-          className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-auto max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:w-[min(94vw,1200px)] sm:max-w-[1200px]"
-          data-testid="lead-identity-preview"
-        >
-          <DialogHeader className="shrink-0 border-b border-border/70 px-4 py-3 pr-14 sm:px-5">
-            <DialogTitle className="truncate text-base">{preview?.title ?? ""}</DialogTitle>
-            <DialogDescription className="sr-only">{tx("Просмотр документа", "Dokumentvorschau")}</DialogDescription>
-          </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-muted p-3">
-            {preview ? (
+      {preview ? (
+        <Dialog open onOpenChange={(nextOpen) => !nextOpen && closePreview()}>
+          <DialogContent
+            className="flex h-[calc(var(--vvh,100dvh)-1rem-var(--safe-area-top)-var(--safe-area-bottom))] w-auto max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] sm:w-[min(94vw,1200px)] sm:max-w-[1200px]"
+            data-testid="lead-identity-preview"
+          >
+            <DialogHeader className="shrink-0 border-b border-border/70 px-4 py-3 pr-14 sm:px-5">
+              <DialogTitle className="truncate text-base">{preview.title}</DialogTitle>
+              <DialogDescription className="sr-only">{tx("Просмотр документа", "Dokumentvorschau")}</DialogDescription>
+            </DialogHeader>
+            <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-muted p-3">
               <DocumentPreviewSurface preview={preview} title={preview.title} className="h-full min-h-[260px] w-full" />
-            ) : null}
-          </div>
-        </DialogContent>
-      </Dialog>
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </>
   );
 }

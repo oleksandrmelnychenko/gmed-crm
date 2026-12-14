@@ -25,6 +25,7 @@ import {
   createLeadProspect,
   type ProspectDuplicateCandidate,
 } from "../../data/leads-api";
+import { throwError } from "../../model/async-runner";
 import {
   applyPersistedClinicalProfile,
   applyPersistedClinicalSection,
@@ -415,7 +416,7 @@ export function useWizardClinical({
           switch (section) {
             case "narrative":
               if (!medicalDraft.narrative) {
-                throw new Error(
+                throwError(
                   tx("Анамнез не заполнен", "Anamnese ist nicht ausgefüllt"),
                 );
               }

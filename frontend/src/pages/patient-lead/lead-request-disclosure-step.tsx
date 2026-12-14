@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Info, Share2, ShieldCheck, UsersRound } from "lucide-react";
 import { cabinetStaffText, useCabinetStaffMode } from "./lead-request-staff-mode";
 import { Button } from "@/components/ui/button";
@@ -13,11 +13,11 @@ import { CONSENT_RECIPIENTS_INVALID, LEAD_REQUEST_ACCESS_CHANGED, LEAD_REQUEST_G
 import { StaffConsentRecordFields } from "./lead-request-staff-consent";
 import { actsAsGuardian } from "./lead-request-access";
 import { choiceOnlyByGuardian, choosesForChild } from "./lead-request-consent-form";
-import { AutosaveFlushContext, CabinetSection, ConsentGivenChip, InfoNote, StepFooter, errorBody } from "./lead-request-parts";
-import type { StepProps } from "./lead-request-step-forms";
+import { AutosaveFlushContext, CabinetSection, ConsentGivenChip, InfoNote, StepFooter, errorBody, runWithCleanup } from "./lead-request-parts";
+import type { StepProps } from "./lead-request-step-frame";
 import { asLeadCabinetLang } from "./lead-request-text";
 import { TrustedPersonsEditor, TrustedPersonsList } from "./lead-trusted-persons-editor";
-import { acceptedDefaultNo, disclosureChanged, disclosureDraft, disclosureProblem, disclosureToSend, draftIndexOfSent, mergeDisclosureDraft, onlyWithdraws, recipientFieldOfServer, recipientsToSend, type DisclosureDraft, type RecipientField } from "./lead-trusted-persons-model";
+import { acceptedDefaultNo, disclosureChanged, disclosureChangedFromSaved, disclosureDraft, disclosureProblem, disclosureToSend, draftIndexOfSent, mergeDisclosureDraft, onlyWithdraws, recipientFieldOfServer, recipientsToSend, type DisclosureDraft, type RecipientDraft, type RecipientField } from "./lead-trusted-persons-model";
 import { disclosureConsentText, disclosureSubject, disclosureWording, trustedPersonsText } from "./lead-trusted-persons-text";
 
 export function DisclosureStep({ request, text: common, lang, enqueue, onChange, nav }: StepProps) {
@@ -27,17 +27,25 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   const text = trustedPersonsText(lang);
   const wording = disclosureWording(text, request);
   const [draft, setDraft] = useState(() => disclosureDraft(request, viewerId));
-  const serverKey = JSON.stringify([request.disclosure ?? null, request.trusted_persons ?? null, request.disclosure_company_name ?? null]);
+  const serverKey = useMemo(
+    () => JSON.stringify([request.disclosure ?? null, request.trusted_persons ?? null, request.disclosure_company_name ?? null]),
+    [request.disclosure, request.trusted_persons, request.disclosure_company_name],
+  );
   const [seenServerKey, setSeenServerKey] = useState(serverKey);
   const [editedHere, setEditedHere] = useState(false);
   const editedRef = useRef(false);
-  const markEdited = (edited: boolean) => {
+  const markEdited = useCallback((edited: boolean) => {
     editedRef.current = edited;
     setEditedHere(edited);
-  };
+  }, []);
+  const savedDraft = useMemo(
+    () => disclosureDraft(request, viewerId),
+    [request, viewerId],
+  );
+  const savedSentPersons = useMemo(() => recipientsToSend(savedDraft.persons), [savedDraft]);
   if (seenServerKey !== serverKey) {
     setSeenServerKey(serverKey);
-    if (!editedHere) setDraft(disclosureDraft(request, viewerId));
+    if (!editedHere) setDraft(savedDraft);
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -45,7 +53,7 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   const held = useRef(false);
   const flushers = useContext(AutosaveFlushContext);
   const ownMinor = choiceOnlyByGuardian(request);
-  const changed = disclosureChanged(draft, request, viewerId);
+  const changed = disclosureChangedFromSaved(draft, savedDraft, savedSentPersons, Boolean(request.disclosure));
   const problem = disclosureProblem(draft);
   const companyName = request.disclosure_company_name?.trim() || request.disclosure?.company_name?.trim() || "GMED";
   const personName = [request.personal_data.first_name, request.personal_data.last_name].filter(Boolean).join(" ");
@@ -54,10 +62,13 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   const [serverProblem, setServerProblem] = useState<{ index: number; field: RecipientField } | null>(null);
   const locked = Boolean(request.submitted_at) && !staffMode;
   const defaultNoPending = staffMode && !request.disclosure && acceptedDefaultNo(draft, request) !== draft;
-  const problemMessage = (current: NonNullable<typeof problem>) =>
-    current === "consent" ? text.consentRequired
-      : current === "required" && draft.persons.length > 0 ? text.invalid
-        : text[current];
+  const problemMessage = useCallback(
+    (current: NonNullable<typeof problem>, personsCount: number) =>
+      current === "consent" ? text.consentRequired
+        : current === "required" && personsCount > 0 ? text.invalid
+          : text[current],
+    [text],
+  );
 
   const draftRef = useRef(draft);
   const requestRef = useRef(request);
@@ -69,7 +80,8 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   }, [request]);
   const latest = useRef<{ save: (recorded?: StaffConsentRecord | null) => Promise<boolean>; draft: DisclosureDraft }>({ save: () => Promise.resolve(true), draft });
 
-  const save = useCallback(async (recorded: StaffConsentRecord | null = null): Promise<boolean> => {
+  const save = useCallback(async (recordedArg?: StaffConsentRecord | null): Promise<boolean> => {
+    const recorded = recordedArg ?? null;
     held.current = false;
     if (saving.current) {
       const ok = await saving.current;
@@ -86,7 +98,7 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
     const problemNow = disclosureProblem(current);
     if (problemNow) {
       setAttempted(true);
-      setError(problemMessage(problemNow));
+      setError(problemMessage(problemNow, current.persons.length));
       held.current = true;
       return false;
     }
@@ -104,43 +116,46 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
     }
     setBusy(true);
     setError("");
-    const pending = (async () => {
-      try {
-        const baseline = disclosureDraft(base, viewerId);
-        const saved = await enqueue(() => saveLeadTrustedPersons(base.lead_id, disclosureToSend(current, asLeadCabinetLang(lang) ?? "ru"), recorded));
-        const merged = mergeDisclosureDraft(draftRef.current, current, disclosureDraft(saved, viewerId), baseline);
-        if (JSON.stringify(draftRef.current) === JSON.stringify(current)) markEdited(false);
-        draftRef.current = merged;
-        requestRef.current = saved;
-        setDraft(merged);
-        setServerProblem(null);
-        onChange(saved);
-        return true;
-      } catch (cause) {
-        const body = errorBody(cause);
-        const code = body?.code;
-        const field = code === CONSENT_RECIPIENTS_INVALID ? recipientFieldOfServer(body?.field) : null;
-        const index = field ? draftIndexOfSent(current.persons, body?.index) : null;
-        setServerProblem(field && index !== null ? { index, field } : null);
-        if (field && index !== null) setAttempted(true);
-        setError(code === "request_already_sent" ? common.sentChangeRefused
-          : code === CONSENT_RECIPIENTS_INVALID ? text.invalid
-          : code === "disclosure_consent_required" ? text.consentRequired
-          : code === "disclosure_version_outdated" ? text.outdated
-          : code === "consent_recipients_required" ? text.required
-          : code === "disclosure_decision_invalid" ? text.decision : common.errors.request_failed);
-        if (code === LEAD_REQUEST_GUARDIAN_ONLY || cause instanceof ApiRequestError && (cause.status === 403 || cause.status === 404)) {
-          window.dispatchEvent(new Event(LEAD_REQUEST_ACCESS_CHANGED));
+    const pending = runWithCleanup(
+      async () => {
+        try {
+          const baseline = disclosureDraft(base, viewerId);
+          const saved = await enqueue(() => saveLeadTrustedPersons(base.lead_id, disclosureToSend(current, asLeadCabinetLang(lang) ?? "ru"), recorded));
+          const merged = mergeDisclosureDraft(draftRef.current, current, disclosureDraft(saved, viewerId), baseline);
+          if (JSON.stringify(draftRef.current) === JSON.stringify(current)) markEdited(false);
+          draftRef.current = merged;
+          requestRef.current = saved;
+          setDraft(merged);
+          setServerProblem(null);
+          onChange(saved);
+          return true;
+        } catch (cause) {
+          const body = errorBody(cause);
+          const code = body?.code;
+          const field = code === CONSENT_RECIPIENTS_INVALID ? recipientFieldOfServer(body?.field) : null;
+          const index = field ? draftIndexOfSent(current.persons, body?.index) : null;
+          setServerProblem(field && index !== null ? { index, field } : null);
+          if (field && index !== null) setAttempted(true);
+          setError(code === "request_already_sent" ? common.sentChangeRefused
+            : code === CONSENT_RECIPIENTS_INVALID ? text.invalid
+            : code === "disclosure_consent_required" ? text.consentRequired
+            : code === "disclosure_version_outdated" ? text.outdated
+            : code === "consent_recipients_required" ? text.required
+            : code === "disclosure_decision_invalid" ? text.decision : common.errors.request_failed);
+          if (code === LEAD_REQUEST_GUARDIAN_ONLY || cause instanceof ApiRequestError && (cause.status === 403 || cause.status === 404)) {
+            window.dispatchEvent(new Event(LEAD_REQUEST_ACCESS_CHANGED));
+          }
+          return false;
         }
-        return false;
-      } finally {
+      },
+      () => {
         saving.current = null;
         setBusy(false);
-      }
-    })();
+      },
+    );
     saving.current = pending;
     return pending;
-  }, [ownMinor, problemMessage, text, enqueue, lang, staffMode, viewerId, onChange, common.errors.request_failed, common.sentChangeRefused]);
+  }, [ownMinor, markEdited, problemMessage, text, enqueue, lang, staffMode, viewerId, onChange, common.errors.request_failed, common.sentChangeRefused]);
 
   useLayoutEffect(() => {
     latest.current = { save, draft };
@@ -163,14 +178,28 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   }, [changed, busy]);
   useInAppNavigationBlocker(changed || busy);
 
-  function update(patch: Partial<DisclosureDraft>) {
-    const next = { ...draftRef.current, ...patch };
-    draftRef.current = next;
-    markEdited(true);
-    setDraft(next);
-    setError("");
-    setServerProblem(null);
-  }
+  const update = useCallback(
+    (patch: Partial<DisclosureDraft>) => {
+      const next = { ...draftRef.current, ...patch };
+      draftRef.current = next;
+      markEdited(true);
+      setDraft(next);
+      setError("");
+      setServerProblem(null);
+    },
+    [markEdited],
+  );
+  const handlePersonsChange = useCallback(
+    (persons: RecipientDraft[]) => {
+      if (draftRef.current.consentGiven) setConsentReset(true);
+      update({ persons, consentGiven: false });
+    },
+    [setConsentReset, update],
+  );
+  const lockedPersons = useMemo(
+    () => (locked && draft.allowDisclosure === true ? recipientsToSend(draft.persons) : null),
+    [draft.allowDisclosure, draft.persons, locked],
+  );
 
   if (ownMinor) return <p className="text-sm text-muted-foreground" data-testid="lead-request-guardian-only">{common.guardianOnly}</p>;
 
@@ -180,6 +209,7 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
   </StatusChip> : null;
   const savedByOther = request.disclosure && viewerId && request.disclosure.chosen_by !== viewerId ? request.disclosure : null;
   const lockedAllow = draft.allowDisclosure === true;
+  const consentLabel = disclosureConsentText(lang, companyName, disclosureSubject(request));
 
   if (locked) return <section className="flex flex-col gap-3" data-testid="lead-request-disclosure-step">
     <StatusChip tone="success" role="note" className="items-start gap-2 rounded-lg whitespace-normal px-3 py-2 text-left leading-5" data-testid="disclosure-locked-hint">
@@ -192,8 +222,8 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
           <span className="font-mono text-xs font-medium text-foreground/75">{text.lockedDecision}:</span>
           <StatusChip tone={lockedAllow ? "success" : "neutral"} className="rounded-lg whitespace-normal text-left">{lockedAllow ? text.yes : wording.no}</StatusChip>
         </div>
-        {lockedAllow ? <>
-          <TrustedPersonsList persons={recipientsToSend(draft.persons)} lang={lang} disabled={busy} />
+        {lockedAllow && lockedPersons ? <>
+          <TrustedPersonsList persons={lockedPersons} lang={lang} disabled={busy} />
           <div data-testid="disclosure-locked-via-gmed">
             <InfoNote>{text.lockedWithdrawHint}</InfoNote>
           </div>
@@ -235,16 +265,13 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
 
     {draft.allowDisclosure === true ? <>
       <CabinetSection icon={UsersRound} title={text.personsHeading}>
-        <TrustedPersonsEditor persons={draft.persons} lang={lang} disabled={busy} showErrors={attempted} serverProblem={serverProblem} onChange={(persons) => {
-          if (draftRef.current.consentGiven) setConsentReset(true);
-          update({ persons, consentGiven: false });
-        }} />
+        <TrustedPersonsEditor persons={draft.persons} lang={lang} disabled={busy} showErrors={attempted} serverProblem={serverProblem} onChange={handlePersonsChange} />
       </CabinetSection>
       <CabinetSection icon={ShieldCheck} title={text.consentHeading}>
         <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-border/60 bg-muted/25 p-3 text-sm leading-6 sm:p-3.5">
-          <input type="checkbox" aria-label={disclosureConsentText(lang, companyName, disclosureSubject(request))} className={`${checkboxClass} mt-1 shrink-0`} checked={draft.consentGiven} disabled={busy} data-testid="disclosure-consent"
+          <input type="checkbox" aria-label={consentLabel} className={`${checkboxClass} mt-1 shrink-0`} checked={draft.consentGiven} disabled={busy} data-testid="disclosure-consent"
             aria-invalid={attempted && problem === "consent" ? true : undefined} onChange={(event) => { setConsentReset(false); update({ consentGiven: event.currentTarget.checked }); }} />
-          <span className="min-w-0 break-words">{disclosureConsentText(lang, companyName, disclosureSubject(request))}</span>
+          <span className="min-w-0 break-words">{consentLabel}</span>
         </label>
         {staffMode && !changed && !busy && draft.consentGiven && request.disclosure?.consent_given ? <div data-testid="disclosure-consent-given">
           <ConsentGivenChip>{common.consentGivenAt(formatPortalTimestamp(request.disclosure.chosen_at))}</ConsentGivenChip>
@@ -260,7 +287,7 @@ export function DisclosureStep({ request, text: common, lang, enqueue, onChange,
         onRecord={(recorded) => void latest.current.save(recorded)} />
     ) : null}
     {error || (changed && problem) ? <StatusChip tone={error ? "error" : "warning"} role={error ? "alert" : "status"} className="rounded-lg whitespace-normal px-3 py-2 text-left text-sm">
-      <CircleAlert aria-hidden="true" />{error || problemMessage(problem!)}
+      <CircleAlert aria-hidden="true" />{error || problemMessage(problem!, draft.persons.length)}
     </StatusChip> : null}
     {draft.allowDisclosure === true ? <p className="px-1 text-xs leading-5 text-muted-foreground">{text.footer}</p> : null}
     {savedByOther ? <p className="px-1 text-xs leading-5 text-muted-foreground" data-testid="disclosure-receipt">{text.savedByOther(savedByOther.chosen_by_name?.trim() || text.otherParent, formatPortalTimestamp(savedByOther.chosen_at))}</p> : null}

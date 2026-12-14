@@ -378,7 +378,7 @@ function useStaffAppointmentsPageContent() {
 
   useAppointmentRouteHydration({
     searchParams,
-    setSearchParams,
+    syncQuery,
     selectedId,
     detailOpen,
     canCreate: permissions.canCreate,
@@ -545,6 +545,80 @@ function useStaffAppointmentsPageContent() {
     setAppointmentRequestsError,
     setQueueScheduleDraft,
   });
+
+  const handleToggleReports = useCallback(() => {
+    syncQuery({ focus: reportsFocusActive ? null : "reports" });
+  }, [reportsFocusActive, syncQuery]);
+
+  const handleCreateClick = useCallback(() => {
+    openCreateSheetFromDate();
+  }, [openCreateSheetFromDate]);
+
+  const handleClearOrderFilter = useCallback(() => {
+    setFilters((current) => ({ ...current, orderId: "" }));
+    syncQuery({ order: null });
+  }, [setFilters, syncQuery]);
+
+  const handleCreateAppointmentCreated = useCallback(
+    ({ id, notice }: { id?: string; notice: string }) => {
+      clearCreateDraft();
+      reportAppointmentsNotice(notice);
+      refreshAppointments();
+      leaveCreateSheetToOrderRef.current = false;
+      if (returnToOrder && !notice) {
+        staffGo(returnToOrder);
+        return;
+      }
+      if (id) {
+        openDetailSheet(id);
+      }
+    },
+    [
+      clearCreateDraft,
+      openDetailSheet,
+      refreshAppointments,
+      reportAppointmentsNotice,
+      returnToOrder,
+      staffGo,
+    ],
+  );
+
+  const handleCreateAppointmentPlannedNext = useCallback(() => {
+    refreshAppointments();
+    leaveCreateSheetToOrderRef.current = Boolean(returnToOrder);
+  }, [refreshAppointments, returnToOrder]);
+
+  const handleMobileDetailOpenChange = useCallback(
+    (open: boolean) => {
+      if (open) {
+        setDetailOpen(true);
+        return;
+      }
+      closeDetailWorkspace();
+    },
+    [closeDetailWorkspace, setDetailOpen],
+  );
+
+  const handleCloseQuickCreate = useCallback(() => {
+    setQuickCreate(null);
+  }, [setQuickCreate]);
+
+  const handleQuickCreateCreated = useCallback(
+    (notice?: string) => {
+      setQuickCreate(null);
+      if (notice) reportAppointmentsNotice(notice);
+      refreshAppointments();
+    },
+    [refreshAppointments, reportAppointmentsNotice, setQuickCreate],
+  );
+
+  const handleQuickCreateMore = useCallback(
+    (form: Parameters<typeof openCreateSeedSheet>[0]) => {
+      setQuickCreate(null);
+      openCreateSeedSheet(form);
+    },
+    [openCreateSeedSheet, setQuickCreate],
+  );
 
   if (!permissions.canViewPage) {
     return (
@@ -715,16 +789,11 @@ function useStaffAppointmentsPageContent() {
           activeCalendarQuickActionItem={activeCalendarQuickActionItem}
           activeCalendarQuickActionScope={activeCalendarQuickActionScope}
           onToggleReports={
-            canSubmitOwnReports
-              ? () => syncQuery({ focus: reportsFocusActive ? null : "reports" })
-              : undefined
+            canSubmitOwnReports ? handleToggleReports : undefined
           }
-          onCreate={() => openCreateSheetFromDate()}
+          onCreate={handleCreateClick}
           onRefresh={refreshAppointments}
-          onClearOrderFilter={() => {
-            setFilters((current) => ({ ...current, orderId: "" }));
-            syncQuery({ order: null });
-          }}
+          onClearOrderFilter={handleClearOrderFilter}
           onOpenDetail={openDetailSheet}
           onApplyTodayScope={applyTodayScope}
           onApplyWeekScope={applyWeekScope}
@@ -777,23 +846,8 @@ function useStaffAppointmentsPageContent() {
         onCreateOpenChange={handleCreateSheetOpenChange}
         onCreateDraftChange={handleCreateDraftChange}
         onCreateDraftDiscard={clearCreateDraft}
-        onCreated={({ id, notice }) => {
-          clearCreateDraft();
-          reportAppointmentsNotice(notice);
-          refreshAppointments();
-          leaveCreateSheetToOrderRef.current = false;
-          if (returnToOrder && !notice) {
-            staffGo(returnToOrder);
-            return;
-          }
-          if (id) {
-            openDetailSheet(id);
-          }
-        }}
-        onPlannedNext={() => {
-          refreshAppointments();
-          leaveCreateSheetToOrderRef.current = Boolean(returnToOrder);
-        }}
+        onCreated={handleCreateAppointmentCreated}
+        onPlannedNext={handleCreateAppointmentPlannedNext}
         linkedPatient={linkedPatient}
         linkedProvider={linkedProvider}
         linkedDocuments={linkedDocuments}
@@ -801,13 +855,7 @@ function useStaffAppointmentsPageContent() {
         isMobile={isMobile}
         detailOpen={detailOpen}
         shouldRenderDetailSheetContent={shouldRenderDetailSheetContent}
-        onMobileDetailOpenChange={(open) => {
-          if (open) {
-            setDetailOpen(true);
-            return;
-          }
-          closeDetailWorkspace();
-        }}
+        onMobileDetailOpenChange={handleMobileDetailOpenChange}
         mobileDetailProps={{
           ...sharedDetailProps,
           detailLoading:
@@ -823,16 +871,9 @@ function useStaffAppointmentsPageContent() {
         onDismissPendingCancellation={dismissPendingCancellation}
         onConfirmPendingCancellation={confirmPendingCancellation}
         quickCreate={quickCreate}
-        onCloseQuickCreate={() => setQuickCreate(null)}
-        onQuickCreateCreated={(notice) => {
-          setQuickCreate(null);
-          if (notice) reportAppointmentsNotice(notice);
-          refreshAppointments();
-        }}
-        onQuickCreateMore={(form) => {
-          setQuickCreate(null);
-          openCreateSeedSheet(form);
-        }}
+        onCloseQuickCreate={handleCloseQuickCreate}
+        onQuickCreateCreated={handleQuickCreateCreated}
+        onQuickCreateMore={handleQuickCreateMore}
       />
     </>
   );

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -17,6 +18,7 @@ import {
   generateDocument,
   runDocumentTextExtraction,
 } from "../data/document-api";
+import { runWithErrorHandling } from "./async-runner";
 import {
   DOCUMENT_BINDING_FIELDS,
   enhancedDueDiligenceBindingDefaults,
@@ -64,6 +66,71 @@ import type {
   PatientOption,
   TemplateTextBlock,
 } from "./types";
+
+const EMPTY_ORDERS: OrderOption[] = [];
+const EMPTY_APPOINTMENTS: AppointmentOption[] = [];
+
+function resolveGenerateTemplate(
+  templateId: string,
+  templates: DocumentTemplate[],
+): DocumentTemplate | null {
+  if (templates.length === 0) return null;
+  return (
+    templates.find((template) => template.id === templateId) ??
+    templates.find((template) => template.id === DEFAULT_GENERATE_TEMPLATE_ID) ??
+    templates[0] ??
+    null
+  );
+}
+
+function resolveGenerateFormDefaults(
+  current: GenerateFormState,
+  templates: DocumentTemplate[],
+  patients: PatientOption[],
+  detail: DocumentItem | null,
+  currentDetailTemplate: DocumentTemplate | null,
+): GenerateFormState {
+  const nextTemplate = resolveGenerateTemplate(current.templateId, templates);
+  if (!nextTemplate) return current;
+  const hasExplicitTemplate = Boolean(current.templateId);
+  const allowedBlocks = new Set(nextTemplate.text_block_keys);
+  const resolvedLanguage = hasExplicitTemplate
+    ? current.language
+    : resolveTemplateLanguage(current.patientId, nextTemplate, patients);
+  const resolvedDocumentLanguage = hasExplicitTemplate
+    ? current.documentLanguage
+    : resolveTemplateLanguage(current.patientId, nextTemplate, patients);
+  const validReplaceDocumentId =
+    current.replaceDocumentId &&
+    detail?.id === current.replaceDocumentId &&
+    detail.patient_id === current.patientId &&
+    currentDetailTemplate?.id === nextTemplate.id
+      ? current.replaceDocumentId
+      : "";
+  return {
+    ...current,
+    templateId: nextTemplate.id,
+    status: hasExplicitTemplate ? current.status : nextTemplate.default_status,
+    visibility: hasExplicitTemplate
+      ? current.visibility
+      : nextTemplate.default_visibility,
+    language: resolvedLanguage,
+    documentLanguage: resolvedDocumentLanguage,
+    accessCategory: hasExplicitTemplate
+      ? current.accessCategory
+      : resolveGeneratedDocumentAccessCategory(
+          nextTemplate,
+          current.accessCategory,
+        ),
+    autoName: hasExplicitTemplate
+      ? current.autoName
+      : current.autoName || nextTemplate.default_auto_name,
+    replaceDocumentId: validReplaceDocumentId,
+    textBlockKeys: current.textBlockKeys.filter((key) =>
+      allowedBlocks.has(key),
+    ),
+  };
+}
 
 export type UseDocumentsTemplateGenerationParams = {
   searchParams: URLSearchParams;
@@ -119,26 +186,80 @@ export function useDocumentsTemplateGeneration({
       ? (searchParams.get("order") ?? searchParams.get("order_id") ?? "")
       : "",
   }));
-  const [generateOrders, setGenerateOrders] = useState<OrderOption[]>([]);
-  const [generateAppointments, setGenerateAppointments] = useState<
-    AppointmentOption[]
-  >([]);
-  const [generateFrameworkContracts, setGenerateFrameworkContracts] = useState<
-    FrameworkContractOption[] | null
-  >(null);
-  const [generatePatientBirthDate, setGeneratePatientBirthDate] = useState<
-    string | null
-  >(null);
+  const [generateContext, setGenerateContext] = useState<{
+    patientId: string;
+    orders: OrderOption[];
+    appointments: AppointmentOption[];
+    frameworkContracts: FrameworkContractOption[] | null;
+    birthDate: string | null;
+  } | null>(null);
   const [generateBusy, setGenerateBusy] = useState(false);
   const consentEditor = useRef<ConsentEditorHandle>(null);
   const [generateError, setGenerateError] = useState("");
 
+  const currentDetailTemplate = useMemo(
+    () => templateForDocument(templates, detail),
+    [detail, templates],
+  );
+  const effectiveGenerateForm = useMemo(
+    () =>
+      resolveGenerateFormDefaults(
+        generateForm,
+        templates,
+        patients,
+        detail,
+        currentDetailTemplate,
+      ),
+    [currentDetailTemplate, detail, generateForm, patients, templates],
+  );
+  const setNormalizedGenerateForm = useCallback<
+    Dispatch<SetStateAction<GenerateFormState>>
+  >(
+    (next) => {
+      setGenerateForm((current) => {
+        const base = resolveGenerateFormDefaults(
+          current,
+          templates,
+          patients,
+          detail,
+          currentDetailTemplate,
+        );
+        return typeof next === "function" ? next(base) : next;
+      });
+    },
+    [currentDetailTemplate, detail, patients, templates],
+  );
+
   const selectedTemplate = useMemo(
     () =>
-      templates.find((template) => template.id === generateForm.templateId) ??
-      null,
-    [generateForm.templateId, templates],
+      resolveGenerateTemplate(effectiveGenerateForm.templateId, templates),
+    [effectiveGenerateForm.templateId, templates],
   );
+  const activeGeneratePatientId =
+    templateOpen && effectiveGenerateForm.patientId
+      ? effectiveGenerateForm.patientId
+      : null;
+  const generateOrders =
+    activeGeneratePatientId &&
+    generateContext?.patientId === activeGeneratePatientId
+      ? generateContext.orders
+      : EMPTY_ORDERS;
+  const generateAppointments =
+    activeGeneratePatientId &&
+    generateContext?.patientId === activeGeneratePatientId
+      ? generateContext.appointments
+      : EMPTY_APPOINTMENTS;
+  const generateFrameworkContracts =
+    activeGeneratePatientId &&
+    generateContext?.patientId === activeGeneratePatientId
+      ? generateContext.frameworkContracts
+      : null;
+  const generatePatientBirthDate =
+    activeGeneratePatientId &&
+    generateContext?.patientId === activeGeneratePatientId
+      ? generateContext.birthDate
+      : null;
+
   const selectedTemplateUsesDesignedRenderer = Boolean(
     selectedTemplate && isDesignedAgencyDocumentTemplate(selectedTemplate.id),
   );
@@ -169,13 +290,9 @@ export function useDocumentsTemplateGeneration({
   const selectedFrameworkContract = generateFrameworkContracts?.[0] ?? null;
   const generateBlockedByMissingFrameworkContract = Boolean(
     selectedTemplateNeedsFrameworkContract &&
-      generateForm.patientId &&
+      effectiveGenerateForm.patientId &&
       generateFrameworkContracts !== null &&
       generateFrameworkContracts.length === 0,
-  );
-  const currentDetailTemplate = useMemo(
-    () => templateForDocument(templates, detail),
-    [detail, templates],
   );
   const availableTemplateBlocks = useMemo(() => {
     const allowed = new Set(selectedTemplate?.text_block_keys ?? []);
@@ -183,10 +300,14 @@ export function useDocumentsTemplateGeneration({
   }, [selectedTemplate, templateTextBlocks]);
   const generatedManualTextDraft = useMemo(() => {
     if (!selectedTemplate) return "";
-    const patient = patients.find((item) => item.id === generateForm.patientId);
-    const order = generateOrders.find((item) => item.id === generateForm.orderId);
+    const patient = patients.find(
+      (item) => item.id === effectiveGenerateForm.patientId,
+    );
+    const order = generateOrders.find(
+      (item) => item.id === effectiveGenerateForm.orderId,
+    );
     const appointment = generateAppointments.find(
-      (item) => item.id === generateForm.appointmentId,
+      (item) => item.id === effectiveGenerateForm.appointmentId,
     );
     const patientLabel = patient ? patientOptionLabel(patient) : "";
     const patientAddressee = patient
@@ -194,7 +315,7 @@ export function useDocumentsTemplateGeneration({
       : "";
     return buildGeneratedDocumentManualTextDraft({
       template: selectedTemplate,
-      form: generateForm,
+      form: effectiveGenerateForm,
       patientLabel,
       patientAddressee,
       orderNumber: order?.order_number,
@@ -215,9 +336,9 @@ export function useDocumentsTemplateGeneration({
     });
   }, [
     availableTemplateBlocks,
+    effectiveGenerateForm,
     formatDate,
     generateAppointments,
-    generateForm,
     generateOrders,
     lang,
     metaText.addresseePerson,
@@ -231,114 +352,57 @@ export function useDocumentsTemplateGeneration({
     t.orders_patient,
     t.orders_title,
   ]);
-  const displayedGeneratedManualText = generateForm.manualTextDirty
-    ? generateForm.manualText
+  const displayedGeneratedManualText = effectiveGenerateForm.manualTextDirty
+    ? effectiveGenerateForm.manualText
     : generatedManualTextDraft;
 
   useEffect(() => {
-    if (templates.length === 0) return;
-    setGenerateForm((current) => {
-      const fallbackTemplate =
-        templates.find((template) => template.id === DEFAULT_GENERATE_TEMPLATE_ID) ??
-        templates[0];
-      const nextTemplate =
-        templates.find((template) => template.id === current.templateId) ??
-        fallbackTemplate;
-      const allowedBlocks = new Set(nextTemplate.text_block_keys);
-      return {
-        ...current,
-        templateId: nextTemplate.id,
-        status: current.templateId
-          ? current.status
-          : nextTemplate.default_status,
-        visibility: current.templateId
-          ? current.visibility
-          : nextTemplate.default_visibility,
-        language: current.templateId
-          ? current.language
-          : resolveTemplateLanguage(current.patientId, nextTemplate, patients),
-        documentLanguage: current.templateId
-          ? current.documentLanguage
-          : resolveTemplateLanguage(current.patientId, nextTemplate, patients),
-        accessCategory: current.templateId
-          ? current.accessCategory
-          : resolveGeneratedDocumentAccessCategory(
-              nextTemplate,
-              current.accessCategory,
-            ),
-        autoName: current.autoName || nextTemplate.default_auto_name,
-        textBlockKeys: current.textBlockKeys.filter((key) =>
-          allowedBlocks.has(key),
-        ),
-      };
-    });
-  }, [patients, templates]);
-
-  useEffect(() => {
-    if (!templateOpen || !generateForm.patientId) {
-      setGenerateOrders([]);
-      setGenerateAppointments([]);
-      setGenerateFrameworkContracts(null);
-      setGeneratePatientBirthDate(null);
-      return;
-    }
+    if (!activeGeneratePatientId) return;
+    const patientId = activeGeneratePatientId;
+    const controller = new AbortController();
     let active = true;
     async function loadGenerateContext() {
-      const {
-        orders: orderRows,
-        appointments: appointmentRows,
-        frameworkContracts,
-        profile,
-      } = await fetchPatientDocumentContext(generateForm.patientId);
-      if (!active) return;
-      setGenerateOrders(orderRows);
-      setGenerateAppointments(appointmentRows);
-      setGenerateFrameworkContracts(frameworkContracts);
-      setGeneratePatientBirthDate(profile?.birth_date ?? null);
-      setGenerateForm((current) =>
-        current.patientId === generateForm.patientId
-          ? {
-              ...current,
-              bindings: {
-                ...patientPartyBindingDefaults(profile),
-                ...current.bindings,
-              },
-            }
-          : current,
+      await runWithErrorHandling(
+        async () => {
+          const {
+            orders: orderRows,
+            appointments: appointmentRows,
+            frameworkContracts,
+            profile,
+          } = await fetchPatientDocumentContext(patientId, controller.signal);
+          if (!active) return;
+          setGenerateContext({
+            patientId,
+            orders: orderRows,
+            appointments: appointmentRows,
+            frameworkContracts,
+            birthDate: profile?.birth_date ?? null,
+          });
+          setGenerateForm((current) =>
+            current.patientId === patientId
+              ? {
+                  ...current,
+                  bindings: {
+                    ...patientPartyBindingDefaults(profile),
+                    ...current.bindings,
+                  },
+                }
+              : current,
+          );
+        },
+        () => undefined,
       );
     }
     void loadGenerateContext();
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [generateForm.patientId, templateOpen]);
-
-  useEffect(() => {
-    if (!generateForm.replaceDocumentId) return;
-    if (
-      detail?.id === generateForm.replaceDocumentId &&
-      detail.patient_id === generateForm.patientId &&
-      currentDetailTemplate?.id === selectedTemplate?.id
-    ) {
-      return;
-    }
-    setGenerateForm((current) =>
-      current.replaceDocumentId
-        ? { ...current, replaceDocumentId: "" }
-        : current,
-    );
-  }, [
-    detail?.id,
-    detail?.patient_id,
-    currentDetailTemplate?.id,
-    generateForm.patientId,
-    generateForm.replaceDocumentId,
-    selectedTemplate?.id,
-  ]);
+  }, [activeGeneratePatientId]);
 
   function updateBindingField(key: string, value: string) {
     setGenerateError("");
-    setGenerateForm((current) => ({
+    setNormalizedGenerateForm((current) => ({
       ...current,
       bindings: { ...current.bindings, [key]: value },
     }));
@@ -347,7 +411,7 @@ export function useDocumentsTemplateGeneration({
   function applyGenerateTemplate(templateId: string) {
     const template = templates.find((item) => item.id === templateId);
     setGenerateError("");
-    setGenerateForm((current) => {
+    setNormalizedGenerateForm((current) => {
       if (!template) {
         return {
           ...current,
@@ -440,23 +504,25 @@ export function useDocumentsTemplateGeneration({
     ) {
       setTextExtractionBusy(true);
       setTextExtractionError("");
-      try {
-        const response = await runDocumentTextExtraction(document.id);
-        if (isCancelled?.()) return;
-        setTextExtraction(response);
-        extractedText = response.extracted_text;
-      } catch (nextError) {
-        if (isCancelled?.()) return;
-        setTextExtractionError(
-          nextError instanceof Error
-            ? nextError.message
-            : t.documents_failed_extract,
-        );
-      } finally {
-        if (!isCancelled?.()) {
+      await runWithErrorHandling(
+        async () => {
+          const response = await runDocumentTextExtraction(document.id);
+          if (isCancelled?.()) return;
+          setTextExtraction(response);
+          extractedText = response.extracted_text;
+        },
+        (nextError) => {
+          if (isCancelled?.()) return;
+          setTextExtractionError(
+            nextError instanceof Error
+              ? nextError.message
+              : t.documents_failed_extract,
+          );
+        },
+        () => {
           setTextExtractionBusy(false);
-        }
-      }
+        },
+      );
     }
     if (isCancelled?.()) return;
     setGenerateForm({
@@ -511,6 +577,11 @@ export function useDocumentsTemplateGeneration({
     options?.onCompleted?.();
   }
 
+  const openReplacementTemplateRef = useRef(openReplacementTemplate);
+  useEffect(() => {
+    openReplacementTemplateRef.current = openReplacementTemplate;
+  });
+
   const requestedNewVersion = searchParams.get("new_version") === "1";
   const newVersionOpened = useRef("");
   useEffect(() => {
@@ -519,18 +590,21 @@ export function useDocumentsTemplateGeneration({
     if (!detail.is_latest_version || detail.status === "archived") return;
     let cancelled = false;
     let completed = false;
-    newVersionOpened.current = detail.id;
-    void openReplacementTemplate(detail, {
-      isCancelled: () => cancelled,
-      onCompleted: () => {
-        completed = true;
-      },
+    const documentToOpen = detail;
+    newVersionOpened.current = documentToOpen.id;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      void openReplacementTemplateRef.current(documentToOpen, {
+        isCancelled: () => cancelled,
+        onCompleted: () => {
+          completed = true;
+        },
+      });
     });
     return () => {
       cancelled = true;
-      if (!completed && newVersionOpened.current === detail.id) {
+      if (!completed && newVersionOpened.current === documentToOpen.id) {
         newVersionOpened.current = "";
-        setTextExtractionBusy(false);
       }
     };
   }, [requestedNewVersion, canManage, detail, currentDetailTemplate]);
@@ -541,11 +615,11 @@ export function useDocumentsTemplateGeneration({
       setGenerateError(t.documents_choose_template);
       return;
     }
-    if (!generateForm.patientId) {
+    if (!effectiveGenerateForm.patientId) {
       setGenerateError(t.documents_patient_context_required);
       return;
     }
-    if (selectedTemplateRequiresOrder && !generateForm.orderId) {
+    if (selectedTemplateRequiresOrder && !effectiveGenerateForm.orderId) {
       setGenerateError(orderContextRequiredMessage);
       return;
     }
@@ -558,7 +632,7 @@ export function useDocumentsTemplateGeneration({
     }
     if (selectedTemplate.id === "enhanced_due_diligence") {
       const amlError = validateEnhancedDueDiligenceBindings(
-        generateForm.bindings,
+        effectiveGenerateForm.bindings,
         lang,
       );
       if (amlError) {
@@ -573,61 +647,66 @@ export function useDocumentsTemplateGeneration({
 
     setGenerateBusy(true);
     setGenerateError("");
-    try {
-      if (
-        isConsentChoiceTemplate(selectedTemplate.id) &&
-        consentEditor.current &&
-        !(await consentEditor.current.commit())
-      ) {
-        return;
-      }
-      const response = await generateDocument(
-        buildGenerateDocumentPayload({
-          template: selectedTemplate,
-          form: generateForm,
-          patients,
-          displayedManualText: displayedGeneratedManualText,
-        }),
-      );
-      setTemplateOpen(false);
-      setNotice(
-        t.documents_generated_version.replace(
-          "{version}",
-          String(response.version_number ?? 1),
-        ),
-      );
-      refresh();
-      if (response.id) {
-        openDocument(response.id);
-        try {
-          const preview = await createDocumentPreviewObjectUrl(response.id);
-          replaceDocumentPreview({
-            ...preview,
-            id: response.id,
-            title:
-              response.original_filename ||
-              response.auto_name ||
-              selectedTemplate.label,
-          });
-        } catch {
-          void 0;
+    await runWithErrorHandling(
+      async () => {
+        if (
+          isConsentChoiceTemplate(selectedTemplate.id) &&
+          consentEditor.current &&
+          !(await consentEditor.current.commit())
+        ) {
+          return;
         }
-      }
-    } catch (nextError) {
-      setGenerateError(
-        formatGenerateDocumentError(nextError, l, lang) ||
-          t.documents_failed_generate,
-      );
-    } finally {
-      setGenerateBusy(false);
-    }
+        const response = await generateDocument(
+          buildGenerateDocumentPayload({
+            template: selectedTemplate,
+            form: effectiveGenerateForm,
+            patients,
+            displayedManualText: displayedGeneratedManualText,
+          }),
+        );
+        setTemplateOpen(false);
+        setNotice(
+          t.documents_generated_version.replace(
+            "{version}",
+            String(response.version_number ?? 1),
+          ),
+        );
+        refresh();
+        if (response.id) {
+          openDocument(response.id);
+          await runWithErrorHandling(
+            async () => {
+              const preview = await createDocumentPreviewObjectUrl(response.id);
+              replaceDocumentPreview({
+                ...preview,
+                id: response.id,
+                title:
+                  response.original_filename ||
+                  response.auto_name ||
+                  selectedTemplate.label,
+              });
+            },
+            () => undefined,
+          );
+        }
+      },
+      (nextError) => {
+        setGenerateError(
+          formatGenerateDocumentError(nextError, l, lang) ||
+            t.documents_failed_generate,
+        );
+      },
+      () => {
+        setGenerateBusy(false);
+      },
+    );
   }
 
   return {
     templateImportOpen,
     setTemplateImportOpen,
-    generateForm,
-    setGenerateForm,
+    generateForm: effectiveGenerateForm,
+    setGenerateForm: setNormalizedGenerateForm,
     generateOrders,
     generateAppointments,
     generateFrameworkContracts,

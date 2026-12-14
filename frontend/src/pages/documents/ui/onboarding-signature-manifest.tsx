@@ -18,11 +18,17 @@ const names: Record<string, [string, string]> = {
   consent_data_release_single: ["Согласие единственного представителя ребёнка", "Einwilligung der alleinigen Vertretung des Kindes"],
 };
 
-export function OnboardingSignatureManifest({ manifest, documentId, selectedIds = [], paperIds = [], availableIds = [], onSelect, onPreview, disabled }: {
+const EMPTY_IDS: string[] = [];
+
+export function OnboardingSignatureManifest(props: {
   manifest: OnboardingManifest; documentId?: string; selectedIds?: string[]; paperIds?: string[];
   availableIds?: string[]; onSelect?: (ids: string[], paperIds: string[]) => void;
   onPreview?: (id: string) => void; disabled?: boolean;
 }) {
+  const { manifest, documentId, onSelect, onPreview, disabled } = props;
+  const selectedIds = props.selectedIds ?? EMPTY_IDS;
+  const paperIds = props.paperIds ?? EMPTY_IDS;
+  const availableIds = props.availableIds ?? EMPTY_IDS;
   const { lang } = useLang();
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
   const outdatedIds = useContext(OutdatedSignatureDocuments);

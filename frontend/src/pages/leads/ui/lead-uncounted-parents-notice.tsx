@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { acknowledgeUncountedParent, fetchLeadRiskAssessment } from "../data/lead-risk-api";
+import { runWithErrorHandling } from "../model/async-runner";
 import { normalizeLeadRiskAssessment, type UncountedParentNotice } from "../model/lead-risk-assessment";
 import type { Tx } from "../model/lead-payer";
 import { UncountedParentRow } from "./lead-risk-assessment-panel";
@@ -16,19 +17,37 @@ export function LeadUncountedParentsNotice({
   lang: string;
   onAcknowledged?: () => void;
 }) {
-  const [parents, setParents] = useState<UncountedParentNotice[]>([]);
+  const [parentsState, setParentsState] = useState<{
+    leadId: string;
+    items: UncountedParentNotice[];
+  } | null>(null);
   const load = useCallback(async () => {
-    try {
-      const assessment = await fetchLeadRiskAssessment(leadId);
-      setParents(assessment?.uncounted_parents ?? []);
-    } catch {
-      setParents([]);
-    }
+    await runWithErrorHandling(
+      async () => {
+        const assessment = await fetchLeadRiskAssessment(leadId);
+        setParentsState({ leadId, items: assessment?.uncounted_parents ?? [] });
+      },
+      () => {
+        setParentsState({ leadId, items: [] });
+      },
+    );
   }, [leadId]);
   useEffect(() => {
-    setParents([]);
-    void load();
-  }, [load]);
+    let active = true;
+    void fetchLeadRiskAssessment(leadId)
+      .then((assessment) => {
+        if (active) {
+          setParentsState({ leadId, items: assessment?.uncounted_parents ?? [] });
+        }
+      })
+      .catch(() => {
+        if (active) setParentsState({ leadId, items: [] });
+      });
+    return () => {
+      active = false;
+    };
+  }, [leadId]);
+  const parents = parentsState?.leadId === leadId ? parentsState.items : [];
   if (parents.length === 0) return null;
   return (
     <div className="mt-3 space-y-2" data-testid="lead-detail-uncounted-parents">
@@ -42,7 +61,7 @@ export function LeadUncountedParentsNotice({
           onAcknowledge={async () => {
             const next = await acknowledgeUncountedParent(leadId, parent.representative_id);
             const assessment = normalizeLeadRiskAssessment(next);
-            if (assessment) setParents(assessment.uncounted_parents);
+            if (assessment) setParentsState({ leadId, items: assessment.uncounted_parents });
             else await load();
             onAcknowledged?.();
           }}

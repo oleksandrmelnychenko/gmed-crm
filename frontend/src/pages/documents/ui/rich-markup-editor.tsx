@@ -28,6 +28,39 @@ type ActiveState = { bold: boolean; heading: boolean; bullet: boolean; numbered:
 
 const INACTIVE: ActiveState = { bold: false, heading: false, bullet: false, numbered: false };
 
+function ToolbarButton({
+  label,
+  pressed,
+  onClick,
+  icon,
+}: {
+  label: string;
+  pressed?: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={pressed}
+      onPointerDown={(event) => {
+        if (event.pointerType === "mouse") {
+          event.preventDefault();
+        }
+      }}
+      onClick={onClick}
+      className={cn(
+        "inline-flex min-h-10 min-w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-card hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7 lg:pointer-fine:size-7",
+        pressed && "bg-card text-[var(--brand)] shadow-sm ring-1 ring-border",
+      )}
+    >
+      {icon}
+    </button>
+  );
+}
+
 export function RichMarkupEditor({ value, onChange, lang, placeholder, labels, className }: Props) {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const lastMarkup = useRef<string | null>(null);
@@ -115,27 +148,6 @@ export function RichMarkupEditor({ value, onChange, lang, placeholder, labels, c
     run("formatBlock", "p");
   };
 
-  const button = (label: string, pressed: boolean | undefined, onClick: () => void, icon: React.ReactNode) => (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      aria-pressed={pressed}
-      onPointerDown={(event) => {
-        if (event.pointerType === "mouse") {
-          event.preventDefault();
-        }
-      }}
-      onClick={onClick}
-      className={cn(
-        "inline-flex min-h-10 min-w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-card hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-7 lg:pointer-fine:min-w-7 lg:pointer-fine:size-7",
-        pressed && "bg-card text-[var(--brand)] shadow-sm ring-1 ring-border",
-      )}
-    >
-      {icon}
-    </button>
-  );
-
   const empty = !value.trim();
 
   return (
@@ -147,15 +159,15 @@ export function RichMarkupEditor({ value, onChange, lang, placeholder, labels, c
       )}
     >
       <div className="flex flex-wrap items-center gap-0.5 border-b border-border bg-muted p-1" role="toolbar" aria-label={labels.toolbar}>
-        {button(labels.bold, active.bold, () => run("bold"), <Bold className="size-4" />)}
-        {button(labels.heading, active.heading, toggleHeading, <Heading2 className="size-4" />)}
-        {button(labels.bullet, active.bullet, () => run("insertUnorderedList"), <List className="size-4" />)}
-        {button(labels.numbered, active.numbered, () => run("insertOrderedList"), <ListOrdered className="size-4" />)}
-        {button(labels.paragraph, undefined, () => run("formatBlock", "p"), <Pilcrow className="size-4" />)}
+        <ToolbarButton label={labels.bold} pressed={active.bold} onClick={() => run("bold")} icon={<Bold className="size-4" />} />
+        <ToolbarButton label={labels.heading} pressed={active.heading} onClick={toggleHeading} icon={<Heading2 className="size-4" />} />
+        <ToolbarButton label={labels.bullet} pressed={active.bullet} onClick={() => run("insertUnorderedList")} icon={<List className="size-4" />} />
+        <ToolbarButton label={labels.numbered} pressed={active.numbered} onClick={() => run("insertOrderedList")} icon={<ListOrdered className="size-4" />} />
+        <ToolbarButton label={labels.paragraph} onClick={() => run("formatBlock", "p")} icon={<Pilcrow className="size-4" />} />
         <span className="mx-1 h-5 w-px bg-border" aria-hidden />
-        {button(labels.clear, undefined, clearFormatting, <Eraser className="size-4" />)}
-        {button(labels.undo, undefined, () => run("undo"), <Undo2 className="size-4" />)}
-        {button(labels.redo, undefined, () => run("redo"), <Redo2 className="size-4" />)}
+        <ToolbarButton label={labels.clear} onClick={clearFormatting} icon={<Eraser className="size-4" />} />
+        <ToolbarButton label={labels.undo} onClick={() => run("undo")} icon={<Undo2 className="size-4" />} />
+        <ToolbarButton label={labels.redo} onClick={() => run("redo")} icon={<Redo2 className="size-4" />} />
       </div>
       <div className="relative min-h-[200px] flex-1 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] sm:min-h-[280px] lg:min-h-[360px]">
         {empty && placeholder ? (

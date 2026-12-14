@@ -56,7 +56,7 @@ export function consentChoiceDocument(document: DocumentItem) {
 export function WizardDocumentRows({
   documents,
   complianceKind,
-  showSignatureStatus = true,
+  showSignatureStatus: showSignatureStatusProp,
   emptyLabel,
   lang,
   busy,
@@ -68,9 +68,9 @@ export function WizardDocumentRows({
   onDelete,
   onChanged,
   documentNote,
-  signBlockedReason = null,
+  signBlockedReason: signBlockedReasonProp,
   renderPaperSignature,
-  selectable = false,
+  selectable: selectableProp,
 }: {
   documents: DocumentItem[];
   complianceKind?: DocumentComplianceKind;
@@ -90,6 +90,9 @@ export function WizardDocumentRows({
   renderPaperSignature?: (document: DocumentItem) => ReactNode;
   selectable?: boolean;
 }) {
+  const showSignatureStatus = showSignatureStatusProp ?? true;
+  const signBlockedReason = signBlockedReasonProp ?? null;
+  const selectable = selectableProp ?? false;
   const signatureJump = useContext(WizardSignatureJumpContext);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [protectedDocumentIds, setProtectedDocumentIds] = useState<Set<string>>(() => new Set());
@@ -116,7 +119,15 @@ export function WizardDocumentRows({
     const putAside = wizardDocumentIsArchived(document);
     const title = putAside ? wizardArchivedDocumentTitle(document) : wizardDocumentFilename(document);
     return (
-      <div key={document.id} className="grid grid-cols-[1rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1 px-2.5 py-2 sm:grid-cols-[1rem_minmax(0,1fr)_auto]" data-document-row={document.id} data-document-archived={putAside ? "true" : undefined}>
+      <div
+        key={document.id}
+        className={cn(
+          "grid grid-cols-[1rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1 px-2.5 py-2 sm:grid-cols-[1rem_minmax(0,1fr)_auto]",
+          archived && "[content-visibility:auto] [contain-intrinsic-size:auto_56px]",
+        )}
+        data-document-row={document.id}
+        data-document-archived={putAside ? "true" : undefined}
+      >
         {archived
           ? <History aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           : canClassify
@@ -307,9 +318,9 @@ export function WizardDocumentRows({
           ) : null}
         </div>
       ) : null}
-      {canClassify ? (
+      {canClassify && classifyOpen ? (
         <BulkClassifyDialog
-          open={classifyOpen}
+          open
           documents={selectedDocuments}
           onOpenChange={setClassifyOpen}
           onApplied={(failedIds) => {

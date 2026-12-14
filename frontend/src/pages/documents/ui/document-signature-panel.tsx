@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Download, Eye, Files, FileSignature, FileText, LoaderCircle, Info, Mail, Paperclip, Pencil, Plus, Send, ShieldCheck, Trash2, Inbox, FileClock, ServerCog, MailPlus, PencilLine, Briefcase, Users, CircleAlert } from "lucide-react";
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
 import { PortalDateChip } from "@/components/ui/portal-date-chip";
@@ -12,6 +12,7 @@ import { ApiRequestError } from "@/lib/api";
 import { formatAppDate, formatAppDateTime } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import { downloadDocumentFile } from "../data/document-api";
+import { runWithErrorHandling } from "../model/async-runner";
 import { PaperSignatureSection } from "./paper-signature-section";
 import { SignatureConnectionDialog } from "./signature-connection-dialog";
 import { SignatureSignerFields } from "./signature-signer-fields";
@@ -207,18 +208,82 @@ export function previousRequestSigners(state: Pick<SignatureState, "requests"> |
   return (last?.signers ?? []).map(({ first_name, last_name, email, role }) => ({ first_name, last_name, email, role }));
 }
 
-export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChange, onStateChange, onPreviewResult, onComposeNew, onPreviewRelated, onPackageSelectionChange, previewedDocumentIds = [], expanded = false, previewReady = true, prefillSignersFrom }: SignaturePanelProps) {
+const EMPTY_PREVIEWED_DOCUMENT_IDS: string[] = [];
+
+type SignerRow = {
+  key: string;
+  signer: Signer;
+};
+
+let nextSignerRowSeq = 0;
+
+function toSignerRow(signer: Signer): SignerRow {
+  nextSignerRowSeq += 1;
+  return { key: `signer-${nextSignerRowSeq}`, signer };
+}
+
+function toSignerRows(list: Signer[]): SignerRow[] {
+  return list.map(toSignerRow);
+}
+
+type DirtyInputs = {
+  confirmed: boolean;
+  excludedCount: number;
+  signersJson: string;
+  baselineJson: string;
+  selectionJson: string;
+  suggestedSelectionJson: string;
+};
+
+function buildPackagePreviewSelection(
+  nextCandidates: PackageCandidates | null,
+  nextSelection: PackageSelection,
+): PackagePreviewSelection {
+  const nextResolved = resolvePackage(nextCandidates, nextSelection);
+  const titleById = new Map<string, string>();
+  if (nextCandidates) {
+    for (const attachment of nextCandidates.attachments) {
+      titleById.set(attachment.id, attachment.title);
+    }
+    for (const doc of nextCandidates.documents) {
+      titleById.set(doc.id, doc.title);
+    }
+  }
+  return {
+    documents: nextSelection.documentIds.map((id) => ({ id, title: titleById.get(id) ?? "" })),
+    attachments: nextResolved.attachmentIds.map((id) => ({ id, title: titleById.get(id) ?? "" })),
+  };
+}
+
+export function DocumentSignaturePanel({
+  documentId,
+  onDone,
+  onSent,
+  onDirtyChange,
+  onStateChange,
+  onPreviewResult,
+  onComposeNew,
+  onPreviewRelated,
+  onPackageSelectionChange,
+  previewedDocumentIds,
+  expanded,
+  previewReady,
+  prefillSignersFrom,
+}: SignaturePanelProps) {
+  const resolvedPreviewedDocumentIds = previewedDocumentIds ?? EMPTY_PREVIEWED_DOCUMENT_IDS;
+  const isExpanded = expanded ?? false;
+  const isPreviewReady = previewReady ?? true;
   const { lang } = useLang();
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
-  const [open, setOpen] = useState(expanded);
+  const [open, setOpen] = useState(isExpanded);
   const [state, setState] = useState<SignatureState | null>(null);
   const [candidates, setCandidates] = useState<PackageCandidates | null>(null);
-  const [candidatesError, setCandidatesError] = useState(false);
+  const [candidatesErrorKey, setCandidatesErrorKey] = useState<string | null>(null);
   const [selection, setSelection] = useState<PackageSelection>(() => emptyPackageSelection(documentId));
-  const [signers, setSigners] = useState<Signer[]>(initialSigners);
-  const [baseline, setBaseline] = useState<Signer[]>(initialSigners);
-  const [editingSigners, setEditingSigners] = useState<number[]>([]);
-  const [excludedSigners, setExcludedSigners] = useState<number[]>([]);
+  const [signerRows, setSignerRows] = useState<SignerRow[]>(() => toSignerRows(initialSigners()));
+  const baselineRef = useRef<Signer[] | null>(null);
+  const [editingSignerKeys, setEditingSignerKeys] = useState<string[]>([]);
+  const [excludedSignerKeys, setExcludedSignerKeys] = useState<string[]>([]);
   const [composeNew, setComposeNew] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [deliveryChannel, setDeliveryChannel] = useState<DeliveryChannel>("skribble");
@@ -229,6 +294,7 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
   const [revision, setRevision] = useState(0);
   const [awaitingState, setAwaitingState] = useState(false);
   const [submittedRequestId, setSubmittedRequestId] = useState<string | null>(null);
+  const [scrollToRequestId, setScrollToRequestId] = useState<string | null>(null);
   const submittedRequest = state?.requests.find(request => request.id === submittedRequestId);
   const waitingForRequest = Boolean(submittedRequestId && !submittedRequest);
   const feedbackRef = useRef<HTMLDivElement>(null);
@@ -243,120 +309,253 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
   const busyRef = useRef(false);
   const onDoneRef = useRef(onDone);
   const onSentRef = useRef(onSent);
+  const onDirtyChangeRef = useRef(onDirtyChange);
   const onStateChangeRef = useRef(onStateChange);
+  const onPackageSelectionChangeRef = useRef(onPackageSelectionChange);
   const previousRequests = useRef<string | null>(null);
   const previousPending = useRef(false);
   const initialized = useRef(false);
   const signersTouched = useRef(false);
   const appliedPolicy = useRef<string>("");
-  const [suggestedSelection, setSuggestedSelection] = useState(() => JSON.stringify(emptyPackageSelection(documentId)));
+  const stateRef = useRef<SignatureState | null>(null);
+  const candidatesRef = useRef<PackageCandidates | null>(null);
   const selectionRef = useRef(selection);
-  useEffect(() => { selectionRef.current = selection; }, [selection]);
+  const signerRowsRef = useRef(signerRows);
+  const submittedRequestIdRef = useRef<string | null>(null);
+  const lastReportedDirtyRef = useRef(false);
+  const dirtyInputsRef = useRef<DirtyInputs>({
+    confirmed: false,
+    excludedCount: 0,
+    signersJson: "",
+    baselineJson: "",
+    selectionJson: "",
+    suggestedSelectionJson: "",
+  });
+
   useEffect(() => { onDoneRef.current = onDone; }, [onDone]);
   useEffect(() => { onSentRef.current = onSent; }, [onSent]);
+  useEffect(() => { onDirtyChangeRef.current = onDirtyChange; }, [onDirtyChange]);
   useEffect(() => { onStateChangeRef.current = onStateChange; }, [onStateChange]);
-  const excludedSignerSet = new Set(excludedSigners);
-  const editingSignerSet = new Set(editingSigners);
-  const selectedSigners = signers.filter((_, index) => !excludedSignerSet.has(index));
-  const dirty = confirmed || excludedSigners.length > 0 || JSON.stringify(signers) !== JSON.stringify(baseline) || JSON.stringify(selection) !== suggestedSelection;
-  useLayoutEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => { onPackageSelectionChangeRef.current = onPackageSelectionChange; }, [onPackageSelectionChange]);
+
+  const signers = signerRows.map(row => row.signer);
+  const excludedSignerKeySet = new Set(excludedSignerKeys);
+  const editingSignerKeySet = new Set(editingSignerKeys);
+  const selectedSigners = signerRows
+    .filter(row => !excludedSignerKeySet.has(row.key))
+    .map(row => row.signer);
+
+  const syncDirty = useCallback((patch: Partial<DirtyInputs>) => {
+    const next = { ...dirtyInputsRef.current, ...patch };
+    dirtyInputsRef.current = next;
+    const nextDirty =
+      next.confirmed ||
+      next.excludedCount > 0 ||
+      next.signersJson !== next.baselineJson ||
+      next.selectionJson !== next.suggestedSelectionJson;
+    if (nextDirty !== lastReportedDirtyRef.current) {
+      lastReportedDirtyRef.current = nextDirty;
+      onDirtyChangeRef.current?.(nextDirty);
+    }
+  }, []);
+
+  const emitPackageSelection = useCallback(
+    (nextCandidates: PackageCandidates | null, nextSelection: PackageSelection) => {
+      onPackageSelectionChangeRef.current?.(
+        buildPackagePreviewSelection(nextCandidates, nextSelection),
+      );
+    },
+    [],
+  );
+
+  const reconcilePolicySigners = useCallback(
+    (
+      nextState: SignatureState | null,
+      nextCandidates: PackageCandidates | null,
+      nextSelection: PackageSelection,
+    ) => {
+      if (!nextCandidates || signersTouched.current) return;
+      const nextResolved = resolvePackage(nextCandidates, nextSelection);
+      const nextOthers = nextResolved.selected.filter(document => document.id !== documentId);
+      const nextPolicy = combinedSignerPolicy([
+        nextState?.signer_policy ?? "flexible",
+        ...nextOthers.map(document => document.signer_policy),
+      ]);
+      if (nextPolicy === appliedPolicy.current) return;
+      appliedPolicy.current = nextPolicy;
+      const nextSigners = signersForPolicy(
+        mergeSuggestions(nextState?.suggested_signers, nextCandidates.suggested_signers),
+        nextPolicy,
+      );
+      const nextRows = toSignerRows(nextSigners);
+      signerRowsRef.current = nextRows;
+      setSignerRows(nextRows);
+      baselineRef.current = nextSigners;
+      setExcludedSignerKeys([]);
+      setEditingSignerKeys([]);
+      const json = JSON.stringify(nextSigners);
+      syncDirty({ excludedCount: 0, signersJson: json, baselineJson: json });
+    },
+    [documentId, syncDirty],
+  );
 
   const pending = state?.requests.some(r => isSignaturePending(r.status));
   const completed = state?.requests.some(r => r.status === "completed");
   const outdatedSource = useContext(OutdatedSignatureDocuments).includes(documentId);
   const paperSourceConfirmed = Boolean(state?.paper_resign_available && selection.paperSignedDocumentIds?.includes(documentId));
   const composing = Boolean(state?.enabled && state.can_send && !pending && !waitingForRequest && (!state.ineligible_reason || paperSourceConfirmed || (composeNew && state.paper_resign_available)) && (!completed || composeNew));
+  const candidatesRequestKey = composing ? `${documentId}:${revision}` : null;
+  const candidatesError = candidatesRequestKey !== null && candidatesErrorKey === candidatesRequestKey;
 
-  const submittedStatus = submittedRequest?.status;
-  const submittedError = submittedRequest?.last_error;
-  const submittedTestMode = submittedRequest?.test_mode === true;
-  const signerIssue = submittedRequest?.evidence.signatures?.some(
-    signer => ["DECLINED", "ERROR", "EXPIRED", "WITHDRAWN"].includes(signer.status),
-  );
   useEffect(() => {
-    if (!error && !submittedError && !signerIssue && (submittedStatus === "pending" || submittedStatus === "completed")) {
-      setSubmittedRequestId(null);
-      onSentRef.current?.(submittedTestMode);
-    } else if (actionError || error || waitingForRequest) {
+    if (actionError || error || waitingForRequest) {
       feedbackRef.current?.scrollIntoView({ block: "nearest" });
-    } else if (submittedStatus) {
+    } else if (scrollToRequestId) {
       submittedCardRef.current?.scrollIntoView({ block: "start" });
-      if (!isSignaturePending(submittedStatus)) setSubmittedRequestId(null);
     }
-  }, [actionError, error, waitingForRequest, submittedStatus, submittedError, submittedTestMode, signerIssue]);
+  }, [actionError, error, waitingForRequest, scrollToRequestId]);
+
   const resolved = resolvePackage(candidates, selection);
   const others = resolved.selected.filter(document => document.id !== documentId);
   const policy = combinedSignerPolicy([state?.signer_policy ?? "flexible", ...others.map(document => document.signer_policy)]);
   const minimumLevel = packageMinimumLevel([state?.minimum_level ?? "QES", ...others.map(document => document.minimum_level)]);
-
-  const titleOf = (id: string) => candidates?.documents.find(document => document.id === id)?.title
-    ?? candidates?.attachments.find(attachment => attachment.id === id)?.title ?? "";
-  const previewKey = JSON.stringify([selection.documentIds, resolved.attachmentIds, Boolean(candidates)]);
-  useEffect(() => {
-    if (!onPackageSelectionChange) return;
-    const [documentIds, attachmentIds] = JSON.parse(previewKey) as [string[], string[]];
-    onPackageSelectionChange({
-      documents: documentIds.map(id => ({ id, title: titleOf(id) })),
-      attachments: attachmentIds.map(id => ({ id, title: titleOf(id) })),
-    });
-  }, [previewKey, onPackageSelectionChange]);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function load() {
-      try {
-        const next = await fetchSignatureState(documentId);
-        if (cancelled) return;
-        const isPending = next.requests.some(r => isSignaturePending(r.status));
-        setState(next); setError(false); setAwaitingState(false);
-        onStateChangeRef.current?.(next);
-        if (!initialized.current || isPending) {
-          const defaults = signersForPolicy(next.suggested_signers, next.signer_policy);
-          setSigners(defaults); setBaseline(defaults); setConfirmed(false); setEditingSigners([]); setExcludedSigners([]);
-          signersTouched.current = false; appliedPolicy.current = next.signer_policy ?? "flexible";
-          initialized.current = true;
-        }
-        const requestSnapshot = JSON.stringify(next.requests.map(r => [r.id, r.status, r.result_document_id, r.delivered_to_signers_at]));
-        if ((previousRequests.current !== null && previousRequests.current !== requestSnapshot) || (previousPending.current && !isPending)) onDoneRef.current?.();
-        previousRequests.current = requestSnapshot;
-        previousPending.current = isPending;
-        if (isPending || (submittedRequestId && !next.requests.some(request => request.id === submittedRequestId))) {
-          timer = setTimeout(() => { void load(); }, 5000);
-        }
-      } catch (reason) {
-        if (cancelled) return;
-        if (reason instanceof ApiRequestError && reason.status === 403) setForbidden(true);
-        else { setError(true); timer = setTimeout(() => { void load(); }, 15_000); }
-      }
+      await runWithErrorHandling(
+        async () => {
+          const next = await fetchSignatureState(documentId);
+          if (cancelled) return;
+          const isPending = next.requests.some(r => isSignaturePending(r.status));
+          stateRef.current = next;
+          setState(next);
+          setError(false);
+          setAwaitingState(false);
+          onStateChangeRef.current?.(next);
+
+          const activeSubmittedId = submittedRequestIdRef.current;
+          const foundSubmitted = activeSubmittedId
+            ? next.requests.find(request => request.id === activeSubmittedId)
+            : undefined;
+          let remainingSubmittedId = activeSubmittedId;
+          if (foundSubmitted) {
+            const foundSignerIssue = foundSubmitted.evidence.signatures?.some(
+              signer => ["DECLINED", "ERROR", "EXPIRED", "WITHDRAWN"].includes(signer.status),
+            );
+            if (
+              !foundSubmitted.last_error &&
+              !foundSignerIssue &&
+              (foundSubmitted.status === "pending" || foundSubmitted.status === "completed")
+            ) {
+              remainingSubmittedId = null;
+              submittedRequestIdRef.current = null;
+              setSubmittedRequestId(null);
+              setScrollToRequestId(null);
+              onSentRef.current?.(foundSubmitted.test_mode === true);
+            } else if (!isSignaturePending(foundSubmitted.status)) {
+              remainingSubmittedId = null;
+              submittedRequestIdRef.current = null;
+              setSubmittedRequestId(null);
+              setScrollToRequestId(foundSubmitted.id);
+            } else {
+              setScrollToRequestId(foundSubmitted.id);
+            }
+          }
+
+          if (!initialized.current || isPending) {
+            const defaults = signersForPolicy(next.suggested_signers, next.signer_policy);
+            const nextRows = toSignerRows(defaults);
+            signerRowsRef.current = nextRows;
+            setSignerRows(nextRows);
+            baselineRef.current = defaults;
+            setConfirmed(false);
+            setEditingSignerKeys([]);
+            setExcludedSignerKeys([]);
+            signersTouched.current = false;
+            appliedPolicy.current = next.signer_policy ?? "flexible";
+            initialized.current = true;
+            const json = JSON.stringify(defaults);
+            syncDirty({ confirmed: false, excludedCount: 0, signersJson: json, baselineJson: json });
+          } else {
+            reconcilePolicySigners(next, candidatesRef.current, selectionRef.current);
+          }
+          const requestSnapshot = JSON.stringify(next.requests.map(r => [r.id, r.status, r.result_document_id, r.delivered_to_signers_at]));
+          if ((previousRequests.current !== null && previousRequests.current !== requestSnapshot) || (previousPending.current && !isPending)) onDoneRef.current?.();
+          previousRequests.current = requestSnapshot;
+          previousPending.current = isPending;
+          if (isPending || (remainingSubmittedId && !next.requests.some(request => request.id === remainingSubmittedId))) {
+            timer = setTimeout(() => { void load(); }, 5000);
+          }
+        },
+        (reason) => {
+          if (cancelled) return;
+          if (reason instanceof ApiRequestError && reason.status === 403) setForbidden(true);
+          else {
+            setError(true);
+            timer = setTimeout(() => { void load(); }, 15_000);
+          }
+        },
+      );
     }
     void load();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [documentId, open, revision, submittedRequestId]);
+  }, [documentId, open, reconcilePolicySigners, revision, syncDirty]);
 
   useEffect(() => {
-    if (!composing) return;
+    if (!candidatesRequestKey) return;
     let cancelled = false;
-    setCandidatesError(false);
+    const requestKey = candidatesRequestKey;
     fetchPackageCandidates(documentId)
       .then(next => {
         if (cancelled) return;
+        candidatesRef.current = next;
         setCandidates(next);
-        const preset = next.preset_document_ids.filter(id => id !== documentId && next.documents.some(document => document.id === id && !document.ineligible_reason && !document.paper_signed));
+        setCandidatesErrorKey(null);
+        const documentsById = new Map(next.documents.map(doc => [doc.id, doc]));
+        const preset = next.preset_document_ids.filter(id => {
+          if (id === documentId) return false;
+          const doc = documentsById.get(id);
+          return Boolean(doc && !doc.ineligible_reason && !doc.paper_signed);
+        });
         const current = selectionRef.current;
-        const paperSignedDocumentIds = current.paperSignedDocumentIds?.filter(id => next.documents.some(document => document.id === id && document.paper_signed && !document.ineligible_reason));
-        const suggested = { ...emptyPackageSelection(documentId, next.suggested_language), documentIds: [documentId, ...preset],
-          ...(paperSignedDocumentIds?.length ? { paperSignedDocumentIds } : {}) };
-        setSuggestedSelection(JSON.stringify(suggested));
-        const stillPossible = current.documentIds.every(id => next.documents.some(document => document.id === id && !document.ineligible_reason));
-        if (current.documentIds.length > 1 && stillPossible) return;
-        if (JSON.stringify(current) !== JSON.stringify(suggested)) setConfirmed(false);
-        setSelection(suggested);
+        const paperSignedDocumentIds = current.paperSignedDocumentIds?.filter(id => {
+          const doc = documentsById.get(id);
+          return Boolean(doc && doc.paper_signed && !doc.ineligible_reason);
+        });
+        const suggested: PackageSelection = {
+          ...emptyPackageSelection(documentId, next.suggested_language),
+          documentIds: [documentId, ...preset],
+          ...(paperSignedDocumentIds?.length ? { paperSignedDocumentIds } : {}),
+        };
+        const suggestedJson = JSON.stringify(suggested);
+        const stillPossible = current.documentIds.every(id => {
+          const doc = documentsById.get(id);
+          return Boolean(doc && !doc.ineligible_reason);
+        });
+        let nextSelection = current;
+        if (!(current.documentIds.length > 1 && stillPossible)) {
+          const currentJson = JSON.stringify(current);
+          if (currentJson !== suggestedJson) {
+            setConfirmed(false);
+            syncDirty({ confirmed: false });
+          }
+          nextSelection = suggested;
+          selectionRef.current = suggested;
+          setSelection(suggested);
+        }
+        syncDirty({
+          selectionJson: JSON.stringify(nextSelection),
+          suggestedSelectionJson: suggestedJson,
+        });
+        emitPackageSelection(next, nextSelection);
+        reconcilePolicySigners(stateRef.current, next, nextSelection);
       })
-      .catch(() => { if (!cancelled) setCandidatesError(true); });
+      .catch(() => { if (!cancelled) setCandidatesErrorKey(requestKey); });
     return () => { cancelled = true; };
-  }, [composing, documentId, revision]);
+  }, [candidatesRequestKey, documentId, emitPackageSelection, reconcilePolicySigners, syncDirty]);
 
   const representativeLeadId = composing ? candidates?.scope.lead_id ?? null : null;
   useEffect(() => {
@@ -367,14 +566,6 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
       .catch(() => { if (!cancelled) setRepresentativeSigners([]); });
     return () => { cancelled = true; };
   }, [representativeLeadId]);
-
-  const documentSuggestions = state?.suggested_signers;
-  useEffect(() => {
-    if (!candidates || signersTouched.current || policy === appliedPolicy.current) return;
-    appliedPolicy.current = policy;
-    const next = signersForPolicy(mergeSuggestions(documentSuggestions, candidates.suggested_signers), policy);
-    setSigners(next); setBaseline(next); setExcludedSigners([]); setEditingSigners([]);
-  }, [candidates, policy, documentSuggestions]);
 
   const prefillRequested = useRef(false);
   const mounted = useRef(true);
@@ -389,59 +580,104 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
         const recipients = previousRequestSigners(previous);
         if (!mounted.current || signersTouched.current || recipients.length === 0) return;
         const next = signersForPolicy(recipients, signerPolicy);
+        const nextRows = toSignerRows(next);
         signersTouched.current = true;
-        setSigners(next); setBaseline(next); setExcludedSigners([]); setEditingSigners([]);
+        signerRowsRef.current = nextRows;
+        setSignerRows(nextRows);
+        baselineRef.current = next;
+        setExcludedSignerKeys([]);
+        setEditingSignerKeys([]);
+        const json = JSON.stringify(next);
+        syncDirty({ excludedCount: 0, signersJson: json, baselineJson: json });
       })
       .catch(() => undefined);
-  }, [prefillSignersFrom, state]);
+  }, [prefillSignersFrom, state, syncDirty]);
 
-  if (forbidden) return expanded ? <p role="alert" className="text-sm text-destructive">{tx("Недостаточно прав для электронного подписания этого документа.", "Keine Berechtigung für die elektronische Signatur dieses Dokuments.")}</p> : null;
+  if (forbidden) return isExpanded ? <p role="alert" className="text-sm text-destructive">{tx("Недостаточно прав для электронного подписания этого документа.", "Keine Berechtigung für die elektronische Signatur dieses Dokuments.")}</p> : null;
   async function run(action: () => Promise<unknown>, refresh = true) {
     if (busyRef.current) return;
     busyRef.current = true;
-    setBusy(true); setActionError(null);
-    try { await action(); }
-    catch (reason) {
-      const body = reason instanceof ApiRequestError ? reason.body as ({ error?: string; code?: string; statute?: string; minimum_level?: string; rejected?: boolean; countries_label?: string } | null | undefined) : null;
-      setActionError(signatureErrorText(body?.error ?? body?.code, tx, {
-        statute: body?.statute,
-        minimum_level: body?.minimum_level,
-        rejected: body?.rejected === true,
-        countries_label: body?.countries_label,
-      }));
-    }
-    finally {
-      if (refresh) { setAwaitingState(true); setRevision(value => value + 1); }
-      busyRef.current = false; setBusy(false);
-    }
+    setBusy(true);
+    setActionError(null);
+    await runWithErrorHandling(
+      async () => {
+        await action();
+      },
+      (reason) => {
+        const body = reason instanceof ApiRequestError ? reason.body as ({ error?: string; code?: string; statute?: string; minimum_level?: string; rejected?: boolean; countries_label?: string } | null | undefined) : null;
+        setActionError(signatureErrorText(body?.error ?? body?.code, tx, {
+          statute: body?.statute,
+          minimum_level: body?.minimum_level,
+          rejected: body?.rejected === true,
+          countries_label: body?.countries_label,
+        }));
+      },
+      () => {
+        if (refresh) {
+          setAwaitingState(true);
+          setRevision(value => value + 1);
+        }
+        busyRef.current = false;
+        setBusy(false);
+      },
+    );
   }
   const mutationDisabled = busy || awaitingState || error || waitingForRequest;
   const policyError = signerPolicyError(policy, selectedSigners);
   const previewIds = [...selection.documentIds, ...resolved.attachmentIds];
-  const previewedDocumentIdSet = new Set(previewedDocumentIds);
-  const allPreviewed = previewReady && previewIds.every(id => previewedDocumentIdSet.has(id));
+  const previewedDocumentIdSet = new Set(resolvedPreviewedDocumentIds);
+  const allPreviewed = isPreviewReady && previewIds.every(id => previewedDocumentIdSet.has(id));
   const levelOk = !(minimumLevel === "QES" && selection.level === "AES");
-  const touchSigners = () => { signersTouched.current = true; setConfirmed(false); setActionError(null); };
-  const updateSigner = (index: number, patch: Partial<Signer>) => {
-    touchSigners();
-    setEditingSigners(current => current.includes(index) ? current : [...current, index]);
-    setSigners(current => current.map((signer, n) => n === index ? { ...signer, ...patch } : signer));
+  const touchSigners = () => {
+    signersTouched.current = true;
+    setConfirmed(false);
+    setActionError(null);
+    syncDirty({ confirmed: false });
   };
-  const selectSigner = (index: number, selected: boolean) => {
-    touchSigners();
-    setEditingSigners(current => current.filter(n => n !== index));
-    setExcludedSigners(current => selected ? current.filter(n => n !== index) : [...current, index]);
+  const editSigner = (key: string) => {
+    setEditingSignerKeys(current => current.includes(key) ? current : [...current, key]);
   };
-  const removeSigner = (index: number) => {
-    touchSigners(); setEditingSigners([]);
-    setSigners(current => current.filter((_, n) => n !== index));
-    setExcludedSigners(current => current.filter(n => n !== index).map(n => n > index ? n - 1 : n));
+  const updateSigner = (key: string, patch: Partial<Signer>) => {
+    touchSigners();
+    editSigner(key);
+    const nextRows = signerRowsRef.current.map(row =>
+      row.key === key ? { ...row, signer: { ...row.signer, ...patch } } : row,
+    );
+    signerRowsRef.current = nextRows;
+    setSignerRows(nextRows);
+    syncDirty({ signersJson: JSON.stringify(nextRows.map(row => row.signer)) });
+  };
+  const selectSigner = (key: string, selected: boolean) => {
+    touchSigners();
+    setEditingSignerKeys(current => current.filter(k => k !== key));
+    const nextExcluded = selected
+      ? excludedSignerKeys.filter(k => k !== key)
+      : excludedSignerKeys.includes(key) ? excludedSignerKeys : [...excludedSignerKeys, key];
+    setExcludedSignerKeys(nextExcluded);
+    syncDirty({ excludedCount: nextExcluded.length });
+  };
+  const removeSigner = (key: string) => {
+    touchSigners();
+    setEditingSignerKeys([]);
+    const nextRows = signerRowsRef.current.filter(row => row.key !== key);
+    const nextExcluded = excludedSignerKeys.filter(k => k !== key);
+    signerRowsRef.current = nextRows;
+    setSignerRows(nextRows);
+    setExcludedSignerKeys(nextExcluded);
+    syncDirty({
+      excludedCount: nextExcluded.length,
+      signersJson: JSON.stringify(nextRows.map(row => row.signer)),
+    });
   };
   const addSigner = (role: SignerRole, person?: Signer) => {
     touchSigners();
     setClientPickerOpen(false);
-    setSigners(current => [...current, person ? { ...person, role } : emptySigner(role)]);
-    if (!person) setEditingSigners(current => [...current, signers.length]);
+    const newRow = toSignerRow(person ? { ...person, role } : emptySigner(role));
+    const nextRows = [...signerRowsRef.current, newRow];
+    signerRowsRef.current = nextRows;
+    setSignerRows(nextRows);
+    if (!person) setEditingSignerKeys(current => [...current, newRow.key]);
+    syncDirty({ signersJson: JSON.stringify(nextRows.map(row => row.signer)) });
   };
   const knownClients = knownClientSigners([state?.suggested_signers, candidates?.suggested_signers, representativeSigners], signers);
   const isPackage = selection.documentIds.length > 1 || resolved.attachmentIds.length > 0;
@@ -451,13 +687,13 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
     <details
       open={open}
       onToggle={event => setOpen(event.currentTarget.open)}
-      className={expanded ? "" : "rounded-xl border border-border/70 bg-card p-4 shadow-xs"}
+      className={isExpanded ? "" : "rounded-xl border border-border/70 bg-card p-4 shadow-xs"}
     >
-      <summary className={expanded ? "hidden" : "cursor-pointer text-sm font-medium"}>
+      <summary className={isExpanded ? "hidden" : "cursor-pointer text-sm font-medium"}>
         <FileSignature aria-hidden="true" className="mr-2 inline size-4" />
         {tx("Электронная подпись", "Elektronische Unterschrift")}
       </summary>
-      {open ? <div className={expanded ? "grid gap-4 text-sm" : "mt-4 grid gap-4 text-sm"}>
+      {open ? <div className={isExpanded ? "grid gap-4 text-sm" : "mt-4 grid gap-4 text-sm"}>
         {!state && !error ? <div role="status" className="flex min-h-28 items-center justify-center rounded-xl border border-border/70 bg-card text-sm text-muted-foreground"><LoaderCircle className="mr-2 size-4 animate-spin" />{tx("Загрузка…", "Wird geladen…")}</div> : null}
         {error || actionError || waitingForRequest ? <div ref={feedbackRef} className="grid gap-2">
           {error ? <Banner tone="error">{tx("Не удалось выполнить действие. Проверьте статус перед повторной отправкой.", "Aktion fehlgeschlagen. Prüfen Sie vor erneutem Versand den Status.")}</Banner> : null}
@@ -482,7 +718,7 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
           {state.enabled && state.test_mode ? <Banner tone="warning">{tx("Тестовый режим (DEMO): подписи не имеют юридической силы и не меняют статус договоров, заказов и согласий.", "Testmodus (DEMO): Die Unterschriften haben keine Rechtswirkung und ändern keine Verträge, Aufträge oder Einwilligungen.")}</Banner> : null}
 
           {state.requests.map((request, index) => {
-            return <section key={request.id} ref={request.id === submittedRequestId ? submittedCardRef : undefined} aria-label={index === 0 ? tx("Текущий запрос подписи", "Aktuelle Signaturanfrage") : tx("Предыдущий запрос подписи", "Frühere Signaturanfrage")} className="rounded-xl border border-border/70 bg-card shadow-xs" data-signature-request={request.id}>
+            return <section key={request.id} ref={request.id === (submittedRequestId ?? scrollToRequestId) ? submittedCardRef : undefined} aria-label={index === 0 ? tx("Текущий запрос подписи", "Aktuelle Signaturanfrage") : tx("Предыдущий запрос подписи", "Frühere Signaturanfrage")} className="rounded-xl border border-border/70 bg-card shadow-xs" data-signature-request={request.id}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-2.5">
               <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
                 <AdminSectionTitle icon={index === 0 ? Inbox : FileClock}>{index === 0 ? tx("Текущий запрос", "Aktuelle Anfrage") : tx("Предыдущий запрос", "Frühere Anfrage")}</AdminSectionTitle>
@@ -636,8 +872,18 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
           {!outdatedSource && state.enabled && state.can_send && !pending && !state.ineligible_reason && completed && !composeNew ? <Button type="button" variant="outline" disabled={mutationDisabled} onClick={() => { setComposeNew(true); onComposeNew?.(); }}><Plus className="size-4" />{tx("Новый запрос подписи", "Neue Signaturanfrage")}</Button> : null}
           {!composing && state.onboarding_manifest ? <OnboardingSignatureManifest manifest={state.onboarding_manifest} onPreview={onPreviewRelated ? id => onPreviewRelated(id, "signing") : undefined} /> : null}
           {!outdatedSource && state.enabled && state.can_send && !pending && state.paper_resign_available && !composing ? <Button type="button" disabled={mutationDisabled} onClick={() => {
-            setSelection(current => ({ ...current, paperSignedDocumentIds: [...new Set([...(current.paperSignedDocumentIds ?? []), documentId])] }));
-            setComposeNew(true); setConfirmed(false); onComposeNew?.();
+            const current = selectionRef.current;
+            const nextSelection: PackageSelection = {
+              ...current,
+              paperSignedDocumentIds: [...new Set([...(current.paperSignedDocumentIds ?? []), documentId])],
+            };
+            selectionRef.current = nextSelection;
+            setSelection(nextSelection);
+            setComposeNew(true);
+            setConfirmed(false);
+            syncDirty({ confirmed: false, selectionJson: JSON.stringify(nextSelection) });
+            emitPackageSelection(candidatesRef.current, nextSelection);
+            onComposeNew?.();
           }}>{tx("Электронно подписать бумажную копию", "Papierkopie zusätzlich elektronisch unterschreiben")}</Button> : null}
           {composing ? <section className="rounded-xl border border-border/70 bg-card shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
@@ -647,7 +893,15 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
             <div className="space-y-4 p-4">
               {candidatesError ? <Banner tone="error">{tx("Не удалось загрузить документы пациента. Повторите открытие окна.", "Die Dokumente der Person konnten nicht geladen werden. Öffnen Sie das Fenster erneut.")}</Banner> : null}
               {!candidates && !candidatesError ? <p role="status" className="text-xs text-muted-foreground"><LoaderCircle className="mr-2 inline size-4 animate-spin" />{tx("Загрузка документов…", "Dokumente werden geladen…")}</p> : null}
-              {candidates ? <SignaturePackageComposer documentId={documentId} candidates={candidates} selection={selection} disabled={busy || awaitingState} previewedDocumentIds={previewedDocumentIds} onPreview={onPreviewRelated} onChange={next => { setSelection(next); setConfirmed(false); setActionError(null); }} /> : null}
+              {candidates ? <SignaturePackageComposer documentId={documentId} candidates={candidates} selection={selection} disabled={busy || awaitingState} previewedDocumentIds={resolvedPreviewedDocumentIds} onPreview={onPreviewRelated} onChange={next => {
+                selectionRef.current = next;
+                setSelection(next);
+                setConfirmed(false);
+                setActionError(null);
+                syncDirty({ confirmed: false, selectionJson: JSON.stringify(next) });
+                emitPackageSelection(candidates, next);
+                reconcilePolicySigners(stateRef.current, candidates, next);
+              }} /> : null}
 
               <section aria-label={tx("Подписанты", "Unterzeichnende Personen")} className="space-y-3 rounded-xl border border-border/70 bg-card p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -656,14 +910,15 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
                 </div>
                 {policy === "payer_and_agency" || policy === "payer_package" ? <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900"><Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><span>{tx("Заявление о принятии расходов подписывает плательщик в своём поле подписи, затем GMED.", "Die Kostenübernahmeerklärung unterschreibt die zahlende Person in ihrem eigenen Unterschriftsfeld, danach GMED.")}</span></div> : null}
                 {policy === "both_parties" && isPackage ? <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900"><Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><span>{tx("Сторона пациента получит одно приглашение со всеми документами и подпишет первой; GMED получит пакет после неё.", "Die Patientenseite erhält eine Einladung mit allen Dokumenten und unterschreibt zuerst; GMED erhält das Paket danach.")}</span></div> : null}
-                {signers.map((signer, index) => {
-                  const selected = !excludedSignerSet.has(index);
-                  const editing = selected && (!validSigners([signer]) || editingSignerSet.has(index));
+                {signerRows.map((row, index) => {
+                  const { key: rowKey, signer } = row;
+                  const selected = !excludedSignerKeySet.has(rowKey);
+                  const editing = selected && (!validSigners([signer]) || editingSignerKeySet.has(rowKey));
                   const name = `${signer.first_name} ${signer.last_name}`.trim() || `${tx("Подписант", "Unterzeichnende Person")} ${index + 1}`;
-                  return <div key={index} className={`min-w-0 rounded-lg border p-3 ${selected ? "border-[var(--brand)]/40 bg-card" : "border-border/70 bg-muted/20"}`}>
+                  return <div key={rowKey} className={`min-w-0 rounded-lg border p-3 ${selected ? "border-[var(--brand)]/40 bg-card" : "border-border/70 bg-muted/20"}`}>
                     <div className="flex min-w-0 items-start gap-2">
                       <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
-                        <input type="checkbox" aria-label={`${tx("Выбрать подписанта", "Person auswählen")} ${index + 1}: ${name}`} checked={selected} disabled={busy || awaitingState} onChange={event => selectSigner(index, event.target.checked)} className="mt-1 size-4 shrink-0 accent-[var(--brand)]" />
+                        <input type="checkbox" aria-label={`${tx("Выбрать подписанта", "Person auswählen")} ${index + 1}: ${name}`} checked={selected} disabled={busy || awaitingState} onChange={event => selectSigner(rowKey, event.target.checked)} className="mt-1 size-4 shrink-0 accent-[var(--brand)]" />
                         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                           <span className="break-words text-sm font-semibold">{name}</span>
                           <StatusChip className="border-violet-200 bg-violet-50 text-violet-700">{tx(...roleLabels[signer.role])}</StatusChip>
@@ -671,13 +926,13 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
                         </span>
                       </label>
                       <div className="flex shrink-0 items-center gap-1">
-                        {!editing ? <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" disabled={busy || awaitingState || !selected} aria-label={`${tx("Изменить подписанта", "Person bearbeiten")} ${index + 1}`} onClick={() => setEditingSigners(current => [...current, index])}><Pencil className="size-3.5" /></Button> : null}
-                        {signers.length > 1 ? <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 text-destructive pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" disabled={busy || awaitingState} aria-label={`${tx("Удалить подписанта", "Person entfernen")} ${index + 1}`} onClick={() => removeSigner(index)}><Trash2 className="size-3.5" /></Button> : null}
+                        {!editing ? <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" disabled={busy || awaitingState || !selected} aria-label={`${tx("Изменить подписанта", "Person bearbeiten")} ${index + 1}`} onClick={() => editSigner(rowKey)}><Pencil className="size-3.5" /></Button> : null}
+                        {signerRows.length > 1 ? <Button type="button" variant="ghost" size="icon-sm" className="min-h-10 min-w-10 text-destructive pointer-coarse:min-h-11 pointer-coarse:min-w-11 lg:pointer-fine:min-h-0 lg:pointer-fine:min-w-0" disabled={busy || awaitingState} aria-label={`${tx("Удалить подписанта", "Person entfernen")} ${index + 1}`} onClick={() => removeSigner(rowKey)}><Trash2 className="size-3.5" /></Button> : null}
                       </div>
                     </div>
                     {editing ? <div className="mt-3 space-y-2 border-t border-border/60 pt-3">
-                      <SignatureSignerFields signer={signer} index={index} disabled={busy || awaitingState} embedded policy={policy === "conflict" ? "flexible" : policy} onChange={patch => updateSigner(index, patch)} />
-                      {validSigners([signer]) ? <div className="flex justify-end"><Button type="button" variant="outline" size="sm" disabled={busy || awaitingState} onClick={() => setEditingSigners(current => current.filter(n => n !== index))}>{tx("Готово", "Fertig")}</Button></div> : null}
+                      <SignatureSignerFields signer={signer} index={index} disabled={busy || awaitingState} embedded policy={policy === "conflict" ? "flexible" : policy} onChange={patch => updateSigner(rowKey, patch)} />
+                      {validSigners([signer]) ? <div className="flex justify-end"><Button type="button" variant="outline" size="sm" disabled={busy || awaitingState} onClick={() => setEditingSignerKeys(current => current.filter(k => k !== rowKey))}>{tx("Готово", "Fertig")}</Button></div> : null}
                     </div> : null}
                   </div>;
                 })}
@@ -703,7 +958,7 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
             </div>
             <div className="border-t border-border/60 bg-muted/10 p-4">
               {!allPreviewed ? <StatusChip role="status" tone="warning" className="flex items-start mb-3"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5" /><span>{tx("Просмотрите все PDF пакета слева — без этого отправка недоступна.", "Sehen Sie alle PDFs des Pakets links an – vorher ist kein Versand möglich.")}</span></StatusChip> : null}
-              <label className="flex items-start gap-3 rounded-xl border border-amber-200/80 bg-amber-50/60 px-3.5 py-3 text-xs leading-5 dark:border-amber-800 dark:bg-amber-950/30"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} className="mt-1 size-4 shrink-0 accent-[var(--brand)]" /><ShieldCheck className="mt-0.5 size-4 shrink-0 text-[var(--brand)]" /><span>{isPackage ? tx("Я проверил все PDF пакета, порядок документов и адреса. Отправить пакет выбранным подписантам через Skribble.", "Ich habe alle PDFs des Pakets, ihre Reihenfolge und die Adressen geprüft. Dieses Paket über Skribble versenden.") : tx("Я проверил сохранённый PDF и адреса. Отправить этот документ выбранным подписантам через Skribble.", "Ich habe die gespeicherte PDF und die Adressen geprüft. Dieses Dokument über Skribble an die ausgewählten Personen senden.")}</span></label>
+              <label className="flex items-start gap-3 rounded-xl border border-amber-200/80 bg-amber-50/60 px-3.5 py-3 text-xs leading-5 dark:border-amber-800 dark:bg-amber-950/30"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e => { const next = e.target.checked; setConfirmed(next); syncDirty({ confirmed: next }); }} className="mt-1 size-4 shrink-0 accent-[var(--brand)]" /><ShieldCheck className="mt-0.5 size-4 shrink-0 text-[var(--brand)]" /><span>{isPackage ? tx("Я проверил все PDF пакета, порядок документов и адреса. Отправить пакет выбранным подписантам через Skribble.", "Ich habe alle PDFs des Pakets, ihre Reihenfolge und die Adressen geprüft. Dieses Paket über Skribble versenden.") : tx("Я проверил сохранённый PDF и адреса. Отправить этот документ выбранным подписантам через Skribble.", "Ich habe die gespeicherte PDF und die Adressen geprüft. Dieses Dokument über Skribble an die ausgewählten Personen senden.")}</span></label>
               <div className="mt-3 flex justify-end">
                 <Button type="button" className="h-9 rounded-lg" disabled={!canSend} onClick={() => void run(async () => {
                   const selectedDocumentIdSet = new Set(selection.documentIds);
@@ -712,9 +967,28 @@ export function DocumentSignaturePanel({ documentId, onDone, onSent, onDirtyChan
                     paper_signed_document_ids: selection.paperSignedDocumentIds?.filter(id => selectedDocumentIdSet.has(id)),
                     level: selection.level, expires_at: expiryInstant(selection.expiresOn), message: selection.message, language: selection.language,
                   });
+                  submittedRequestIdRef.current = created.id;
                   setSubmittedRequestId(created.id);
-                  previousPending.current = true; setSigners(baseline); setExcludedSigners([]); setConfirmed(false); setComposeNew(false);
-                  setSelection(current => ({ ...current, paperSignedDocumentIds: undefined }));
+                  previousPending.current = true;
+                  const baselineSigners = baselineRef.current ?? initialSigners();
+                  const resetRows = toSignerRows(baselineSigners);
+                  signerRowsRef.current = resetRows;
+                  setSignerRows(resetRows);
+                  setExcludedSignerKeys([]);
+                  setConfirmed(false);
+                  setComposeNew(false);
+                  const nextSelection: PackageSelection = { ...selectionRef.current, paperSignedDocumentIds: undefined };
+                  selectionRef.current = nextSelection;
+                  setSelection(nextSelection);
+                  const baselineJson = JSON.stringify(baselineSigners);
+                  syncDirty({
+                    confirmed: false,
+                    excludedCount: 0,
+                    signersJson: baselineJson,
+                    baselineJson,
+                    selectionJson: JSON.stringify(nextSelection),
+                  });
+                  emitPackageSelection(candidatesRef.current, nextSelection);
                 })}>{busy ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}{busy ? tx("Отправка…", "Wird versendet…") : isPackage ? tx("Отправить пакет на подпись", "Paket zur Unterschrift senden") : tx("Отправить на подпись", "Zur Unterschrift senden")}</Button>
               </div>
             </div>

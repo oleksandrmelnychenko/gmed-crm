@@ -51,38 +51,41 @@ function defaultProviderLabel(provider: ProviderTaxonomyCarrier) {
   return provider.address_city ? `${provider.name} (${provider.address_city})` : provider.name;
 }
 
-export function ProviderSelectWithTaxonomyFilter<TProvider extends ProviderTaxonomyCarrier>({
-  value,
-  providers,
-  taxonomyNodes,
-  providerType,
-  taxonomyValue,
-  taxonomyMode = "any",
-  disabled,
-  providerDisabled,
-  taxonomyDisabled,
-  providerPlaceholder,
-  taxonomyPlaceholder,
-  taxonomyAllLabel,
-  containerClassName,
-  taxonomyContainerClassName,
-  taxonomySelectClassName,
-  providerSelectClassName,
-  taxonomyLabel,
-  providerSelectLabel,
-  noProvidersLabel,
-  restrictTaxonomyToAvailable,
-  showInsuranceFilter,
-  insuranceValue,
-  insurancePlaceholder,
-  insuranceLabel,
-  onInsuranceChange,
-  providerLabel = defaultProviderLabel,
-  providerSearchText,
-  "aria-label": ariaLabel,
-  onChange,
-  onTaxonomyChange,
-}: ProviderSelectWithTaxonomyFilterProps<TProvider>) {
+export function ProviderSelectWithTaxonomyFilter<TProvider extends ProviderTaxonomyCarrier>(
+  props: ProviderSelectWithTaxonomyFilterProps<TProvider>,
+) {
+  const {
+    value,
+    providers,
+    taxonomyNodes,
+    providerType,
+    taxonomyValue,
+    disabled,
+    providerDisabled,
+    taxonomyDisabled,
+    providerPlaceholder,
+    taxonomyPlaceholder,
+    taxonomyAllLabel,
+    containerClassName,
+    taxonomyContainerClassName,
+    taxonomySelectClassName,
+    providerSelectClassName,
+    taxonomyLabel,
+    providerSelectLabel,
+    noProvidersLabel,
+    restrictTaxonomyToAvailable,
+    showInsuranceFilter,
+    insuranceValue,
+    insurancePlaceholder,
+    insuranceLabel,
+    onInsuranceChange,
+    providerSearchText,
+    "aria-label": ariaLabel,
+    onChange,
+    onTaxonomyChange,
+  } = props;
+  const taxonomyMode = props.taxonomyMode ?? "any";
+  const providerLabel = props.providerLabel ?? defaultProviderLabel;
   const generatedId = useId();
   const taxonomySelectId = `${generatedId}-taxonomy`;
   const providerSelectId = `${generatedId}-provider`;

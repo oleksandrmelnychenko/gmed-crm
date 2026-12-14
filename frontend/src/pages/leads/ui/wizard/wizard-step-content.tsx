@@ -1,11 +1,42 @@
-import { CONFIDENTIALITY_RELEASE_ID } from "../../model/lead-wizard-types";
+import { Suspense, lazy } from "react";
+import { LoaderCircle } from "lucide-react";
+
+import { runWithFinally } from "../../model/async-runner";
+import { CONFIDENTIALITY_RELEASE_ID, type Tx } from "../../model/lead-wizard-types";
 import { StepClient } from "./step-client";
-import { StepOrderDocs } from "./step-order-docs";
-import { StepPayerCompliance } from "./step-payer-compliance";
-import { StepRequest } from "./step-request";
-import { StepSigningRelease } from "./step-signing-release";
 import type { LeadWizardController } from "./use-lead-wizard-state";
 import { OrderPeriodWarningBanner } from "./wizard-banners";
+import {
+  loadStepOrderDocs,
+  loadStepPayerCompliance,
+  loadStepRequest,
+  loadStepSigningRelease,
+} from "./wizard-step-loaders";
+
+const LazyStepRequest = lazy(() =>
+  loadStepRequest().then((module) => ({ default: module.StepRequest })),
+);
+const LazyStepPayerCompliance = lazy(() =>
+  loadStepPayerCompliance().then((module) => ({ default: module.StepPayerCompliance })),
+);
+const LazyStepOrderDocs = lazy(() =>
+  loadStepOrderDocs().then((module) => ({ default: module.StepOrderDocs })),
+);
+const LazyStepSigningRelease = lazy(() =>
+  loadStepSigningRelease().then((module) => ({ default: module.StepSigningRelease })),
+);
+
+function WizardStepFallback({ tx }: { tx: Tx }) {
+  return (
+    <div
+      role="status"
+      className="flex min-h-[16rem] items-center justify-center gap-2 text-sm text-muted-foreground"
+    >
+      <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+      <span>{tx("Загрузка раздела…", "Abschnitt wird geladen…")}</span>
+    </div>
+  );
+}
 
 export function WizardStepContent({
   wizard,
@@ -243,7 +274,8 @@ export function WizardStepContent({
       ) : null}
 
       {draft && lead && step === "request" ? (
-        <StepRequest
+        <Suspense fallback={<WizardStepFallback tx={tx} />}>
+          <LazyStepRequest
             lead={lead}
             leadId={leadId}
             draft={draft}
@@ -306,10 +338,12 @@ export function WizardStepContent({
             onPatchServiceComment={autosave.patchServiceComment}
             onShowError={showWizardError}
           />
+        </Suspense>
       ) : null}
 
       {draft && step === "payer_compliance" ? (
-        <StepPayerCompliance
+        <Suspense fallback={<WizardStepFallback tx={tx} />}>
+          <LazyStepPayerCompliance
             leadId={leadId}
             lang={lang}
             tx={tx}
@@ -350,10 +384,12 @@ export function WizardStepContent({
             onClearError={() => setError("")}
             onShowError={showWizardError}
           />
+        </Suspense>
       ) : null}
 
       {draft && step === "order_docs" ? (
-        <StepOrderDocs
+        <Suspense fallback={<WizardStepFallback tx={tx} />}>
+          <LazyStepOrderDocs
             leadId={leadId}
             lang={lang}
             tx={tx}
@@ -609,22 +645,29 @@ export function WizardStepContent({
               onSavePassportExpiry: async (expiry) => {
                 setBusy("passport-expiry");
                 setError("");
-                try {
-                  return await patientReview.saveExpiry(expiry);
-                } catch (cause) {
-                  showWizardError(cause);
-                  return false;
-                } finally {
-                  setBusy(null);
-                }
+                return runWithFinally(
+                  async () => {
+                    try {
+                      return await patientReview.saveExpiry(expiry);
+                    } catch (cause) {
+                      showWizardError(cause);
+                      return false;
+                    }
+                  },
+                  () => {
+                    setBusy(null);
+                  },
+                );
               },
               onShowError: showWizardError,
             }}
           />
+        </Suspense>
       ) : null}
 
       {lead && step === "signing_release" ? (
-        <StepSigningRelease
+        <Suspense fallback={<WizardStepFallback tx={tx} />}>
+          <LazyStepSigningRelease
             lead={lead}
             leadId={leadId}
             step={step}
@@ -653,6 +696,7 @@ export function WizardStepContent({
             onOpenValidationIssue={openValidationIssue}
             onOpenReadinessReason={navigation.openReadinessReason}
           />
+        </Suspense>
       ) : null}
     </>
   );

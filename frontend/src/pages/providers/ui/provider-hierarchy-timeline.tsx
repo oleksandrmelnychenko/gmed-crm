@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type CSSProperties } from "react";
+import { Fragment, memo, useCallback, useMemo, useState, type CSSProperties } from "react";
 import { Building2, ChevronLeft, ChevronRight, Stethoscope, UserRound } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -250,7 +250,7 @@ type ProviderHierarchyTimelineProps = {
   tr: Record<string, string>;
 };
 
-export function ProviderHierarchyTimeline({
+export const ProviderHierarchyTimeline = memo(function ProviderHierarchyTimeline({
   className,
   lang,
   onProviderClick,
@@ -272,7 +272,7 @@ export function ProviderHierarchyTimeline({
     () => flattenProviderTimelineTree(pagedTree, { collapsedNodeIds }),
     [collapsedNodeIds, pagedTree],
   );
-  const toggleNodeCollapsed = (providerId: string) => {
+  const toggleNodeCollapsed = useCallback((providerId: string) => {
     setCollapsedNodeIds((current) => {
       const next = new Set(current);
       if (next.has(providerId)) {
@@ -282,7 +282,7 @@ export function ProviderHierarchyTimeline({
       }
       return next;
     });
-  };
+  }, []);
 
   if (providers.length === 0) return null;
 
@@ -338,7 +338,7 @@ export function ProviderHierarchyTimeline({
       ) : null}
     </section>
   );
-}
+});
 
 function TimelinePager({
   className,
@@ -422,7 +422,7 @@ function locationChipTone(text: string) {
   return LOCATION_CHIP_TONES[Math.abs(hash) % LOCATION_CHIP_TONES.length];
 }
 
-function TimelineNode({
+const TimelineNode = memo(function TimelineNode({
   isCollapsed,
   item,
   lang,
@@ -604,7 +604,7 @@ function TimelineNode({
       </div>
     </div>
   );
-}
+});
 
 function TimelineMetric({
   icon,

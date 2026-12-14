@@ -341,21 +341,23 @@ export function useWizardDerivedState({
   );
   const quote = orderQuotes[0] ?? null;
 
+  const draftCountry = draft?.country;
+  const draftCitizenships = draft?.citizenships;
   const amlRisk = useMemo(
     () =>
-      draft
+      draftCitizenships !== undefined
         ? amlRiskForCountries(
             riskCountryLists,
-            draft.country,
-            ...draft.citizenships,
+            draftCountry ?? "",
+            ...draftCitizenships,
             ...payerCountries,
             ...representativeAmlCountries,
           )
         : null,
     [
       riskCountryLists,
-      draft?.country,
-      draft?.citizenships,
+      draftCountry,
+      draftCitizenships,
       payerCountries,
       representativeAmlCountries,
     ],
@@ -694,6 +696,17 @@ export function useWizardDerivedState({
     [leadId, masterErrors, strictMasterErrors, tx, waitingForPatientData],
   );
   const orderIssues = useMemo(() => orderValidationIssues(draft, tx), [draft, tx]);
+  const todayKey = appDateKey();
+  const todayDate = useMemo(
+    () => new Date(`${todayKey}T12:00:00Z`),
+    [todayKey],
+  );
+  const draftBirthDate = draft?.birthDate ?? "";
+  const draftIsMinor = useMemo(
+    () => Boolean(draftBirthDate && isMinor(draftBirthDate, todayDate)),
+    [draftBirthDate, todayDate],
+  );
+
   const validationIssues = useMemo<ValidationIssue[]>(() => {
     if (!validationContext) return [];
     if (validationContext.kind === "master") {
@@ -725,7 +738,7 @@ export function useWizardDerivedState({
       message: readinessReasonText(
         reason,
         tx,
-        Boolean(draft && isMinor(draft.birthDate, new Date())),
+        draftIsMinor,
         lead?.readiness,
         commercialDocuments.order_cost_estimate.length > 0,
       ),
@@ -733,6 +746,7 @@ export function useWizardDerivedState({
     }));
   }, [
     draft,
+    draftIsMinor,
     masterErrors,
     orderIssues,
     tx,
@@ -765,11 +779,6 @@ export function useWizardDerivedState({
     setConversionConfirmed(false);
   }, [leadId, setConversionConfirmed, step]);
 
-  const draftIsMinor = useMemo(
-    () => Boolean(draft && isMinor(draft.birthDate, new Date())),
-    [draft?.birthDate],
-  );
-
   const prepaymentDeadlineUnsaved =
     Boolean(order) &&
     prepaymentDueAtPatch(
@@ -801,12 +810,15 @@ export function useWizardDerivedState({
   const visibleCommercialSaveFeedback = commercialSaveFeedback?.followsReadiness
     ? commercialReadinessFeedback(lead?.readiness, tx)
     : commercialSaveFeedback;
-  const openBlockingReasons = leadOpenBlockingReasons(
-    lead?.readiness,
-    lead?.qualification_status,
+  const openBlockingReasons = useMemo(
+    () =>
+      leadOpenBlockingReasons(lead?.readiness, lead?.qualification_status),
+    [lead?.qualification_status, lead?.readiness],
   );
-  const periodIssues = orderIssues.filter((issue) =>
-    issue.key.startsWith("program-date"),
+  const periodIssues = useMemo(
+    () =>
+      orderIssues.filter((issue) => issue.key.startsWith("program-date")),
+    [orderIssues],
   );
   const masterDataComplete =
     Object.keys(masterErrors).length === 0 &&
@@ -814,10 +826,12 @@ export function useWizardDerivedState({
       step1Portal.mode === "patient" &&
       Object.keys(strictMasterErrors).length > 0
     );
+  const readinessRunnable = leadConversionRunnable(
+    lead?.readiness,
+    lead?.qualification_status,
+  );
   const conversionRunnable =
-    leadConversionRunnable(lead?.readiness, lead?.qualification_status) &&
-    quoteAndPrepaymentReady &&
-    periodIssues.length === 0;
+    readinessRunnable && quoteAndPrepaymentReady && periodIssues.length === 0;
   const conversionReady = conversionRunnable && masterDataComplete;
   const orderDocumentPeriodIssues: ValidationIssue[] =
     periodIssues.length > 0 ||
@@ -870,82 +884,125 @@ export function useWizardDerivedState({
       ) &&
       !payerLink.data.questionnaire?.submitted_at,
   );
-  const wizardStatusInput = {
-    leadId,
-    leadConverted,
+  const masterErrorCount = Object.keys(masterErrors).length;
+  const portalSubmitted = Boolean(step1Portal.intake?.submitted_at);
+  const hasSpecialties = Boolean(draft && draft.specialties.length > 0);
+  const riskLevel = risk.assessment?.level ?? null;
+  const riskStatus = risk.assessment?.status ?? null;
+  const amlPending = amlRequired && !amlSigned;
+  const periodIssueCount = periodIssues.length;
+  const hasDraft = Boolean(draft);
+  const wizardStatusInput = useMemo(
+    () => ({
+      leadId,
+      leadConverted,
+      isRepeatIntake,
+      isMinor: draftIsMinor,
+      masterErrorCount,
+      waitingForPatientData,
+      portalSubmitted,
+      requestHasContent: requestTabHasContent,
+      hasSpecialties,
+      riskHeld,
+      riskLevel,
+      riskStatus,
+      payerLinkWaiting,
+      amlPending,
+      orderLinesUnsaved,
+      periodIssueCount,
+      quoteAndPrepaymentReady,
+      openBlockingReasons,
+      conversionReady,
+    }),
+    [
+      amlPending,
+      conversionReady,
+      draftIsMinor,
+      hasSpecialties,
+      isRepeatIntake,
+      leadConverted,
+      leadId,
+      masterErrorCount,
+      openBlockingReasons,
+      orderLinesUnsaved,
+      payerLinkWaiting,
+      periodIssueCount,
+      portalSubmitted,
+      quoteAndPrepaymentReady,
+      requestTabHasContent,
+      riskHeld,
+      riskLevel,
+      riskStatus,
+      waitingForPatientData,
+    ],
+  );
+  const wizardStepStatuses = useMemo(
+    () => computeWizardStepStatuses(wizardStatusInput, tx),
+    [tx, wizardStatusInput],
+  );
+  const leadNextAction = useMemo(
+    () => (hasDraft ? computeLeadNextAction(wizardStatusInput, tx) : null),
+    [hasDraft, tx, wizardStatusInput],
+  );
+  const payerKind = payer.data?.declaration?.payer_kind;
+  const payerType = payer.data?.declaration?.payer_type;
+  const payingParent = payer.data?.status.paying_parent;
+  const wizardHeaderBadges = useMemo<WizardHeaderBadge[]>(() => {
+    const badges: WizardHeaderBadge[] = [];
+    if (draftIsMinor) {
+      badges.push({
+        key: "minor",
+        label: tx("Несовершеннолетний", "Minderjährig"),
+        tone: "info",
+      });
+    }
+    if (isRepeatIntake) {
+      badges.push({
+        key: "repeat",
+        label: repeatPatientNumber
+          ? `${tx("Повторное", "Erneut")} · ${repeatPatientNumber}`
+          : tx("Повторное обращение", "Erneute Anfrage"),
+        tone: "info",
+      });
+    }
+    if (payerKind === "third_party" && payingParent !== true) {
+      badges.push({
+        key: "payer",
+        label:
+          payerType === "organisation"
+            ? tx("Плательщик: организация", "Zahler: Organisation")
+            : tx("Сторонний плательщик", "Dritter Zahler"),
+        tone: "neutral",
+      });
+    }
+    if (
+      riskLevel !== null &&
+      (riskLevel >= 2 ||
+        riskStatus === "rejected" ||
+        riskStatus === "review_required")
+    ) {
+      badges.push({
+        key: "risk",
+        label:
+          riskStatus === "rejected"
+            ? tx("Риск: отклонён", "Risiko: abgelehnt")
+            : tx(`Риск: уровень ${riskLevel}`, `Risiko: Stufe ${riskLevel}`),
+        tone:
+          riskStatus === "rejected" || riskLevel >= 3 ? "error" : "warning",
+      });
+    }
+    return badges;
+  }, [
+    draftIsMinor,
     isRepeatIntake,
-    isMinor: draftIsMinor,
-    masterErrorCount: Object.keys(masterErrors).length,
-    waitingForPatientData,
-    portalSubmitted: Boolean(step1Portal.intake?.submitted_at),
-    requestHasContent: requestTabHasContent,
-    hasSpecialties: Boolean(draft && draft.specialties.length > 0),
-    riskHeld,
-    riskLevel: risk.assessment?.level ?? null,
-    riskStatus: risk.assessment?.status ?? null,
-    payerLinkWaiting,
-    amlPending: amlRequired && !amlSigned,
-    orderLinesUnsaved,
-    periodIssueCount: periodIssues.length,
-    quoteAndPrepaymentReady,
-    openBlockingReasons,
-    conversionReady,
-  };
-  const wizardStepStatuses = computeWizardStepStatuses(wizardStatusInput, tx);
-  const leadNextAction = draft
-    ? computeLeadNextAction(wizardStatusInput, tx)
-    : null;
-  const wizardHeaderBadges: WizardHeaderBadge[] = [];
-  if (draftIsMinor) {
-    wizardHeaderBadges.push({
-      key: "minor",
-      label: tx("Несовершеннолетний", "Minderjährig"),
-      tone: "info",
-    });
-  }
-  if (isRepeatIntake) {
-    wizardHeaderBadges.push({
-      key: "repeat",
-      label: repeatPatientNumber
-        ? `${tx("Повторное", "Erneut")} · ${repeatPatientNumber}`
-        : tx("Повторное обращение", "Erneute Anfrage"),
-      tone: "info",
-    });
-  }
-  if (
-    payer.data?.declaration?.payer_kind === "third_party" &&
-    payer.data?.status.paying_parent !== true
-  ) {
-    wizardHeaderBadges.push({
-      key: "payer",
-      label:
-        payer.data.declaration.payer_type === "organisation"
-          ? tx("Плательщик: организация", "Zahler: Organisation")
-          : tx("Сторонний плательщик", "Dritter Zahler"),
-      tone: "neutral",
-    });
-  }
-  if (
-    risk.assessment &&
-    (risk.assessment.level >= 2 ||
-      risk.assessment.status === "rejected" ||
-      risk.assessment.status === "review_required")
-  ) {
-    wizardHeaderBadges.push({
-      key: "risk",
-      label:
-        risk.assessment.status === "rejected"
-          ? tx("Риск: отклонён", "Risiko: abgelehnt")
-          : tx(
-              `Риск: уровень ${risk.assessment.level}`,
-              `Risiko: Stufe ${risk.assessment.level}`,
-            ),
-      tone:
-        risk.assessment.status === "rejected" || risk.assessment.level >= 3
-          ? "error"
-          : "warning",
-    });
-  }
+    payerKind,
+    payerType,
+    payingParent,
+    repeatPatientNumber,
+    riskLevel,
+    riskStatus,
+    tx,
+  ]);
   const orderServicesAttentionCount =
     periodIssues.length +
     (orderLinesUnsaved ? 1 : 0) +
@@ -1046,85 +1103,138 @@ export function useWizardDerivedState({
       ? amlPayerQuestionnaire
       : null;
   const amlPayerDeclaration = payer.data?.declaration ?? null;
-  const amlPepPersons = draft
-    ? pepPersons({
-        fields: draft.amlEnhancedDueDiligence,
-        patientName: `${draft.firstName} ${draft.lastName}`,
-        patientAnswers: step1Portal.intake?.identification_hidden
-          ? null
-          : (step1Portal.intake?.identification ?? null),
-        representatives: portalRepresentation?.representatives ?? [],
-        thirdPartyPayer:
-          amlPayerDeclaration?.payer_kind === "third_party" &&
-          payer.data?.status.paying_parent !== true,
-        payerName:
-          amlPayerSent?.answers.organisation_name?.trim() ||
-          [amlPayerSent?.answers.first_name, amlPayerSent?.answers.last_name]
-            .filter(Boolean)
-            .join(" ") ||
-          amlPayerDeclaration?.organisation_name?.trim() ||
-          [amlPayerDeclaration?.first_name, amlPayerDeclaration?.last_name]
-            .filter(Boolean)
-            .join(" "),
-        payerAnswers: amlPayerSent?.answers ?? null,
-      })
-    : [];
-
-  const gwgDataContactIds = new Set(
-    (portalRepresentation?.representatives ?? []).flatMap((person) =>
-      person.has_data ? [person.id] : [],
-    ),
+  const draftAmlFields = draft?.amlEnhancedDueDiligence;
+  const draftFirstName = draft?.firstName ?? "";
+  const draftLastName = draft?.lastName ?? "";
+  const amlPepPersons = useMemo(
+    () =>
+      draftAmlFields
+        ? pepPersons({
+            fields: draftAmlFields,
+            patientName: `${draftFirstName} ${draftLastName}`,
+            patientAnswers: step1Portal.intake?.identification_hidden
+              ? null
+              : (step1Portal.intake?.identification ?? null),
+            representatives: portalRepresentation?.representatives ?? [],
+            thirdPartyPayer:
+              amlPayerDeclaration?.payer_kind === "third_party" &&
+              payingParent !== true,
+            payerName:
+              amlPayerSent?.answers.organisation_name?.trim() ||
+              [
+                amlPayerSent?.answers.first_name,
+                amlPayerSent?.answers.last_name,
+              ]
+                .filter(Boolean)
+                .join(" ") ||
+              amlPayerDeclaration?.organisation_name?.trim() ||
+              [amlPayerDeclaration?.first_name, amlPayerDeclaration?.last_name]
+                .filter(Boolean)
+                .join(" "),
+            payerAnswers: amlPayerSent?.answers ?? null,
+          })
+        : [],
+    [
+      amlPayerDeclaration,
+      amlPayerSent,
+      draftAmlFields,
+      draftFirstName,
+      draftLastName,
+      payingParent,
+      portalRepresentation?.representatives,
+      step1Portal.intake?.identification,
+      step1Portal.intake?.identification_hidden,
+    ],
   );
-  const gwgSheets = gwgSheetPlan({
-    minor:
-      identification.status?.minor ??
-      step1Portal.intake?.minor ??
-      (draft ? isMinor(draft.birthDate, new Date()) : false),
-    representatives: identification.status
-      ? identification.status.representatives
-      : (portalRepresentation?.representatives ?? [])
-          .filter((person) => person.slot !== null)
-          .map((person) => ({
-            id: person.id,
-            name: representativeName(person),
-          })),
-    actingPersons: adultActingPersons(portalRepresentation?.representatives).map(
-      (person) => ({
-        id: person.id,
-        name: representativeName(person),
-      }),
-    ),
-    payer: payer.data?.declaration,
-    payerSamePersonName: payerSamePerson(identification.status)?.name ?? null,
-    payerSamePersonUnknown: !identification.loaded,
-  });
 
-  const orderClientSignature = orderClientSignatureState(
-    commercialDocuments.single_order.filter(
-      (document) =>
-        Boolean(document.signed_at) ||
-        documentMatchesOrderTerms(
-          document.created_at,
-          order?.client_signature?.terms_changed_at,
+  const gwgDataContactIds = useMemo(
+    () =>
+      new Set(
+        (portalRepresentation?.representatives ?? []).flatMap((person) =>
+          person.has_data ? [person.id] : [],
         ),
-    ),
-    signedPatient,
+      ),
+    [portalRepresentation?.representatives],
   );
-  const payerSigningDocuments = documents.filter(
-    (item) =>
-      !item.file_deleted_at &&
-      item.has_stored_file !== false &&
-      PAYER_PACKAGE_TEMPLATE_ID_SET.has(item.generated_template_id ?? ""),
+  const gwgSheets = useMemo(
+    () =>
+      gwgSheetPlan({
+        minor:
+          identification.status?.minor ??
+          step1Portal.intake?.minor ??
+          draftIsMinor,
+        representatives: identification.status
+          ? identification.status.representatives
+          : (portalRepresentation?.representatives ?? [])
+              .filter((person) => person.slot !== null)
+              .map((person) => ({
+                id: person.id,
+                name: representativeName(person),
+              })),
+        actingPersons: adultActingPersons(
+          portalRepresentation?.representatives,
+        ).map((person) => ({
+          id: person.id,
+          name: representativeName(person),
+        })),
+        payer: amlPayerDeclaration,
+        payerSamePersonName:
+          payerSamePerson(identification.status)?.name ?? null,
+        payerSamePersonUnknown: !identification.loaded,
+      }),
+    [
+      amlPayerDeclaration,
+      draftIsMinor,
+      identification.loaded,
+      identification.status,
+      portalRepresentation?.representatives,
+      step1Portal.intake?.minor,
+    ],
   );
-  const serviceOptionValues = draft
-    ? Array.from(
-        new Set([
-          ...LEAD_WIZARD_SERVICE_OPTIONS,
-          ...initialServiceOptions,
-          ...draft.serviceNeeds,
-        ]),
-      )
-    : [];
+
+  const orderClientSignature = useMemo(
+    () =>
+      orderClientSignatureState(
+        commercialDocuments.single_order.filter(
+          (document) =>
+            Boolean(document.signed_at) ||
+            documentMatchesOrderTerms(
+              document.created_at,
+              order?.client_signature?.terms_changed_at,
+            ),
+        ),
+        signedPatient,
+      ),
+    [
+      commercialDocuments.single_order,
+      order?.client_signature?.terms_changed_at,
+      signedPatient,
+    ],
+  );
+  const payerSigningDocuments = useMemo(
+    () =>
+      documents.filter(
+        (item) =>
+          !item.file_deleted_at &&
+          item.has_stored_file !== false &&
+          PAYER_PACKAGE_TEMPLATE_ID_SET.has(item.generated_template_id ?? ""),
+      ),
+    [documents],
+  );
+  const draftServiceNeeds = draft?.serviceNeeds;
+  const serviceOptionValues = useMemo(
+    () =>
+      draftServiceNeeds
+        ? Array.from(
+            new Set([
+              ...LEAD_WIZARD_SERVICE_OPTIONS,
+              ...initialServiceOptions,
+              ...draftServiceNeeds,
+            ]),
+          )
+        : [],
+    [draftServiceNeeds, initialServiceOptions],
+  );
 
   return {
     costThresholdError,

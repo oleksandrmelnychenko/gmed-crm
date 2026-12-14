@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import {
   Baby,
   CircleAlert,
@@ -93,7 +93,6 @@ import {
 } from "../../model/lead-wizard-types";
 import {
   intakeAsksDiscoverySource,
-  isMinor,
   preferredLanguageOptions,
 } from "../../model/lead-wizard.model";
 import { useLeadLabels } from "../../model/leads-model";
@@ -255,8 +254,58 @@ export function StepClient({
   const { leadSourceLabel } = useLeadLabels();
   const clientVisibleNote = <ClientVisibleNote tx={tx} />;
 
-  const cabinetScanIds = new Set((step1Portal.intake?.identity_documents ?? []).map((file) => file.id));
-  const hasCabinetScan = [...cabinetScanIds].some((id) => !wizardDocuments.identity.some((document) => document.id === id));
+  const languageOptions = useMemo(
+    () => preferredLanguageOptions(LANGUAGE_OPTIONS, draft.language),
+    [draft.language],
+  );
+  const hasSelectedLanguage = useMemo(
+    () =>
+      !draft.language ||
+      languageOptions.some((item) => item.value === draft.language),
+    [draft.language, languageOptions],
+  );
+  const guardianContacts = useMemo(
+    () =>
+      draft.trustedContacts.filter((contact) =>
+        isParentOrGuardianRelation(contact.relation),
+      ),
+    [draft.trustedContacts],
+  );
+  const representativesById = useMemo(() => {
+    const map = new Map<string, LeadRepresentative>();
+    for (const person of portalRepresentation?.representatives ?? []) {
+      map.set(person.id, person);
+    }
+    return map;
+  }, [portalRepresentation?.representatives]);
+  const identityDocIds = useMemo(
+    () => new Set(wizardDocuments.identity.map((document) => document.id)),
+    [wizardDocuments.identity],
+  );
+  const hasCabinetScan = useMemo(
+    () =>
+      (step1Portal.intake?.identity_documents ?? []).some(
+        (file) => !identityDocIds.has(file.id),
+      ),
+    [identityDocIds, step1Portal.intake?.identity_documents],
+  );
+  const patientScanIds = useMemo(
+    () => wizardDocuments.identity.map((document) => document.id),
+    [wizardDocuments.identity],
+  );
+  const patientScanFiles = useMemo(
+    () =>
+      sortWizardDocumentsNewestFirst(wizardDocuments.identity)
+        .filter(
+          (document) =>
+            document.is_latest_version && !wizardDocumentIsArchived(document),
+        )
+        .map((document) => ({
+          id: document.id,
+          name: wizardDocumentFilename(document),
+        })),
+    [wizardDocuments.identity],
+  );
   const patientScans = (
     <WizardDocumentRows
       documents={wizardDocuments.identity}
@@ -705,8 +754,8 @@ export function StepClient({
             <Field label={tx("Предпочитаемый язык", "Bevorzugte Sprache")} portalField="primary_language" htmlFor={STEP1_CONTROL_IDS.language}>
               <NativeComboboxSelect id={STEP1_CONTROL_IDS.language} name="primary_language" value={draft.language} className={selectClass} onChange={(event) => onPatch("language", event.target.value)}>
                 <option value="">{tx("Выберите", "Auswählen")}</option>
-                {draft.language && !preferredLanguageOptions(LANGUAGE_OPTIONS, draft.language).some((item) => item.value === draft.language) ? <option value={draft.language}>{draft.language}</option> : null}
-                {preferredLanguageOptions(LANGUAGE_OPTIONS, draft.language).map((item) => <option key={item.value} value={item.value} data-search-text={`${item.value} ${languageLabel(item.value, "ru")} ${languageLabel(item.value, "de")} ${englishLanguageName(item.value)}`}>{languageLabel(item.value, lang)}</option>)}
+                {draft.language && !hasSelectedLanguage ? <option value={draft.language}>{draft.language}</option> : null}
+                {languageOptions.map((item) => <option key={item.value} value={item.value} data-search-text={`${item.value} ${languageLabel(item.value, "ru")} ${languageLabel(item.value, "de")} ${englishLanguageName(item.value)}`}>{languageLabel(item.value, lang)}</option>)}
               </NativeComboboxSelect>
             </Field>
             <Field
@@ -819,7 +868,7 @@ export function StepClient({
             </Field>
           </div>
         </Section>
-        {isMinor(draft.birthDate, new Date()) ? (
+        {draftIsMinor ? (
           <Section
             icon={UsersRound}
             title={tx("Родитель или законный представитель", "Elternteil oder gesetzlicher Vertreter")}
@@ -884,17 +933,16 @@ export function StepClient({
                   <span>{tx("Загружается статус опеки и представителей…", "Sorgerecht und Vertreter werden geladen…")}</span>
                 </div>
               )}
-              {draft.trustedContacts.filter((contact) => isParentOrGuardianRelation(contact.relation)).length === 0 ? (
+              {guardianContacts.length === 0 ? (
                 <EmptyCell>{tx("Представитель не указан", "Kein Vertreter angegeben")}</EmptyCell>
               ) : (
                 <ul className={cn("divide-y divide-border/70 rounded-lg", tokens.surface.card)}>
-                  {draft.trustedContacts
-                    .filter((contact) => isParentOrGuardianRelation(contact.relation))
-                    .map((contact) => {
+                  {guardianContacts.map((contact) => {
                       const chip = parentBillingRoleChip(parentBillingRoleOfContact(contact.id), tx);
+                      const representative = representativesById.get(contact.id);
                       const codes = normalizeCitizenships(
                         contact.representativeDetails?.citizenships
-                          ?? portalRepresentation?.representatives.find((person) => person.id === contact.id)?.citizenships
+                          ?? representative?.citizenships
                           ?? pendingCitizenshipsByContactId.get(contact.id)
                           ?? [],
                       );
@@ -907,7 +955,7 @@ export function StepClient({
                               {chip ? (
                                 <StatusChip tone="info" data-testid="trusted-contact-billing-role-chip">{chip}</StatusChip>
                               ) : null}
-                              {portalRepresentation?.representatives.some((person) => person.id === contact.id && person.slot === null) ? (
+                              {representative && representative.slot === null ? (
                                 <span className="text-amber-700 dark:text-amber-300" data-testid="trusted-contact-not-representing">
                                   {tx("Не представляет ребёнка", "Vertritt das Kind nicht")}
                                 </span>
@@ -1008,10 +1056,8 @@ export function StepClient({
                 lang={lang}
                 disabled={isBusy}
                 patientScans={patientScans}
-                patientScanIds={wizardDocuments.identity.map((document) => document.id)}
-                patientScanFiles={sortWizardDocumentsNewestFirst(wizardDocuments.identity)
-                  .filter((document) => document.is_latest_version && !wizardDocumentIsArchived(document))
-                  .map((document) => ({ id: document.id, name: wizardDocumentFilename(document) }))}
+                patientScanIds={patientScanIds}
+                patientScanFiles={patientScanFiles}
                 patientBirthDate={draft.birthDate || null}
                 patientScanConfirmed={readinessChecks.get("identity_document_verified") ?? null}
                 patientHolder={{

@@ -1,4 +1,13 @@
-import type { ComponentProps, Dispatch, RefObject, SetStateAction } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useMemo,
+  type ComponentProps,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from "react";
 import type { CalendarRef } from "@fullcalendar/react";
 
 import { useLang } from "@/lib/i18n";
@@ -24,14 +33,21 @@ import type {
   SchedulerQuickScope,
   StaffOption,
 } from "@/pages/appointments/model/types";
-import { AppointmentsPageChrome } from "@/pages/appointments/ui/scheduler/appointments-page-chrome";
+import { MemoizedAppointmentsPageChrome } from "@/pages/appointments/ui/scheduler/appointments-page-chrome";
 import { AppointmentsSchedulerSurface } from "@/pages/appointments/ui/scheduler/appointments-scheduler-surface";
 import type { DesktopCalendarSurface } from "@/pages/appointments/ui/scheduler/desktop-calendar-surface";
 import type { InterpreterMobileAgenda } from "@/pages/appointments/ui/scheduler/interpreter-mobile-agenda";
-import { OwnInterpreterBookingsPanel } from "@/pages/appointments/ui/sections/own-bookings-panel";
-import { OwnInterpreterReportsPanel } from "@/pages/appointments/ui/sections/own-reports-panel";
+import { MemoizedOwnInterpreterBookingsPanel } from "@/pages/appointments/ui/sections/own-bookings-panel";
 import type { QueueScheduleDraft } from "@/pages/appointments/ui/sheets/queue-sheet";
 import type { ProviderTaxonomyNode } from "@/pages/providers/model/types";
+
+const loadOwnInterpreterReportsPanel = () =>
+  import("@/pages/appointments/ui/sections/own-reports-panel");
+
+const LazyOwnInterpreterReportsPanel = lazy(async () => {
+  const mod = await loadOwnInterpreterReportsPanel();
+  return { default: mod.OwnInterpreterReportsPanel };
+});
 
 type DesktopCalendarSurfaceProps = ComponentProps<typeof DesktopCalendarSurface>;
 type MobileAgendaSections = ComponentProps<typeof InterpreterMobileAgenda>["sections"];
@@ -258,9 +274,30 @@ export function AppointmentsSchedulerView({
       ? `${appointmentText("appointments_queue")} (${appointmentRequests.length})`
       : appointmentText("appointments_queue");
 
+  const toolbarPatientOptions = useMemo(
+    () =>
+      patients.map((patient) => ({
+        id: patient.id,
+        label: `${patient.patient_id} · ${patientName(patient)}`,
+      })),
+    [patients],
+  );
+  const handleMobileSearchChange = useCallback(
+    (value: string) =>
+      setFilters((current) => ({
+        ...current,
+        search: value,
+      })),
+    [setFilters],
+  );
+  const handleOpenOwnReportAppointment = useCallback(
+    (appointmentId: string) => onOpenDetail(appointmentId, "clinical"),
+    [onOpenDetail],
+  );
+
   return (
     <div className="space-y-4">
-      <AppointmentsPageChrome
+      <MemoizedAppointmentsPageChrome
         title={t.appointments_title}
         createLabel={t.appointments_new}
         refreshTitle={appointmentText("appointments_refresh")}
@@ -308,19 +345,19 @@ export function AppointmentsSchedulerView({
         </div>
       ) : null}
 
-      <OwnInterpreterBookingsPanel
+      <MemoizedOwnInterpreterBookingsPanel
         onOpenAppointment={onOpenDetail}
         onChanged={onRefresh}
         reloadToken={appointments}
       />
 
       {reportsFocusActive ? (
-        <OwnInterpreterReportsPanel
-          reloadToken={`${appointmentsVersion}:${detailVersion}`}
-          onOpenAppointment={(appointmentId) =>
-            onOpenDetail(appointmentId, "clinical")
-          }
-        />
+        <Suspense fallback={null}>
+          <LazyOwnInterpreterReportsPanel
+            reloadToken={`${appointmentsVersion}:${detailVersion}`}
+            onOpenAppointment={handleOpenOwnReportAppointment}
+          />
+        </Suspense>
       ) : null}
 
       <AppointmentsSchedulerSurface
@@ -340,11 +377,7 @@ export function AppointmentsSchedulerView({
           mobileAgendaPendingCount,
           mobileAgendaWeekCount,
           searchValue: filters.search,
-          onSearchChange: (value) =>
-            setFilters((current) => ({
-              ...current,
-              search: value,
-            })),
+          onSearchChange: handleMobileSearchChange,
           todayScopeActive:
             filters.dateFrom === todayDate && filters.dateTo === todayDate,
           weekScopeActive:
@@ -446,10 +479,7 @@ export function AppointmentsSchedulerView({
           searchPlaceholder: t.common_search.replace(/[.…]+$/u, ""),
           patientFilterLabel: t.orders_patient,
           patientFilterValue: filters.patientId,
-          patientOptions: patients.map((patient) => ({
-            id: patient.id,
-            label: `${patient.patient_id} · ${patientName(patient)}`,
-          })),
+          patientOptions: toolbarPatientOptions,
           onPatientChange: onSearchPatientChange,
           queueLabel: queueCountLabel,
           onOpenFilters: onOpenFiltersModal,

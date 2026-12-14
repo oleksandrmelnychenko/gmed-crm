@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useRealtimeSubscription } from "@/lib/realtime";
 
 import { fetchLeadPayerDeclaration, saveLeadPayerDeclaration } from "../data/lead-payer-api";
+import { runWithErrorHandling } from "./async-runner";
 import {
   payerDeclarationPayload,
   type PayerDeclarationForm,
@@ -13,10 +14,16 @@ export function payerDeclarationChanged(change: unknown): boolean {
   return change === "payer" || change === "billing" || change === "enhanced_details";
 }
 
-export function useLeadPayerDeclaration(leadId: string | null | undefined, enabled = true) {
-  const [data, setData] = useState<PayerDeclarationResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+type PayerDeclarationState = {
+  leadId: string;
+  data: PayerDeclarationResponse | null;
+  loading: boolean;
+  error: unknown;
+};
+
+export function useLeadPayerDeclaration(leadId: string | null | undefined, enabled?: boolean) {
+  const isEnabled = enabled ?? true;
+  const [state, setState] = useState<PayerDeclarationState | null>(null);
   const requestRef = useRef(0);
   const activeLeadIdRef = useRef(leadId);
   useLayoutEffect(() => {
@@ -25,47 +32,91 @@ export function useLeadPayerDeclaration(leadId: string | null | undefined, enabl
 
   const reload = useCallback(async () => {
     if (activeLeadIdRef.current !== leadId) return null;
-    if (!leadId || !enabled) {
-      setData(null);
+    if (!leadId || !isEnabled) {
+      setState(null);
       return null;
     }
     const request = ++requestRef.current;
-    setLoading(true);
-    try {
-      const next = await fetchLeadPayerDeclaration(leadId);
-      if (request === requestRef.current && activeLeadIdRef.current === leadId) {
-        setData(next);
-        setError(null);
-      }
-      return next;
-    } catch (nextError) {
-      if (request === requestRef.current && activeLeadIdRef.current === leadId) setError(nextError);
-      return null;
-    } finally {
-      if (request === requestRef.current && activeLeadIdRef.current === leadId) setLoading(false);
-    }
-  }, [enabled, leadId]);
+    setState((current) =>
+      current && current.leadId === leadId
+        ? { ...current, loading: true }
+        : { leadId, data: null, loading: true, error: null },
+    );
+    return runWithErrorHandling(
+      async () => {
+        const next = await fetchLeadPayerDeclaration(leadId);
+        if (request === requestRef.current && activeLeadIdRef.current === leadId) {
+          setState({ leadId, data: next, loading: false, error: null });
+        }
+        return next;
+      },
+      (nextError) => {
+        if (request === requestRef.current && activeLeadIdRef.current === leadId) {
+          setState((current) => ({
+            leadId,
+            data: current?.leadId === leadId ? current.data : null,
+            loading: false,
+            error: nextError,
+          }));
+        }
+        return null;
+      },
+      () => {
+        if (request === requestRef.current && activeLeadIdRef.current === leadId) {
+          setState((current) =>
+            current && current.leadId === leadId && current.loading
+              ? { ...current, loading: false }
+              : current,
+          );
+        }
+      },
+    );
+  }, [isEnabled, leadId]);
 
   const save = useCallback(async (form: PayerDeclarationForm) => {
     if (!leadId) return null;
     const request = activeLeadIdRef.current === leadId ? ++requestRef.current : null;
     const next = await saveLeadPayerDeclaration(leadId, payerDeclarationPayload(form));
     if (request !== null && request === requestRef.current && activeLeadIdRef.current === leadId) {
-      setData(next);
-      setError(null);
+      setState({ leadId, data: next, loading: false, error: null });
     }
     return next;
   }, [leadId]);
 
   useEffect(() => {
-    setData(null);
-    void reload();
-  }, [reload]);
+    if (!leadId || !isEnabled) return;
+    const request = ++requestRef.current;
+    let active = true;
+    void fetchLeadPayerDeclaration(leadId)
+      .then((next) => {
+        if (active && request === requestRef.current && activeLeadIdRef.current === leadId) {
+          setState({ leadId, data: next, loading: false, error: null });
+        }
+      })
+      .catch((nextError: unknown) => {
+        if (active && request === requestRef.current && activeLeadIdRef.current === leadId) {
+          setState((current) => ({
+            leadId,
+            data: current?.leadId === leadId ? current.data : null,
+            loading: false,
+            error: nextError,
+          }));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isEnabled, leadId]);
 
   useRealtimeSubscription(["lead.portal_updated"], (event) => {
-    if (!enabled || !leadId || event.entity_id !== leadId) return;
+    if (!isEnabled || !leadId || event.entity_id !== leadId) return;
     if (payerDeclarationChanged(event.payload?.change)) void reload();
   });
+
+  const activeState = leadId && isEnabled && state?.leadId === leadId ? state : null;
+  const data = activeState?.data ?? null;
+  const loading = Boolean(leadId && isEnabled) && (activeState ? activeState.loading : true);
+  const error = activeState?.error ?? null;
 
   return { data, loading, error, reload, save };
 }

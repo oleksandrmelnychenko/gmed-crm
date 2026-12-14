@@ -141,9 +141,10 @@ function post(path: string) {
   return apiFetch<void>(path, { method: "POST" });
 }
 
-export function fetchProviders(path: string) {
+export function fetchProviders(path: string, signal?: AbortSignal) {
   return apiFetch<unknown>(path, {
     cacheTtlMs: PROVIDER_LOOKUP_CACHE_TTL_MS,
+    signal,
   }).then((rows) => {
     if (!Array.isArray(rows)) {
       throw new Error("Invalid providers response");
@@ -195,9 +196,9 @@ export function fetchInsuranceProviders(includeInactive = false) {
   );
 }
 
-export function fetchProviderTaxonomy(providerType?: ProviderType) {
+export function fetchProviderTaxonomy(providerType?: ProviderType, signal?: AbortSignal) {
   const query = providerType ? `?provider_type=${providerType}` : "";
-  return apiFetch<unknown>(`/providers/taxonomy${query}`).then((raw): ProviderTaxonomyResponse => {
+  return apiFetch<unknown>(`/providers/taxonomy${query}`, { signal }).then((raw): ProviderTaxonomyResponse => {
     if (Array.isArray(raw)) {
       const leaves = raw.map((item) => normalizeTaxonomyNode(item as ProviderTaxonomyNode));
       return { nodes: leaves, leaves };
@@ -235,8 +236,8 @@ export function fetchProviderStaffRoles(includeInactive = false) {
   return apiFetch<ProviderStaffRoleItem[]>(path);
 }
 
-export function fetchProviderDetail(id: string) {
-  return apiFetch<ProviderDetail>(`/providers/${id}`).then(normalizeProviderDetail);
+export function fetchProviderDetail(id: string, signal?: AbortSignal) {
+  return apiFetch<ProviderDetail>(`/providers/${id}`, { signal }).then(normalizeProviderDetail);
 }
 
 export function createProvider(payload: JsonPayload) {

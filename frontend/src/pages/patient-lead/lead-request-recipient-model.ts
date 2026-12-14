@@ -58,6 +58,8 @@ export const RECIPIENT_FIELDS: readonly RecipientField[] = [
   "payment_reason",
 ];
 
+const RECIPIENT_FIELD_SET: ReadonlySet<string> = new Set(RECIPIENT_FIELDS);
+const RECIPIENT_DRAFT_FIELDS: readonly (keyof RecipientDraft)[] = ["recipient", "is_payer", ...RECIPIENT_FIELDS];
 const MULTILINE: ReadonlySet<RecipientField> = new Set(["payment_reason"]);
 
 export function draftFromRecipient(billing: LeadRequestBilling | null | undefined): RecipientDraft {
@@ -101,7 +103,7 @@ export function recipientPatch(
   rejected: Partial<Record<keyof RecipientDraft, string>> = {},
 ): RecipientPatch {
   const patch: RecipientPatch = {};
-  for (const field of ["recipient", "is_payer", ...RECIPIENT_FIELDS] as const) {
+  for (const field of RECIPIENT_DRAFT_FIELDS) {
     const next = recipientValue(field, draft);
     if (next === recipientValue(field, saved) || rejected[field] === next) continue;
     if (field === "recipient") patch.invoice_recipient = next;
@@ -125,8 +127,8 @@ export function recipientFieldOf(key: string): keyof RecipientDraft | null {
   if (key === "invoice_recipient") return "recipient";
   if (key === "invoice_recipient_is_payer") return "is_payer";
   if (!key.startsWith("recipient_")) return null;
-  const field = key.slice("recipient_".length) as RecipientField;
-  return RECIPIENT_FIELDS.includes(field) ? field : null;
+  const field = key.slice("recipient_".length);
+  return RECIPIENT_FIELD_SET.has(field) ? (field as RecipientField) : null;
 }
 
 function withoutParty(draft: RecipientDraft): RecipientDraft {
@@ -366,6 +368,8 @@ export const RECIPIENT_SUBMIT_FIELDS: RecipientSubmitField[] = [
   "invoice_recipient_is_payer",
 ];
 
+const RECIPIENT_SUBMIT_FIELD_SET: ReadonlySet<string> = new Set(RECIPIENT_SUBMIT_FIELDS);
+
 export function isRecipientField(field: string): field is RecipientSubmitField {
-  return (RECIPIENT_SUBMIT_FIELDS as readonly string[]).includes(field);
+  return RECIPIENT_SUBMIT_FIELD_SET.has(field);
 }

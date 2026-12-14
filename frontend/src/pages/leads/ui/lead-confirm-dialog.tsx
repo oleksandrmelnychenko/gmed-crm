@@ -19,8 +19,8 @@ export function LeadConfirmDialog({
   confirmLabel,
   secondaryLabel,
   cancelLabel,
-  destructive = false,
-  busy = false,
+  destructive: destructiveProp,
+  busy: busyProp,
   testId,
   onConfirm,
   onSecondary,
@@ -39,6 +39,9 @@ export function LeadConfirmDialog({
   onSecondary?: () => void;
   onCancel: () => void;
 }) {
+  if (!open) return null;
+  const destructive = destructiveProp ?? false;
+  const busy = busyProp ?? false;
   return (
     <Dialog
       open={open}

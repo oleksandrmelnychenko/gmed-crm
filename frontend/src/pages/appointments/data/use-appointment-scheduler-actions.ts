@@ -5,6 +5,7 @@ import {
   updateAppointmentSchedule,
   updateAppointmentStatus,
 } from "@/pages/appointments/data/appointment-mutations";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
 import {
   billingReversalRequestFromError,
@@ -75,61 +76,67 @@ export function useAppointmentSchedulerActions({
       }
       const startDate = info.event.start;
 
-      try {
-        const slot = rescheduledAppointmentSlot(source, {
-          start: startDate,
-          end: info.event.end,
-          allDay: info.event.allDay,
-        });
-        const nextDate = slot.date;
-        const nextTimeStart = slot.timeStart;
-        const nextTimeEnd = slot.timeEnd;
-        const nextEndDate = slot.endDate || null;
-        const localWarnings = buildLocalScheduleWarnings(
-          appointments,
-          {
+      await runWithErrorHandling(
+        async () => {
+          const slot = rescheduledAppointmentSlot(source, {
+            start: startDate,
+            end: info.event.end,
+            allDay: info.event.allDay,
+          });
+          const nextDate = slot.date;
+          const nextTimeStart = slot.timeStart;
+          const nextTimeEnd = slot.timeEnd;
+          const nextEndDate = slot.endDate || null;
+          const localWarnings = buildLocalScheduleWarnings(
+            appointments,
+            {
+              appointmentId: source.id,
+              date: nextDate,
+              timeStart: nextTimeStart,
+              timeEnd: nextTimeEnd,
+              endDate: nextEndDate,
+              ownerUserId: source.owner_user_id,
+              providerId: source.provider_id,
+              doctorId: source.doctor_id,
+            },
+            dictionary,
+          );
+          const result = await updateAppointmentSchedule({
             appointmentId: source.id,
-            date: nextDate,
-            timeStart: nextTimeStart,
-            timeEnd: nextTimeEnd,
-            endDate: nextEndDate,
-            ownerUserId: source.owner_user_id,
+            appointmentType: source.type,
             providerId: source.provider_id,
             doctorId: source.doctor_id,
-          },
-          dictionary,
-        );
-        const result = await updateAppointmentSchedule({
-          appointmentId: source.id,
-          appointmentType: source.type,
-          providerId: source.provider_id,
-          doctorId: source.doctor_id,
-          ownerUserId: source.owner_user_id,
-          interpreterId: source.interpreter_id,
-          title: source.title,
-          date: nextDate,
-          endDate: nextEndDate,
-          timeStart: nextTimeStart || null,
-          timeEnd: nextTimeEnd || null,
-          location: source.location,
-          skipMedicalProviderBinding:
-            source.type === "medical" && !source.provider_id,
-        });
-        onNotice(buildScheduleNotice(result.conflicts, localWarnings));
-        onRefreshAppointments();
-        if (selectedId === source.id) onRefreshDetail();
-      } catch (error) {
-        info.revert();
-        onAppointmentsError(
-          formatScheduleConflictError(error, dictionary.common_failed_update),
-        );
-      }
+            ownerUserId: source.owner_user_id,
+            interpreterId: source.interpreter_id,
+            title: source.title,
+            date: nextDate,
+            endDate: nextEndDate,
+            timeStart: nextTimeStart || null,
+            timeEnd: nextTimeEnd || null,
+            location: source.location,
+            skipMedicalProviderBinding:
+              source.type === "medical" && !source.provider_id,
+          });
+          onNotice(buildScheduleNotice(result.conflicts, localWarnings));
+          onRefreshAppointments();
+          if (selectedId === source.id) onRefreshDetail();
+        },
+        (error) => {
+          info.revert();
+          onAppointmentsError(
+            formatScheduleConflictError(error, dictionary.common_failed_update),
+          );
+        },
+      );
     },
     [
       appointments,
       appointmentsIndex,
+      buildLocalScheduleWarnings,
+      buildScheduleNotice,
       canEditSchedule,
       dictionary,
+      formatScheduleConflictError,
       onAppointmentsError,
       onNotice,
       onRefreshAppointments,
@@ -146,38 +153,49 @@ export function useAppointmentSchedulerActions({
     ) => {
       onDismissQuickActionMenu();
       setActionBusy(statusActionKey(appointmentId, status, recurrenceScope));
-      try {
-        await updateAppointmentStatus(appointmentId, status, recurrenceScope);
-        onRefreshAppointments();
-        if (selectedId === appointmentId) {
-          onRefreshDetail();
-        }
-      } catch (error) {
-        const reversal =
-          status === "cancelled"
-            ? billingReversalRequestFromError(error, appointmentId, recurrenceScope, () => {
-                onRefreshAppointments();
-                if (selectedId === appointmentId) onRefreshDetail();
-              })
-            : null;
-        if (reversal) {
-          requestAppointmentBillingReversal(reversal);
-          return;
-        }
-        const message = formatScheduleConflictError(
-          error,
-          appointmentText("appointments_failed_to_change_status"),
-        );
-        if (selectedId === appointmentId) {
-          onDetailError(message);
-        } else {
-          onAppointmentsError(message);
-        }
-      } finally {
-        setActionBusy("");
-      }
+      await runWithErrorHandling(
+        async () => {
+          await updateAppointmentStatus(appointmentId, status, recurrenceScope);
+          onRefreshAppointments();
+          if (selectedId === appointmentId) {
+            onRefreshDetail();
+          }
+        },
+        (error) => {
+          const reversal =
+            status === "cancelled"
+              ? billingReversalRequestFromError(
+                  error,
+                  appointmentId,
+                  recurrenceScope,
+                  () => {
+                    onRefreshAppointments();
+                    if (selectedId === appointmentId) onRefreshDetail();
+                  },
+                )
+              : null;
+          if (reversal) {
+            requestAppointmentBillingReversal(reversal);
+            return;
+          }
+          const message = formatScheduleConflictError(
+            error,
+            appointmentText("appointments_failed_to_change_status"),
+          );
+          if (selectedId === appointmentId) {
+            onDetailError(message);
+          } else {
+            onAppointmentsError(message);
+          }
+        },
+        () => {
+          setActionBusy("");
+        },
+      );
     },
     [
+      appointmentText,
+      formatScheduleConflictError,
       onAppointmentsError,
       onDetailError,
       onDismissQuickActionMenu,

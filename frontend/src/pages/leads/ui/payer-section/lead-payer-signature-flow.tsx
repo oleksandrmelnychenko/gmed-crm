@@ -21,6 +21,7 @@ import type { DocumentItem } from "@/pages/documents/model/types";
 import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
 import { SignatureProgressChips } from "@/pages/documents/ui/signature-progress-chips";
 
+import { runWithErrorHandling } from "../../model/async-runner";
 import type { LeadPayerPackageState, PayerPackageDocument } from "../../data/lead-payer-package-api";
 import {
   payerReasonLabel,
@@ -79,6 +80,8 @@ function standaloneCostCoverageDocument(
   };
 }
 
+const EMPTY_DEMO_CHECKS: readonly string[] = [];
+
 export function LeadPayerSignatureFlow({
   leadId,
   status,
@@ -91,8 +94,8 @@ export function LeadPayerSignatureFlow({
   errorText,
   payerPackage,
   signatureDocumentId,
-  demoChecks = [],
-  sequenceHidden = false,
+  demoChecks: demoChecksProp,
+  sequenceHidden: sequenceHiddenProp,
 }: {
   leadId: string;
   status: PayerDeclarationStatus | null;
@@ -108,6 +111,8 @@ export function LeadPayerSignatureFlow({
   demoChecks?: readonly string[];
   sequenceHidden?: boolean;
 }) {
+  const demoChecks = demoChecksProp ?? EMPTY_DEMO_CHECKS;
+  const sequenceHidden = sequenceHiddenProp ?? false;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const packageController = useLeadPayerPackage(leadId, Boolean(payerPackage), payerPackage?.onChanged, payerPackage?.refreshKey);
@@ -140,26 +145,30 @@ export function LeadPayerSignatureFlow({
     if (!orderId) return;
     setBusy(true);
     setError("");
-    try {
-      await generateDocument({
-        template_id: "cost_coverage_declaration",
-        lead_id: leadId,
-        order_id: orderId,
-        replace_document_id: sortWizardDocumentsNewestFirst(documents)
-          .find((document) => document.is_latest_version)?.id,
-        language: "de",
-        document_language: "de",
-        document_direction: "outgoing",
-        document_variant: "original",
-        access_category: "financial",
-        status: "active",
-      });
-      onChanged();
-    } catch (nextError) {
-      setError(errorText(nextError));
-    } finally {
-      setBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await generateDocument({
+          template_id: "cost_coverage_declaration",
+          lead_id: leadId,
+          order_id: orderId,
+          replace_document_id: sortWizardDocumentsNewestFirst(documents)
+            .find((document) => document.is_latest_version)?.id,
+          language: "de",
+          document_language: "de",
+          document_direction: "outgoing",
+          document_variant: "original",
+          access_category: "financial",
+          status: "active",
+        });
+        onChanged();
+      },
+      (nextError) => {
+        setError(errorText(nextError));
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   if (sequenceHidden && !required && !packagePanelShown && !(payerPackage?.panel && packageController.error) && !error) return null;
@@ -260,15 +269,15 @@ export function LeadPayerSignatureFlow({
           </p>
         ) : null}
         {!sequenceHidden && status && !status.agency_signed_order && agencyBlocking.length > 0 ? (
-          <StatusChip tone="warning" className="w-fit max-w-full items-start rounded-lg px-2.5 py-1.5">
+          <div className="inline-flex w-fit max-w-full items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium leading-5 text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200 [&>svg]:size-3.5 [&>svg]:shrink-0">
             <CircleAlert aria-hidden="true" className="mt-0.5" />
-            <span className="min-w-0">
+            <div className="min-w-0">
               <span className="block font-semibold">{signatureEvidenceShown
                 ? tx("Для юридического подтверждения заказа:", "Für die rechtswirksame Bestätigung des Auftrags:")
                 : tx("GMED сможет подписать, когда:", "GMED kann unterschreiben, sobald:")}</span>
-              <span role="list" className="mt-1 block space-y-0.5">
+              <ul className="mt-1 space-y-0.5">
                 {agencyBlocking.map((code) => (
-                  <span role="listitem" key={code} className="flex items-start gap-1.5">
+                  <li key={code} className="flex items-start gap-1.5">
                     <span aria-hidden="true">·</span>
                     <span>{signatureEvidenceShown && code === "client_order_signature_missing"
                       ? summary?.test_mode
@@ -277,11 +286,11 @@ export function LeadPayerSignatureFlow({
                       : operationalProgress && code === "cost_assumption_unsigned"
                         ? tx("Юридический статус заявления о принятии расходов ещё не подтверждён", "Die rechtswirksame Kostenübernahmeerklärung ist noch nicht bestätigt")
                         : payerReasonLabel(code, tx)}</span>
-                  </span>
+                  </li>
                 ))}
-              </span>
-            </span>
-          </StatusChip>
+              </ul>
+            </div>
+          </div>
         ) : null}
         {error ? <Banner tone="error">{error}</Banner> : null}
       </Section>

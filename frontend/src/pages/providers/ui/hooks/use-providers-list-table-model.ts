@@ -14,6 +14,7 @@ type UseProvidersListTableModelArgs = {
   deferredSearch: string;
   filterPredicates?: readonly FilterPredicate[];
   frozenColumns?: readonly string[];
+  includeColumns?: boolean;
   lang: "de" | "ru";
   onToggleProviderCollapsed?: (providerId: string) => void;
   providers: ProviderSummary[];
@@ -87,6 +88,8 @@ type BuildProviderTreeRowsArgs = {
 const EMPTY_PROVIDER_ID_SET: ReadonlySet<string> = new Set();
 const EMPTY_STRING_LIST: readonly string[] = [];
 const EMPTY_FILTER_PREDICATES: readonly FilterPredicate[] = [];
+const EMPTY_PROVIDERS: readonly ProviderSummary[] = [];
+const EMPTY_COLUMNS: ColumnDef<ProviderSummary>[] = [];
 
 export function buildProviderTreeRows({
   accessors,
@@ -194,22 +197,24 @@ export function buildProviderTreeRows({
   return { rows, treeMetaById };
 }
 
-export function useProvidersListTableModel({
-  collapsedProviderIds = EMPTY_PROVIDER_ID_SET,
-  deferredSearch,
-  filterPredicates = EMPTY_FILTER_PREDICATES,
-  frozenColumns = EMPTY_STRING_LIST,
-  lang,
-  onToggleProviderCollapsed,
-  providers,
-  sortStack,
-  tr,
-}: UseProvidersListTableModelArgs) {
+export function useProvidersListTableModel(args: UseProvidersListTableModelArgs) {
+  const {
+    deferredSearch,
+    lang,
+    onToggleProviderCollapsed,
+    providers,
+    sortStack,
+    tr,
+  } = args;
+  const collapsedProviderIds = args.collapsedProviderIds ?? EMPTY_PROVIDER_ID_SET;
+  const filterPredicates = args.filterPredicates ?? EMPTY_FILTER_PREDICATES;
+  const frozenColumns = args.frozenColumns ?? EMPTY_STRING_LIST;
+  const includeColumns = args.includeColumns ?? true;
   const metrics = useMemo(() => summarizeProviderMetrics(providers), [providers]);
 
   const accessorColumns = useMemo(
-    () => buildProviderColumns(tr, providers, { lang }),
-    [lang, providers, tr],
+    () => buildProviderColumns(tr, EMPTY_PROVIDERS, { lang }),
+    [lang, tr],
   );
 
   const accessors = useMemo(() => {
@@ -229,41 +234,63 @@ export function useProvidersListTableModel({
     [accessorColumns],
   );
 
-  const treeRowsResult = useMemo(() => {
-    const filtered = applyFilters(providers, filterPredicates, { accessors });
-    const searched = deferredSearch.trim()
-      ? searchWithIndex(buildSearchIndex(filtered, { fields: searchAccessors }), deferredSearch)
-      : filtered;
+  const filteredProviders = useMemo(
+    () =>
+      filterPredicates.length > 0
+        ? applyFilters(providers, filterPredicates, { accessors })
+        : providers,
+    [accessors, filterPredicates, providers],
+  );
 
-    return buildProviderTreeRows({
+  const trimmedSearch = deferredSearch.trim();
+  const hasSearchQuery = trimmedSearch.length > 0;
+
+  const searchIndex = useMemo(
+    () =>
+      hasSearchQuery ? buildSearchIndex(filteredProviders, { fields: searchAccessors }) : null,
+    [filteredProviders, hasSearchQuery, searchAccessors],
+  );
+
+  const matchedProviders = useMemo(
+    () => (searchIndex && trimmedSearch ? searchWithIndex(searchIndex, trimmedSearch) : filteredProviders),
+    [filteredProviders, searchIndex, trimmedSearch],
+  );
+
+  const treeRowsResult = useMemo(
+    () =>
+      buildProviderTreeRows({
+        accessors,
+        collapsedProviderIds,
+        hasActiveTableQuery: filterPredicates.length > 0 || hasSearchQuery,
+        matchedProviders,
+        providers,
+        sortStack,
+      }),
+    [
       accessors,
       collapsedProviderIds,
-      hasActiveTableQuery: filterPredicates.length > 0 || deferredSearch.trim() !== "",
-      matchedProviders: searched,
+      filterPredicates.length,
+      hasSearchQuery,
+      matchedProviders,
       providers,
       sortStack,
-    });
-  }, [
-    accessors,
-    collapsedProviderIds,
-    deferredSearch,
-    filterPredicates,
-    providers,
-    searchAccessors,
-    sortStack,
-  ]);
+    ],
+  );
 
   const baseColumns = useMemo(
     () =>
-      buildProviderColumns(tr, providers, {
-        lang,
-        onToggleProviderCollapsed,
-        treeMetaById: treeRowsResult.treeMetaById,
-      }),
-    [lang, onToggleProviderCollapsed, providers, tr, treeRowsResult.treeMetaById],
+      includeColumns
+        ? buildProviderColumns(tr, providers, {
+            lang,
+            onToggleProviderCollapsed,
+            treeMetaById: treeRowsResult.treeMetaById,
+          })
+        : EMPTY_COLUMNS,
+    [includeColumns, lang, onToggleProviderCollapsed, providers, tr, treeRowsResult.treeMetaById],
   );
 
   const columns = useMemo(() => {
+    if (!includeColumns || baseColumns.length === 0) return EMPTY_COLUMNS;
     const frozenSet = new Set(frozenColumns);
     return baseColumns.map((column) => {
       const nextPinned: ColumnDef<ProviderSummary>["pinned"] = frozenSet.has(column.id)
@@ -274,7 +301,7 @@ export function useProvidersListTableModel({
       if (column.pinned === nextPinned) return column;
       return { ...column, pinned: nextPinned };
     });
-  }, [baseColumns, frozenColumns]);
+  }, [baseColumns, frozenColumns, includeColumns]);
 
   return {
     columns,

@@ -14,8 +14,10 @@ export const PAYMENT_METHODS = ["bank_transfer", "card", "cash"] as const satisf
 
 export const REMOVED_PAYMENT_METHODS = ["crypto", "other"] as const satisfies readonly PaymentMethod[];
 
+const REMOVED_PAYMENT_METHOD_SET: ReadonlySet<string> = new Set(REMOVED_PAYMENT_METHODS);
+
 export function isRemovedPaymentMethod(method: string): method is (typeof REMOVED_PAYMENT_METHODS)[number] {
-  return (REMOVED_PAYMENT_METHODS as readonly string[]).includes(method);
+  return REMOVED_PAYMENT_METHOD_SET.has(method);
 }
 
 export type BillingDraft = {
@@ -56,13 +58,18 @@ export const BILLING_FIELDS: BillingField[] = [
   "via_third_party_details",
 ];
 
+const BILLING_FIELD_SET: ReadonlySet<string> = new Set(BILLING_FIELDS);
+
 export const INVOICE_FIELDS: readonly BillingField[] = BILLING_FIELDS.slice(0, 8);
 
 export const PAYMENT_ROUTE_FIELDS: readonly BillingField[] = BILLING_FIELDS.slice(8);
+const PAYMENT_ROUTE_FIELD_SET: ReadonlySet<BillingField> = new Set(PAYMENT_ROUTE_FIELDS);
 
 const INVOICE_ADDRESS_FIELDS: readonly BillingField[] = ["invoice_name", "invoice_address_supplement", "invoice_street", "invoice_zip", "invoice_city", "invoice_country"];
+const INVOICE_ADDRESS_FIELD_SET: ReadonlySet<BillingField> = new Set(INVOICE_ADDRESS_FIELDS);
 
 const ACCOUNT_FIELDS: readonly BillingField[] = ["account_country", "account_holder", "bank_name"];
+const ACCOUNT_FIELD_SET: ReadonlySet<BillingField> = new Set(ACCOUNT_FIELDS);
 
 const MULTILINE_FIELDS: ReadonlySet<BillingField> = new Set(["via_third_party_details"]);
 
@@ -100,12 +107,12 @@ export type BillingContext = {
 };
 
 export function asksBillingField(field: BillingField, draft: BillingDraft, context: BillingContext): boolean {
-  if (INVOICE_ADDRESS_FIELDS.includes(field)) return draft.invoice_to === "other";
+  if (INVOICE_ADDRESS_FIELD_SET.has(field)) return draft.invoice_to === "other";
   if (field === "invoice_email") return draft.invoice_to === "self" || draft.invoice_to === "other";
   if (field === "invoice_to") return true;
   if (!asksPaymentRoute(context.routeBy)) return false;
   if (field === "payment_method_details") return draft.payment_method === "other";
-  if (ACCOUNT_FIELDS.includes(field)) return asksAccount(draft.payment_method);
+  if (ACCOUNT_FIELD_SET.has(field)) return asksAccount(draft.payment_method);
   if (field === "via_third_party_details") return draft.via_third_party === "yes";
   return true;
 }
@@ -159,8 +166,9 @@ export function billingPatch(
   rejected: RejectedBilling = {},
 ): BillingPatch {
   const patch: BillingPatch = {};
+  const includeRoute = asksPaymentRoute(routeBy);
   for (const field of BILLING_FIELDS) {
-    if (PAYMENT_ROUTE_FIELDS.includes(field) && !asksPaymentRoute(routeBy)) continue;
+    if (!includeRoute && PAYMENT_ROUTE_FIELD_SET.has(field)) continue;
     const next = billingValue(field, draft);
     if (next === billingValue(field, saved)) continue;
     if (rejected[field] === next) continue;
@@ -171,7 +179,7 @@ export function billingPatch(
 }
 
 export function withRejectedBilling(rejected: RejectedBilling, field: string, draft: BillingDraft): RejectedBilling | null {
-  if (!BILLING_FIELDS.includes(field as BillingField)) return null;
+  if (!BILLING_FIELD_SET.has(field)) return null;
   const key = field as BillingField;
   return { ...rejected, [key]: billingValue(key, draft) };
 }
@@ -235,7 +243,7 @@ export const BILLING_SUBMIT_FIELDS: BillingSubmitField[] = [
 ];
 
 export function isBillingField(field: string): field is BillingField {
-  return BILLING_FIELDS.includes(field as BillingField);
+  return BILLING_FIELD_SET.has(field);
 }
 
 export const VIA_THIRD_PARTY_KINDS = ["person", "psp"] as const;

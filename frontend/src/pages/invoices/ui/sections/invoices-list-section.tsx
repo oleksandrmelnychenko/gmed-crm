@@ -1,4 +1,4 @@
-import { startTransition, type SetStateAction } from "react";
+import { useMemo, type SetStateAction } from "react";
 import { FileOutput, PencilLine, Plus, RefreshCw, Search, X } from "lucide-react";
 
 import { DataTablePager } from "@/components/data-table/data-table-pager";
@@ -123,261 +123,268 @@ export function InvoicesListSection({
   onOpenCreate,
 }: InvoicesListSectionProps) {
   const { t, lang } = useLang();
-  const invoiceColumnGroups = buildInvoiceColumnGroups(t);
+  const invoiceColumnGroups = useMemo(() => buildInvoiceColumnGroups(t), [t]);
   const invoiceStatusLabel = (status: string) => getInvoiceStatusLabel(status, t);
   const invoiceTypeLabel = (invoiceType: string) => getInvoiceTypeLabel(invoiceType, t);
 
-  const invoiceTableColumns: ColumnDef<InvoiceItem>[] = [
-    {
-      id: "invoice_number",
-      label: t.invoices_number,
-      accessor: (row) => invoiceDisplayNumber(row, t.revenue_invoices_draft_number),
-      filterType: "text",
-      group: "identity",
-      sortable: true,
-      searchable: true,
-      required: true,
-      pinned: "left",
-      width: 180,
-      render: (row) =>
-        row.invoice_number ? (
-          <span className="font-mono text-xs tracking-[0.14em] text-foreground">
-            {row.invoice_number}
-          </span>
-        ) : (
-          <StatusChip className="w-fit">
-            <PencilLine aria-hidden="true" className="size-3" />
-            {t.revenue_invoices_draft_number}
-          </StatusChip>
-        ),
-    },
-    {
-      id: "issued_at",
-      label: t.invoices_issued_at,
-      accessor: (row) => row.issued_at,
-      filterType: "date",
-      group: "audit",
-      sortable: true,
-      width: 150,
-      render: (row) => formatDateTime(invoiceIssuedAt(row), locale, t.common_not_set),
-    },
-    {
-      id: "patient_name",
-      label: lang === "de" ? "Patient / Empfänger" : "Пациент / получатель",
-      accessor: (row) => invoiceSubjectName(row, ""),
-      filterType: "text",
-      group: "identity",
-      sortable: true,
-      searchable: true,
-      required: true,
-      pinned: "left",
-      width: 240,
-      render: (row) => {
-        const subject = invoiceSubjectName(row, t.common_not_set);
-        const counterparty = isCounterpartyInvoice(row);
-        const entityBadge = counterparty
-          ? recipientEntityTypeLabel(
-              row.recipient_entity_type ?? row.recipient?.entity_type ?? "custom",
-              lang === "de" ? "de" : "ru",
-            )
-          : null;
-        return (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono text-xs text-foreground">{subject}</span>
-            {entityBadge ? (
-              <Badge variant="outline" className="rounded-full px-1.5 py-0 text-[10px] font-normal">
-                {entityBadge}
-              </Badge>
-            ) : null}
-          </div>
-        );
+  const invoiceTableColumns = useMemo<ColumnDef<InvoiceItem>[]>(() => {
+    const statusLabel = (status: string) => getInvoiceStatusLabel(status, t);
+    const typeLabel = (invoiceType: string) => getInvoiceTypeLabel(invoiceType, t);
+    return [
+      {
+        id: "invoice_number",
+        label: t.invoices_number,
+        accessor: (row) => invoiceDisplayNumber(row, t.revenue_invoices_draft_number),
+        filterType: "text",
+        group: "identity",
+        sortable: true,
+        searchable: true,
+        required: true,
+        pinned: "left",
+        width: 180,
+        render: (row) =>
+          row.invoice_number ? (
+            <span className="font-mono text-xs tracking-[0.14em] text-foreground">
+              {row.invoice_number}
+            </span>
+          ) : (
+            <StatusChip className="w-fit">
+              <PencilLine aria-hidden="true" className="size-3" />
+              {t.revenue_invoices_draft_number}
+            </StatusChip>
+          ),
       },
-    },
-    {
-      id: "recipient_name",
-      label: text.payerRole,
-      accessor: (row) =>
-        isCounterpartyInvoice(row) || row.recipient?.is_payer
-          ? (row.recipient?.name ?? invoiceSubjectName(row, ""))
-          : "",
-      filterType: "text",
-      group: "identity",
-      sortable: true,
-      searchable: true,
-      width: 200,
-      render: (row) =>
-        isCounterpartyInvoice(row) || row.recipient?.is_payer ? (
-          <span className="text-xs text-foreground">
-            {row.recipient?.name || invoiceSubjectName(row, t.common_not_set)}
-          </span>
-        ) : (
-          <span className="text-xs text-muted-foreground">{t.invoices_patient}</span>
+      {
+        id: "issued_at",
+        label: t.invoices_issued_at,
+        accessor: (row) => row.issued_at,
+        filterType: "date",
+        group: "audit",
+        sortable: true,
+        width: 150,
+        render: (row) => formatDateTime(invoiceIssuedAt(row), locale, t.common_not_set),
+      },
+      {
+        id: "patient_name",
+        label: lang === "de" ? "Patient / Empfänger" : "Пациент / получатель",
+        accessor: (row) => invoiceSubjectName(row, ""),
+        filterType: "text",
+        group: "identity",
+        sortable: true,
+        searchable: true,
+        required: true,
+        pinned: "left",
+        width: 240,
+        render: (row) => {
+          const subject = invoiceSubjectName(row, t.common_not_set);
+          const counterparty = isCounterpartyInvoice(row);
+          const entityBadge = counterparty
+            ? recipientEntityTypeLabel(
+                row.recipient_entity_type ?? row.recipient?.entity_type ?? "custom",
+                lang === "de" ? "de" : "ru",
+              )
+            : null;
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-xs text-foreground">{subject}</span>
+              {entityBadge ? (
+                <Badge variant="outline" className="rounded-full px-1.5 py-0 text-[10px] font-normal">
+                  {entityBadge}
+                </Badge>
+              ) : null}
+            </div>
+          );
+        },
+      },
+      {
+        id: "recipient_name",
+        label: text.payerRole,
+        accessor: (row) =>
+          isCounterpartyInvoice(row) || row.recipient?.is_payer
+            ? (row.recipient?.name ?? invoiceSubjectName(row, ""))
+            : "",
+        filterType: "text",
+        group: "identity",
+        sortable: true,
+        searchable: true,
+        width: 200,
+        render: (row) =>
+          isCounterpartyInvoice(row) || row.recipient?.is_payer ? (
+            <span className="text-xs text-foreground">
+              {row.recipient?.name || invoiceSubjectName(row, t.common_not_set)}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">{t.invoices_patient}</span>
+          ),
+      },
+      {
+        id: "patient_pid",
+        label: t.revenue_common_patient_id,
+        accessor: (row) => row.patient_pid ?? "",
+        sortable: true,
+        width: 130,
+        render: (row) => (
+          <span className="text-xs text-foreground">{row.patient_pid || t.common_not_set}</span>
         ),
-    },
-    {
-      id: "patient_pid",
-      label: t.revenue_common_patient_id,
-      accessor: (row) => row.patient_pid ?? "",
-      sortable: true,
-      width: 130,
-      render: (row) => (
-        <span className="text-xs text-foreground">{row.patient_pid || t.common_not_set}</span>
-      ),
-    },
-    {
-      id: "order_number",
-      label: t.orders_title,
-      accessor: (row) => row.order_number ?? row.related_order_number,
-      filterType: "text",
-      group: "context",
-      sortable: true,
-      searchable: true,
-      width: 180,
-      render: (row) =>
-        row.order_number ??
-        row.related_order_number ?? <StatusBadge tone="neutral">{text.noOrder}</StatusBadge>,
-    },
-    {
-      id: "quote_number",
-      label: text.createQuoteSection,
-      accessor: (row) => invoiceDisplayQuoteNumber(row) ?? "",
-      filterType: "text",
-      group: "context",
-      sortable: true,
-      searchable: true,
-      width: 160,
-      render: (row) => invoiceDisplayQuoteNumber(row) ?? t.common_not_set,
-    },
-    {
-      id: "invoice_type",
-      label: t.invoices_type,
-      accessor: (row) => row.invoice_type,
-      filterType: "enum",
-      filterOptions: INVOICE_TYPES.map((invoiceType) => ({
-        value: invoiceType,
-        label: invoiceTypeLabel(invoiceType),
-      })),
-      group: "status",
-      sortable: true,
-      width: 140,
-      render: (row) => (
-        <StatusBadge tone={invoiceTypeTone(row.invoice_type)}>
-          {invoiceTypeLabel(row.invoice_type)}
-        </StatusBadge>
-      ),
-    },
-    {
-      id: "status",
-      label: t.invoices_status,
-      accessor: (row) => invoiceDisplayStatus(row),
-      filterType: "enum",
-      filterOptions: INVOICE_FILTER_STATUSES.map((status) => ({
-        value: status,
-        label: invoiceStatusLabel(status),
-      })),
-      group: "status",
-      sortable: true,
-      width: 150,
-      render: (row) => (
-        <span className="inline-flex flex-wrap items-center gap-1">
-          <StatusBadge tone={statusBadgeClass(invoiceDisplayStatus(row))}>
-            {invoiceStatusLabel(invoiceDisplayStatus(row))}
+      },
+      {
+        id: "order_number",
+        label: t.orders_title,
+        accessor: (row) => row.order_number ?? row.related_order_number,
+        filterType: "text",
+        group: "context",
+        sortable: true,
+        searchable: true,
+        width: 180,
+        render: (row) =>
+          row.order_number ??
+          row.related_order_number ?? <StatusBadge tone="neutral">{text.noOrder}</StatusBadge>,
+      },
+      {
+        id: "quote_number",
+        label: text.createQuoteSection,
+        accessor: (row) => invoiceDisplayQuoteNumber(row) ?? "",
+        filterType: "text",
+        group: "context",
+        sortable: true,
+        searchable: true,
+        width: 160,
+        render: (row) => invoiceDisplayQuoteNumber(row) ?? t.common_not_set,
+      },
+      {
+        id: "invoice_type",
+        label: t.invoices_type,
+        accessor: (row) => row.invoice_type,
+        filterType: "enum",
+        filterOptions: INVOICE_TYPES.map((invoiceType) => ({
+          value: invoiceType,
+          label: typeLabel(invoiceType),
+        })),
+        group: "status",
+        sortable: true,
+        width: 140,
+        render: (row) => (
+          <StatusBadge tone={invoiceTypeTone(row.invoice_type)}>
+            {typeLabel(row.invoice_type)}
           </StatusBadge>
-          {activeDunningBlock(row) ? (
-            <StatusBadge tone="warning">{t.revenue_invoices_dunning_block}</StatusBadge>
-          ) : null}
-        </span>
-      ),
-    },
-    {
-      id: "due_date",
-      label: t.invoices_due_at,
-      accessor: (row) => row.due_date ?? "",
-      filterType: "date",
-      group: "audit",
-      sortable: true,
-      width: 150,
-      render: (row) => formatDate(row.due_date, locale, t.common_not_set),
-    },
-    {
-      id: "paid_amount",
-      label: lang === "de" ? "Bezahlt / angerechnet" : "Оплачено / зачтено",
-      accessor: (row) => invoiceListAmounts(row).settled,
-      filterType: "number",
-      group: "finance",
-      sortable: true,
-      width: 150,
-      cellClassName: INVOICE_AMOUNT_CELL_CLASS,
-      render: (row) => {
-        const amounts = invoiceListAmounts(row);
-        return (
-          <span className="block text-right money text-foreground">
-            {formatMoney(amounts.settled, row.currency)}
-            {amounts.prepayment > 0 ? (
-              <InvoiceSubAmount
-                label={lang === "de" ? "davon Vorauszahlung" : "в т.ч. предоплата"}
-                amount={formatMoney(amounts.prepayment, row.currency)}
-              />
+        ),
+      },
+      {
+        id: "status",
+        label: t.invoices_status,
+        accessor: (row) => invoiceDisplayStatus(row),
+        filterType: "enum",
+        filterOptions: INVOICE_FILTER_STATUSES.map((status) => ({
+          value: status,
+          label: statusLabel(status),
+        })),
+        group: "status",
+        sortable: true,
+        width: 150,
+        render: (row) => (
+          <span className="inline-flex flex-wrap items-center gap-1">
+            <StatusBadge tone={statusBadgeClass(invoiceDisplayStatus(row))}>
+              {statusLabel(invoiceDisplayStatus(row))}
+            </StatusBadge>
+            {activeDunningBlock(row) ? (
+              <StatusBadge tone="warning">{t.revenue_invoices_dunning_block}</StatusBadge>
             ) : null}
           </span>
-        );
+        ),
       },
-    },
-    {
-      id: "balance_due",
-      label: text.balance,
-      accessor: (row) => Number(row.balance_due ?? 0),
-      filterType: "number",
-      group: "finance",
-      sortable: true,
-      width: 140,
-      cellClassName: INVOICE_AMOUNT_CELL_CLASS,
-      render: (row) => (
-        <span className="block text-right money text-foreground">
-          {formatMoney(row.balance_due, row.currency)}
-          {Number(row.advance_credit_available ?? 0) > 0 && row.invoice_type !== "final" ? (
-            <InvoiceSubAmount
-              label={`${t.finance_invoice_amount_to_pay}:`}
-              amount={formatMoney(row.amount_to_pay, row.currency)}
-              title={t.finance_invoice_advance_credit}
-            />
-          ) : null}
-          {invoiceListAmounts(row).credit > 0 ? (
-            <InvoiceSubAmount
-              className="text-amber-700"
-              label={lang === "de" ? "Guthaben" : "Переплата"}
-              amount={formatMoney(invoiceListAmounts(row).credit, row.currency)}
-            />
-          ) : null}
-        </span>
-      ),
-    },
-    {
-      id: "total_gross",
-      label: t.invoices_total,
-      accessor: (row) => invoiceListAmounts(row).total,
-      filterType: "number",
-      group: "finance",
-      sortable: true,
-      width: 150,
-      cellClassName: INVOICE_AMOUNT_CELL_CLASS,
-      render: (row) => {
-        const amounts = invoiceListAmounts(row);
-        return (
-          <span className="block text-right money text-foreground">
-            {formatMoney(amounts.total, row.currency)}
-            {amounts.credited > 0 ? (
-              <InvoiceSubAmount
-                leadingAmount={formatMoney(amounts.issuedTotal, row.currency)}
-                label={`− ${lang === "de" ? "Gutschriften" : "кредит-ноты"}`}
-                amount={formatMoney(amounts.credited, row.currency)}
-              />
-            ) : null}
-          </span>
-        );
+      {
+        id: "due_date",
+        label: t.invoices_due_at,
+        accessor: (row) => row.due_date ?? "",
+        filterType: "date",
+        group: "audit",
+        sortable: true,
+        width: 150,
+        render: (row) => formatDate(row.due_date, locale, t.common_not_set),
       },
-    },
-  ];
+      {
+        id: "paid_amount",
+        label: lang === "de" ? "Bezahlt / angerechnet" : "Оплачено / зачтено",
+        accessor: (row) => invoiceListAmounts(row).settled,
+        filterType: "number",
+        group: "finance",
+        sortable: true,
+        width: 150,
+        cellClassName: INVOICE_AMOUNT_CELL_CLASS,
+        render: (row) => {
+          const amounts = invoiceListAmounts(row);
+          return (
+            <span className="block text-right money text-foreground">
+              {formatMoney(amounts.settled, row.currency)}
+              {amounts.prepayment > 0 ? (
+                <InvoiceSubAmount
+                  label={lang === "de" ? "davon Vorauszahlung" : "в т.ч. предоплата"}
+                  amount={formatMoney(amounts.prepayment, row.currency)}
+                />
+              ) : null}
+            </span>
+          );
+        },
+      },
+      {
+        id: "balance_due",
+        label: text.balance,
+        accessor: (row) => Number(row.balance_due ?? 0),
+        filterType: "number",
+        group: "finance",
+        sortable: true,
+        width: 140,
+        cellClassName: INVOICE_AMOUNT_CELL_CLASS,
+        render: (row) => {
+          const amounts = invoiceListAmounts(row);
+          return (
+            <span className="block text-right money text-foreground">
+              {formatMoney(row.balance_due, row.currency)}
+              {Number(row.advance_credit_available ?? 0) > 0 && row.invoice_type !== "final" ? (
+                <InvoiceSubAmount
+                  label={`${t.finance_invoice_amount_to_pay}:`}
+                  amount={formatMoney(row.amount_to_pay, row.currency)}
+                  title={t.finance_invoice_advance_credit}
+                />
+              ) : null}
+              {amounts.credit > 0 ? (
+                <InvoiceSubAmount
+                  className="text-amber-700"
+                  label={lang === "de" ? "Guthaben" : "Переплата"}
+                  amount={formatMoney(amounts.credit, row.currency)}
+                />
+              ) : null}
+            </span>
+          );
+        },
+      },
+      {
+        id: "total_gross",
+        label: t.invoices_total,
+        accessor: (row) => invoiceListAmounts(row).total,
+        filterType: "number",
+        group: "finance",
+        sortable: true,
+        width: 150,
+        cellClassName: INVOICE_AMOUNT_CELL_CLASS,
+        render: (row) => {
+          const amounts = invoiceListAmounts(row);
+          return (
+            <span className="block text-right money text-foreground">
+              {formatMoney(amounts.total, row.currency)}
+              {amounts.credited > 0 ? (
+                <InvoiceSubAmount
+                  leadingAmount={formatMoney(amounts.issuedTotal, row.currency)}
+                  label={`− ${lang === "de" ? "Gutschriften" : "кредит-ноты"}`}
+                  amount={formatMoney(amounts.credited, row.currency)}
+                />
+              ) : null}
+            </span>
+          );
+        },
+      },
+    ];
+  }, [formatMoney, lang, locale, t, text]);
 
   return (
     <>
@@ -426,12 +433,10 @@ export function InvoicesListSection({
                   <Input
                     value={filters.search}
                     data-readonly="exempt"
-                    onChange={(event) =>
-                      startTransition(() => {
-                        onFiltersChange((current) => ({ ...current, search: event.target.value }));
-                        onPageChange(1);
-                      })
-                    }
+                    onChange={(event) => {
+                      onFiltersChange((current) => ({ ...current, search: event.target.value }));
+                      onPageChange(1);
+                    }}
                     onKeyDown={(event) => {
                       if (event.key === "Escape") {
                         onFiltersChange((current) => ({ ...current, search: "" }));
@@ -475,7 +480,7 @@ export function InvoicesListSection({
                           : "",
                     }));
                     onPageChange(1);
-                    onSyncQuery({ patient: patientId || null, order: null, quote: null });
+                    onSyncQuery({ patient: patientId || null, order: null, quote: null, page: null });
                   }}
                   className={cn(
                     selectClassName,
@@ -513,7 +518,7 @@ export function InvoicesListSection({
                           : "",
                     }));
                     onPageChange(1);
-                    onSyncQuery({ order: orderId || null, quote: null });
+                    onSyncQuery({ order: orderId || null, quote: null, page: null });
                   }}
                   className={cn(
                     selectClassName,
@@ -539,7 +544,7 @@ export function InvoicesListSection({
                         : "";
                     onFiltersChange((current) => ({ ...current, quoteId }));
                     onPageChange(1);
-                    onSyncQuery({ quote: quoteId || null });
+                    onSyncQuery({ quote: quoteId || null, page: null });
                   }}
                   className={cn(
                     selectClassName,
@@ -565,7 +570,7 @@ export function InvoicesListSection({
                         : "";
                     onFiltersChange((current) => ({ ...current, status }));
                     onPageChange(1);
-                    onSyncQuery(invoiceListFilterQuery({ status }));
+                    onSyncQuery({ ...invoiceListFilterQuery({ status }), page: null });
                   }}
                   className={cn(
                     selectClassName,
@@ -595,7 +600,7 @@ export function InvoicesListSection({
                         : "";
                     onFiltersChange((current) => ({ ...current, scope }));
                     onPageChange(1);
-                    onSyncQuery(invoiceListFilterQuery({ scope }));
+                    onSyncQuery({ ...invoiceListFilterQuery({ scope }), page: null });
                   }}
                   className={cn(
                     selectClassName,
@@ -620,7 +625,7 @@ export function InvoicesListSection({
                         : "";
                     onFiltersChange((current) => ({ ...current, invoiceType }));
                     onPageChange(1);
-                    onSyncQuery(invoiceListFilterQuery({ invoiceType }));
+                    onSyncQuery({ ...invoiceListFilterQuery({ invoiceType }), page: null });
                   }}
                   className={cn(
                     selectClassName,
@@ -720,7 +725,11 @@ export function InvoicesListSection({
               totalRows={invoiceTotal}
               previousLabel={t.pagination_previous}
               nextLabel={t.pagination_next}
-              onPageChange={(pageIndex) => onPageChange(pageIndex + 1)}
+              onPageChange={(pageIndex) => {
+                const nextPage = pageIndex + 1;
+                onPageChange(nextPage);
+                onSyncQuery({ page: nextPage > 1 ? String(nextPage) : null }, { replace: true });
+              }}
             />
           }
           activeRowId={selectedInvoiceId || null}

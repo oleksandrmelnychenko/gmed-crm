@@ -26,6 +26,20 @@ import { fetchOrder } from "@/pages/orders/data/order-api";
 import { supplierInvoiceServiceOptions, supplierInvoiceServiceRequired } from "@/pages/orders/model/order-model";
 import type { Leistung } from "@/pages/orders/model/types";
 import { defaultInvoiceVatCalculation, invoiceVatRate, validInvoiceVatRate } from "../model/import-amounts";
+import { runAsyncAction } from "../model/async-action";
+
+const ALLOWED_UPLOAD_MIME_TYPES = new Set(["application/pdf", "image/png", "image/jpeg"]);
+const CURRENCY_CODE_RE = /^[A-Z]{3}$/;
+
+function buildUniqueKeys<T>(items: readonly T[], baseKey: (item: T) => string): Array<{ key: string; item: T }> {
+  const counts = new Map<string, number>();
+  return items.map((item) => {
+    const base = baseKey(item);
+    const seen = counts.get(base) ?? 0;
+    counts.set(base, seen + 1);
+    return { key: seen === 0 ? base : `${base}#${seen}`, item };
+  });
+}
 
 type Props = {
   patients: PatientOption[];
@@ -37,7 +51,10 @@ type Props = {
   onCreated: (result: { id: string; scope: InvoiceImportScope; orderId?: string }) => void;
 };
 
-export function InvoiceImportSheet({ patients, orders, initialPatientId = "", initialOrderId = "", optionsError, onClose, onCreated }: Props) {
+export function InvoiceImportSheet(props: Props) {
+  const { patients, orders, optionsError, onClose, onCreated } = props;
+  const initialPatientId = props.initialPatientId ?? "";
+  const initialOrderId = props.initialOrderId ?? "";
   const { lang } = useLang();
   const tx = (ru: string, de: string) => lang === "de" ? de : ru;
   const replaceOriginalFailed = tx("Не удалось заменить оригинал. Обновите список счетов и повторите.", "Das Original konnte nicht ersetzt werden. Rechnungsliste aktualisieren und erneut versuchen.");
@@ -66,7 +83,6 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
   const [showText, setShowText] = useState(false);
   const [originalPage, setOriginalPage] = useState(1);
   const fileInput = useRef<HTMLInputElement>(null);
-  const currentUrl = useRef("");
   const request = useRef<AbortController | null>(null);
   const generation = useRef(0);
   const saveInProgress = useRef(false);
@@ -79,10 +95,6 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       mounted.current = false;
       generation.current += 1;
       request.current?.abort();
-      if (currentUrl.current) {
-        URL.revokeObjectURL(currentUrl.current);
-        currentUrl.current = "";
-      }
       const orphan = uncommittedDocumentId.current;
       if (orphan) {
         uncommittedDocumentId.current = "";
@@ -90,6 +102,13 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!previewUrl) return;
+    return () => {
+      URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   useEffect(() => {
     if (scope !== "patient_order" || !orderId) return;
@@ -102,14 +121,15 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
 
   const patientMatch = useMemo(() => preview ? preview.structured
     ? matchInvoiceRecipient(preview.recipient?.name, patients) : matchInvoicePatient(preview.text, patients) : null, [preview, patients]);
+  const patientsById = useMemo(() => new Map(patients.map((patient) => [patient.id, patient])), [patients]);
   const patientId = manualPatientId ?? patientMatch?.patientId ?? "";
   const bindingPatientId = scope === "patient_order" ? patientId : "";
   const bindingOrderId = scope === "patient_order" ? orderId : "";
   const confirmed = confirmedBinding?.scope === scope
     && confirmedBinding.patientId === bindingPatientId
     && confirmedBinding.orderId === bindingOrderId;
-  const selectedPatient = patients.find((patient) => patient.id === patientId);
-  const patientOrders = orders.filter((order) => order.patient_id === patientId);
+  const selectedPatient = patientsById.get(patientId);
+  const patientOrders = useMemo(() => orders.filter((order) => order.patient_id === patientId), [orders, patientId]);
   const selectedOrder = patientOrders.find((order) => order.id === orderId);
   const serviceOptions = scope === "patient_order" && selectedOrder && orderServices?.orderId === orderId
     ? supplierInvoiceServiceOptions(orderServices.services)
@@ -127,7 +147,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
   const invoiceDateInFuture = importInvoiceDateInFuture(fields);
   const ready = Boolean(invoiceSourceCanSave(file, preview) && contextReady && supplierReady && vatRateValid
     && fields.external_invoice_number.trim() && fields.invoice_date && !invoiceDateInFuture
-    && /^[A-Z]{3}$/.test(fields.currency.trim().toUpperCase()) && totalsValid && confirmed);
+    && CURRENCY_CODE_RE.test(fields.currency.trim().toUpperCase()) && totalsValid && confirmed);
 
   function setConfirmed(value: boolean) {
     setConfirmedBinding(value ? { scope, patientId: bindingPatientId, orderId: bindingOrderId } : null);
@@ -150,32 +170,56 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     setParseError("");
     setPreview(null);
     setConfirmed(false);
-    try {
-      const result = await parseInvoiceFile(nextFile, controller.signal);
-      if (version !== generation.current) return;
-      setPreview(result);
-      setFields(importFieldsWithDefaultCurrency(importFieldsFromPreview(result)));
-      setConfirmed(false);
-    } catch (error) {
-      if (version !== generation.current || controller.signal.aborted) return;
-      const status = error instanceof ApiRequestError ? error.status : undefined;
-      setParseError(isInvoiceXml(nextFile)
-        ? tx("Не удалось проверить XML инвойса. Нужен читаемый XML UBL или CII; повторите проверку либо выберите другой файл. Сохранение XML доступно после успешной проверки.", "Rechnungs-XML konnte nicht geprüft werden. Eine lesbare UBL- oder CII-Datei ist erforderlich; Prüfung wiederholen oder andere Datei wählen. XML kann erst nach erfolgreicher Prüfung gespeichert werden.")
-        : status === 429
-        ? tx("Сервис распознавания занят. Повторите через несколько секунд или заполните поля вручную.", "Die Erkennung ist ausgelastet. In einigen Sekunden erneut versuchen oder Angaben manuell eintragen.")
-        : status === 503 || status === 404
-          ? tx("Не удалось распознать счёт: сервис временно недоступен. Можно повторить или заполнить поля по оригиналу.", "Rechnung konnte nicht erkannt werden: Der Dienst ist vorübergehend nicht verfügbar. Erneut versuchen oder Angaben aus dem Original eintragen.")
-          : tx("Не удалось распознать счёт. Можно повторить или заполнить поля по оригиналу.", "Rechnung konnte nicht erkannt werden. Erneut versuchen oder Angaben aus dem Original eintragen."));
-    } finally {
-      if (version === generation.current) setParsing(false);
+    await runAsyncAction(
+      async () => {
+        const result = await parseInvoiceFile(nextFile, controller.signal);
+        if (version !== generation.current) return;
+        setPreview(result);
+        setFields(importFieldsWithDefaultCurrency(importFieldsFromPreview(result)));
+        setConfirmed(false);
+      },
+      (failure) => {
+        if (version !== generation.current || controller.signal.aborted) return;
+        const status = failure instanceof ApiRequestError ? failure.status : undefined;
+        setParseError(isInvoiceXml(nextFile)
+          ? tx("Не удалось проверить XML инвойса. Нужен читаемый XML UBL или CII; повторите проверку либо выберите другой файл. Сохранение XML доступно после успешной проверки.", "Rechnungs-XML konnte nicht geprüft werden. Eine lesbare UBL- oder CII-Datei ist erforderlich; Prüfung wiederholen oder andere Datei wählen. XML kann erst nach erfolgreicher Prüfung gespeichert werden.")
+          : status === 429
+          ? tx("Сервис распознавания занят. Повторите через несколько секунд или заполните поля вручную.", "Die Erkennung ist ausgelastet. In einigen Sekunden erneut versuchen oder Angaben manuell eintragen.")
+          : status === 503 || status === 404
+            ? tx("Не удалось распознать счёт: сервис временно недоступен. Можно повторить или заполнить поля по оригиналу.", "Rechnung konnte nicht erkannt werden: Der Dienst ist vorübergehend nicht verfügbar. Erneut versuchen oder Angaben aus dem Original eintragen.")
+            : tx("Не удалось распознать счёт. Можно повторить или заполнить поля по оригиналу.", "Rechnung konnte nicht erkannt werden. Erneut versuchen oder Angaben aus dem Original eintragen."));
+      },
+      () => {
+        if (version === generation.current) setParsing(false);
+      },
+    );
+  }
+
+  async function discardUncommittedSource(sourceId: string): Promise<boolean> {
+    if (!sourceId) return true;
+    if (mounted.current) {
+      setDocumentId((current) => (current === sourceId ? "" : current));
     }
+    let settledOrOk = true;
+    await runAsyncAction(
+      async () => {
+        await discardInvoiceImportSource(sourceId);
+      },
+      (failure) => {
+        const settled = failure instanceof ApiRequestError && (failure.status === 404 || failure.status === 409);
+        if (!settled) settledOrOk = false;
+      },
+    );
+    if (!settledOrOk) return false;
+    if (uncommittedDocumentId.current === sourceId) uncommittedDocumentId.current = "";
+    return true;
   }
 
   async function selectFile(nextFile?: File) {
     if (!nextFile || saving || saveInProgress.current) return;
     nextFile = normalizeInvoiceFile(nextFile);
     const xml = isInvoiceXml(nextFile);
-    if (!(["application/pdf", "image/png", "image/jpeg"].includes(nextFile.type) || xml) || nextFile.size === 0 || nextFile.size > (xml ? 5 : 25) * 1024 * 1024) {
+    if (!(ALLOWED_UPLOAD_MIME_TYPES.has(nextFile.type) || xml) || nextFile.size === 0 || nextFile.size > (xml ? 5 : 25) * 1024 * 1024) {
       setError(tx("Выберите PDF, PNG или JPG до 25 МБ либо XML UBL/CII до 5 МБ.", "PDF, PNG oder JPG bis 25 MB oder UBL/CII-XML bis 5 MB auswählen."));
       return;
     }
@@ -184,20 +228,27 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
       saveInProgress.current = true;
       setSaving(true);
       setError("");
-      try {
-        if (!(await discardUncommittedSource(pendingOriginal))) {
+      let discarded = true;
+      await runAsyncAction(
+        async () => {
+          if (!(await discardUncommittedSource(pendingOriginal))) {
+            discarded = false;
+            if (mounted.current) setError(replaceOriginalFailed);
+          }
+        },
+        () => {
+          discarded = false;
           if (mounted.current) setError(replaceOriginalFailed);
-          return;
-        }
-      } finally {
-        saveInProgress.current = false;
-        if (mounted.current) setSaving(false);
-      }
+        },
+        () => {
+          saveInProgress.current = false;
+          if (mounted.current) setSaving(false);
+        },
+      );
+      if (!discarded) return;
     }
     if (!mounted.current) return;
-    if (currentUrl.current) URL.revokeObjectURL(currentUrl.current);
     const nextPreviewUrl = URL.createObjectURL(nextFile);
-    currentUrl.current = nextPreviewUrl;
     setPreviewUrl(nextPreviewUrl);
     setFile(nextFile);
     if (manualPatientId === null) setOrderId("");
@@ -209,21 +260,6 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     setShowText(false);
     setOriginalPage(1);
     void recognize(nextFile);
-  }
-
-  async function discardUncommittedSource(sourceId: string): Promise<boolean> {
-    if (!sourceId) return true;
-    if (mounted.current) {
-      setDocumentId((current) => (current === sourceId ? "" : current));
-    }
-    try {
-      await discardInvoiceImportSource(sourceId);
-    } catch (failure) {
-      const settled = failure instanceof ApiRequestError && (failure.status === 404 || failure.status === 409);
-      if (!settled) return false;
-    }
-    if (uncommittedDocumentId.current === sourceId) uncommittedDocumentId.current = "";
-    return true;
   }
 
   function handleDialogClose() {
@@ -244,50 +280,54 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
     setSaving(true);
     setError("");
     let uploadedSourceId = "";
-    try {
-      const pendingOriginal = uncommittedDocumentId.current;
-      if (pendingOriginal && !(await discardUncommittedSource(pendingOriginal))) {
-        setError(replaceOriginalFailed);
-        return;
-      }
-      const uploaded = await uploadInvoiceSource(file, scope, patientId, orderId, fields);
-      const sourceId = uploaded.id;
-      uploadedSourceId = sourceId;
-      if (!mounted.current) {
-        void discardInvoiceImportSource(sourceId).catch(() => {});
-        return;
-      }
-      uncommittedDocumentId.current = sourceId;
-      setDocumentId(sourceId);
-      const created = scope === "company"
-        ? await confirmCompanyInvoiceImport(sourceId, fields, notes, systemSupplier ? supplierProvider?.id : undefined)
-        : await confirmInvoiceImport(sourceId, patientId, orderId, fields, notes, systemSupplier ? supplierProvider?.id : undefined, linkedOrderServiceId);
-      uncommittedDocumentId.current = "";
-      if (mounted.current) setDocumentId("");
-      onCreated({ id: created.id, scope, orderId: scope === "patient_order" ? orderId || undefined : undefined });
-    } catch (failure) {
-      const orphanedId = uploadedSourceId || uncommittedDocumentId.current;
-      if (orphanedId) {
-        await discardUncommittedSource(orphanedId);
-      }
-      const serviceMissing = failure instanceof ApiRequestError && failure.code === "external_invoice_service_required";
-      if (mounted.current && serviceMissing) {
-        setOrderServicesReload((value) => value + 1);
-        setError(tx("Выберите услугу заказа, которую оплачивает этот счёт.", "Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt."));
-      } else if (mounted.current) {
-        const generic = scope === "company"
-          ? tx("Не удалось сохранить счёт компании. Проверьте реквизиты и повторите.", "Unternehmensrechnung konnte nicht gespeichert werden. Angaben prüfen und erneut versuchen.")
-          : tx("Не удалось сохранить счёт. Проверьте реквизиты, привязку к клиенту и повторите.", "Rechnung konnte nicht gespeichert werden. Angaben und Patientenzuordnung prüfen und erneut versuchen.");
-        setError(failure instanceof ApiRequestError && failure.status === 409
-          ? tx("Такой счёт уже добавлен. Проверьте номер и оригинал документа.", "Diese Rechnung wurde bereits erfasst. Nummer und Originaldokument prüfen.")
-          : failure instanceof ApiRequestError && failure.status === 422
-            ? translatedInvoiceRefusal(failure, lang, generic)
-            : generic);
-      }
-    } finally {
-      saveInProgress.current = false;
-      if (mounted.current) setSaving(false);
-    }
+    await runAsyncAction(
+      async () => {
+        const pendingOriginal = uncommittedDocumentId.current;
+        if (pendingOriginal && !(await discardUncommittedSource(pendingOriginal))) {
+          setError(replaceOriginalFailed);
+          return;
+        }
+        const uploaded = await uploadInvoiceSource(file, scope, patientId, orderId, fields);
+        const sourceId = uploaded.id;
+        uploadedSourceId = sourceId;
+        if (!mounted.current) {
+          void discardInvoiceImportSource(sourceId).catch(() => {});
+          return;
+        }
+        uncommittedDocumentId.current = sourceId;
+        setDocumentId(sourceId);
+        const created = scope === "company"
+          ? await confirmCompanyInvoiceImport(sourceId, fields, notes, systemSupplier ? supplierProvider?.id : undefined)
+          : await confirmInvoiceImport(sourceId, patientId, orderId, fields, notes, systemSupplier ? supplierProvider?.id : undefined, linkedOrderServiceId);
+        uncommittedDocumentId.current = "";
+        if (mounted.current) setDocumentId("");
+        onCreated({ id: created.id, scope, orderId: scope === "patient_order" ? orderId || undefined : undefined });
+      },
+      async (failure) => {
+        const orphanedId = uploadedSourceId || uncommittedDocumentId.current;
+        if (orphanedId) {
+          await discardUncommittedSource(orphanedId);
+        }
+        const serviceMissing = failure instanceof ApiRequestError && failure.code === "external_invoice_service_required";
+        if (mounted.current && serviceMissing) {
+          setOrderServicesReload((value) => value + 1);
+          setError(tx("Выберите услугу заказа, которую оплачивает этот счёт.", "Bitte die Leistung des Auftrags wählen, die diese Rechnung bezahlt."));
+        } else if (mounted.current) {
+          const generic = scope === "company"
+            ? tx("Не удалось сохранить счёт компании. Проверьте реквизиты и повторите.", "Unternehmensrechnung konnte nicht gespeichert werden. Angaben prüfen und erneut versuchen.")
+            : tx("Не удалось сохранить счёт. Проверьте реквизиты, привязку к клиенту и повторите.", "Rechnung konnte nicht gespeichert werden. Angaben und Patientenzuordnung prüfen und erneut versuchen.");
+          setError(failure instanceof ApiRequestError && failure.status === 409
+            ? tx("Такой счёт уже добавлен. Проверьте номер и оригинал документа.", "Diese Rechnung wurde bereits erfasst. Nummer und Originaldokument prüfen.")
+            : failure instanceof ApiRequestError && failure.status === 422
+              ? translatedInvoiceRefusal(failure, lang, generic)
+              : generic);
+        }
+      },
+      () => {
+        saveInProgress.current = false;
+        if (mounted.current) setSaving(false);
+      },
+    );
   }
 
   const labels: Record<keyof InvoiceImportFields, string> = {
@@ -469,7 +509,11 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
               </div>
               {preview?.payment && (preview.payment.terms?.length || preview.payment.method || preview.payment.amount_due != null) ? <div className="space-y-2 rounded-xl border border-border/70 bg-card p-4 text-xs shadow-sm">
                 <h3 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={CalendarClock}>{tx("Условия оплаты из документа", "Zahlungsbedingungen laut Dokument")}</SectionHeading></h3>
-                {preview.payment.terms?.map((term, index) => <p key={index}>{term}</p>)}
+                {preview.payment.terms
+                  ? buildUniqueKeys(preview.payment.terms, (term) => term).map(({ key, item: term }) => (
+                      <p key={key}>{term}</p>
+                    ))
+                  : null}
                 {preview.payment.amount_due != null ? <p className="font-medium">{tx("К оплате по XML", "Zahlbetrag laut XML")}: <span className="money">{formatRecognizedMoney(preview.payment.amount_due, preview.fields.currency)}</span></p> : null}
                 {preview.payment.prepaid != null ? <p>{tx("Предоплата по XML", "Vorauszahlung laut XML")}: <span className="money">{formatRecognizedMoney(preview.payment.prepaid, preview.fields.currency)}</span></p> : null}
                 {preview.payment.rounding != null ? <p>{tx("Округление", "Rundung")}: <span className="money">{formatRecognizedMoney(preview.payment.rounding, preview.fields.currency)}</span></p> : null}
@@ -479,7 +523,7 @@ export function InvoiceImportSheet({ patients, orders, initialPatientId = "", in
               {preview?.line_items?.length ? <div className="space-y-3 rounded-xl border border-border/70 bg-card p-4 shadow-sm"><h3 className="flex items-center gap-2 text-sm font-semibold"><SectionHeading icon={ListOrdered}>{tx("Позиции в документе", "Positionen im Dokument")}</SectionHeading> <span className="rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-xs font-medium tabular-nums">{preview.line_items.length}</span></h3>
                 {preview.warnings.includes("line_items_total_mismatch") ? <Banner tone="warning" withIcon>{tx("Сумма распознанных позиций не совпадает с итогом.", "Die Summe der erkannten Positionen stimmt nicht mit dem Gesamtbetrag überein.")}</Banner> : null}
                 {preview.warnings.includes("line_item_amount_recovered_from_subtotal") ? <Banner tone="warning" withIcon>{tx("В одной позиции OCR потерял десятичный разделитель. Сумма восстановлена только по точному совпадению с напечатанным подытогом.", "Bei einer Position hat die OCR das Dezimaltrennzeichen verloren. Der Betrag wurde nur anhand der exakten Übereinstimmung mit der gedruckten Zwischensumme rekonstruiert.")}</Banner> : null}
-                <div className="divide-y rounded-lg border text-xs">{preview.line_items.map((line, index) => <div key={index} className="space-y-1.5 p-3">
+                <div className="divide-y rounded-lg border text-xs">{buildUniqueKeys(preview.line_items, (line) => `${String(line.name ?? line.description ?? "")}:${String(line.price_subtotal ?? line.amount ?? "")}:${String(line.qty ?? "")}:${String(line.unit_price ?? "")}:${String(line.page ?? "")}`).map(({ key, item: line }) => <div key={key} className="space-y-1.5 p-3">
                   <div className="flex justify-between gap-3"><span>{String(line.name ?? line.description ?? "")}</span><span className="shrink-0 font-mono">{formatRecognizedMoney(line.price_subtotal ?? line.amount, preview.fields.currency)}</span></div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
                     {line.qty != null ? <span>{tx("Кол-во", "Menge")}: {String(line.qty)}{line.unit_price != null ? ` · ${tx("Цена", "Preis")}: ${formatRecognizedMoney(line.unit_price, preview.fields.currency)}` : ""}{line.price_base_quantity != null && Number(line.price_base_quantity) !== 1 ? ` ${tx("за", "je")} ${String(line.price_base_quantity)}` : ""}</span> : null}

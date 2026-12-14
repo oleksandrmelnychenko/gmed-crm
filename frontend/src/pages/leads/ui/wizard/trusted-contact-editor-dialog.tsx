@@ -1,4 +1,4 @@
-import type { FormEvent, ReactNode } from "react";
+import type { FormEvent, ReactNode, Ref } from "react";
 import { ContactRound, FolderOpen, ListFilter } from "lucide-react";
 
 import { AdminDialogScaffold, AdminFormSection } from "@/components/admin-dialog-scaffold";
@@ -49,7 +49,11 @@ import {
   parentBillingRoleLabel,
   type ParentBillingRole,
 } from "../../model/parent-billing-role";
-import { LeadRepresentativeDetailsForm, PendingRepresentativeDetailsForm } from "../lead-representative-details";
+import {
+  LeadRepresentativeDetailsForm,
+  PendingRepresentativeDetailsForm,
+  type RepresentativeDetailsDraftHandle,
+} from "../lead-representative-details";
 import { LeadRepresentativeUploads } from "../lead-representative-uploads";
 import { ReceivesInformationToggle, type StaffTrustedPersonTarget } from "../lead-staff-trusted-person-dialog";
 import { Field, ToggleRow } from "./wizard-form-controls";
@@ -91,7 +95,7 @@ export type TrustedContactEditorDialogProps = {
   onClearBillingRoleError: () => void;
   onSwitchToStaffTrustedPerson: (target: StaffTrustedPersonTarget & { fromContact?: TrustedContactDraft }) => void;
   onPendingDetailsChange: (details: RepresentativeDetails) => void;
-  onRepresentativeDetailsDraftChange: (contactId: string, details: RepresentativeDetails, loaded: RepresentativeDetails) => void;
+  representativeDetailsDraftRef: Ref<RepresentativeDetailsDraftHandle | null>;
   onAfterRepresentativeUpload: () => void;
 };
 
@@ -132,7 +136,7 @@ export function TrustedContactEditorDialog({
   onClearBillingRoleError,
   onSwitchToStaffTrustedPerson,
   onPendingDetailsChange,
-  onRepresentativeDetailsDraftChange,
+  representativeDetailsDraftRef,
   onAfterRepresentativeUpload,
 }: TrustedContactEditorDialogProps) {
   const pickedLeadId = selectedGuardianCandidate.startsWith("lead:")
@@ -494,9 +498,7 @@ export function TrustedContactEditorDialog({
                   lang={lang}
                   disabled={isBusy}
                   prefill={prefill}
-                  onDraftChange={(details, loaded) => {
-                    onRepresentativeDetailsDraftChange(onFile.id, details, loaded);
-                  }}
+                  draftRef={representativeDetailsDraftRef}
                 />
               </div>
               <div className="mt-4 space-y-2 border-t border-border/70 pt-3" data-testid="trusted-contact-representative-uploads">

@@ -118,9 +118,14 @@ export function pendingRepresentativeDetailsReady(
   pending: ReadonlyMap<string, RepresentativeDetails>,
   representatives: readonly LeadRepresentative[],
 ): PendingRepresentativeDetails[] {
+  if (pending.size === 0 || representatives.length === 0) return [];
+  const representativesById = new Map<string, LeadRepresentative>();
+  for (const item of representatives) {
+    representativesById.set(item.id, item);
+  }
   const ready: PendingRepresentativeDetails[] = [];
   for (const [id, values] of pending) {
-    const person = representatives.find((item) => item.id === id);
+    const person = representativesById.get(id);
     if (!person) continue;
     const base = representativeDetailsOf(person);
     if (!representativeDetailsChanged(values, base)) continue;

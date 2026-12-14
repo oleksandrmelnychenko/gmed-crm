@@ -67,6 +67,10 @@ export interface UseWizardLookupsParams {
   clearServerValidation: () => void;
 }
 
+const EMPTY_REFERRER_PATIENTS: LeadReferrerPatientOption[] = [];
+const EMPTY_GUARDIAN_PATIENTS: LeadGuardianCandidate[] = [];
+const EMPTY_WORK_TYPES_BY_SPEC: Record<string, SpecializationWorkType[]> = {};
+
 export function useWizardLookups({
   open,
   step,
@@ -83,28 +87,33 @@ export function useWizardLookups({
 }: UseWizardLookupsParams) {
   const [referrerSearch, setReferrerSearch] = useState("");
   const deferredReferrerSearch = useDeferredValue(referrerSearch);
-  const [referrerPatients, setReferrerPatients] = useState<
-    LeadReferrerPatientOption[]
-  >([]);
-  const [referrerPatientsLoading, setReferrerPatientsLoading] = useState(false);
-  const [referrerPatientsError, setReferrerPatientsError] = useState("");
+  const [referrerState, setReferrerState] = useState<{
+    query: string;
+    items: LeadReferrerPatientOption[];
+    loading: boolean;
+    error: string;
+  } | null>(null);
 
   const [guardianSearch, setGuardianSearch] = useState("");
   const deferredGuardianSearch = useDeferredValue(guardianSearch);
-  const [guardianPatients, setGuardianPatients] = useState<
-    LeadGuardianCandidate[]
-  >([]);
-  const [selectedGuardianCandidate, setSelectedGuardianCandidate] =
-    useState("");
-  const [guardianPatientsLoading, setGuardianPatientsLoading] = useState(false);
-  const [guardianPatientsError, setGuardianPatientsError] = useState("");
+  const [guardianState, setGuardianState] = useState<{
+    key: string;
+    items: LeadGuardianCandidate[];
+    loading: boolean;
+    error: string;
+  } | null>(null);
+  const [selectedGuardianState, setSelectedGuardianState] = useState<{
+    editorId: string | null;
+    value: string;
+  }>({ editorId: null, value: "" });
 
   const [specialties, setSpecialties] = useState<SpecializationItem[]>([]);
-  const [workTypesBySpecialization, setWorkTypesBySpecialization] = useState<
-    Record<string, SpecializationWorkType[]>
-  >({});
-  const [workTypesLoading, setWorkTypesLoading] = useState(false);
-  const [workTypesError, setWorkTypesError] = useState("");
+  const [workTypesState, setWorkTypesState] = useState<{
+    key: string;
+    bySpecialization: Record<string, SpecializationWorkType[]>;
+    loading: boolean;
+    error: string;
+  } | null>(null);
   const [agencyServices, setAgencyServices] = useState<AgencyServiceItem[]>([]);
   const [clinicalProviders, setClinicalProviders] = useState<ProviderSummary[]>(
     [],
@@ -130,106 +139,127 @@ export function useWizardLookups({
   const agencyServicesLoadedRef = useRef(false);
 
   const trustedContactEditorId = trustedContactEditor?.id ?? null;
+  const referrerLookupEnabled =
+    open &&
+    intakeAsksDiscoverySource(isRepeatIntake) &&
+    draft?.discoverySource === "customer_referral";
 
   useEffect(() => {
-    if (
-      !open ||
-      !intakeAsksDiscoverySource(isRepeatIntake) ||
-      draft?.discoverySource !== "customer_referral"
-    ) {
-      setReferrerPatients([]);
-      setReferrerPatientsLoading(false);
-      setReferrerPatientsError("");
-      return;
-    }
-
+    if (!referrerLookupEnabled) return;
     let active = true;
-    setReferrerPatientsLoading(true);
-    setReferrerPatientsError("");
-    void fetchLeadReferrerPatients(deferredReferrerSearch)
+    const query = deferredReferrerSearch;
+    void fetchLeadReferrerPatients(query)
       .then((patients) => {
-        if (active) setReferrerPatients(patients);
+        if (active) {
+          setReferrerState({ query, items: patients, loading: false, error: "" });
+        }
       })
       .catch(() => {
         if (!active) return;
-        setReferrerPatients([]);
-        setReferrerPatientsError(
-          tx(
+        setReferrerState({
+          query,
+          items: EMPTY_REFERRER_PATIENTS,
+          loading: false,
+          error: tx(
             "Не удалось загрузить список клиентов",
             "Kundenliste konnte nicht geladen werden",
           ),
-        );
-      })
-      .finally(() => {
-        if (active) setReferrerPatientsLoading(false);
+        });
       });
 
     return () => {
       active = false;
     };
-  }, [
-    deferredReferrerSearch,
-    draft?.discoverySource,
-    isRepeatIntake,
-    open,
-    tx,
-  ]);
+  }, [deferredReferrerSearch, referrerLookupEnabled, tx]);
+
+  const activeReferrerState =
+    referrerLookupEnabled && referrerState?.query === deferredReferrerSearch
+      ? referrerState
+      : null;
+  const referrerPatients = referrerLookupEnabled
+    ? (activeReferrerState?.items ?? referrerState?.items ?? EMPTY_REFERRER_PATIENTS)
+    : EMPTY_REFERRER_PATIENTS;
+  const referrerPatientsLoading =
+    referrerLookupEnabled && (!activeReferrerState || activeReferrerState.loading);
+  const referrerPatientsError = activeReferrerState?.error ?? "";
+
+  const guardianLookupKey =
+    open && trustedContactEditorId
+      ? `${leadId ?? ""}|${trustedContactEditorId}|${deferredGuardianSearch}`
+      : null;
 
   useEffect(() => {
-    if (!open || !trustedContactEditorId) {
-      setGuardianPatients([]);
-      setGuardianPatientsLoading(false);
-      setGuardianPatientsError("");
-      return;
-    }
-
+    if (!guardianLookupKey) return;
     let active = true;
-    setGuardianPatientsLoading(true);
-    setGuardianPatientsError("");
+    const key = guardianLookupKey;
     void fetchLeadGuardianCandidates(deferredGuardianSearch, leadId)
       .then((patients) => {
-        if (active) setGuardianPatients(patients);
+        if (active) {
+          setGuardianState({ key, items: patients, loading: false, error: "" });
+        }
       })
       .catch(() => {
         if (!active) return;
-        setGuardianPatients([]);
-        setGuardianPatientsError(
-          tx(
+        setGuardianState({
+          key,
+          items: EMPTY_GUARDIAN_PATIENTS,
+          loading: false,
+          error: tx(
             "Не удалось загрузить список представителей",
             "Vertreterliste konnte nicht geladen werden",
           ),
-        );
-      })
-      .finally(() => {
-        if (active) setGuardianPatientsLoading(false);
+        });
       });
 
     return () => {
       active = false;
     };
-  }, [deferredGuardianSearch, leadId, open, trustedContactEditorId, tx]);
+  }, [deferredGuardianSearch, guardianLookupKey, leadId, tx]);
 
-  useEffect(() => {
-    setSelectedGuardianCandidate("");
-  }, [trustedContactEditorId]);
+  const activeGuardianState =
+    guardianLookupKey && guardianState?.key === guardianLookupKey
+      ? guardianState
+      : null;
+  const guardianPatients = guardianLookupKey
+    ? (activeGuardianState?.items ?? EMPTY_GUARDIAN_PATIENTS)
+    : EMPTY_GUARDIAN_PATIENTS;
+  const guardianPatientsLoading =
+    Boolean(guardianLookupKey) && (!activeGuardianState || activeGuardianState.loading);
+  const guardianPatientsError = activeGuardianState?.error ?? "";
+
+  const selectedGuardianCandidate =
+    selectedGuardianState.editorId === trustedContactEditorId
+      ? selectedGuardianState.value
+      : "";
+  const setSelectedGuardianCandidate = useCallback(
+    (nextValue: SetStateAction<string>) => {
+      setSelectedGuardianState((current) => {
+        const previous =
+          current.editorId === trustedContactEditorId ? current.value : "";
+        const resolved =
+          typeof nextValue === "function" ? nextValue(previous) : nextValue;
+        return { editorId: trustedContactEditorId, value: resolved };
+      });
+    },
+    [trustedContactEditorId],
+  );
 
   const selectedSpecializationItems = useMemo(() => {
     const values = new Set(draft?.specialties ?? []);
     return specialties.filter((item) => values.has(specializationValue(item)));
   }, [draft?.specialties, specialties]);
 
-  useEffect(() => {
-    if (!open || selectedSpecializationItems.length === 0) {
-      setWorkTypesBySpecialization({});
-      setWorkTypesLoading(false);
-      setWorkTypesError("");
-      return;
-    }
-    if (step !== "order_docs") return;
+  const selectedSpecializationKey = useMemo(
+    () => selectedSpecializationItems.map((item) => item.id).join(","),
+    [selectedSpecializationItems],
+  );
+  const workTypesEnabled =
+    open && selectedSpecializationItems.length > 0 && step === "order_docs";
 
+  useEffect(() => {
+    if (!workTypesEnabled) return;
     let active = true;
-    setWorkTypesLoading(true);
-    setWorkTypesError("");
+    const key = selectedSpecializationKey;
     void Promise.all(
       selectedSpecializationItems.map(async (specialization) => {
         const items = await fetchSpecializationWorkTypes(specialization.id);
@@ -241,25 +271,41 @@ export function useWizardLookups({
     )
       .then((groups) => {
         if (active) {
-          setWorkTypesBySpecialization(Object.fromEntries(groups));
+          setWorkTypesState({
+            key,
+            bySpecialization: Object.fromEntries(groups),
+            loading: false,
+            error: "",
+          });
         }
       })
-      .catch((nextError) => {
+      .catch((nextError: unknown) => {
         if (active) {
-          setWorkTypesBySpecialization({});
-          setWorkTypesError(errorText(nextError, tx));
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setWorkTypesLoading(false);
+          setWorkTypesState({
+            key,
+            bySpecialization: EMPTY_WORK_TYPES_BY_SPEC,
+            loading: false,
+            error: errorText(nextError, tx),
+          });
         }
       });
 
     return () => {
       active = false;
     };
-  }, [open, selectedSpecializationItems, step, tx]);
+  }, [selectedSpecializationItems, selectedSpecializationKey, tx, workTypesEnabled]);
+
+  const hasSelectedSpecializations = open && selectedSpecializationItems.length > 0;
+  const activeWorkTypesState =
+    hasSelectedSpecializations && workTypesState?.key === selectedSpecializationKey
+      ? workTypesState
+      : null;
+  const workTypesBySpecialization = hasSelectedSpecializations
+    ? (activeWorkTypesState?.bySpecialization ?? EMPTY_WORK_TYPES_BY_SPEC)
+    : EMPTY_WORK_TYPES_BY_SPEC;
+  const workTypesLoading =
+    workTypesEnabled && (!activeWorkTypesState || activeWorkTypesState.loading);
+  const workTypesError = activeWorkTypesState?.error ?? "";
 
   useEffect(() => {
     if (!open) return;
@@ -268,23 +314,26 @@ export function useWizardLookups({
     const isCurrentSession = () =>
       !cancelled && lookupSessionVersionRef.current === sessionVersion;
     const loadSpecialties = () => {
-      specialtiesRequestRef.current ??= fetchSpecializations(false, true).catch(
-        () => [],
-      );
+      if (!specialtiesRequestRef.current) {
+        specialtiesRequestRef.current = fetchSpecializations(false, true).catch(
+          () => [],
+        );
+      }
       return specialtiesRequestRef.current;
     };
 
     if (step === "request") {
       if (medicalLookupsLoadedRef.current && specialtiesLoadedRef.current) {
-        setMedicalLookupsLoading(false);
         return;
       }
-      medicalLookupsRequestRef.current ??= Promise.all([
-        fetchProviders("/providers?active_only=true&provider_type=medical").catch(
-          () => [],
-        ),
-        fetchAllDoctors().catch(() => []),
-      ]);
+      if (!medicalLookupsRequestRef.current) {
+        medicalLookupsRequestRef.current = Promise.all([
+          fetchProviders("/providers?active_only=true&provider_type=medical").catch(
+            () => [],
+          ),
+          fetchAllDoctors().catch(() => []),
+        ]);
+      }
       setMedicalLookupsLoading(true);
       void Promise.all([medicalLookupsRequestRef.current, loadSpecialties()])
         .then(([[nextProviders, nextAllDoctors], nextSpecialties]) => {
@@ -308,15 +357,16 @@ export function useWizardLookups({
 
     if (step === "order_docs") {
       if (specialtiesLoadedRef.current && agencyServicesLoadedRef.current) {
-        setCommercialLookupsLoading(false);
         return;
       }
       const uiRequestVersion = commercialLookupUiVersionRef.current + 1;
       commercialLookupUiVersionRef.current = uiRequestVersion;
-      agencyServicesRequestRef.current ??= fetchAgencyServices(
-        "/agency-services?active_only=true",
-        { forceFresh: true },
-      ).catch(() => []);
+      if (!agencyServicesRequestRef.current) {
+        agencyServicesRequestRef.current = fetchAgencyServices(
+          "/agency-services?active_only=true",
+          { forceFresh: true },
+        ).catch(() => []);
+      }
       setCommercialLookupsLoading(true);
       void Promise.all([loadSpecialties(), agencyServicesRequestRef.current])
         .then(([nextSpecialties, nextAgencyServices]) => {
@@ -551,9 +601,7 @@ export function useWizardLookups({
 
   const resetLookupsForNewLead = useCallback(() => {
     setSpecialties([]);
-    setWorkTypesBySpecialization({});
-    setWorkTypesLoading(false);
-    setWorkTypesError("");
+    setWorkTypesState(null);
     setAgencyServices([]);
     setClinicalProviders([]);
     setAllDoctors([]);

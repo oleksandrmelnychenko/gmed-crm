@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { apiFetch } from "@/lib/api";
 import type {
@@ -70,6 +70,10 @@ export function useAppointmentsMetadata({
   failedLoadMessage,
   excludeTaxonomyCode,
 }: UseAppointmentsMetadataOptions) {
+  const failedLoadMessageRef = useRef(failedLoadMessage);
+  useEffect(() => {
+    failedLoadMessageRef.current = failedLoadMessage;
+  }, [failedLoadMessage]);
   const providersPath = appointmentsMetadataProvidersPath(excludeTaxonomyCode);
   const [metadataState, setMetadataState] = useState({
     patients: [] as PatientSummary[],
@@ -100,7 +104,7 @@ export function useAppointmentsMetadata({
           .then((rows) => ({ rows, error: "" }))
           .catch(() => ({
             rows: [] as PatientSummary[],
-            error: failedLoadMessage,
+            error: failedLoadMessageRef.current,
           })),
         apiFetch<ProviderSummary[]>(providersPath, {
           cacheTtlMs: APPOINTMENT_METADATA_CACHE_TTL_MS,
@@ -108,13 +112,13 @@ export function useAppointmentsMetadata({
           .then((rows) => ({ rows, error: "" }))
           .catch(() => ({
             rows: [] as ProviderSummary[],
-            error: failedLoadMessage,
+            error: failedLoadMessageRef.current,
           })),
         fetchProviderTaxonomy()
           .then((taxonomy) => ({ rows: taxonomy.nodes, error: "" }))
           .catch(() => ({
             rows: [] as ProviderTaxonomyNode[],
-            error: failedLoadMessage,
+            error: failedLoadMessageRef.current,
           })),
         apiFetch<InterpreterOption[]>("/appointments/meta/interpreters", {
           cacheTtlMs: APPOINTMENT_METADATA_CACHE_TTL_MS,
@@ -122,7 +126,7 @@ export function useAppointmentsMetadata({
           .then((rows) => ({ rows, error: "" }))
           .catch(() => ({
             rows: [] as InterpreterOption[],
-            error: failedLoadMessage,
+            error: failedLoadMessageRef.current,
           })),
         apiFetch<StaffOption[]>("/appointments/meta/staff", {
           cacheTtlMs: APPOINTMENT_METADATA_CACHE_TTL_MS,
@@ -130,7 +134,7 @@ export function useAppointmentsMetadata({
           .then((rows) => ({ rows, error: "" }))
           .catch(() => ({
             rows: [] as StaffOption[],
-            error: failedLoadMessage,
+            error: failedLoadMessageRef.current,
           })),
       ]);
 
@@ -147,7 +151,7 @@ export function useAppointmentsMetadata({
 
           setMetadataState(
             buildAppointmentsMetadataState({
-              failedLoadMessage,
+              failedLoadMessage: failedLoadMessageRef.current,
               patientResult,
               providerResult,
               taxonomyRows: taxonomyResult.rows,
@@ -163,7 +167,7 @@ export function useAppointmentsMetadata({
     return () => {
       active = false;
     };
-  }, [failedLoadMessage, providersPath]);
+  }, [providersPath]);
 
   return {
     patients: metadataState.patients,

@@ -132,21 +132,24 @@ export type DocumentSourceInstitutionFieldProps = {
   selectClassName?: string;
 };
 
-export function DocumentSourceInstitutionField({
-  id,
-  label,
-  lang,
-  providers,
-  sourceProviderId,
-  sourceInstitution,
-  onChange,
-  disabled = false,
-  loadingProviders = false,
-  resetKey,
-  className,
-  inputClassName = inputClass,
-  selectClassName = selectClass,
-}: DocumentSourceInstitutionFieldProps) {
+export function DocumentSourceInstitutionField(
+  props: DocumentSourceInstitutionFieldProps,
+) {
+  const {
+    id,
+    label,
+    lang,
+    providers,
+    sourceProviderId,
+    sourceInstitution,
+    onChange,
+    resetKey,
+    className,
+  } = props;
+  const disabled = props.disabled ?? false;
+  const loadingProviders = props.loadingProviders ?? false;
+  const inputClassName = props.inputClassName ?? inputClass;
+  const selectClassName = props.selectClassName ?? selectClass;
   const copy = documentSourceInstitutionCopy(lang);
   const [manualOverride, setManualOverride] = useState<{
     key: string | number | boolean | undefined;
@@ -295,17 +298,14 @@ export function documentPortalVisibilityPresentation(
   };
 }
 
-export function DocumentPortalVisibilityBadge({
-  document,
-  lang,
-  compact = false,
-  className,
-}: {
+export function DocumentPortalVisibilityBadge(props: {
   document: PatientDocumentPortalMeta;
   lang: string;
   compact?: boolean;
   className?: string;
 }) {
+  const { document, lang, className } = props;
+  const compact = props.compact ?? false;
   const presentation = documentPortalVisibilityPresentation(document, lang);
   const Icon =
     presentation.kind === "released"

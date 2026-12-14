@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -16,9 +16,19 @@ export function useDataTablePagination<T>(
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
   const safePageIndex = Math.min(pageIndex, totalPages - 1);
   const pagedRows = useMemo(() => {
+    if (safePageIndex === 0 && rows.length <= pageSize) {
+      return rows;
+    }
     const start = safePageIndex * pageSize;
     return rows.slice(start, start + pageSize);
   }, [pageSize, rows, safePageIndex]);
+
+  const onPageChange = useCallback(
+    (nextPageIndex: number) => {
+      setState({ pageIndex: nextPageIndex, resetKey });
+    },
+    [resetKey],
+  );
 
   return {
     pageIndex: safePageIndex,
@@ -26,23 +36,11 @@ export function useDataTablePagination<T>(
     pageSize,
     totalPages,
     totalRows: rows.length,
-    onPageChange(nextPageIndex: number) {
-      setState({ pageIndex: nextPageIndex, resetKey });
-    },
+    onPageChange,
   };
 }
 
-export function DataTablePager({
-  pageIndex,
-  pageSize = DEFAULT_DATA_TABLE_PAGE_SIZE,
-  totalPages,
-  totalRows,
-  previousLabel,
-  nextLabel,
-  onPageChange,
-  className,
-  controlsStart,
-}: {
+type DataTablePagerProps = {
   className?: string;
   controlsStart?: ReactNode;
   nextLabel: string;
@@ -52,8 +50,21 @@ export function DataTablePager({
   previousLabel: string;
   totalPages: number;
   totalRows: number;
-}) {
-  const pageStart = pageIndex * pageSize;
+};
+
+export const DataTablePager = memo(function DataTablePager({
+  pageIndex,
+  pageSize,
+  totalPages,
+  totalRows,
+  previousLabel,
+  nextLabel,
+  onPageChange,
+  className,
+  controlsStart,
+}: DataTablePagerProps) {
+  const resolvedPageSize = pageSize ?? DEFAULT_DATA_TABLE_PAGE_SIZE;
+  const pageStart = pageIndex * resolvedPageSize;
 
   return (
     <div
@@ -66,7 +77,7 @@ export function DataTablePager({
       <span className="font-mono text-xs tabular-nums text-foreground">
         {totalRows === 0
           ? "0 / 0"
-          : `${pageStart + 1}-${Math.min(pageStart + pageSize, totalRows)} / ${totalRows}`}
+          : `${pageStart + 1}-${Math.min(pageStart + resolvedPageSize, totalRows)} / ${totalRows}`}
       </span>
       <div className="flex items-center gap-1.5">
         {controlsStart}
@@ -100,4 +111,4 @@ export function DataTablePager({
       </div>
     </div>
   );
-}
+});

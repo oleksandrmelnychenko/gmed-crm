@@ -11,6 +11,7 @@ const PROVIDER_REPORT_EXPORT_SECTIONS = new Set([
 
 export async function fetchReportsWorkspace<TWorkspace, TForecast>(
   taxonomyNodeId?: string,
+  signal?: AbortSignal,
 ) {
   const params = new URLSearchParams();
   const trimmedTaxonomyNodeId = taxonomyNodeId?.trim();
@@ -25,9 +26,11 @@ export async function fetchReportsWorkspace<TWorkspace, TForecast>(
   const [payload, forecastPayload] = await Promise.all([
     apiFetch<TWorkspace>(workspacePath, {
       cacheTtlMs: REPORTS_WORKSPACE_CACHE_TTL_MS,
+      signal,
     }),
     apiFetch<TForecast>("/stats/forecasting", {
       cacheTtlMs: REPORTS_WORKSPACE_CACHE_TTL_MS,
+      signal,
     }),
   ]);
   return { payload, forecastPayload };

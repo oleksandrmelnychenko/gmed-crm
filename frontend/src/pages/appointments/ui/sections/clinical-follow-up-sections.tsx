@@ -44,6 +44,7 @@ import {
   useClosureLabels,
 } from "@/pages/appointments/model/closure";
 import { shiftLocalDateTime } from "@/pages/appointments/model/date-time";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import {
   blankFindingsFollowUpForm,
@@ -198,6 +199,8 @@ type FindingsFollowUpSectionState = {
   composerOpen: boolean;
 };
 
+const getChecklistItemId = (item: ChecklistItem) => item.id;
+
 function useAppointmentIncomingDataSectionContent({
   detail,
   checklist,
@@ -228,12 +231,20 @@ function useAppointmentIncomingDataSectionContent({
   const { staffGo } = useStaffNavigate();
   const buildDefaultForm = useCallback(
     (
-      assigneeId = defaultAssigneeId,
-      dueAt = shiftLocalDateTime(appointmentAnchorDateTime(detail), {
-        days: 2,
-      }),
-      source: IncomingDataSource = detail.interpreter_id ? "interpreter" : "doctor",
-    ) => blankIncomingDataForm(assigneeId, dueAt, source),
+      assigneeIdArg?: string,
+      dueAtArg?: string,
+      sourceArg?: IncomingDataSource,
+    ) => {
+      const assigneeId = assigneeIdArg ?? defaultAssigneeId;
+      const dueAt =
+        dueAtArg ??
+        shiftLocalDateTime(appointmentAnchorDateTime(detail), {
+          days: 2,
+        });
+      const source: IncomingDataSource =
+        sourceArg ?? (detail.interpreter_id ? "interpreter" : "doctor");
+      return blankIncomingDataForm(assigneeId, dueAt, source);
+    },
     [defaultAssigneeId, detail],
   );
   const [{ form, submitBusy, actionBusy, composerOpen }, dispatchIncomingState] =
@@ -403,27 +414,37 @@ function useAppointmentIncomingDataSectionContent({
         ),
       },
     ],
-    [tr],
+    [
+      appointmentText,
+      checklistPhaseLabel,
+      closedWithoutCompletionLabel,
+      formatDateTimeLabel,
+      tr,
+    ],
   );
 
   async function completeChecklistItem(itemId: string) {
     setActionBusy(`check:${itemId}`);
-    try {
-      await apiFetch<{ ok: boolean }>(
-        `/appointments/${detail.id}/checklist/${itemId}/complete`,
-        { method: "POST" },
-      );
-      onRefresh();
-    } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_complete_item"),
-        ),
-      );
-    } finally {
-      setActionBusy("");
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ ok: boolean }>(
+          `/appointments/${detail.id}/checklist/${itemId}/complete`,
+          { method: "POST" },
+        );
+        onRefresh();
+      },
+      (error) => {
+        onError(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_complete_item"),
+          ),
+        );
+      },
+      () => {
+        setActionBusy("");
+      },
+    );
   }
 
   function openChatDraft() {
@@ -507,61 +528,65 @@ function useAppointmentIncomingDataSectionContent({
     ].filter(Boolean);
 
     setSubmitBusy(true);
-    try {
-      const requests: Array<Promise<unknown>> = [
-        apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
-          method: "POST",
-          body: JSON.stringify({
-            user_id: form.assigneeId,
-            remind_at: toRfc3339(form.dueAt),
-            title,
-            description,
-          }),
-        }),
-        ...checklistItems.map((item) =>
-          apiFetch<{ id: string }>(`/appointments/${detail.id}/checklist`, {
+    await runWithErrorHandling(
+      async () => {
+        const requests: Array<Promise<unknown>> = [
+          apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
             method: "POST",
             body: JSON.stringify({
-              phase: "followup",
-              item_text: item,
-            }),
-          }),
-        ),
-      ];
-
-      if (form.createTask && canCreateTasks) {
-        requests.push(
-          apiFetch<{ id: string }>("/tasks", {
-            method: "POST",
-            body: JSON.stringify({
+              user_id: form.assigneeId,
+              remind_at: toRfc3339(form.dueAt),
               title,
               description,
-              assigned_to: form.assigneeId,
-              patient_id: detail.patient_id,
-              order_id: detail.order_id,
-              appointment_id: detail.id,
-              due_date: toRfc3339(form.dueAt),
-              priority: form.taskPriority,
             }),
           }),
-        );
-      }
+          ...checklistItems.map((item) =>
+            apiFetch<{ id: string }>(`/appointments/${detail.id}/checklist`, {
+              method: "POST",
+              body: JSON.stringify({
+                phase: "followup",
+                item_text: item,
+              }),
+            }),
+          ),
+        ];
 
-      await Promise.all(requests);
-      setForm(
-        buildDefaultForm(
-          form.assigneeId,
-          shiftLocalDateTime(form.dueAt, { days: 2 }),
-          form.source,
-        ),
-      );
-      setComposerOpen(false);
-      onRefresh();
-    } catch (error) {
-      onError(appointmentActionErrorMessage(error, tr.common_failed_create));
-    } finally {
-      setSubmitBusy(false);
-    }
+        if (form.createTask && canCreateTasks) {
+          requests.push(
+            apiFetch<{ id: string }>("/tasks", {
+              method: "POST",
+              body: JSON.stringify({
+                title,
+                description,
+                assigned_to: form.assigneeId,
+                patient_id: detail.patient_id,
+                order_id: detail.order_id,
+                appointment_id: detail.id,
+                due_date: toRfc3339(form.dueAt),
+                priority: form.taskPriority,
+              }),
+            }),
+          );
+        }
+
+        await Promise.all(requests);
+        setForm(
+          buildDefaultForm(
+            form.assigneeId,
+            shiftLocalDateTime(form.dueAt, { days: 2 }),
+            form.source,
+          ),
+        );
+        setComposerOpen(false);
+        onRefresh();
+      },
+      (error) => {
+        onError(appointmentActionErrorMessage(error, tr.common_failed_create));
+      },
+      () => {
+        setSubmitBusy(false);
+      },
+    );
   }
 
   return (
@@ -578,7 +603,7 @@ function useAppointmentIncomingDataSectionContent({
         <DataTableSurface
           rows={intakeChecklistPagination.pagedRows}
           columns={intakeChecklistColumns}
-          rowId={(item) => item.id}
+          rowId={getChecklistItemId}
           dictionary={tr}
           emptyState={
             <EmptyCell>
@@ -908,14 +933,20 @@ function useAppointmentFindingsSectionContent({
   const { staffGo } = useStaffNavigate();
   const buildDefaultForm = useCallback(
     (
-      assigneeId = defaultAssigneeId,
-      dueAt = shiftLocalDateTime(appointmentAnchorDateTime(detail), {
-        days: 3,
-      }),
-      artifact: FindingsFollowUpArtifact = detail.doctor_id
-        ? "arztbrief"
-        : "written_findings",
-    ) => blankFindingsFollowUpForm(assigneeId, dueAt, artifact),
+      assigneeIdArg?: string,
+      dueAtArg?: string,
+      artifactArg?: FindingsFollowUpArtifact,
+    ) => {
+      const assigneeId = assigneeIdArg ?? defaultAssigneeId;
+      const dueAt =
+        dueAtArg ??
+        shiftLocalDateTime(appointmentAnchorDateTime(detail), {
+          days: 3,
+        });
+      const artifact: FindingsFollowUpArtifact =
+        artifactArg ?? (detail.doctor_id ? "arztbrief" : "written_findings");
+      return blankFindingsFollowUpForm(assigneeId, dueAt, artifact);
+    },
     [defaultAssigneeId, detail],
   );
   const [{ form, submitBusy, actionBusy, composerOpen }, dispatchFindingsState] =
@@ -1002,22 +1033,26 @@ function useAppointmentFindingsSectionContent({
 
   async function completeChecklistItem(itemId: string) {
     setActionBusy(`check:${itemId}`);
-    try {
-      await apiFetch<{ ok: boolean }>(
-        `/appointments/${detail.id}/checklist/${itemId}/complete`,
-        { method: "POST" },
-      );
-      onRefresh();
-    } catch (error) {
-      onError(
-        appointmentActionErrorMessage(
-          error,
-          appointmentText("appointments_failed_to_complete_item"),
-        ),
-      );
-    } finally {
-      setActionBusy("");
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ ok: boolean }>(
+          `/appointments/${detail.id}/checklist/${itemId}/complete`,
+          { method: "POST" },
+        );
+        onRefresh();
+      },
+      (error) => {
+        onError(
+          appointmentActionErrorMessage(
+            error,
+            appointmentText("appointments_failed_to_complete_item"),
+          ),
+        );
+      },
+      () => {
+        setActionBusy("");
+      },
+    );
   }
 
   const findingsChecklistPagination = useDataTablePagination(
@@ -1098,7 +1133,13 @@ function useAppointmentFindingsSectionContent({
         ),
       },
     ],
-    [tr],
+    [
+      appointmentText,
+      checklistPhaseLabel,
+      closedWithoutCompletionLabel,
+      formatDateTimeLabel,
+      tr,
+    ],
   );
 
   function openChatDraft() {
@@ -1183,61 +1224,65 @@ function useAppointmentFindingsSectionContent({
     ].filter(Boolean);
 
     setSubmitBusy(true);
-    try {
-      const requests: Array<Promise<unknown>> = [
-        apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
-          method: "POST",
-          body: JSON.stringify({
-            user_id: form.assigneeId,
-            remind_at: toRfc3339(form.dueAt),
-            title,
-            description,
-          }),
-        }),
-        ...checklistItems.map((item) =>
-          apiFetch<{ id: string }>(`/appointments/${detail.id}/checklist`, {
+    await runWithErrorHandling(
+      async () => {
+        const requests: Array<Promise<unknown>> = [
+          apiFetch<{ id: string }>(`/appointments/${detail.id}/reminders`, {
             method: "POST",
             body: JSON.stringify({
-              phase: "followup",
-              item_text: item,
-            }),
-          }),
-        ),
-      ];
-
-      if (form.createTask && canCreateTasks) {
-        requests.push(
-          apiFetch<{ id: string }>("/tasks", {
-            method: "POST",
-            body: JSON.stringify({
+              user_id: form.assigneeId,
+              remind_at: toRfc3339(form.dueAt),
               title,
               description,
-              assigned_to: form.assigneeId,
-              patient_id: detail.patient_id,
-              order_id: detail.order_id,
-              appointment_id: detail.id,
-              due_date: toRfc3339(form.dueAt),
-              priority: form.taskPriority,
             }),
           }),
-        );
-      }
+          ...checklistItems.map((item) =>
+            apiFetch<{ id: string }>(`/appointments/${detail.id}/checklist`, {
+              method: "POST",
+              body: JSON.stringify({
+                phase: "followup",
+                item_text: item,
+              }),
+            }),
+          ),
+        ];
 
-      await Promise.all(requests);
-      setForm(
-        buildDefaultForm(
-          form.assigneeId,
-          shiftLocalDateTime(form.dueAt, { days: 7 }),
-          form.artifact,
-        ),
-      );
-      setComposerOpen(false);
-      onRefresh();
-    } catch (error) {
-      onError(appointmentActionErrorMessage(error, tr.common_failed_create));
-    } finally {
-      setSubmitBusy(false);
-    }
+        if (form.createTask && canCreateTasks) {
+          requests.push(
+            apiFetch<{ id: string }>("/tasks", {
+              method: "POST",
+              body: JSON.stringify({
+                title,
+                description,
+                assigned_to: form.assigneeId,
+                patient_id: detail.patient_id,
+                order_id: detail.order_id,
+                appointment_id: detail.id,
+                due_date: toRfc3339(form.dueAt),
+                priority: form.taskPriority,
+              }),
+            }),
+          );
+        }
+
+        await Promise.all(requests);
+        setForm(
+          buildDefaultForm(
+            form.assigneeId,
+            shiftLocalDateTime(form.dueAt, { days: 7 }),
+            form.artifact,
+          ),
+        );
+        setComposerOpen(false);
+        onRefresh();
+      },
+      (error) => {
+        onError(appointmentActionErrorMessage(error, tr.common_failed_create));
+      },
+      () => {
+        setSubmitBusy(false);
+      },
+    );
   }
 
   return (
@@ -1246,7 +1291,7 @@ function useAppointmentFindingsSectionContent({
         <DataTableSurface
           rows={findingsChecklistPagination.pagedRows}
           columns={findingsChecklistColumns}
-          rowId={(item) => item.id}
+          rowId={getChecklistItemId}
           dictionary={tr}
           emptyState={
             <EmptyCell>

@@ -24,6 +24,7 @@ import {
   shiftLocalDateTime,
   toDateTimeLocalInput,
 } from "@/pages/appointments/model/date-time";
+import { runWithErrorHandling } from "@/pages/appointments/model/async-helpers";
 import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-message";
 import {
   formatInterpreterHours,
@@ -150,15 +151,22 @@ function useAppointmentBillingHandoffSectionContentContent({
 
   const buildDefaultForm = useCallback(
     (
-      defaultAssignee = billingStaff[0]?.id ?? "",
-      defaultDueAt = defaultBillingHandoffDueAt(detail, earliestDueAt),
-      defaultKind: BillingHandoffKind =
-        detail.type === "non_medical"
+      defaultAssigneeArg?: string,
+      defaultDueAtArg?: string,
+      defaultKindArg?: BillingHandoffKind,
+    ) => {
+      const defaultAssignee = defaultAssigneeArg ?? billingStaff[0]?.id ?? "";
+      const defaultDueAt =
+        defaultDueAtArg ?? defaultBillingHandoffDueAt(detail, earliestDueAt);
+      const defaultKind: BillingHandoffKind =
+        defaultKindArg ??
+        (detail.type === "non_medical"
           ? "concierge_settlement"
           : detail.interpreter_id
             ? "interpreter_hours"
-            : "patient_invoice",
-    ) => blankBillingHandoffForm(defaultAssignee, defaultDueAt, defaultKind),
+            : "patient_invoice");
+      return blankBillingHandoffForm(defaultAssignee, defaultDueAt, defaultKind);
+    },
     [billingStaff, detail, earliestDueAt],
   );
 
@@ -249,34 +257,38 @@ function useAppointmentBillingHandoffSectionContentContent({
     ].filter(Boolean);
 
     setSubmitBusy(true);
-    try {
-      await apiFetch<{ id: string }>("/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          title: handoffTitle,
-          description: descriptionParts.join("\n"),
-          assigned_to: form.assigneeId,
-          patient_id: detail.patient_id,
-          order_id: detail.order_id,
-          appointment_id: detail.id,
-          due_date: toRfc3339(form.dueAt),
-          priority: form.taskPriority,
-        }),
-      });
-      setForm(
-        buildDefaultForm(
-          form.assigneeId,
-          shiftLocalDateTime(form.dueAt, { days: 1 }),
-          form.kind,
-        ),
-      );
-      setSheetOpen(false);
-      onRefresh();
-    } catch (error) {
-      onError(appointmentActionErrorMessage(error, tr.common_failed_create));
-    } finally {
-      setSubmitBusy(false);
-    }
+    await runWithErrorHandling(
+      async () => {
+        await apiFetch<{ id: string }>("/tasks", {
+          method: "POST",
+          body: JSON.stringify({
+            title: handoffTitle,
+            description: descriptionParts.join("\n"),
+            assigned_to: form.assigneeId,
+            patient_id: detail.patient_id,
+            order_id: detail.order_id,
+            appointment_id: detail.id,
+            due_date: toRfc3339(form.dueAt),
+            priority: form.taskPriority,
+          }),
+        });
+        setForm(
+          buildDefaultForm(
+            form.assigneeId,
+            shiftLocalDateTime(form.dueAt, { days: 1 }),
+            form.kind,
+          ),
+        );
+        setSheetOpen(false);
+        onRefresh();
+      },
+      (error) => {
+        onError(appointmentActionErrorMessage(error, tr.common_failed_create));
+      },
+      () => {
+        setSubmitBusy(false);
+      },
+    );
   }
 
   const [sheetOpen, setSheetOpen] = useState(false);

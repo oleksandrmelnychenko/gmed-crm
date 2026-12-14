@@ -1,3 +1,4 @@
+import { cachedNumberFormat } from "@/lib/intl-cache";
 import { moneyFinalLinePartAmounts, moneyLineAmounts, roundCents, toCents } from "@/lib/money";
 
 import type { CreateForm, DeliveredOrderService, InvoiceLineItem, QuoteOption } from "./types";
@@ -39,7 +40,7 @@ function numberOf(value: unknown) {
 }
 
 export function formatQuantity(value: number) {
-  return value.toLocaleString("de-DE", { maximumFractionDigits: 2 });
+  return cachedNumberFormat("de-DE", { maximumFractionDigits: 2 }).format(value);
 }
 
 function proposedQuantity(value: unknown) {

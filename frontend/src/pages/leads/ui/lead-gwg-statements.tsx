@@ -151,14 +151,20 @@ function StatementHeading({ children, icon, edit }: { children: ReactNode; icon:
   );
 }
 
-function PatientStatementsPanel({ title, marker, tx, defaultOpen = true, children }: {
+const EMPTY_ASKED_BLOCKS: readonly string[] = [];
+
+function joinDisplayParts(parts: ReadonlyArray<string | null | undefined>): string {
+  return parts.filter(Boolean).join(", ");
+}
+
+function PatientStatementsPanel({ title, marker, tx, defaultOpen: defaultOpenProp, children }: {
   title: string;
   marker?: PatientFieldMarker;
   tx: Tx;
   defaultOpen?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(defaultOpenProp ?? true);
   const contentId = useId();
 
   return (
@@ -191,10 +197,12 @@ function PatientStatementsPanel({ title, marker, tx, defaultOpen = true, childre
   );
 }
 
-function StatementGroup({ title, icon, columns, children, card = false, wide = false, footer, edit }: {
+function StatementGroup({ title, icon, columns, children, card: cardProp, wide: wideProp, footer, edit }: {
   title: string; icon: LucideIcon; columns: string; children: ReactNode; card?: boolean; wide?: boolean; footer?: ReactNode;
   edit?: ClientFormSection;
 }) {
+  const card = cardProp ?? false;
+  const wide = wideProp ?? false;
   return (
     <div className={cn(card ? STATEMENT_CARD : STATEMENT_SECTION, card && wide && "col-span-full")}>
       <StatementHeading icon={icon} edit={edit}>{title}</StatementHeading>
@@ -208,9 +216,9 @@ function Statement({
   label,
   className,
   testId,
-  warning = false,
-  sentence = false,
-  hideLabel = false,
+  warning: warningProp,
+  sentence: sentenceProp,
+  hideLabel: hideLabelProp,
   fields,
   children,
 }: {
@@ -223,6 +231,9 @@ function Statement({
   fields?: readonly string[];
   children?: ReactNode;
 }) {
+  const warning = warningProp ?? false;
+  const sentence = sentenceProp ?? false;
+  const hideLabel = hideLabelProp ?? false;
   const empty = children === null || children === undefined || children === "";
   return (
     <div className={cn("min-w-0", className)} data-testid={testId} data-warning={warning ? "true" : undefined}>
@@ -322,8 +333,8 @@ function RepresentativeStatements({
   today: string;
 }) {
   const country = (code: string | null) => countryNameForDisplay(code, lang);
-  const joined = (...parts: Array<string | null>) => parts.filter(Boolean).join(", ");
   const validity = idDocumentValidity(person.id_valid_until, today);
+  const citizenshipText = joinDisplayParts(person.citizenships.map((code) => country(code)));
   return (
     <div
       className="space-y-3 rounded-xl border border-border/70 bg-card p-3.5 shadow-xs"
@@ -346,10 +357,10 @@ function RepresentativeStatements({
       <dl className={cn("grid gap-x-5 gap-y-2.5", STATEMENT_COLUMNS)}>
         <Statement label={tx("Дата рождения", "Geburtsdatum")}>{formatAppDate(person.date_of_birth)}</Statement>
         <Statement label={tx("Место рождения", "Geburtsort")}>
-          {joined(person.birth_place, country(person.birth_country))}
+          {joinDisplayParts([person.birth_place, country(person.birth_country)])}
         </Statement>
         <Statement label={tx("Гражданство", "Staatsangehörigkeit")}>
-          {joined(...person.citizenships.map((code) => country(code)))}
+          {citizenshipText}
         </Statement>
         <Statement label={tx("Адрес", "Anschrift")}>{representativeAddress(person, lang)}</Statement>
         <Statement label={tx("E-mail", "E-Mail")}>
@@ -361,7 +372,7 @@ function RepresentativeStatements({
         </Statement>
         <Statement label={tx("Номер", "Nummer")}>{person.id_document_number}</Statement>
         <Statement label={tx("Кем выдан", "Ausstellende Behörde")}>
-          {joined(person.id_issuing_authority, country(person.id_issuing_country))}
+          {joinDisplayParts([person.id_issuing_authority, country(person.id_issuing_country)])}
         </Statement>
         <Statement label={tx("Дата выдачи", "Ausgestellt am")}>{formatAppDate(person.id_issued_on)}</Statement>
         <Statement
@@ -400,7 +411,7 @@ function RepresentationGroup({
   tx,
   lang,
   today,
-  card = false,
+  card: cardProp,
 }: {
   statements: RepresentationStatements;
   updatedAt: string | null;
@@ -409,6 +420,7 @@ function RepresentationGroup({
   today: string;
   card?: boolean;
 }) {
+  const card = cardProp ?? false;
   const minor = statements.kind === "minor";
   const representationKind = useMarkerKind("representation");
   return (
@@ -503,13 +515,14 @@ function PayerOrganisationGroup({
   mask,
   marker,
   tx,
-  card = false,
+  card: cardProp,
 }: {
   mask: Parameters<typeof payerOrganisationStatements>[0];
   marker: PatientFieldMarker | null;
   tx: Tx;
   card?: boolean;
 }) {
+  const card = cardProp ?? false;
   return (
     <div className={cn(card ? STATEMENT_CARD : STATEMENT_SECTION, card && "col-span-full")} data-testid="lead-gwg-payer-organisation">
       <div className="flex flex-wrap items-center gap-2">
@@ -537,11 +550,11 @@ function BillingGroup({
   payerLink,
   tx,
   lang,
-  card = false,
-  minor = false,
-  payerLegalForm = null,
-  payerRelation = null,
-  paymentBackground = null,
+  card: cardProp,
+  minor: minorProp,
+  payerLegalForm: payerLegalFormProp,
+  payerRelation: payerRelationProp,
+  paymentBackground: paymentBackgroundProp,
 }: {
   paymentBackground?: string | null;
   billing: LeadPortalBilling;
@@ -554,6 +567,11 @@ function BillingGroup({
   lang: string;
   card?: boolean;
 }) {
+  const card = cardProp ?? false;
+  const minor = minorProp ?? false;
+  const payerLegalForm = payerLegalFormProp ?? null;
+  const payerRelation = payerRelationProp ?? null;
+  const paymentBackground = paymentBackgroundProp ?? null;
   const payerAnswered = Boolean(payerLink?.submitted_at);
   const recipientByStaff = useMarkerKind("invoice_recipient") === "staff";
   const statements = billingStatements(billing, tx, lang, payerAnswered, minor, paymentBackground, recipientByStaff, payerLegalForm, payerRelation);
@@ -646,13 +664,14 @@ function LeadGwgFollowUpAnswers({
   identification: stated,
   tx,
   lang,
-  cards = false,
+  cards: cardsProp,
 }: {
   identification: LeadGwgIdentification;
   tx: Tx;
   lang: string;
   cards?: boolean;
 }) {
+  const cards = cardsProp ?? false;
   const country = (code: string | null | undefined) => countryNameForDisplay(code ?? null, lang);
   const identification = declaredFollowUpDetails(stated);
   const stay = [
@@ -719,7 +738,8 @@ function LeadGwgFollowUpAnswers({
   );
 }
 
-function EnhancedDetailsGroup({ details, tx, card = false }: { details: LeadPortalEnhancedDetails; tx: Tx; card?: boolean }) {
+function EnhancedDetailsGroup({ details, tx, card: cardProp }: { details: LeadPortalEnhancedDetails; tx: Tx; card?: boolean }) {
+  const card = cardProp ?? false;
   const answers = details.answers;
   const proofMissing = enhancedFundsProofMissing(details);
   const ownFunds = details.asks.funds || answers.funds_sources.length > 0 || Boolean(answers.funds_description)
@@ -797,13 +817,14 @@ function EnhancedDetailsGroup({ details, tx, card = false }: { details: LeadPort
   );
 }
 
-function RelationshipProofGroup({ details, tx, onDownload, fallbackRequested, card = false }: {
+function RelationshipProofGroup({ details, tx, onDownload, fallbackRequested, card: cardProp }: {
   details: LeadPortalEnhancedDetails | null | undefined;
   tx: Tx;
   onDownload?: (document: LeadIdentityDocument) => void;
   fallbackRequested: boolean;
   card?: boolean;
 }) {
+  const card = cardProp ?? false;
   const documents = details?.relationship_proof_documents ?? [];
   const requested = details?.relationship_proof_requested ?? fallbackRequested;
   if (!requested && documents.length === 0) return null;
@@ -849,7 +870,7 @@ function PayerStatement({ statement, tx }: { statement: PayerStatementRow; tx: T
 
 export function PayerAnswersGroup({
   state,
-  byStaff = false,
+  byStaff: byStaffProp,
   tx,
   lang,
   today,
@@ -860,6 +881,7 @@ export function PayerAnswersGroup({
   lang: string;
   today: string;
 }) {
+  const byStaff = byStaffProp ?? false;
   const questionnaire = state.questionnaire;
   if (!questionnaire) return null;
   const groups = payerQuestionnaireGroups(questionnaire, tx, lang, today);
@@ -975,12 +997,12 @@ function LeadGwgStatementsBody({
   intake,
   payer,
   payerLink,
-  askedBlocks = [],
+  askedBlocks: askedBlocksProp,
   onDownloadDocument,
   tx,
   lang,
-  today = appDateKey(),
-  defaultOpen = true,
+  today: todayProp,
+  defaultOpen: defaultOpenProp,
 }: {
   intake: LeadPortalIntake | null;
   payer: GwgPayerStatement | null | undefined;
@@ -992,6 +1014,9 @@ function LeadGwgStatementsBody({
   today?: string;
   defaultOpen?: boolean;
 }) {
+  const askedBlocks = askedBlocksProp ?? EMPTY_ASKED_BLOCKS;
+  const today = todayProp ?? appDateKey();
+  const defaultOpen = defaultOpenProp ?? true;
   if (!intake || intake.identification_hidden) return null;
   const identification = intake.identification;
   const title = gwgStatementsTitle(intake, tx);

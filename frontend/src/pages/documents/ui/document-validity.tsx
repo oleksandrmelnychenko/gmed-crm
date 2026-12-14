@@ -19,15 +19,13 @@ import {
 } from "../model/document-validity";
 import { RenewOutdatedDocumentButton } from "./outdated-document-renewal";
 
-export function DocumentValidityChip({
-  document,
-  compact = false,
-  className,
-}: {
+export function DocumentValidityChip(props: {
   document: DocumentValidity;
   compact?: boolean;
   className?: string;
 }) {
+  const { document, className } = props;
+  const compact = props.compact ?? false;
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
   const status = validityStatusText(document, tx);
@@ -98,57 +96,51 @@ function ExtendValidityButton({
         {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <CalendarPlus aria-hidden="true" className="size-3.5" />}
         {iconOnly ? null : label}
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <AdminDialogScaffold
-          icon={CalendarPlus}
-          title={tx("Продлить срок", "Gültigkeit verlängern")}
-          description={title}
-          maxWidthClassName="sm:max-w-md"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!valid || busy) return;
-            void Promise.resolve(onExtend(documentId, date)).then((done) => {
-              if (done !== false) setOpen(false);
-            });
-          }}
-          footer={(
-            <div className="flex justify-end gap-2 px-4 py-3">
-              <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>
-                {tx("Отмена", "Abbrechen")}
-              </Button>
-              <Button type="submit" size="sm" disabled={!valid || busyId !== null} data-testid="extend-document-validity-submit">
-                {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
-                {tx("Продлить", "Verlängern")}
-              </Button>
-            </div>
-          )}
-        >
-          <label className="grid gap-1.5 text-sm">
-            <span className="font-medium">{tx("Действует до", "Gültig bis")}</span>
-            <Input
-              type="date"
-              value={date}
-              min={today}
-              required
-              data-testid="extend-document-validity-date"
-              onChange={(event) => setDate(event.target.value)}
-            />
-          </label>
-        </AdminDialogScaffold>
-      </Dialog>
+      {open ? (
+        <Dialog open onOpenChange={setOpen}>
+          <AdminDialogScaffold
+            icon={CalendarPlus}
+            title={tx("Продлить срок", "Gültigkeit verlängern")}
+            description={title}
+            maxWidthClassName="sm:max-w-md"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!valid || busy) return;
+              void Promise.resolve(onExtend(documentId, date)).then((done) => {
+                if (done !== false) setOpen(false);
+              });
+            }}
+            footer={(
+              <div className="flex justify-end gap-2 px-4 py-3">
+                <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>
+                  {tx("Отмена", "Abbrechen")}
+                </Button>
+                <Button type="submit" size="sm" disabled={!valid || busyId !== null} data-testid="extend-document-validity-submit">
+                  {busy ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}
+                  {tx("Продлить", "Verlängern")}
+                </Button>
+              </div>
+            )}
+          >
+            <label className="grid gap-1.5 text-sm">
+              <span className="font-medium">{tx("Действует до", "Gültig bis")}</span>
+              <Input
+                type="date"
+                value={date}
+                min={today}
+                required
+                data-testid="extend-document-validity-date"
+                onChange={(event) => setDate(event.target.value)}
+              />
+            </label>
+          </AdminDialogScaffold>
+        </Dialog>
+      ) : null}
     </span>
   );
 }
 
-export function DocumentValidityAction({
-  document,
-  busyId,
-  onRenew,
-  onExtend,
-  onUploadNew,
-  iconOnly = false,
-  title,
-}: {
+export function DocumentValidityAction(props: {
   document: DocumentValidity & { id: string; generated_template_id?: string | null; order_id?: string | null };
   busyId: string | null;
   onRenew?: (documentId: string) => void;
@@ -157,6 +149,8 @@ export function DocumentValidityAction({
   iconOnly?: boolean;
   title?: string;
 }) {
+  const { document, busyId, onRenew, onExtend, onUploadNew, title } = props;
+  const iconOnly = props.iconOnly ?? false;
   const { lang } = useLang();
   const kind = validityRenewalKind(document);
   if (!kind) return null;

@@ -389,6 +389,8 @@ export const REPORTS_REALTIME_EVENTS = [
   "workflow_checklist_item.completed",
 ] as const;
 
+const CONCIERGE_SERVICE_KIND_RE = /^concierge_service_kind\.(.+)$/;
+
 export function reportBackendLabel(
   value: string,
   text: RevenueReportsText,
@@ -397,7 +399,7 @@ export function reportBackendLabel(
 ) {
   if (value === "provider_specialty.unknown") return text.common.unknownSpecialty;
   if (value === "order_service.unnamed") return text.common.unnamedService;
-  const conciergeKind = value.match(/^concierge_service_kind\.(.+)$/)?.[1];
+  const conciergeKind = value.match(CONCIERGE_SERVICE_KIND_RE)?.[1];
   if (conciergeKind) return resolveServiceKind(conciergeKind);
   return agencyServiceNameLabel(undefined, value, translations);
 }
@@ -478,12 +480,14 @@ export type ReportsPageState = {
   loading: boolean;
   refreshing: boolean;
   error: string;
+  errorFallback: boolean;
   version: number;
   selectedClinicId: string;
   selectedTaxonomyNodeId: string;
   taxonomyNodes: ProviderTaxonomyNode[];
   taxonomyLoading: boolean;
   taxonomyError: string;
+  taxonomyErrorFallback: boolean;
   exportingSection: string;
   detail: ReportDetailState;
 };
@@ -496,14 +500,14 @@ export type ReportsPageAction =
   | { type: "load-start" }
   | { type: "taxonomy-load-start" }
   | { type: "taxonomy-load-success"; nodes: ProviderTaxonomyNode[] }
-  | { type: "taxonomy-load-error"; message: string }
+  | { type: "taxonomy-load-error"; message: string; fallback?: boolean }
   | { type: "set-taxonomy-filter"; value: string }
   | {
       type: "load-success";
       payload: ReportsWorkspacePayload;
       forecastPayload: ForecastingPayload | null;
     }
-  | { type: "load-error"; message: string };
+  | { type: "load-error"; message: string; fallback?: boolean };
 
 export const REPORTS_PAGE_INITIAL_STATE: ReportsPageState = {
   data: null,
@@ -511,12 +515,14 @@ export const REPORTS_PAGE_INITIAL_STATE: ReportsPageState = {
   loading: true,
   refreshing: false,
   error: "",
+  errorFallback: false,
   version: 0,
   selectedClinicId: "",
   selectedTaxonomyNodeId: "",
   taxonomyNodes: [],
   taxonomyLoading: false,
   taxonomyError: "",
+  taxonomyErrorFallback: false,
   exportingSection: "",
   detail: null,
 };
@@ -537,13 +543,14 @@ export function reportsPageReducer(
     case "load-start":
       return { ...state, refreshing: !state.loading };
     case "taxonomy-load-start":
-      return { ...state, taxonomyLoading: true, taxonomyError: "" };
+      return { ...state, taxonomyLoading: true, taxonomyError: "", taxonomyErrorFallback: false };
     case "taxonomy-load-success":
       return {
         ...state,
         taxonomyNodes: action.nodes,
         taxonomyLoading: false,
         taxonomyError: "",
+        taxonomyErrorFallback: false,
       };
     case "taxonomy-load-error":
       return {
@@ -551,6 +558,7 @@ export function reportsPageReducer(
         taxonomyNodes: [],
         taxonomyLoading: false,
         taxonomyError: action.message,
+        taxonomyErrorFallback: Boolean(action.fallback),
       };
     case "set-taxonomy-filter":
       if (state.selectedTaxonomyNodeId === action.value) return state;
@@ -566,6 +574,7 @@ export function reportsPageReducer(
         data: action.payload,
         forecasting: action.forecastPayload,
         error: "",
+        errorFallback: false,
         loading: false,
         refreshing: false,
       };
@@ -573,6 +582,7 @@ export function reportsPageReducer(
       return {
         ...state,
         error: action.message,
+        errorFallback: Boolean(action.fallback),
         forecasting: null,
         loading: false,
         refreshing: false,
