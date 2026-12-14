@@ -3,8 +3,12 @@
 //! revoked permission leaves behind. A person who lost the right to a call
 //! is out of the room within about a minute.
 //!
-//! One tick lists LiveKit's rooms once; when that fails, nothing changes in
-//! the tick. Then, per open call, in this order:
+//! One tick lists LiveKit's rooms once; when that fails, only the rules that
+//! need the database alone run for each call — (1), (2) and (4a) judged from
+//! the presence rows — and nothing is asked of LiveKit per call; a close
+//! still goes through `after_close`, whose failed room deletion is only
+//! logged. The same database rules judge a call whose participant list
+//! LiveKit could not give. Otherwise, per open call, in this order:
 //! 1. older than 4 h → closed as `timeout`;
 //! 2. never started (no staff join) and older than 5 min → `missed` (it
 //!    never rang, so nobody gets a missed notice);
@@ -73,9 +77,11 @@ fn staff_grace() -> chrono::Duration {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReconcileOutcome {
     /// Nothing was looked at: video is off, another instance holds the
-    /// tick, the call list could not be read or LiveKit's rooms could not
-    /// be listed.
+    /// tick or the call list could not be read.
     pub skipped: bool,
+    /// LiveKit's rooms could not be listed: only the rules that need the
+    /// database alone ran.
+    pub livekit_unreachable: bool,
     pub closed_timeout: usize,
     pub closed_missed: usize,
     pub closed_completed: usize,
@@ -171,13 +177,15 @@ async fn run_tick(
     outcome: &mut ReconcileOutcome,
 ) {
     // Rooms first, calls second: a call created during the tick is never
-    // taken for the owner-less room of an older list.
+    // taken for the owner-less room of an older list. Without the list only
+    // the database rules run: nothing is asked of LiveKit per call and no
+    // room is taken for an orphan.
     let rooms = match video.list_rooms().await {
-        Ok(rooms) => rooms,
+        Ok(rooms) => Some(rooms),
         Err(error) => {
-            tracing::warn!(%error, "list LiveKit rooms; video call reconcile tick skipped");
-            outcome.skipped = true;
-            return;
+            tracing::warn!(%error, "list LiveKit rooms; only the database rules run this tick");
+            outcome.livekit_unreachable = true;
+            None
         }
     };
     let calls = match open_calls(state).await {
@@ -188,11 +196,19 @@ async fn run_tick(
             return;
         }
     };
-    let listed: HashSet<&str> = rooms.iter().map(String::as_str).collect();
+    let listed: Option<HashSet<&str>> = rooms
+        .as_ref()
+        .map(|rooms| rooms.iter().map(String::as_str).collect());
     let mut closed_rooms = HashSet::new();
     for call in &calls {
-        let room_listed = listed.contains(call.room_name.as_str());
-        match reconcile_call(state, video, call, room_listed, now, outcome).await {
+        let result = match &listed {
+            Some(listed) => {
+                let room_listed = listed.contains(call.room_name.as_str());
+                reconcile_call(state, video, call, room_listed, now, outcome).await
+            }
+            None => database_rules(state, call, now).await,
+        };
+        match result {
             Ok(Some(reason)) => {
                 outcome.count_close(reason);
                 closed_rooms.insert(call.room_name.as_str());
@@ -204,6 +220,9 @@ async fn run_tick(
             }
         }
     }
+    let Some(rooms) = &rooms else {
+        return;
+    };
     let orphans: Vec<String> = rooms
         .iter()
         .filter(|room| room.starts_with(ROOM_PREFIX) && !closed_rooms.contains(room.as_str()))
@@ -239,6 +258,54 @@ impl From<LiveKitError> for CallError {
     }
 }
 
+/// Rules (1) and (2), which need the call row alone.
+fn age_rule(call: &CallRow, now: DateTime<Utc>) -> Option<EndReason> {
+    // (1) Too long.
+    if now - call.created_at > max_call_age() {
+        return Some(EndReason::Timeout);
+    }
+    // (2) Nobody entered: no token was ever issued, so no room to ask.
+    if call.staff_joined_at.is_none() && now - call.created_at > unentered_limit() {
+        return Some(EndReason::Missed);
+    }
+    None
+}
+
+/// The rules a tick runs without LiveKit (its rooms could not be listed):
+/// (1), (2) and (4a) from the presence rows alone.
+async fn database_rules(
+    state: &AppState,
+    call: &CallRow,
+    now: DateTime<Utc>,
+) -> Result<Option<EndReason>, CallError> {
+    if let Some(reason) = age_rule(call, now) {
+        return close(state, call.id, reason).await;
+    }
+    presence_rules(state, call, now).await
+}
+
+/// Rule (4a) judged from the presence rows alone, for a call whose
+/// participants LiveKit could not list: a staff member took a token two
+/// minutes ago or more and no staff member ever had a presence row.
+async fn presence_rules(
+    state: &AppState,
+    call: &CallRow,
+    now: DateTime<Utc>,
+) -> Result<Option<EndReason>, CallError> {
+    let Some(staff_joined_at) = call.staff_joined_at else {
+        return Ok(None);
+    };
+    if staff_never_entered(
+        staff_joined_at,
+        now,
+        true,
+        &staff_presence(state, call.id).await?,
+    ) {
+        return close(state, call.id, EndReason::Missed).await;
+    }
+    Ok(None)
+}
+
 /// Rules (1)–(6) for one open call. `Some(reason)` when this tick closed it.
 async fn reconcile_call(
     state: &AppState,
@@ -248,24 +315,16 @@ async fn reconcile_call(
     now: DateTime<Utc>,
     outcome: &mut ReconcileOutcome,
 ) -> Result<Option<EndReason>, CallError> {
-    // (1) Too long.
-    if now - call.created_at > max_call_age() {
-        return close(state, call.id, EndReason::Timeout).await;
+    if let Some(reason) = age_rule(call, now) {
+        return close(state, call.id, reason).await;
     }
-    match call.staff_joined_at {
-        // (2) Nobody entered: no token was ever issued, so no room to ask.
-        None => {
-            if now - call.created_at > unentered_limit() {
-                return close(state, call.id, EndReason::Missed).await;
-            }
-        }
-        // (3) The room is gone and the `room_finished` webhook did not come.
-        Some(staff_joined_at) => {
-            if !room_listed && now - staff_joined_at > room_grace() {
-                let closed = lifecycle::close_finished_call(state, call.id).await?;
-                return Ok(closed.and_then(|closed| closed.end_reason));
-            }
-        }
+    // (3) The room is gone and the `room_finished` webhook did not come.
+    if let Some(staff_joined_at) = call.staff_joined_at
+        && !room_listed
+        && now - staff_joined_at > room_grace()
+    {
+        let closed = lifecycle::close_finished_call(state, call.id).await?;
+        return Ok(closed.and_then(|closed| closed.end_reason));
     }
 
     // (4)–(6). A change already made is announced even when a later step
@@ -277,6 +336,24 @@ async fn reconcile_call(
     }
     if progress.failed && result.is_ok() {
         outcome.failed_calls += 1;
+    }
+    // LiveKit could not list the call's participants (the only LiveKit
+    // failure that ends the call's turn): the presence rows still judge it.
+    // A close counts the failure here; otherwise the caller logs and counts
+    // the error.
+    if let Err(CallError::LiveKit(error)) = &result {
+        match presence_rules(state, call, now).await {
+            Ok(None) => {}
+            Ok(Some(reason)) => {
+                tracing::warn!(call_id = %call.id, %error, "reconcile a video call");
+                outcome.failed_calls += 1;
+                return Ok(Some(reason));
+            }
+            Err(database) => {
+                tracing::warn!(call_id = %call.id, %error, "reconcile a video call");
+                return Err(database);
+            }
+        }
     }
     result
 }

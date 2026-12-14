@@ -3321,21 +3321,18 @@ async fn a_livekit_outage_leaves_the_call_open_for_the_next_tick() {
     let Some(test) = video_test().await else {
         return;
     };
+    // A healthy young call: both people were in it, nothing is too old.
     let case = patient_case(&test, "video-outage").await;
     let (call_id, room) = connected_call(&test, &case).await;
-    let other = patient_case(&test, "video-outage-unentered").await;
-    let (status, created) = create(&test.app, &other.manager_bearer, other.portal, None).await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-    let unentered = call_id_of(&created);
     test.livekit.remove_room(&room);
     test.livekit.set_down(true);
     let later = Utc::now() + chrono::Duration::minutes(10);
 
     let outcome = reconcile::reconcile_open_calls(&test.state, later).await;
-    assert!(outcome.skipped, "{outcome:?}");
+    assert!(!outcome.skipped, "{outcome:?}");
+    assert!(outcome.livekit_unreachable, "{outcome:?}");
     assert!(!outcome.changed(), "{outcome:?}");
     assert_eq!(end_state(&test.pool, call_id).await, (false, None));
-    assert_eq!(end_state(&test.pool, unentered).await, (false, None));
     assert!(
         presence(&test.pool, call_id)
             .await
@@ -3346,16 +3343,139 @@ async fn a_livekit_outage_leaves_the_call_open_for_the_next_tick() {
     assert!(test.livekit.calls("ListParticipants").is_empty());
     assert!(test.livekit.calls("DeleteRoom").is_empty());
 
+    // Back up: the missing room is noticed and the call closes.
     test.livekit.set_down(false);
     let outcome = reconcile::reconcile_open_calls(&test.state, later).await;
+    assert!(!outcome.livekit_unreachable, "{outcome:?}");
     assert_eq!(outcome.closed_completed, 1, "{outcome:?}");
-    assert_eq!(outcome.closed_missed, 1, "{outcome:?}");
     assert_eq!(
         end_state(&test.pool, call_id).await,
         (true, Some("completed".to_string()))
     );
+}
+
+#[tokio::test]
+async fn the_age_rules_still_close_calls_while_livekit_is_down() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    // Both people were in it: only the 4 h limit can close it.
+    let long = patient_case(&test, "video-outage-long").await;
+    let (long_id, _) = connected_call(&test, &long).await;
+    // The manager took a token and never connected; the patient is in.
+    let never = patient_case(&test, "video-outage-staff-never").await;
+    let (never_id, _) = rung_call(&test, &never).await;
+    lifecycle::record_join(
+        &test.state,
+        never_id,
+        never.portal,
+        "PA_outagewait1",
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+    let never_started = staff_joined_at(&test.pool, never_id).await;
+    // Created, never entered.
+    let quiet = patient_case(&test, "video-outage-unentered").await;
+    let (status, created) = create(&test.app, &quiet.manager_bearer, quiet.portal, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let quiet_id = call_id_of(&created);
+    test.livekit.set_down(true);
+
+    // (4a) Two minutes after the first staff join, no staff presence ever.
+    let outcome =
+        reconcile::reconcile_open_calls(&test.state, never_started + chrono::Duration::minutes(2))
+            .await;
+    assert!(outcome.livekit_unreachable, "{outcome:?}");
+    assert!(!outcome.skipped, "{outcome:?}");
     assert_eq!(
-        end_state(&test.pool, unentered).await,
+        outcome,
+        ReconcileOutcome {
+            livekit_unreachable: true,
+            closed_missed: 1,
+            ..ReconcileOutcome::default()
+        }
+    );
+    assert_eq!(
+        end_state(&test.pool, never_id).await,
+        (true, Some("missed".to_string()))
+    );
+    assert_eq!(end_state(&test.pool, quiet_id).await, (false, None));
+    assert_eq!(end_state(&test.pool, long_id).await, (false, None));
+    // The normal close: the room deletion is tried (and fails), the
+    // participants are told.
+    let never_room = room_name(&test.pool, never_id).await;
+    assert!(
+        test.livekit
+            .calls("DeleteRoom")
+            .contains(&json!({ "room": never_room }))
+    );
+    let events = call_events(&test.pool, never_id).await;
+    assert_eq!(events_of(&events, "video_call.ended").len(), 1);
+
+    // (2) Never started and older than 5 minutes.
+    let quiet_created = created_at(&test.pool, quiet_id).await;
+    let outcome = reconcile::reconcile_open_calls(
+        &test.state,
+        quiet_created + chrono::Duration::minutes(5) + chrono::Duration::seconds(1),
+    )
+    .await;
+    assert_eq!(
+        outcome,
+        ReconcileOutcome {
+            livekit_unreachable: true,
+            closed_missed: 1,
+            ..ReconcileOutcome::default()
+        }
+    );
+    assert_eq!(
+        end_state(&test.pool, quiet_id).await,
+        (true, Some("missed".to_string()))
+    );
+    assert_eq!(end_state(&test.pool, long_id).await, (false, None));
+
+    // (1) Older than 4 hours.
+    let long_created = created_at(&test.pool, long_id).await;
+    let outcome = reconcile::reconcile_open_calls(
+        &test.state,
+        long_created + chrono::Duration::hours(4) + chrono::Duration::seconds(1),
+    )
+    .await;
+    assert_eq!(
+        outcome,
+        ReconcileOutcome {
+            livekit_unreachable: true,
+            closed_timeout: 1,
+            ..ReconcileOutcome::default()
+        }
+    );
+    assert_eq!(
+        end_state(&test.pool, long_id).await,
+        (true, Some("timeout".to_string()))
+    );
+    // Nothing was asked of LiveKit per call while its rooms could not be
+    // listed, and no room was taken for an orphan.
+    assert!(test.livekit.calls("ListParticipants").is_empty());
+    assert_eq!(test.livekit.calls("DeleteRoom").len(), 3);
+
+    // LiveKit lists its rooms again, but one call's participant list fails:
+    // that call still meets the database rules.
+    test.livekit.set_down(false);
+    let broken = patient_case(&test, "video-outage-broken-room").await;
+    let (broken_id, broken_room) = rung_call(&test, &broken).await;
+    test.livekit.set_room(&broken_room, &[]);
+    test.livekit.break_room(&broken_room);
+    let broken_started = staff_joined_at(&test.pool, broken_id).await;
+    let outcome = reconcile::reconcile_open_calls(
+        &test.state,
+        broken_started + chrono::Duration::minutes(2),
+    )
+    .await;
+    assert!(!outcome.livekit_unreachable, "{outcome:?}");
+    assert_eq!(outcome.closed_missed, 1, "{outcome:?}");
+    assert_eq!(outcome.failed_calls, 1, "{outcome:?}");
+    assert_eq!(
+        end_state(&test.pool, broken_id).await,
         (true, Some("missed".to_string()))
     );
 }
