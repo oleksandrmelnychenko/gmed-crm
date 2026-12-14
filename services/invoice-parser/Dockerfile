@@ -24,6 +24,10 @@ WORKDIR /app
 # without copying clinical parsing, database access, or the queue worker.
 COPY services/clinical-document-parser/app/__init__.py \
      services/clinical-document-parser/app/extraction.py \
+     services/clinical-document-parser/app/extraction_image.py \
+     services/clinical-document-parser/app/extraction_paddle.py \
+     services/clinical-document-parser/app/extraction_tesseract.py \
+     services/clinical-document-parser/app/extraction_text.py \
      services/clinical-document-parser/app/lab_grid.py \
      services/clinical-document-parser/app/paddle_runtime.py ./app/
 COPY services/invoice-parser/pyproject.toml ./

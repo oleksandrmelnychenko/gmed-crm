@@ -16,6 +16,8 @@ members = [
     "crates/server-core",
     "crates/mod-ops",
     "crates/mod-finance-ops",
+    "crates/mod-analytics",
+    "crates/mod-clinical",
     "crates/server",
     "crates/scan-agent",
 ]

@@ -97,6 +97,8 @@ gmed-db = { path = "../db" }
 gmed-server-core = { path = "../server-core" }
 gmed-mod-ops = { path = "../mod-ops" }
 gmed-mod-finance-ops = { path = "../mod-finance-ops" }
+gmed-mod-analytics = { path = "../mod-analytics" }
+gmed-mod-clinical = { path = "../mod-clinical" }
 hmac = "0.13"
 sha1 = "0.11"
 

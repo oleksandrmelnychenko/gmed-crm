@@ -1,15 +1,33 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { toast } from "@/components/ui/toast";
+import { useAuth } from "@/lib/auth";
+import { useLang } from "@/lib/i18n";
 import type { VideoCallNotice, VideoCallPhase } from "@/lib/video-call/call-store";
-import { fillVideoCallText, type VideoCallTexts } from "@/lib/video-call/texts";
+import type { VideoCallLang, VideoCallTexts } from "@/lib/video-call/texts";
 
-import { IncomingVideoCall } from "./incoming-video-call";
-import { VideoCallMiniWindow } from "./video-call-mini-window";
-import { VideoCallOverlay } from "./video-call-overlay";
-import { VideoCallPrejoin } from "./video-call-prejoin";
-import { useCallScreen } from "./video-call-provider";
+import { useVideoCall } from "./video-call-provider";
+
+const IncomingVideoCall = lazy(() =>
+  import("./incoming-video-call").then((module) => ({
+    default: module.IncomingVideoCall,
+  })),
+);
+const VideoCallPrejoin = lazy(() =>
+  import("./video-call-prejoin").then((module) => ({
+    default: module.VideoCallPrejoin,
+  })),
+);
+const VideoCallOverlay = lazy(() =>
+  import("./video-call-overlay").then((module) => ({
+    default: module.VideoCallOverlay,
+  })),
+);
+const VideoCallMiniWindow = lazy(() =>
+  import("./video-call-mini-window").then((module) => ({
+    default: module.VideoCallMiniWindow,
+  })),
+);
 
 /**
  * The root of the incoming card and the mini window, a direct child of
@@ -41,11 +59,38 @@ export function VideoCallFloatingRoot({ children }: { children: ReactNode }) {
 /** Below Tailwind's `sm`: a call opens expanded. */
 const PHONE_QUERY = "(max-width: 639.98px)";
 
-function noticeText(notice: VideoCallNotice, texts: VideoCallTexts): string {
+function noticeText(
+  notice: VideoCallNotice,
+  texts: VideoCallTexts,
+  fill: (template: string, values: Record<string, string>) => string,
+): string {
   if (notice.kind === "declined") {
-    return notice.name ? fillVideoCallText(texts.declined, { name: notice.name }) : texts.ended;
+    return notice.name ? fill(texts.declined, { name: notice.name }) : texts.ended;
   }
   return notice.kind === "staff_left" ? texts.staff_left : texts.ended;
+}
+
+async function resolveVideoCallLang(
+  portal: boolean,
+  staffLang: "de" | "ru",
+  preferredLanguage: string | null,
+): Promise<VideoCallLang> {
+  if (!portal) return staffLang;
+  const portalI18n = await import("@/lib/portal-i18n");
+  let stored: string | null = null;
+  if (typeof window !== "undefined") {
+    try {
+      stored = window.localStorage.getItem("gmed_portal_lang");
+    } catch {
+      stored = null;
+    }
+  }
+  if (stored) return portalI18n.normalizePortalLang(stored, staffLang);
+  if (preferredLanguage) {
+    const normalized = portalI18n.normalizePortalLang(preferredLanguage, staffLang);
+    if (normalized === "en" || normalized === "es") return normalized;
+  }
+  return portalI18n.getPortalLang();
 }
 
 /**
@@ -55,10 +100,14 @@ function noticeText(notice: VideoCallNotice, texts: VideoCallTexts): string {
  * itself, so nothing here renders audio.
  */
 export function VideoCallLayer() {
-  const screen = useCallScreen();
-  const snapshot = screen?.snapshot;
-  const actions = screen?.actions;
-  const texts = screen?.texts;
+  const call = useVideoCall();
+  const { user } = useAuth();
+  const { lang } = useLang();
+  const enabled = call.enabled;
+  const portal = enabled && !call.isStaff;
+  const preferredLanguage = user?.preferred_language ?? null;
+  const snapshot = enabled ? call.snapshot : null;
+  const actions = enabled ? call.actions : null;
 
   // On entering: a phone opens the expanded view, a wider screen the panel
   // (a call left while expanded must not open the next one expanded). A
@@ -77,10 +126,18 @@ export function VideoCallLayer() {
   const notice = snapshot?.notice ?? null;
   const shownNoticeRef = useRef<VideoCallNotice | null>(null);
   useEffect(() => {
-    if (!notice || !texts || shownNoticeRef.current === notice) return;
+    if (!notice || !enabled || shownNoticeRef.current === notice) return;
     shownNoticeRef.current = notice;
-    toast.info(noticeText(notice, texts));
-  }, [notice, texts]);
+    void Promise.all([
+      import("@/components/ui/toast"),
+      import("@/lib/video-call/texts"),
+      resolveVideoCallLang(portal, lang, preferredLanguage),
+    ])
+      .then(([{ toast }, { fillVideoCallText, videoCallTexts }, effectiveLang]) => {
+        toast.info(noticeText(notice, videoCallTexts(effectiveLang), fillVideoCallText));
+      })
+      .catch(() => undefined);
+  }, [enabled, lang, notice, portal, preferredLanguage]);
 
   // A dropped call that still runs: said once; the panel offers the way back.
   const idleError = phase === "idle" ? (snapshot?.error ?? null) : null;
@@ -90,20 +147,54 @@ export function VideoCallLayer() {
       shownErrorRef.current = null;
       return;
     }
-    if (!texts || shownErrorRef.current === idleError) return;
+    if (!enabled || shownErrorRef.current === idleError) return;
     shownErrorRef.current = idleError;
-    toast.error(texts.connect_failed);
-  }, [idleError, texts]);
+    void Promise.all([
+      import("@/components/ui/toast"),
+      import("@/lib/video-call/texts"),
+      resolveVideoCallLang(portal, lang, preferredLanguage),
+    ])
+      .then(([{ toast }, { videoCallTexts }, effectiveLang]) => {
+        toast.error(videoCallTexts(effectiveLang).connect_failed);
+      })
+      .catch(() => undefined);
+  }, [enabled, idleError, lang, portal, preferredLanguage]);
 
-  if (!screen) return null;
+  if (!enabled || !snapshot) return null;
+
+  const hasCall = Boolean(snapshot.call);
+  const showIncoming = phase === "idle" && snapshot.incoming.length > 0;
+  const showPrejoin = hasCall && (phase === "prejoin" || phase === "connecting");
+  const showInCall = hasCall && (phase === "connected" || phase === "reconnecting");
+
+  if (!showIncoming && !showPrejoin && !showInCall) return null;
+
   return (
     <>
-      <VideoCallPrejoin />
-      <VideoCallOverlay />
-      <VideoCallFloatingRoot>
-        <IncomingVideoCall />
-        <VideoCallMiniWindow />
-      </VideoCallFloatingRoot>
+      {showPrejoin ? (
+        <Suspense fallback={null}>
+          <VideoCallPrejoin />
+        </Suspense>
+      ) : null}
+      {showInCall ? (
+        <Suspense fallback={null}>
+          <VideoCallOverlay />
+        </Suspense>
+      ) : null}
+      {showIncoming || showInCall ? (
+        <VideoCallFloatingRoot>
+          {showIncoming ? (
+            <Suspense fallback={null}>
+              <IncomingVideoCall />
+            </Suspense>
+          ) : null}
+          {showInCall ? (
+            <Suspense fallback={null}>
+              <VideoCallMiniWindow />
+            </Suspense>
+          ) : null}
+        </VideoCallFloatingRoot>
+      ) : null}
     </>
   );
 }

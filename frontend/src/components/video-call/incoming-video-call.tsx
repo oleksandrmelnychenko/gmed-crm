@@ -4,7 +4,7 @@ import { Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { callerOf, participantRoleLabel, type CallScreen } from "@/lib/video-call/view-model";
 
-import { useCallScreen } from "./video-call-provider";
+import { useCallScreen } from "./use-call-screen";
 
 /**
  * A call ringing for me, top right above the page. It is announced but does

@@ -31,7 +31,12 @@ import { isLeadPortalUser } from "@/lib/staff-route-access";
 import { useLeadCabinetLang } from "@/pages/patient-lead/lead-cabinet-language";
 import { VideoCallProvider } from "@/components/video-call/video-call-provider";
 import { VideoCallLayer } from "@/components/video-call/video-call-layer";
-import { CallLinkPage } from "@/components/video-call/call-link-page";
+
+const CallLinkPage = lazy(() =>
+  import("@/components/video-call/call-link-page").then((module) => ({
+    default: module.CallLinkPage,
+  })),
+);
 
 const DashboardPage = lazy(() =>
   import("@/pages/dashboard").then((module) => ({

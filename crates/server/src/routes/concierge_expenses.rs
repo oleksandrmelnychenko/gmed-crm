@@ -1,101 +1,68 @@
-use std::str::FromStr;
-
-use axum::{
-    Json, Router,
-    extract::{
-        DefaultBodyLimit, Extension, Multipart, Path, Query, State, rejection::JsonRejection,
-    },
-    http::{StatusCode, header},
-    response::{IntoResponse, Response},
-    routing::{get, post},
-};
-use chrono::{Datelike, NaiveDate, Utc};
-use rust_decimal::Decimal;
-use serde::Deserialize;
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use sqlx::{Postgres, Row, Transaction};
+use axum::{Router, http::StatusCode, response::Response};
 use uuid::Uuid;
 
-use crate::{
-    audit,
-    auth::middleware::AuthUser,
-    file_scan::{FileScanOutcome, scan_upload_bytes},
-    file_sniff::validate_upload_magic_bytes,
-    money::CommercialRounding,
-    routes::documents::{
-        MAX_FILE_SIZE, read_document_storage_bytes, remove_document_blob, store_document_blob,
-    },
-    state::AppState,
-};
-use gmed_domain::role::Role;
+use crate::state::AppState;
 
-mod context_access;
-mod listing_receipts;
-mod models_helpers;
-mod posting;
-mod reject_reverse;
-mod submission;
-#[cfg(test)]
-mod tests;
+#[allow(unused_imports)]
+pub use gmed_mod_analytics::concierge_expenses::*;
 
-use context_access::*;
-use listing_receipts::*;
-use models_helpers::*;
-use posting::*;
-use reject_reverse::*;
-use submission::*;
+#[derive(Clone, Copy)]
+struct ServerConciergeExpensesDeps;
+
+impl ConciergeExpensesDeps for ServerConciergeExpensesDeps {
+    fn max_file_size(&self) -> usize {
+        super::documents::MAX_FILE_SIZE
+    }
+
+    fn external_invoice_service_required(&self) -> &'static str {
+        super::orders::EXTERNAL_INVOICE_SERVICE_REQUIRED
+    }
+
+    fn coded_err(&self, status: StatusCode, code: &str, message: &str) -> Response {
+        super::contracts::coded_err(status, code, message)
+    }
+
+    fn ensure_task_for_service(
+        &self,
+        state: &AppState,
+        service_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<Uuid, Response>> + Send {
+        super::concierge_services::ensure_task_for_service(state, service_id)
+    }
+
+    fn read_document_storage_bytes(
+        &self,
+        document_id: Uuid,
+        storage_key: &str,
+        mime_type: Option<&str>,
+        original_filename: Option<&str>,
+        auto_name: Option<&str>,
+    ) -> impl std::future::Future<Output = Result<Vec<u8>, std::io::Error>> + Send {
+        super::documents::read_document_storage_bytes(
+            document_id,
+            storage_key,
+            mime_type,
+            original_filename,
+            auto_name,
+        )
+    }
+
+    fn store_document_blob(
+        &self,
+        data: &[u8],
+        original_filename: &str,
+    ) -> impl std::future::Future<Output = Result<(i64, String, String), Response>> + Send {
+        super::documents::store_document_blob(data, original_filename)
+    }
+
+    fn remove_document_blob(
+        &self,
+        storage_key: &str,
+    ) -> impl std::future::Future<Output = ()> + Send {
+        super::documents::remove_document_blob(storage_key)
+    }
+}
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/concierge-expenses", get(list_expense_review_queue))
-        .route(
-            "/tasks/{task_id}/expense-context",
-            get(get_task_expense_context),
-        )
-        .route(
-            "/tasks/{task_id}/expenses",
-            get(list_task_expenses).post(submit_task_expense),
-        )
-        .route(
-            "/tasks/{task_id}/expenses/{expense_id}/receipt",
-            get(download_task_receipt),
-        )
-        .route(
-            "/tasks/{task_id}/expenses/{expense_id}/post",
-            post(post_task_expense),
-        )
-        .route(
-            "/tasks/{task_id}/expenses/{expense_id}/reject",
-            post(reject_task_expense),
-        )
-        .route(
-            "/tasks/{task_id}/expenses/{expense_id}/reverse",
-            post(reverse_task_expense),
-        )
-        .route(
-            "/concierge-services/{service_id}/expense-context",
-            get(get_expense_context),
-        )
-        .route(
-            "/concierge-services/{service_id}/expenses",
-            get(list_expenses).post(submit_expense),
-        )
-        .route(
-            "/concierge-services/{service_id}/expenses/{expense_id}/receipt",
-            get(download_receipt),
-        )
-        .route(
-            "/concierge-services/{service_id}/expenses/{expense_id}/post",
-            post(post_expense),
-        )
-        .route(
-            "/concierge-services/{service_id}/expenses/{expense_id}/reject",
-            post(reject_expense),
-        )
-        .route(
-            "/concierge-services/{service_id}/expenses/{expense_id}/reverse",
-            post(reverse_expense),
-        )
-        .layer(DefaultBodyLimit::max(MAX_FILE_SIZE + 1024 * 1024))
+    router_with_deps(ServerConciergeExpensesDeps)
 }

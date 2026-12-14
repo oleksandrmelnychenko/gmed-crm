@@ -647,12 +647,12 @@ pub(super) fn guardian_contact_present(contacts: &Value) -> bool {
     })
 }
 
-pub(super) async fn load_lead_conversion_readiness(
-    state: &AppState,
-    lead_id: Uuid,
-) -> Result<Option<LeadConversionReadiness>, axum::response::Response> {
-    let row = sqlx::query(
-        r#"SELECT qualification_status,
+const LIST_READINESS_CONCURRENCY: usize = 8;
+
+const READINESS_ROW_SQL: &str = r#"SELECT id,
+                  intake_model,
+                  prospect_patient_id,
+                  qualification_status,
                   compliance_status,
                   converted_patient_id,
                   date_of_birth,
@@ -1024,72 +1024,83 @@ pub(super) async fn load_lead_conversion_readiness(
                       LIMIT 1
                   ), false) AS prepayment_ready
            FROM leads
-           WHERE id = $1"#,
-    )
-    .bind(lead_id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, lead_id = %lead_id, "load lead readiness");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to load lead readiness",
-        )
-    })?;
+           WHERE id = ANY($1)"#;
 
-    let Some(row) = row else { return Ok(None) };
-    let mut input = lead_conversion_readiness_input(&row);
-    input.payer = crate::routes::lead_payer::load_payer_readiness(&state.db, lead_id)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, lead_id = %lead_id, "load lead payer readiness");
-            err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to load lead readiness",
-            )
-        })?;
-    let enhanced_check_failed = |e: sqlx::Error| {
-        tracing::error!(error = %e, lead_id = %lead_id, "load lead enhanced check");
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to load lead readiness",
-        )
+fn lead_readiness_db_error(
+    lead_id: Uuid,
+    context: &'static str,
+    error: sqlx::Error,
+) -> axum::response::Response {
+    tracing::error!(error = %error, lead_id = %lead_id, "{context}");
+    err(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to load lead readiness",
+    )
+}
+
+fn lead_row_needs_repeat_check(row: &sqlx::postgres::PgRow) -> bool {
+    row.try_get::<String, _>("intake_model").ok().as_deref() == Some("patient_first")
+        && row
+            .try_get::<Option<Uuid>, _>("prospect_patient_id")
+            .ok()
+            .flatten()
+            .is_some()
+}
+
+#[derive(Default)]
+struct MinorReadiness {
+    identified: bool,
+    contract_details_missing: Vec<String>,
+    uncounted_parents_unacknowledged: Vec<String>,
+}
+
+struct RepeatPatientReadiness {
+    identity_verified: bool,
+    dsgvo_signed: bool,
+    confidentiality_release_signed: bool,
+    compliance_completed: bool,
+    contract_signed: bool,
+    contract_terminated: bool,
+    inherited: bool,
+    order_document_generated: bool,
+    order_cost_estimate_document_generated: bool,
+    package_covered: bool,
+    debt_attention: bool,
+    debt_attention_reason: Option<String>,
+}
+
+async fn load_minor_representatives_check(
+    conn: &mut sqlx::PgConnection,
+    lead_id: Uuid,
+    check_identity: bool,
+    today: NaiveDate,
+) -> Result<(bool, Vec<String>), sqlx::Error> {
+    let Some(loaded) = crate::routes::lead_representatives::load_on(conn, lead_id, today).await?
+    else {
+        return Ok((false, Vec::new()));
     };
-    let mut conn = state.db.acquire().await.map_err(enhanced_check_failed)?;
-    input.enhanced_due_diligence_required =
-        crate::routes::lead_enhanced_check::enhanced_check_triggers(&mut conn, lead_id)
-            .await
-            .map_err(enhanced_check_failed)?
-            .required;
-    input.risk_assessment_held = crate::risk::store::readiness_held(&mut conn, lead_id)
-        .await
-        .map_err(enhanced_check_failed)?;
-    if !input.identity_document_verified
-        && crate::routes::lead_representatives::load(&mut conn, lead_id)
-            .await
-            .map_err(enhanced_check_failed)?
-            .is_some_and(|loaded| loaded.minor_representatives_identified())
-    {
-        input.identity_document_verified = true;
+    let minor_identified = check_identity && loaded.minor_representatives_identified();
+    if !loaded.representation.minor {
+        return Ok((minor_identified, Vec::new()));
     }
-    input.contract_details_missing =
-        crate::routes::lead_representatives::contract_details_missing(&mut conn, lead_id)
-            .await
-            .map_err(enhanced_check_failed)?;
-    input.uncounted_parents_unacknowledged =
-        crate::routes::lead_risk::unacknowledged_uncounted_parents(&mut conn, lead_id)
-            .await
-            .map_err(enhanced_check_failed)?;
-    drop(conn);
-    input.self_disclosure = crate::lead_self_disclosure::status(&state.db, lead_id)
-        .await
-        .map_err(enhanced_check_failed)?;
-    apply_repeat_patient_readiness(state, lead_id, &mut input).await?;
-    let legal_readiness = evaluate_lead_conversion_readiness(&input);
+    let contract_parent =
+        crate::routes::documents::contracting_parent_contact(conn, lead_id).await?;
+    let contract_details_missing = crate::routes::lead_representatives::missing_for_contract_party(
+        &loaded,
+        today,
+        contract_parent,
+    );
+    Ok((minor_identified, contract_details_missing))
+}
+
+async fn load_demo_onboarding_proofs(
+    state: &AppState,
+    lead_id: Uuid,
+) -> Result<Vec<sqlx::postgres::PgRow>, axum::response::Response> {
     if !state.dev_demo_onboarding {
-        return Ok(Some(legal_readiness));
+        return Ok(Vec::new());
     }
-    let proofs = crate::document_signatures::demo_onboarding::current_documents(state, lead_id)
+    crate::document_signatures::demo_onboarding::current_documents(state, lead_id)
         .await
         .map_err(|code| {
             tracing::error!(code, %lead_id, "load DEV demo onboarding evidence");
@@ -1097,7 +1108,64 @@ pub(super) async fn load_lead_conversion_readiness(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to load test signature evidence",
             )
-        })?;
+        })
+}
+
+async fn load_self_disclosures_batch(
+    db: &gmed_db::DbPool,
+    lead_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, crate::lead_self_disclosure::Status>, sqlx::Error> {
+    if lead_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows: Vec<(Uuid, Option<Uuid>, Option<Uuid>, bool)> = sqlx::query_as(
+        r#"SELECT l.id,
+                  l.converted_patient_id,
+                  l.repeat_patient_id,
+                  EXISTS(
+                      SELECT 1 FROM documents d
+                      WHERE d.lead_id = l.id
+                        AND d.generated_template_id = $2
+                        AND d.status = 'active'
+                        AND d.file_deleted_at IS NULL
+                        AND d.signed_at IS NOT NULL
+                        AND NOT (
+                            l.portal_submitted_at IS NOT NULL
+                            AND COALESCE((d.generated_bindings ->> $3)::boolean, false)
+                        )
+                  )
+           FROM leads l
+           WHERE l.id = ANY($1)"#,
+    )
+    .bind(lead_ids)
+    .bind(crate::lead_self_disclosure::TEMPLATE)
+    .bind(crate::lead_self_disclosure::RECORDED_BY_GMED_KEY)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, converted, repeat, signed)| {
+            (
+                id,
+                crate::lead_self_disclosure::Status {
+                    required: converted.is_none() && repeat.is_none(),
+                    signed,
+                },
+            )
+        })
+        .collect())
+}
+
+async fn finalize_lead_conversion_readiness(
+    state: &AppState,
+    lead_id: Uuid,
+    mut input: LeadConversionReadinessInput,
+    proofs: Vec<sqlx::postgres::PgRow>,
+) -> Result<LeadConversionReadiness, axum::response::Response> {
+    let legal_readiness = evaluate_lead_conversion_readiness(&input);
+    if !state.dev_demo_onboarding {
+        return Ok(legal_readiness);
+    }
     for document in &proofs {
         let template: Option<String> = document
             .try_get("generated_template_id")
@@ -1123,12 +1191,13 @@ pub(super) async fn load_lead_conversion_readiness(
             }
             Some("enhanced_due_diligence") => input.enhanced_due_diligence_document_signed = true,
             Some("cost_coverage_declaration") => {
-                let payer = crate::routes::lead_payer::load_payer_state(
-                    &mut *state.db.acquire().await.map_err(enhanced_check_failed)?,
-                    lead_id,
-                )
-                .await
-                .map_err(enhanced_check_failed)?;
+                let mut conn =
+                    state.db.acquire().await.map_err(|e| {
+                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
+                    })?;
+                let payer = crate::routes::lead_payer::load_payer_state(&mut conn, lead_id)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
                 if payer.cost_assumption.current
                     && payer.cost_assumption.document_id == Some(document.get("id"))
                 {
@@ -1172,25 +1241,414 @@ pub(super) async fn load_lead_conversion_readiness(
         "enabled": true, "applied": !credited_checks.is_empty(),
         "credited_checks": credited_checks, "request_ids": request_ids,
     });
-    Ok(Some(readiness))
+    Ok(readiness)
 }
 
-pub(super) async fn apply_repeat_patient_readiness(
+pub(super) async fn load_lead_conversion_readiness(
     state: &AppState,
     lead_id: Uuid,
-    input: &mut LeadConversionReadinessInput,
-) -> Result<(), axum::response::Response> {
+) -> Result<Option<LeadConversionReadiness>, axum::response::Response> {
+    let (row, payer, enhanced_due_diligence_required, risk_assessment_held, self_disclosure) =
+        tokio::try_join!(
+            Box::pin(async {
+                let ids = [lead_id];
+                sqlx::query(READINESS_ROW_SQL)
+                    .bind(ids.as_slice())
+                    .fetch_optional(&state.db)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead readiness", e))
+            }),
+            Box::pin(async {
+                crate::routes::lead_payer::load_payer_readiness(&state.db, lead_id)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead payer readiness", e))
+            }),
+            Box::pin(async {
+                let mut conn =
+                    state.db.acquire().await.map_err(|e| {
+                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
+                    })?;
+                crate::routes::lead_enhanced_check::enhanced_check_triggers(&mut conn, lead_id)
+                    .await
+                    .map(|check| check.required)
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
+            }),
+            Box::pin(async {
+                let mut conn =
+                    state.db.acquire().await.map_err(|e| {
+                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
+                    })?;
+                crate::risk::store::readiness_held(&mut conn, lead_id)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
+            }),
+            Box::pin(async {
+                crate::lead_self_disclosure::status(&state.db, lead_id)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
+            }),
+        )?;
+
+    let Some(row) = row else { return Ok(None) };
+    let mut input = lead_conversion_readiness_input(&row);
+    input.payer = payer;
+    input.enhanced_due_diligence_required = enhanced_due_diligence_required;
+    input.risk_assessment_held = risk_assessment_held;
+    input.self_disclosure = self_disclosure;
+
+    let today = crate::app_time::today();
+    let is_minor = is_minor_on(input.date_of_birth, today);
+    let check_minor_identity = is_minor && !input.identity_document_verified;
+    let has_repeat_patient_check = lead_row_needs_repeat_check(&row);
+
+    let demo_proofs = if is_minor || has_repeat_patient_check || state.dev_demo_onboarding {
+        let (
+            (minor_identified, contract_details_missing),
+            uncounted_parents_unacknowledged,
+            repeat_patient,
+            demo_proofs,
+        ) = tokio::try_join!(
+            Box::pin(async {
+                if !is_minor {
+                    return Ok((false, Vec::new()));
+                }
+                let mut conn =
+                    state.db.acquire().await.map_err(|e| {
+                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
+                    })?;
+                load_minor_representatives_check(&mut conn, lead_id, check_minor_identity, today)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
+            }),
+            Box::pin(async {
+                if !is_minor {
+                    return Ok(Vec::new());
+                }
+                let mut conn =
+                    state.db.acquire().await.map_err(|e| {
+                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
+                    })?;
+                crate::routes::lead_risk::unacknowledged_uncounted_parents(&mut conn, lead_id)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
+            }),
+            Box::pin(async {
+                if !has_repeat_patient_check {
+                    return Ok(None);
+                }
+                load_repeat_patient_readiness(state, lead_id, true).await
+            }),
+            Box::pin(load_demo_onboarding_proofs(state, lead_id)),
+        )?;
+        if minor_identified {
+            input.identity_document_verified = true;
+        }
+        input.contract_details_missing = contract_details_missing;
+        input.uncounted_parents_unacknowledged = uncounted_parents_unacknowledged;
+        if let Some(repeat_patient) = repeat_patient {
+            apply_loaded_repeat_patient_readiness(repeat_patient, &mut input);
+        }
+        demo_proofs
+    } else {
+        Vec::new()
+    };
+
+    Box::pin(finalize_lead_conversion_readiness(
+        state,
+        lead_id,
+        input,
+        demo_proofs,
+    ))
+    .await
+    .map(Some)
+}
+
+async fn complete_lead_conversion_readiness_from_row(
+    state: &AppState,
+    lead_id: Uuid,
+    row: sqlx::postgres::PgRow,
+    self_disclosure: crate::lead_self_disclosure::Status,
+    parallel_subqueries: bool,
+) -> Result<LeadConversionReadiness, axum::response::Response> {
+    let mut input = lead_conversion_readiness_input(&row);
+    input.self_disclosure = self_disclosure;
+
+    let today = crate::app_time::today();
+    let is_minor = is_minor_on(input.date_of_birth, today);
+    let check_minor_identity = is_minor && !input.identity_document_verified;
+    let has_repeat_patient_check = lead_row_needs_repeat_check(&row);
+
+    let demo_proofs = if parallel_subqueries {
+        let (
+            payer,
+            enhanced_due_diligence_required,
+            risk_assessment_held,
+            minor,
+            repeat_patient,
+            demo_proofs,
+        ) = tokio::try_join!(
+            Box::pin(async {
+                crate::routes::lead_payer::load_payer_readiness(&state.db, lead_id)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead payer readiness", e))
+            }),
+            Box::pin(async {
+                let mut conn =
+                    state.db.acquire().await.map_err(|e| {
+                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
+                    })?;
+                crate::routes::lead_enhanced_check::enhanced_check_triggers(&mut conn, lead_id)
+                    .await
+                    .map(|check| check.required)
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
+            }),
+            Box::pin(async {
+                let mut conn =
+                    state.db.acquire().await.map_err(|e| {
+                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
+                    })?;
+                crate::risk::store::readiness_held(&mut conn, lead_id)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))
+            }),
+            Box::pin(async {
+                if !is_minor {
+                    return Ok(MinorReadiness::default());
+                }
+                let mut conn =
+                    state.db.acquire().await.map_err(|e| {
+                        lead_readiness_db_error(lead_id, "load lead enhanced check", e)
+                    })?;
+                let (identified, contract_details_missing) = load_minor_representatives_check(
+                    &mut conn,
+                    lead_id,
+                    check_minor_identity,
+                    today,
+                )
+                .await
+                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+                let uncounted_parents_unacknowledged =
+                    crate::routes::lead_risk::unacknowledged_uncounted_parents(&mut conn, lead_id)
+                        .await
+                        .map_err(|e| {
+                            lead_readiness_db_error(lead_id, "load lead enhanced check", e)
+                        })?;
+                Ok(MinorReadiness {
+                    identified,
+                    contract_details_missing,
+                    uncounted_parents_unacknowledged,
+                })
+            }),
+            Box::pin(async {
+                if !has_repeat_patient_check {
+                    return Ok(None);
+                }
+                load_repeat_patient_readiness(state, lead_id, false).await
+            }),
+            Box::pin(load_demo_onboarding_proofs(state, lead_id)),
+        )?;
+        input.payer = payer;
+        input.enhanced_due_diligence_required = enhanced_due_diligence_required;
+        input.risk_assessment_held = risk_assessment_held;
+        if minor.identified {
+            input.identity_document_verified = true;
+        }
+        input.contract_details_missing = minor.contract_details_missing;
+        input.uncounted_parents_unacknowledged = minor.uncounted_parents_unacknowledged;
+        if let Some(repeat_patient) = repeat_patient {
+            apply_loaded_repeat_patient_readiness(repeat_patient, &mut input);
+        }
+        demo_proofs
+    } else {
+        input.payer = crate::routes::lead_payer::load_payer_readiness(&state.db, lead_id)
+            .await
+            .map_err(|e| lead_readiness_db_error(lead_id, "load lead payer readiness", e))?;
+        let mut conn = state
+            .db
+            .acquire()
+            .await
+            .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+        input.enhanced_due_diligence_required =
+            crate::routes::lead_enhanced_check::enhanced_check_triggers(&mut conn, lead_id)
+                .await
+                .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?
+                .required;
+        input.risk_assessment_held = crate::risk::store::readiness_held(&mut conn, lead_id)
+            .await
+            .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+        if is_minor {
+            let (minor_identified, contract_details_missing) =
+                load_minor_representatives_check(&mut conn, lead_id, check_minor_identity, today)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+            if minor_identified {
+                input.identity_document_verified = true;
+            }
+            input.contract_details_missing = contract_details_missing;
+            input.uncounted_parents_unacknowledged =
+                crate::routes::lead_risk::unacknowledged_uncounted_parents(&mut conn, lead_id)
+                    .await
+                    .map_err(|e| lead_readiness_db_error(lead_id, "load lead enhanced check", e))?;
+        }
+        drop(conn);
+        if has_repeat_patient_check
+            && let Some(repeat_patient) =
+                load_repeat_patient_readiness(state, lead_id, false).await?
+        {
+            apply_loaded_repeat_patient_readiness(repeat_patient, &mut input);
+        }
+        load_demo_onboarding_proofs(state, lead_id).await?
+    };
+
+    Box::pin(finalize_lead_conversion_readiness(
+        state,
+        lead_id,
+        input,
+        demo_proofs,
+    ))
+    .await
+}
+
+fn unwrap_readiness_task(
+    joined: Result<Result<(Uuid, bool, bool), axum::response::Response>, tokio::task::JoinError>,
+    tasks: &mut tokio::task::JoinSet<Result<(Uuid, bool, bool), axum::response::Response>>,
+) -> Result<(Uuid, bool, bool), axum::response::Response> {
+    match joined {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(response)) => {
+            tasks.abort_all();
+            Err(response)
+        }
+        Err(error) => {
+            tasks.abort_all();
+            tracing::error!(%error, "join lead readiness task");
+            Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to load lead readiness",
+            ))
+        }
+    }
+}
+
+pub(super) async fn load_leads_conversion_readiness_flags(
+    state: &AppState,
+    lead_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, (bool, bool)>, axum::response::Response> {
+    if lead_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let (base_rows, mut self_disclosures) = tokio::try_join!(
+        Box::pin(async {
+            sqlx::query(READINESS_ROW_SQL)
+                .bind(lead_ids)
+                .fetch_all(&state.db)
+                .await
+                .map_err(|e| {
+                    tracing::error!(error = %e, "load lead readiness batch");
+                    err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to load lead readiness",
+                    )
+                })
+        }),
+        Box::pin(async {
+            load_self_disclosures_batch(&state.db, lead_ids)
+                .await
+                .map_err(|e| {
+                    tracing::error!(error = %e, "load lead self disclosure batch");
+                    err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to load lead readiness",
+                    )
+                })
+        }),
+    )?;
+
+    let mut flags = std::collections::HashMap::with_capacity(base_rows.len());
+    let mut tasks: tokio::task::JoinSet<Result<(Uuid, bool, bool), axum::response::Response>> =
+        tokio::task::JoinSet::new();
+    let parallel_subqueries = base_rows.len() <= 2;
+
+    for row in base_rows {
+        while tasks.len() >= LIST_READINESS_CONCURRENCY {
+            let Some(joined) = tasks.join_next().await else {
+                break;
+            };
+            let (lead_id, qualification_ready, conversion_ready) =
+                unwrap_readiness_task(joined, &mut tasks)?;
+            flags.insert(lead_id, (qualification_ready, conversion_ready));
+        }
+        let lead_id = row.try_get::<Uuid, _>("id").unwrap_or_default();
+        let self_disclosure = self_disclosures.remove(&lead_id).unwrap_or_default();
+        let state = state.clone();
+        tasks.spawn(async move {
+            let readiness = Box::pin(complete_lead_conversion_readiness_from_row(
+                &state,
+                lead_id,
+                row,
+                self_disclosure,
+                parallel_subqueries,
+            ))
+            .await?;
+            Ok((
+                lead_id,
+                readiness.qualification_ready,
+                readiness.conversion_ready,
+            ))
+        });
+    }
+    while let Some(joined) = tasks.join_next().await {
+        let (lead_id, qualification_ready, conversion_ready) =
+            unwrap_readiness_task(joined, &mut tasks)?;
+        flags.insert(lead_id, (qualification_ready, conversion_ready));
+    }
+    Ok(flags)
+}
+
+async fn load_repeat_patient_readiness(
+    state: &AppState,
+    lead_id: Uuid,
+    include_debt: bool,
+) -> Result<Option<RepeatPatientReadiness>, axum::response::Response> {
     let row = sqlx::query(
         r#"SELECT p.id AS patient_id, p.legal_status, p.passport_expiry,
                   fc.patient_id AS contract_patient_id, fc.lead_id AS contract_lead_id,
                   fc.status AS contract_status, fc.signed_at,
-                  o.package_coverage_status
+                  o.package_coverage_status,
+                  COALESCE(o.order_document_generated, false) AS order_document_generated,
+                  COALESCE(o.order_cost_estimate_document_generated, false)
+                      AS order_cost_estimate_document_generated
            FROM leads l
            JOIN patients p ON p.id = l.prospect_patient_id
            -- The current order of the lead, as the main readiness reads it;
            -- a lead with several orders must not answer with an older one.
            LEFT JOIN LATERAL (
-               SELECT o.contract_id, o.package_coverage_status
+               SELECT o.contract_id,
+                      o.package_coverage_status,
+                      EXISTS(
+                          SELECT 1 FROM documents d
+                          WHERE d.order_id = o.id
+                            AND d.generated_template_id = 'single_order'
+                            AND d.status = 'active'
+                            AND d.file_deleted_at IS NULL
+                            AND d.order_intake_context = repeat_order_document_context(o.id)
+                            AND document_terms_current(d.id) IS NOT FALSE
+                            AND NOT EXISTS(
+                                SELECT 1 FROM documents n WHERE n.replaces_document_id = d.id
+                            )
+                      ) AS order_document_generated,
+                      EXISTS(
+                          SELECT 1 FROM documents d
+                          WHERE d.order_id = o.id
+                            AND d.generated_template_id = 'order_cost_estimate'
+                            AND d.status = 'active'
+                            AND d.file_deleted_at IS NULL
+                            AND d.order_intake_context = repeat_order_document_context(o.id)
+                            AND document_terms_current(d.id) IS NOT FALSE
+                            AND NOT EXISTS(
+                                SELECT 1 FROM documents n WHERE n.replaces_document_id = d.id
+                            )
+                      ) AS order_cost_estimate_document_generated
                FROM orders o
                WHERE o.source_lead_id = l.id
                ORDER BY o.created_at DESC, o.id DESC
@@ -1210,19 +1668,13 @@ pub(super) async fn apply_repeat_patient_readiness(
             "Failed to check patient documents",
         )
     })?;
-    let Some(row) = row else { return Ok(()) };
+    let Some(row) = row else { return Ok(None) };
     let legal: Value = row.try_get("legal_status").unwrap_or_else(|_| json!({}));
     let document_expired = row
         .try_get::<Option<NaiveDate>, _>("passport_expiry")
         .ok()
         .flatten()
         .is_some_and(|valid_until| valid_until < crate::app_time::today());
-    input.identity_document_verified |= legal["identity_verified"] == true && !document_expired;
-    input.dsgvo_document_signed |= legal["dsgvo_signed"] == true;
-    input.confidentiality_release_signed |= legal["confidentiality_release_signed"] == true;
-    if legal["compliance_completed"] == true || input.dsgvo_document_signed {
-        input.compliance_status = "signed".to_string();
-    }
     let patient_id: Uuid = row.try_get("patient_id").unwrap_or_default();
     let inherited = row
         .try_get::<Option<Uuid>, _>("contract_patient_id")
@@ -1241,35 +1693,67 @@ pub(super) async fn apply_repeat_patient_readiness(
         .ok()
         .flatten()
         .unwrap_or_default();
-    input.contract_signed =
+    let contract_signed =
         contract_linked && crate::routes::order_intakes::contract_usable(&contract_status);
-    input.contract_terminated = (inherited || own_contract) && contract_status == "terminated";
-    let document_state: (bool, bool) = sqlx::query_as(
-        "SELECT EXISTS(SELECT 1 FROM documents d WHERE d.order_id=o.id AND d.generated_template_id='single_order' AND d.status='active' AND d.file_deleted_at IS NULL AND d.order_intake_context=repeat_order_document_context(o.id) AND document_terms_current(d.id) IS NOT FALSE AND NOT EXISTS(SELECT 1 FROM documents n WHERE n.replaces_document_id=d.id)),
-                EXISTS(SELECT 1 FROM documents d WHERE d.order_id=o.id AND d.generated_template_id='order_cost_estimate' AND d.status='active' AND d.file_deleted_at IS NULL AND d.order_intake_context=repeat_order_document_context(o.id) AND document_terms_current(d.id) IS NOT FALSE AND NOT EXISTS(SELECT 1 FROM documents n WHERE n.replaces_document_id=d.id))
-         FROM orders o WHERE o.source_lead_id=$1
-         ORDER BY o.created_at DESC, o.id DESC LIMIT 1")
-        .bind(lead_id).fetch_optional(&state.db).await
-        .map_err(|_|err(StatusCode::INTERNAL_SERVER_ERROR,"Failed to check current order documents"))?.unwrap_or((false,false));
-    input.order_document_generated = document_state.0;
-    input.order_cost_estimate_document_generated = document_state.1;
-    if inherited && input.contract_signed {
-        input.framework_document_generated = true;
-    }
-    input.package_covered = row
+    let contract_terminated = (inherited || own_contract) && contract_status == "terminated";
+    let order_document_generated = row.try_get("order_document_generated").unwrap_or(false);
+    let order_cost_estimate_document_generated = row
+        .try_get("order_cost_estimate_document_generated")
+        .unwrap_or(false);
+    let package_covered = row
         .try_get::<Option<String>, _>("package_coverage_status")
         .ok()
         .flatten()
         .as_deref()
         == Some("covered");
-    let debt =
-        crate::routes::debt_management::load_patient_debt_management_state(state, patient_id)
-            .await?;
-    input.debt_attention = debt.overdue_invoice_count > 0;
-    input.debt_attention_reason = debt
-        .payload
-        .get("attention_reason")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    Ok(())
+    let (debt_attention, debt_attention_reason) = if include_debt {
+        let debt =
+            crate::routes::debt_management::load_patient_debt_management_state(state, patient_id)
+                .await?;
+        (
+            debt.overdue_invoice_count > 0,
+            debt.payload
+                .get("attention_reason")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        )
+    } else {
+        (false, None)
+    };
+    Ok(Some(RepeatPatientReadiness {
+        identity_verified: legal["identity_verified"] == true && !document_expired,
+        dsgvo_signed: legal["dsgvo_signed"] == true,
+        confidentiality_release_signed: legal["confidentiality_release_signed"] == true,
+        compliance_completed: legal["compliance_completed"] == true,
+        contract_signed,
+        contract_terminated,
+        inherited,
+        order_document_generated,
+        order_cost_estimate_document_generated,
+        package_covered,
+        debt_attention,
+        debt_attention_reason,
+    }))
+}
+
+fn apply_loaded_repeat_patient_readiness(
+    repeat: RepeatPatientReadiness,
+    input: &mut LeadConversionReadinessInput,
+) {
+    input.identity_document_verified |= repeat.identity_verified;
+    input.dsgvo_document_signed |= repeat.dsgvo_signed;
+    input.confidentiality_release_signed |= repeat.confidentiality_release_signed;
+    if repeat.compliance_completed || input.dsgvo_document_signed {
+        input.compliance_status = "signed".to_string();
+    }
+    input.contract_signed = repeat.contract_signed;
+    input.contract_terminated = repeat.contract_terminated;
+    input.order_document_generated = repeat.order_document_generated;
+    input.order_cost_estimate_document_generated = repeat.order_cost_estimate_document_generated;
+    if repeat.inherited && input.contract_signed {
+        input.framework_document_generated = true;
+    }
+    input.package_covered = repeat.package_covered;
+    input.debt_attention = repeat.debt_attention;
+    input.debt_attention_reason = repeat.debt_attention_reason;
 }

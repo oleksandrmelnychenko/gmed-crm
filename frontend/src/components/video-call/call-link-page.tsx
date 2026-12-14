@@ -4,7 +4,7 @@ import { useParams } from "react-router-dom";
 import { toast } from "@/components/ui/toast";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
 
-import { useCallScreen } from "./video-call-provider";
+import { useCallScreen } from "./use-call-screen";
 
 /**
  * `/call/:id` (the link of an invitation, a notice or an e-mail): opens the

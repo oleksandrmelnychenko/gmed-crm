@@ -1,94 +1,129 @@
-#![allow(clippy::result_large_err)]
-
-use axum::{
-    Json, Router,
-    extract::{Extension, Path, Query, State},
-    http::{
-        HeaderValue, StatusCode,
-        header::{CACHE_CONTROL, PRAGMA},
-    },
-    response::IntoResponse,
-    routing::{get, post},
-};
-use serde::{Deserialize, Deserializer};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use sqlx::Row;
-use std::collections::{HashMap, HashSet};
-use tower_http::set_header::SetResponseHeaderLayer;
+use axum::Router;
+use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-use crate::audit;
 use crate::auth::middleware::AuthUser;
-use crate::file_scan::{FileScanOutcome, scan_upload_bytes};
-use crate::file_sniff::validate_upload_magic_bytes;
-use crate::routes::documents::{is_iso_country_code, read_document_storage_bytes};
+use crate::routes::documents::{
+    DocumentPatientScope, caller_can_view_document, current_user_can_use_document,
+    current_user_can_view_document, load_assignment_set, read_document_storage_bytes,
+};
 use crate::routes::patients::{
-    normalize_patient_lab_result_payload, normalize_patient_vital_measurement_payload,
+    has_patient_access, has_patient_edit_access, normalize_patient_lab_result_payload,
+    normalize_patient_vital_measurement_payload,
 };
 use crate::state::AppState;
-use gmed_domain::access::capabilities::Capability;
-use gmed_domain::role::Role;
 
-mod lifecycle;
-mod medication_normalization;
-mod medication_persistence;
-mod review_commit;
-mod subject_identity;
-#[cfg(test)]
-mod tests;
+#[allow(unused_imports)]
+pub use gmed_mod_clinical::clinical_document_imports::*;
 
-use lifecycle::*;
-use medication_normalization::*;
-use medication_persistence::*;
-use review_commit::*;
-use subject_identity::*;
+#[derive(Clone, Copy)]
+struct ServerClinicalDocumentImportsDeps;
+
+impl ClinicalDocumentImportsDeps for ServerClinicalDocumentImportsDeps {
+    type DocumentScope = DocumentPatientScope;
+
+    fn nfkc(&self, value: &str) -> String {
+        value.nfkc().collect()
+    }
+
+    fn has_patient_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send {
+        has_patient_access(state, auth, patient_id)
+    }
+
+    fn has_patient_edit_access(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        patient_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send {
+        has_patient_edit_access(state, auth, patient_id)
+    }
+
+    fn load_assignment_set(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+    ) -> impl std::future::Future<Output = Result<Self::DocumentScope, axum::response::Response>> + Send
+    {
+        load_assignment_set(state, auth)
+    }
+
+    fn caller_can_view_document(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        document_id: Uuid,
+        assignments: &Self::DocumentScope,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send {
+        caller_can_view_document(state, auth, document_id, assignments)
+    }
+
+    fn current_user_can_view_document(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        document_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send {
+        current_user_can_view_document(state, auth, document_id)
+    }
+
+    fn current_user_can_use_document(
+        &self,
+        state: &AppState,
+        auth: &AuthUser,
+        document_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool, axum::response::Response>> + Send {
+        current_user_can_use_document(state, auth, document_id)
+    }
+
+    fn read_document_storage_bytes(
+        &self,
+        document_id: Uuid,
+        storage_key: &str,
+        mime_type: Option<&str>,
+        original_filename: Option<&str>,
+        auto_name: Option<&str>,
+    ) -> impl std::future::Future<Output = Result<Vec<u8>, std::io::Error>> + Send {
+        read_document_storage_bytes(
+            document_id,
+            storage_key,
+            mime_type,
+            original_filename,
+            auto_name,
+        )
+    }
+
+    fn validate_lab_result_payload(
+        &self,
+        raw_body: &Value,
+    ) -> Result<NormalizedCandidateProvenance, axum::response::Response> {
+        let lab = normalize_patient_lab_result_payload(raw_body)?;
+        Ok(NormalizedCandidateProvenance {
+            source_candidate_id: lab.source_candidate_id,
+            source_import_id: lab.source_import_id,
+            source_country: lab.source_country,
+        })
+    }
+
+    fn validate_vital_measurement_payload(
+        &self,
+        raw_body: &Value,
+    ) -> Result<NormalizedCandidateProvenance, axum::response::Response> {
+        let vital = normalize_patient_vital_measurement_payload(raw_body)?;
+        Ok(NormalizedCandidateProvenance {
+            source_candidate_id: vital.source_candidate_id,
+            source_import_id: vital.source_import_id,
+            source_country: vital.source_country,
+        })
+    }
+}
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route(
-            "/patients/{patient_id}/clinical-document-imports",
-            get(list_imports).post(create_import),
-        )
-        .route(
-            "/patients/{patient_id}/clinical-document-imports/{import_id}",
-            get(get_import).delete(delete_import),
-        )
-        .route(
-            "/patients/{patient_id}/clinical-document-imports/{import_id}/retry",
-            post(retry_import),
-        )
-        .route(
-            "/patients/{patient_id}/clinical-document-imports/{import_id}/rescan",
-            post(rescan_import),
-        )
-        .route(
-            "/patients/{patient_id}/clinical-document-imports/{import_id}/abandon",
-            post(abandon_import),
-        )
-        .route(
-            "/patients/{patient_id}/clinical-document-imports/{import_id}/complete",
-            post(complete_import),
-        )
-        .route(
-            "/patients/{patient_id}/clinical-document-imports/{import_id}/prepare",
-            post(prepare_import),
-        )
-        .route(
-            "/patients/{patient_id}/clinical-document-imports/{import_id}/medications",
-            post(persist_imported_medication),
-        )
-        .route(
-            "/patients/{patient_id}/medication-import-history",
-            get(list_medication_import_history),
-        )
-        .layer(SetResponseHeaderLayer::overriding(
-            PRAGMA,
-            HeaderValue::from_static("no-cache"),
-        ))
-        .layer(SetResponseHeaderLayer::overriding(
-            CACHE_CONTROL,
-            HeaderValue::from_static("private, no-store, max-age=0"),
-        ))
+    router_with_deps(ServerClinicalDocumentImportsDeps)
 }

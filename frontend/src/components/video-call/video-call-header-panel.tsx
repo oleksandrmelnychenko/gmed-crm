@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatCallDuration, otherPartyLabel, type CallScreen } from "@/lib/video-call/view-model";
 
-import { useCallClock, useCallScreen } from "./video-call-provider";
+import { useCallClock, useCallScreen } from "./use-call-screen";
 
 /**
  * The call in the top bar: who, how long, and the controls. Its footprint is

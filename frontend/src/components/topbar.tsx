@@ -55,7 +55,7 @@ import { GmedWordmark } from "@/components/gmed-wordmark";
 import { BirthdaysHeaderPill } from "@/components/birthdays-header-pill";
 import { openCommandPalette } from "@/components/command-palette";
 import { PortalRequestsHeaderPill } from "@/components/portal-requests-header-pill";
-import { VideoCallHeaderPanel } from "@/components/video-call/video-call-header-panel";
+import { useVideoCall } from "@/components/video-call/video-call-provider";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 
 import { AnnouncementBanner } from "./topbar/announcement-banner";
@@ -91,6 +91,11 @@ const NotificationPanel = lazy(() =>
 const UsersPanel = lazy(() =>
   import("./topbar/users-panel").then((module) => ({
     default: module.UsersPanel,
+  })),
+);
+const VideoCallHeaderPanel = lazy(() =>
+  import("@/components/video-call/video-call-header-panel").then((module) => ({
+    default: module.VideoCallHeaderPanel,
   })),
 );
 
@@ -131,6 +136,10 @@ export function Topbar() {
   const { collapsed: navCollapsed, compactViewport, toggle: toggleNav } = useNavState();
   const { theme } = useAppearanceTheme();
   const realtimeConnection = useRealtimeConnectionStatus();
+  const videoCall = useVideoCall();
+  const showVideoCallPanel =
+    videoCall.enabled &&
+    (videoCall.snapshot.phase !== "idle" || videoCall.snapshot.resumable !== null);
   const navDrawerOpen = compactViewport && !navCollapsed;
   const [unread, setUnread] = useState(0);
   const [onlineUsers, setOnlineUsers] = useState<ActiveSession[]>([]);
@@ -595,7 +604,11 @@ export function Topbar() {
 
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5 lg:gap-2 xl:min-w-0 xl:shrink [&>*:not([data-topbar-gives-way])]:shrink-0">
           {/* A running call stays here while the person moves through the app. */}
-          <VideoCallHeaderPanel />
+          {showVideoCallPanel ? (
+            <Suspense fallback={null}>
+              <VideoCallHeaderPanel />
+            </Suspense>
+          ) : null}
 
           {!isPatientPortal ? (
             releaseActivated ? (

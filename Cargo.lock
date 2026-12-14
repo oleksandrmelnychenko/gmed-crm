@@ -1668,6 +1668,72 @@ dependencies = [
 ]
 
 [[package]]
+name = "gmed-mod-analytics"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "gmed-billing-core",
+ "gmed-db",
+ "gmed-doc-engine",
+ "gmed-doc-pdfs",
+ "gmed-domain",
+ "gmed-mod-finance-ops",
+ "gmed-mod-ops",
+ "gmed-ops-core",
+ "gmed-pdf-core",
+ "gmed-server-core",
+ "gmed-shared",
+ "hex",
+ "http",
+ "printpdf",
+ "rust_decimal",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "gmed-mod-clinical"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "gmed-db",
+ "gmed-doc-engine",
+ "gmed-doc-pdfs",
+ "gmed-domain",
+ "gmed-medication-intel",
+ "gmed-ops-core",
+ "gmed-pdf-core",
+ "gmed-server-core",
+ "gmed-shared",
+ "hex",
+ "http",
+ "regex",
+ "reqwest",
+ "rust_decimal",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "gmed-mod-finance-ops"
 version = "0.1.0"
 dependencies = [
@@ -1821,6 +1887,8 @@ dependencies = [
  "gmed-einvoice",
  "gmed-identity-ocr",
  "gmed-medication-intel",
+ "gmed-mod-analytics",
+ "gmed-mod-clinical",
  "gmed-mod-finance-ops",
  "gmed-mod-ops",
  "gmed-ops-core",

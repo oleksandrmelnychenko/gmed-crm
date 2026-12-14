@@ -7,7 +7,7 @@ import type { EnterChoice } from "@/lib/video-call/call-store";
 import { openCameraPreview } from "@/lib/video-call/livekit-room";
 import { initialsOf, otherPartyLabel, type CallScreen } from "@/lib/video-call/view-model";
 
-import { useCallScreen } from "./video-call-provider";
+import { useCallScreen } from "./use-call-screen";
 
 /** `""` = the browser's default device, `"off"` = enter without it. */
 export interface PrejoinChoice {

@@ -438,7 +438,6 @@ pub(super) async fn list_leads(
     }
 
     let include_archived = query.include_archived.unwrap_or(false);
-    let retention = load_unqualified_lead_retention(&state.db).await;
     let search_text = query.search.unwrap_or_default().trim().to_string();
     let search_pattern = format!("%{search_text}%");
     let source_pattern = format!("%{}%", query.source.unwrap_or_default());
@@ -446,132 +445,138 @@ pub(super) async fn list_leads(
     let concierge_grid_only = lead_service_grid_only(&auth);
     let contact_search_only = concierge_grid_only || !lead_medical_visible(&auth);
 
-    match sqlx::query(
-        r#"SELECT id, first_name, last_name, email, phone, source, country, citizenships,
-                  date_of_birth,
-                  intake_source, flow, qualification_status, compliance_status,
-                  submitted_at, created_at, console_promoted_at, console_promoted_by,
-                  failed_outcome_status, failed_reason, failed_processed_at, status_changed_at,
-                  repeat_patient_id, portal_user_id, retention_warning_sent_at,
-                  (SELECT u.is_active FROM users u WHERE u.id = leads.portal_user_id) AS portal_active,
-                  (SELECT u.password_reset_required FROM users u WHERE u.id = leads.portal_user_id)
-                      AS portal_password_change_pending,
-                  (SELECT max(tf.created_at) FROM token_families tf WHERE tf.user_id = leads.portal_user_id)
-                      AS portal_last_login_at,
-                  (SELECT max(r.created_at) FROM portal_access_requests r
-                    WHERE r.user_id = leads.portal_user_id AND r.resolved_at IS NULL)
-                      AS portal_access_requested_at,
-                  (SELECT max(e.created_at) FROM portal_login_emails e
-                    WHERE e.lead_id = leads.id AND e.user_id = leads.portal_user_id
-                      AND e.status = 'sent')
-                      AS portal_login_emailed_at,
-                  (SELECT e.delivery_status FROM portal_login_emails e
-                    WHERE e.lead_id = leads.id AND e.user_id = leads.portal_user_id
-                      AND e.status = 'sent'
-                    ORDER BY e.created_at DESC
-                    LIMIT 1)
-                      AS portal_login_email_delivery,
-                  (SELECT COUNT(*) FROM lead_attachments a WHERE a.lead_id = leads.id) AS attachment_count,
-                  (SELECT COUNT(*) FROM lead_attachments a
-                    WHERE a.lead_id = leads.id AND a.import_refused_at IS NOT NULL)
-                      AS refused_attachment_count,
-                  -- A scan of an identity document is there, its number or
-                  -- validity is not (owner 2026-11-10): the documents would
-                  -- print dashes. The lead's own and each representative's.
-                  (EXISTS (SELECT 1 FROM lead_portal_uploads u
-                            JOIN documents d ON d.id = u.document_id
-                           WHERE u.lead_id = leads.id AND u.kind = 'identity'
-                             AND u.withdrawn_at IS NULL AND d.file_deleted_at IS NULL)
-                   AND NOT EXISTS (SELECT 1 FROM lead_gwg_declarations g
-                                    WHERE g.lead_id = leads.id
-                                      AND g.id_document_number IS NOT NULL
-                                      AND g.id_valid_until IS NOT NULL))
-                  OR EXISTS (SELECT 1 FROM lead_portal_uploads u
-                               JOIN documents d ON d.id = u.document_id
-                               LEFT JOIN lead_representatives r
-                                 ON r.lead_id = u.lead_id AND r.contact_id = u.representative_id
-                              WHERE u.lead_id = leads.id AND u.kind = 'representative_identity'
-                                AND u.withdrawn_at IS NULL AND d.file_deleted_at IS NULL
-                                AND (r.id_document_number IS NULL OR r.id_valid_until IS NULL))
-                      AS identity_data_missing,
-                  converted_patient_id
-           FROM leads
-           WHERE ($1::bool = true OR $2::text IS NOT NULL
-                  OR qualification_status NOT IN ('archived', 'deleted'))
-             -- A converted lead leaves the working list; it is found again
-             -- with its status, the archive switch or a search (QA 2026-10-25).
-             AND (converted_patient_id IS NULL
-                  OR $1::bool = true OR $2::text = 'converted' OR $3::text <> '%%')
-             AND ($2::text IS NULL OR qualification_status = $2)
-             AND (
-                $3::text = '%%'
-                OR (
-                    $9::bool = false
-                    AND (
-                        -- Every word of the query, in any order ("Mia
-                        -- MusterAR", "MusterAR Mia"; QA 2026-10-12, A2-05).
-                        search_tokens_match(concat_ws(' ',
-                             first_name, middle_name, last_name,
-                             email, phone, whatsapp_number,
-                             city, country, source,
-                             notes, message, primary_concern_text,
-                             additional_concerns, selected_program
-                           ), $10)
-                        -- The digits of a phone-like query only: "a4e3b1" matched
-                        -- every phone with "431" (QA 2026-11-12, B S3-6).
-                        OR (length(regexp_replace($3, '\D', '', 'g')) >= 3
-                            AND $3 !~ '[[:alpha:]]'
-                            AND phone_digits(concat_ws(' ', phone, whatsapp_number)) LIKE '%' || regexp_replace($3, '\D', '', 'g') || '%')
-                    )
-                )
-                OR (
-                    $9::bool = true
-                    AND (
-                        search_tokens_match(concat_ws(' ',
-                             first_name, middle_name, last_name,
-                             email, phone, whatsapp_number,
-                             city, country, source
-                           ), $10)
-                        OR (length(regexp_replace($3, '\D', '', 'g')) >= 3
-                            AND $3 !~ '[[:alpha:]]'
-                            AND phone_digits(concat_ws(' ', phone, whatsapp_number)) LIKE '%' || regexp_replace($3, '\D', '', 'g') || '%')
-                    )
-                )
-             )
-             AND ($4::text = '%%' OR COALESCE(source, '') ILIKE $4)
-             AND ($5::text = '%%' OR COALESCE(country, '') ILIKE $5)
-             AND ($6::text IS NULL OR intake_source = $6)
-             AND ($7::text IS NULL OR
-                CASE
-                  WHEN console_promoted_at IS NOT NULL THEN 'console'
-                  WHEN lower(replace(COALESCE(intake_source, ''), '-', '_')) IN ('manual', 'crm_manual', 'console') THEN 'console'
-                  WHEN lower(replace(COALESCE(intake_source, ''), '-', '_')) IN ('website_contact', 'website_form', 'contact_form')
-                    OR lower(replace(COALESCE(source, ''), ' ', '_')) IN ('website_contact_form', 'contact_form')
-                    OR lower(COALESCE(flow, '')) = 'contact' THEN 'form'
-                  WHEN lower(replace(COALESCE(intake_source, ''), '-', '_')) IN ('visitor_facade', 'website_wizard', 'wizard', 'questionnaire', 'oprosnik')
-                    OR lower(replace(COALESCE(source, ''), ' ', '_')) IN ('website_wizard', 'website_questionnaire', 'visitor_facade') THEN 'questionnaire'
-                  ELSE 'console'
-                END = $7)
-             AND ($8::text IS NULL OR flow = $8)
-           -- The list pages and filters in the browser: 200 rows hid the oldest
-           -- leads (those closest to the automatic deletion) once the archive was
-           -- shown (QA 2026-10-30).
-           ORDER BY created_at DESC
-           LIMIT 2000"#,
-    )
-    .bind(include_archived)
-    .bind(query.status)
-    .bind(search_pattern)
-    .bind(source_pattern)
-    .bind(country_pattern)
-    .bind(query.intake_source)
-    .bind(query.lead_type)
-    .bind(query.flow)
-    .bind(contact_search_only)
-    .bind(&search_text)
-    .fetch_all(&state.db)
-    .await
-    {
+    let (retention, rows_result) = tokio::join!(
+        Box::pin(load_unqualified_lead_retention(&state.db)),
+        Box::pin(async {
+            sqlx::query(
+                r#"SELECT id, first_name, last_name, email, phone, source, country, citizenships,
+                          date_of_birth,
+                          intake_source, flow, qualification_status, compliance_status,
+                          submitted_at, created_at, console_promoted_at, console_promoted_by,
+                          failed_outcome_status, failed_reason, failed_processed_at, status_changed_at,
+                          repeat_patient_id, portal_user_id, retention_warning_sent_at,
+                          (SELECT u.is_active FROM users u WHERE u.id = leads.portal_user_id) AS portal_active,
+                          (SELECT u.password_reset_required FROM users u WHERE u.id = leads.portal_user_id)
+                              AS portal_password_change_pending,
+                          (SELECT max(tf.created_at) FROM token_families tf WHERE tf.user_id = leads.portal_user_id)
+                              AS portal_last_login_at,
+                          (SELECT max(r.created_at) FROM portal_access_requests r
+                            WHERE r.user_id = leads.portal_user_id AND r.resolved_at IS NULL)
+                              AS portal_access_requested_at,
+                          (SELECT max(e.created_at) FROM portal_login_emails e
+                            WHERE e.lead_id = leads.id AND e.user_id = leads.portal_user_id
+                              AND e.status = 'sent')
+                              AS portal_login_emailed_at,
+                          (SELECT e.delivery_status FROM portal_login_emails e
+                            WHERE e.lead_id = leads.id AND e.user_id = leads.portal_user_id
+                              AND e.status = 'sent'
+                            ORDER BY e.created_at DESC
+                            LIMIT 1)
+                              AS portal_login_email_delivery,
+                          (SELECT COUNT(*) FROM lead_attachments a WHERE a.lead_id = leads.id) AS attachment_count,
+                          (SELECT COUNT(*) FROM lead_attachments a
+                            WHERE a.lead_id = leads.id AND a.import_refused_at IS NOT NULL)
+                              AS refused_attachment_count,
+                          -- A scan of an identity document is there, its number or
+                          -- validity is not (owner 2026-11-10): the documents would
+                          -- print dashes. The lead's own and each representative's.
+                          (EXISTS (SELECT 1 FROM lead_portal_uploads u
+                                    JOIN documents d ON d.id = u.document_id
+                                   WHERE u.lead_id = leads.id AND u.kind = 'identity'
+                                     AND u.withdrawn_at IS NULL AND d.file_deleted_at IS NULL)
+                           AND NOT EXISTS (SELECT 1 FROM lead_gwg_declarations g
+                                            WHERE g.lead_id = leads.id
+                                              AND g.id_document_number IS NOT NULL
+                                              AND g.id_valid_until IS NOT NULL))
+                          OR EXISTS (SELECT 1 FROM lead_portal_uploads u
+                                       JOIN documents d ON d.id = u.document_id
+                                       LEFT JOIN lead_representatives r
+                                         ON r.lead_id = u.lead_id AND r.contact_id = u.representative_id
+                                      WHERE u.lead_id = leads.id AND u.kind = 'representative_identity'
+                                        AND u.withdrawn_at IS NULL AND d.file_deleted_at IS NULL
+                                        AND (r.id_document_number IS NULL OR r.id_valid_until IS NULL))
+                              AS identity_data_missing,
+                          converted_patient_id
+                   FROM leads
+                   WHERE ($1::bool = true OR $2::text IS NOT NULL
+                          OR qualification_status NOT IN ('archived', 'deleted'))
+                     -- A converted lead leaves the working list; it is found again
+                     -- with its status, the archive switch or a search (QA 2026-10-25).
+                     AND (converted_patient_id IS NULL
+                          OR $1::bool = true OR $2::text = 'converted' OR $3::text <> '%%')
+                     AND ($2::text IS NULL OR qualification_status = $2)
+                     AND (
+                        $3::text = '%%'
+                        OR (
+                            $9::bool = false
+                            AND (
+                                -- Every word of the query, in any order ("Mia
+                                -- MusterAR", "MusterAR Mia"; QA 2026-10-12, A2-05).
+                                search_tokens_match(concat_ws(' ',
+                                     first_name, middle_name, last_name,
+                                     email, phone, whatsapp_number,
+                                     city, country, source,
+                                     notes, message, primary_concern_text,
+                                     additional_concerns, selected_program
+                                   ), $10)
+                                -- The digits of a phone-like query only: "a4e3b1" matched
+                                -- every phone with "431" (QA 2026-11-12, B S3-6).
+                                OR (length(regexp_replace($3, '\D', '', 'g')) >= 3
+                                    AND $3 !~ '[[:alpha:]]'
+                                    AND phone_digits(concat_ws(' ', phone, whatsapp_number)) LIKE '%' || regexp_replace($3, '\D', '', 'g') || '%')
+                            )
+                        )
+                        OR (
+                            $9::bool = true
+                            AND (
+                                search_tokens_match(concat_ws(' ',
+                                     first_name, middle_name, last_name,
+                                     email, phone, whatsapp_number,
+                                     city, country, source
+                                   ), $10)
+                                OR (length(regexp_replace($3, '\D', '', 'g')) >= 3
+                                    AND $3 !~ '[[:alpha:]]'
+                                    AND phone_digits(concat_ws(' ', phone, whatsapp_number)) LIKE '%' || regexp_replace($3, '\D', '', 'g') || '%')
+                            )
+                        )
+                     )
+                     AND ($4::text = '%%' OR COALESCE(source, '') ILIKE $4)
+                     AND ($5::text = '%%' OR COALESCE(country, '') ILIKE $5)
+                     AND ($6::text IS NULL OR intake_source = $6)
+                     AND ($7::text IS NULL OR
+                        CASE
+                          WHEN console_promoted_at IS NOT NULL THEN 'console'
+                          WHEN lower(replace(COALESCE(intake_source, ''), '-', '_')) IN ('manual', 'crm_manual', 'console') THEN 'console'
+                          WHEN lower(replace(COALESCE(intake_source, ''), '-', '_')) IN ('website_contact', 'website_form', 'contact_form')
+                            OR lower(replace(COALESCE(source, ''), ' ', '_')) IN ('website_contact_form', 'contact_form')
+                            OR lower(COALESCE(flow, '')) = 'contact' THEN 'form'
+                          WHEN lower(replace(COALESCE(intake_source, ''), '-', '_')) IN ('visitor_facade', 'website_wizard', 'wizard', 'questionnaire', 'oprosnik')
+                            OR lower(replace(COALESCE(source, ''), ' ', '_')) IN ('website_wizard', 'website_questionnaire', 'visitor_facade') THEN 'questionnaire'
+                          ELSE 'console'
+                        END = $7)
+                     AND ($8::text IS NULL OR flow = $8)
+                   -- The list pages and filters in the browser: 200 rows hid the oldest
+                   -- leads (those closest to the automatic deletion) once the archive was
+                   -- shown (QA 2026-10-30).
+                   ORDER BY created_at DESC
+                   LIMIT 2000"#,
+            )
+            .bind(include_archived)
+            .bind(query.status)
+            .bind(search_pattern)
+            .bind(source_pattern)
+            .bind(country_pattern)
+            .bind(query.intake_source)
+            .bind(query.lead_type)
+            .bind(query.flow)
+            .bind(contact_search_only)
+            .bind(&search_text)
+            .fetch_all(&state.db)
+            .await
+        }),
+    );
+
+    match rows_result {
         Ok(rows) => {
             let dated_ids: Vec<Uuid> = rows
                 .iter()
@@ -580,27 +585,43 @@ pub(super) async fn list_leads(
                 })
                 .filter_map(|row| row.try_get::<Uuid, _>("id").ok())
                 .collect();
-            let outside_purge =
-                match leads_outside_unqualified_purge(&state.db, &dated_ids).await {
-                    Ok(value) => value,
-                    Err(e) => {
-                        tracing::error!(error = %e, "list leads: purge exceptions");
-                        return err(StatusCode::INTERNAL_SERVER_ERROR, "Failed");
+            let lead_ids: Vec<Uuid> = if concierge_grid_only {
+                Vec::new()
+            } else {
+                rows.iter()
+                    .map(|row| row.try_get::<Uuid, _>("id").unwrap_or_default())
+                    .collect()
+            };
+            let (outside_purge, readiness_flags) = match tokio::try_join!(
+                Box::pin(async {
+                    leads_outside_unqualified_purge(&state.db, &dated_ids)
+                        .await
+                        .map_err(|e| {
+                            tracing::error!(error = %e, "list leads: purge exceptions");
+                            err(StatusCode::INTERNAL_SERVER_ERROR, "Failed")
+                        })
+                }),
+                Box::pin(async {
+                    if concierge_grid_only {
+                        Ok(std::collections::HashMap::new())
+                    } else {
+                        load_leads_conversion_readiness_flags(&state, &lead_ids).await
                     }
-                };
+                }),
+            ) {
+                Ok(values) => values,
+                Err(response) => return response,
+            };
             let mut leads = Vec::with_capacity(rows.len());
             for r in rows {
                 let lead_id = r.try_get::<Uuid, _>("id").unwrap_or_default();
                 let (qualification_ready, conversion_ready) = if concierge_grid_only {
                     (false, false)
                 } else {
-                    match load_lead_conversion_readiness(&state, lead_id).await {
-                        Ok(Some(readiness)) => {
-                            (readiness.qualification_ready, readiness.conversion_ready)
-                        }
-                        Ok(None) => continue,
-                        Err(resp) => return resp,
-                    }
+                    let Some(flags) = readiness_flags.get(&lead_id).copied() else {
+                        continue;
+                    };
+                    flags
                 };
                 let lead = json!({
                     "id": lead_id,
@@ -679,15 +700,20 @@ pub(super) async fn list_leads(
                 });
             }
             if !concierge_grid_only {
-                crate::routes::lead_portal_intake::attach_list_progress(&state.db, &mut leads)
-                    .await;
                 let ids: Vec<Uuid> = leads
                     .iter()
                     .filter_map(|lead| lead.get("id")?.as_str()?.parse().ok())
                     .collect();
-                match crate::routes::portal_requests::load_open_lead_requests(&state.db, &ids)
-                    .await
-                {
+                let open_requests_result = tokio::join!(
+                    Box::pin(crate::routes::lead_portal_intake::attach_list_progress(
+                        &state.db, &mut leads,
+                    )),
+                    Box::pin(crate::routes::portal_requests::load_open_lead_requests(
+                        &state.db, &ids,
+                    )),
+                )
+                .1;
+                match open_requests_result {
                     Ok(mut open_requests) => {
                         for lead in &mut leads {
                             let id = lead

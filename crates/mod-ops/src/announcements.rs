@@ -322,18 +322,15 @@ async fn create_announcement(
         Err(response) => return response,
     };
 
-    let starts: chrono::DateTime<chrono::Utc> = body
-        .starts_at
-        .as_deref()
-        .and_then(parse_admin_datetime)
-        .unwrap_or_else(chrono::Utc::now);
+    let starts: Option<chrono::DateTime<chrono::Utc>> =
+        body.starts_at.as_deref().and_then(parse_admin_datetime);
     let ends: Option<chrono::DateTime<chrono::Utc>> =
         body.ends_at.as_deref().and_then(parse_admin_datetime);
 
     match sqlx::query(
         r#"INSERT INTO announcements (
                 title, message, variant, audience, is_active, starts_at, ends_at, created_by
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           ) VALUES ($1, $2, $3, $4, $5, COALESCE($6, now()), $7, $8)
            RETURNING id"#,
     )
     .bind(&input.title)

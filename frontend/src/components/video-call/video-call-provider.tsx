@@ -5,16 +5,13 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 
 import { useAuth } from "@/lib/auth";
-import { useLang } from "@/lib/i18n";
 import { markUserActivity } from "@/lib/idle-logout";
 import { isNativeRuntime } from "@/lib/mobile/runtime";
-import { usePortalLang } from "@/lib/portal-i18n";
 import { useRealtimeSubscription } from "@/lib/realtime";
 import { isLeadPortalUser } from "@/lib/staff-route-access";
 import * as videoCallApi from "@/lib/video-call/api";
@@ -30,8 +27,6 @@ import {
   type CallRoom,
 } from "@/lib/video-call/livekit-room";
 import { createTabClaim } from "@/lib/video-call/tab-claim";
-import { videoCallStaffTexts, videoCallTexts, type VideoCallLang } from "@/lib/video-call/texts";
-import { callResetNeeded, type CallScreen } from "@/lib/video-call/view-model";
 
 /**
  * The one call store of the app. It lives at the root, outside every page and
@@ -200,8 +195,10 @@ export function VideoCallProvider({ children }: { children: ReactNode }) {
     if (loading || !store) return;
     const previous = previousUserRef.current;
     previousUserRef.current = userId;
-    const resetCall = callResetNeeded({ previousUserId: previous, userId, wasEnabled: previousEnabledRef.current, enabled });
+    const wasEnabled = previousEnabledRef.current;
     previousEnabledRef.current = enabled;
+    const resetCall =
+      Boolean(previous && previous !== userId) || (wasEnabled && !enabled && previous === userId);
     applySignedInUser(resetCall, userId && enabled ? { id: userId, isStaff } : null);
   }, [enabled, isStaff, loading, store, userId]);
 
@@ -231,49 +228,4 @@ export function VideoCallProvider({ children }: { children: ReactNode }) {
 /** The call of this tab; an idle, disabled call outside the provider or when video is off. */
 export function useVideoCall(): VideoCallContextValue {
   return use(VideoCallContext);
-}
-
-/** The language of the call's words: the console's ru/de, the portal's de/ru/en/es. */
-function useVideoCallLang(portal: boolean): VideoCallLang {
-  const { lang } = useLang();
-  const { portalLang } = usePortalLang();
-  return portal ? portalLang : lang;
-}
-
-/** Props for the call views, or `null` while video calls are off. */
-export function useCallScreen(): CallScreen | null {
-  const call = useVideoCall();
-  // Only a patient login is not staff; the lead cabinet never has calls.
-  const portal = call.enabled && !call.isStaff;
-  const lang = useVideoCallLang(portal);
-  return useMemo(
-    () =>
-      call.enabled
-        ? {
-            snapshot: call.snapshot,
-            actions: call.actions,
-            texts: videoCallTexts(lang),
-            staffTexts: portal ? null : videoCallStaffTexts(lang === "ru" ? "ru" : "de"),
-            lang,
-            portal,
-            meId: call.meId,
-            isStaff: call.isStaff,
-            attach: call.attach,
-          }
-        : null,
-    [call, lang, portal],
-  );
-}
-
-/** The current time, ticking every second while `running`. */
-export function useCallClock(running: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!running) return undefined;
-    const tick = () => setNow(Date.now());
-    tick();
-    const handle = window.setInterval(tick, 1_000);
-    return () => window.clearInterval(handle);
-  }, [running]);
-  return now;
 }
