@@ -1951,12 +1951,14 @@ async fn a_participant_who_lost_access_cannot_end_the_call() {
     assert!(end_state(&test.pool, call_id).await.0);
 }
 
-/// Waits until another connection waits for a row lock in this database.
+/// Waits until another connection waits for a row lock on the video tables in
+/// this database (another suite's lock wait does not count).
 async fn wait_for_a_lock_wait(pool: &PgPool) {
     support::wait_until("a connection waiting for a lock", || async {
         sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-                            WHERE datname = current_database() AND wait_event_type = 'Lock')",
+                            WHERE datname = current_database() AND wait_event_type = 'Lock'
+                              AND query ILIKE '%video_call%')",
         )
         .fetch_one(pool)
         .await
@@ -2175,7 +2177,7 @@ async fn callable_of(app: &Router, bearer: &str, search: &str) -> Vec<Value> {
 }
 
 /// A closed call written straight into the tables: `creator` invited
-/// `others` at `created_at`; nobody ever connected.
+/// `others` at `created_at` and it rang at once; nobody ever connected.
 async fn seed_closed_call(
     pool: &PgPool,
     creator: Uuid,
@@ -2183,8 +2185,9 @@ async fn seed_closed_call(
     created_at: chrono::DateTime<Utc>,
 ) -> Uuid {
     let call_id: Uuid = sqlx::query_scalar(
-        r#"INSERT INTO video_calls (room_name, kind, created_by, created_at, ended_at, end_reason)
-           VALUES ($1, $2, $3, $4, $4 + interval '5 minutes', 'missed')
+        r#"INSERT INTO video_calls
+               (room_name, kind, created_by, created_at, staff_joined_at, ended_at, end_reason)
+           VALUES ($1, $2, $3, $4, $4, $4 + interval '5 minutes', 'missed')
            RETURNING id"#,
     )
     .bind(lifecycle::new_room_name())
@@ -2375,10 +2378,34 @@ async fn a_call_that_never_rang_is_not_in_the_invitees_list() {
         (true, Some("missed".to_string()))
     );
 
+    // Closed before it rang: nobody's, not even the creator's.
     assert!(recent_of(&test.app, &ceo_bearer).await.is_empty());
+    assert!(recent_of(&test.app, &manager_bearer).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_start_cancelled_at_the_camera_check_is_not_listed() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (_, manager_bearer) = colleague(&test, "recent-cancel", "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(&test, "recent-cancel", "ceo").await;
+    let (status, created) = create_with(&test.app, &manager_bearer, &[ceo], None).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let call_id = call_id_of(&created);
+    // Open and mine: listed (as «Идёт») while the camera check is on screen.
     let mine = recent_of(&test.app, &manager_bearer).await;
     assert_eq!(ids_of(&mine, "id"), vec![call_id]);
-    assert_eq!(mine[0]["outcome"], "unanswered");
+    assert_eq!(mine[0]["outcome"], "open");
+    assert!(recent_of(&test.app, &ceo_bearer).await.is_empty());
+
+    assert_eq!(
+        post_action(&test.app, &manager_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert!(end_state(&test.pool, call_id).await.0);
+    assert!(recent_of(&test.app, &manager_bearer).await.is_empty());
+    assert!(recent_of(&test.app, &ceo_bearer).await.is_empty());
 }
 
 #[tokio::test]

@@ -262,7 +262,7 @@ const STAFF_RU: VideoCallStaffTexts = {
   too_many_people: "Не больше пяти человек",
   already_invited: "Уже в звонке",
   not_present: "Сначала войдите в звонок",
-  cannot_add: "Нельзя добавить: {names}",
+  cannot_add: "Нельзя добавить, пока в звонке: {names}",
   ring_again: "Позвонить ещё раз",
 };
 
@@ -290,7 +290,7 @@ const STAFF_DE: VideoCallStaffTexts = {
   too_many_people: "Höchstens fünf Personen",
   already_invited: "Bereits im Anruf",
   not_present: "Treten Sie zuerst dem Anruf bei",
-  cannot_add: "Hinzufügen nicht möglich: {names}",
+  cannot_add: "Nicht möglich, solange im Anruf: {names}",
   ring_again: "Erneut anrufen",
 };
 

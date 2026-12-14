@@ -6,7 +6,7 @@ import { ME, makeCall, makeSnapshot } from "@/components/video-call/video-call-t
 import type { RecentVideoCall } from "@/lib/video-call/api";
 import { videoCallStaffTexts, videoCallTexts } from "@/lib/video-call/texts";
 
-import { VideoCallsPageView } from "./page";
+import { VideoCallsPageView, recentListOutdated } from "./page";
 
 /** Synthetic people only. */
 function recent(overrides: Partial<RecentVideoCall>): RecentVideoCall {
@@ -148,5 +148,23 @@ describe("VideoCallsPageView", () => {
     expect(html).toContain("Произошла ошибка");
     expect(buttonOf(html, "Повторить")).not.toBe("");
     expect(html).not.toContain("Звонков пока нет");
+  });
+});
+
+describe("recent list details", () => {
+  it("the_names_line_has_the_full_list_as_title_and_wraps_to_two_lines", () => {
+    const html = render({ recent: [recent({})] });
+    const names = html.match(/<span[^>]*title="Kollegin Zwei, Probe Patientin"[^>]*>Kollegin Zwei, Probe Patientin<\/span>/);
+    expect(names, html).not.toBeNull();
+    expect(names![0]).toContain("line-clamp-2");
+    expect(names![0]).not.toContain("truncate");
+  });
+
+  it("the_list_is_read_again_only_when_a_call_ended_since_the_last_render", () => {
+    // Mounted after earlier calls ended: no second read.
+    expect(recentListOutdated({ openBefore: 0, openNow: 0, finishedBefore: 3, finishedNow: 3 })).toBe(false);
+    expect(recentListOutdated({ openBefore: 0, openNow: 0, finishedBefore: 3, finishedNow: 4 })).toBe(true);
+    expect(recentListOutdated({ openBefore: 2, openNow: 1, finishedBefore: 0, finishedNow: 0 })).toBe(true);
+    expect(recentListOutdated({ openBefore: 1, openNow: 2, finishedBefore: 0, finishedNow: 0 })).toBe(false);
   });
 });

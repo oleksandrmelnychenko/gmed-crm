@@ -671,6 +671,15 @@ pub fn recent_outcome(facts: &RecentFacts) -> &'static str {
 /// How many recent calls `GET /video-calls/recent` lists.
 const RECENT_CALLS: i64 = 30;
 
+/// [`CALL_COLUMNS`] qualified with the table alias `alias` (for a join).
+fn qualified_call_columns(alias: &str) -> String {
+    CALL_COLUMNS
+        .split(',')
+        .map(|column| format!("{alias}.{}", column.trim()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// One other participant of a recent call.
 #[derive(Debug, Clone, Serialize)]
 struct RecentPerson {
@@ -694,8 +703,9 @@ struct RecentCall {
 }
 
 /// `GET /video-calls/recent`: my 30 most recent calls, newest first. Only
-/// calls I take part in, and of those only the ones I created, that rang or
-/// that I was in: a call closed before it rang is not an invitee's. An open
+/// calls I take part in, and of those only the ones that rang (a staff
+/// join), that I was in, or that I created and are still open: a call closed
+/// before it rang (a start cancelled at the camera check) is nobody's. An open
 /// call I no longer read ([`reads_open_call`]) is left out, as in `/active`.
 async fn recent_calls(
     State(state): State<AppState>,
@@ -703,8 +713,9 @@ async fn recent_calls(
 ) -> Result<Response, Response> {
     configured(&state)?;
     auth.require_capability(Capability::VideoCallsUse)?;
+    let columns = qualified_call_columns("c");
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {CALL_COLUMNS},
+        "SELECT {columns},
                 me.declined_at IS NOT NULL AS i_declined,
                 EXISTS (SELECT 1 FROM video_call_presence pr
                         WHERE pr.call_id = c.id AND pr.user_id = $1) AS i_entered,
@@ -722,8 +733,8 @@ async fn recent_calls(
                                  OFFSET 1 LIMIT 1) firsts))))::bigint) AS talk_seconds
          FROM video_calls c
          JOIN video_call_participants me ON me.call_id = c.id AND me.user_id = $1
-         WHERE c.created_by = $1
-            OR c.staff_joined_at IS NOT NULL
+         WHERE c.staff_joined_at IS NOT NULL
+            OR (c.created_by = $1 AND c.ended_at IS NULL)
             OR EXISTS (SELECT 1 FROM video_call_presence pr
                        WHERE pr.call_id = c.id AND pr.user_id = $1)
          ORDER BY c.created_at DESC, c.id
@@ -878,7 +889,7 @@ async fn callable_people(
              AND role <> 'patient'
              AND role = ANY($2)
              AND ($3 = '' OR name ILIKE $4)
-           ORDER BY name, id
+           ORDER BY lower(name), id
            LIMIT $5"#,
     )
     .bind(auth.user_id)
@@ -1456,8 +1467,12 @@ async fn ring_again(
     Ok(Json(view).into_response())
 }
 
-/// `POST /video-calls/{id}/leave`: closes my connections; a call (direct or
-/// conference) that nobody is in any more closes at once. Leaving an ended call is a no-op.
+/// `POST /video-calls/{id}/leave`: closes my connections. When I was in the
+/// call (direct or conference), nobody is connected any more and LiveKit
+/// lists nobody else in the room, it closes at once; the initiator of a call
+/// that never rang closes it at once; a leave of somebody who was never in
+/// the call closes nothing ([`lifecycle::record_leave`]). Leaving an ended
+/// call is a no-op.
 async fn leave_call(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1591,8 +1606,10 @@ async fn decline_call(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// `POST /video-calls/{id}/end`: a staff participant ends the call for
-/// everyone. Ending an ended call is a no-op.
+/// `POST /video-calls/{id}/end` («Завершить для всех»): a staff participant
+/// who still reads the call ends it for everyone, whether or not they are
+/// connected, as `ended_by_staff`; a portal login gets 403, one who lost the
+/// right to the call 404. Ending an ended call is a no-op.
 async fn end_call(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthUser>,
@@ -1621,6 +1638,15 @@ async fn end_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn call_columns_are_qualified_with_the_alias() {
+        assert_eq!(
+            qualified_call_columns("c"),
+            "c.id, c.room_name, c.kind, c.patient_id, c.created_by, c.created_at, \
+             c.staff_joined_at, c.ended_at, c.end_reason"
+        );
+    }
 
     #[test]
     fn invitee_lists_are_validated() {

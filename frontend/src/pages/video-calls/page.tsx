@@ -124,10 +124,11 @@ function RecentRow({ call, staffTexts }: { call: RecentVideoCall; staffTexts: Vi
   const word = outcomeWord(call, staffTexts);
   const length =
     word === null && call.duration_seconds !== null ? formatCallLength(call.duration_seconds) : null;
+  const names = call.people.map((person) => person.name).join(", ");
   return (
     <li className="grid gap-1 rounded-lg border border-border bg-card px-3 py-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3">
-      <span className="min-w-0 truncate text-sm font-medium text-foreground">
-        {call.people.map((person) => person.name).join(", ")}
+      <span title={names} className="min-w-0 line-clamp-2 break-words text-sm font-medium text-foreground">
+        {names}
       </span>
       <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
         <span className="font-mono tabular-nums">
@@ -144,6 +145,21 @@ function RecentRow({ call, staffTexts }: { call: RecentVideoCall; staffTexts: Vi
   );
 }
 
+/**
+ * Whether «Последние звонки» must be read again since the last render: a
+ * call left «Сейчас идёт» (it ended), or the server heard my leave or my
+ * cancelled start (`finished` grew; no phantom «Идёт» row). The mount reads
+ * the list once by itself, whatever `finished` already was.
+ */
+export function recentListOutdated(counts: {
+  openBefore: number;
+  openNow: number;
+  finishedBefore: number;
+  finishedNow: number;
+}): boolean {
+  return counts.openNow < counts.openBefore || counts.finishedNow > counts.finishedBefore;
+}
+
 export function VideoCallsPage() {
   const call = useVideoCall();
   const { lang, t } = useLang();
@@ -157,21 +173,23 @@ export function VideoCallsPage() {
   const openCount = call.snapshot.open.length;
   const previousOpenCount = useRef(openCount);
   const finished = call.snapshot.finished;
+  const previousFinished = useRef(finished);
 
   useEffect(() => {
     if (mode === "redirect") staffGo("/", { replace: true });
   }, [mode, staffGo]);
 
-  // A call that left «Сейчас идёт» has ended: it now belongs to the recent list.
   useEffect(() => {
-    if (openCount < previousOpenCount.current) setReload((value) => value + 1);
+    const outdated = recentListOutdated({
+      openBefore: previousOpenCount.current,
+      openNow: openCount,
+      finishedBefore: previousFinished.current,
+      finishedNow: finished,
+    });
     previousOpenCount.current = openCount;
-  }, [openCount]);
-
-  // The server heard my leave or my cancelled start: no phantom «Идёт» row.
-  useEffect(() => {
-    if (finished > 0) setReload((value) => value + 1);
-  }, [finished]);
+    previousFinished.current = finished;
+    if (outdated) setReload((value) => value + 1);
+  }, [openCount, finished]);
 
   useEffect(() => {
     if (mode !== "page") return;

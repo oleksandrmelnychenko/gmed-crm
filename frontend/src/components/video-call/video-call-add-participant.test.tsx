@@ -21,11 +21,11 @@ describe("addRefusal", () => {
     const ru = addRefusal(["u-int"], "u-patient", CALL, videoCallStaffTexts("ru"));
     // The picked person is marked; the participant is named from the call the adder sees.
     expect(ru.refused).toEqual(["u-patient", "u-int"]);
-    expect(ru.notice).toBe("Нельзя добавить: Dora Dolmetsch");
+    expect(ru.notice).toBe("Нельзя добавить, пока в звонке: Dora Dolmetsch");
 
     const two = addRefusal(["u-patient", "u-int", "u-col"], "u-patient", CALL, videoCallStaffTexts("de"));
     expect(two.refused).toEqual(["u-patient", "u-int", "u-col"]);
-    expect(two.notice).toBe("Hinzufügen nicht möglich: Dora Dolmetsch, Clara Kollegin");
+    expect(two.notice).toBe("Nicht möglich, solange im Anruf: Dora Dolmetsch, Clara Kollegin");
   });
 
   it("a_refusal_of_only_the_picked_person_needs_no_notice", () => {

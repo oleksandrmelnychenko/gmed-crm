@@ -35,6 +35,8 @@ describe("videoCallStaffTexts", () => {
     expect(videoCallStaffTexts("de").add_participant).toBe("Teilnehmer hinzufügen");
     expect(videoCallStaffTexts("ru").one_patient_only).toBe("В звонке может быть только один пациент");
     expect(videoCallStaffTexts("de").outcome_unanswered).toBe("Nicht angenommen");
+    expect(videoCallStaffTexts("ru").cannot_add).toBe("Нельзя добавить, пока в звонке: {names}");
+    expect(videoCallStaffTexts("de").cannot_add).toBe("Nicht möglich, solange im Anruf: {names}");
     expect(videoCallStaffTexts("ru").ring_again).toBe("Позвонить ещё раз");
     expect(videoCallStaffTexts("de").ring_again).toBe("Erneut anrufen");
   });
