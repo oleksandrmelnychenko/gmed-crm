@@ -14,7 +14,7 @@
 #
 # We forward to the frontend container (nginx on :8080). The frontend
 # already reverse-proxies `/api/*` to the backend, so Caddy stays
-# single-route (besides `/livekit/*` for video calls) — keeping the chain to two hops (client → Caddy → nginx)
+# single-route (besides `/livekit/rtc` for video calls) — keeping the chain to two hops (client → Caddy → nginx)
 # and the rate-limit accounting predictable. The backend has
 # `TRUST_FORWARDED_HEADERS=true` set in the Hetzner compose override,
 # so `rate_limit.rs` keys off the original client IP rather than the
@@ -104,12 +104,22 @@
 	# violations in the browser console without blocking anything.
 	header ?{$GMED_CSP_HEADER:Content-Security-Policy} "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' wss://{host} http://127.0.0.1:47913; frame-src 'self' blob:; worker-src 'self' blob:; object-src blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
-	# Video call signalling (WebSocket) to the LiveKit service, prefix
-	# stripped. Only DEV runs a `livekit` service; elsewhere this route
-	# answers 502 and no client calls it (the feature is off there). The
-	# join token travels in the query string: the log filter below hides it.
-	handle_path /livekit/* {
+	# Video call signalling to the LiveKit service, prefix stripped. Only
+	# what livekit-client 2.26 requests is public: the WebSocket at
+	# /livekit/rtc/v1 (fallback /livekit/rtc) and its .../validate check.
+	# The rest of LiveKit's HTTP surface (its server API under /twirp) is
+	# 404 here; the backend reaches it over the compose network. Only DEV
+	# runs a `livekit` service; elsewhere this route answers 502 and no
+	# client calls it (the feature is off there). The join token travels in
+	# the query string: the log filter hides it.
+	@livekit_signal path /livekit/rtc /livekit/rtc/*
+	handle @livekit_signal {
+		uri strip_prefix /livekit
 		reverse_proxy livekit:7880
+	}
+
+	handle /livekit/* {
+		respond 404
 	}
 
 	handle {

@@ -52,9 +52,13 @@ services:
       # keeps the scan mandatory; the backend refuses to start with both flags set.
       GMED_UPLOAD_SCANNER_REQUIRED: "false"
       GMED_UPLOAD_SCANNER_DISABLED: "true"
-      # Video calls: the LiveKit service below, over the internal network. Key
-      # and secret come from the env file (docker-compose.release.yml).
+      # Video calls: the LiveKit service below, over the internal network.
+      # Key and secret are required here (scripts/deploy-dev-current.sh
+      # generates them), so a missing one fails the render before any swap
+      # instead of stopping the backend on a partial set.
       GMED_LIVEKIT_URL: "http://livekit:7880"
+      GMED_LIVEKIT_API_KEY: "${GMED_LIVEKIT_API_KEY:?Set the DEV LiveKit API key}"
+      GMED_LIVEKIT_API_SECRET: "${GMED_LIVEKIT_API_SECRET:?Set the DEV LiveKit API secret}"
     networks: [default, invoice-internal, translation-internal]
     # Publish the metrics-only listener so monitoring's Prometheus can
     # scrape `gmed-dev:9091` via tailnet. The main API port (3000)
@@ -118,6 +122,12 @@ services:
       - "7882:7882/udp"
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    # A 6-person call (camera, microphone, screen share each) is forwarding
+    # only, no transcoding: a few hundred MiB and about one core. The limits
+    # leave headroom and keep a runaway server from starving the DEV host.
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 2.0
     environment:
       LIVEKIT_CONFIG: |
         port: 7880
