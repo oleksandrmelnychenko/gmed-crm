@@ -450,10 +450,24 @@ pub async fn record_leave(
     let initiator_cancels =
         session_id.is_none() && call.created_by == Some(user_id) && call.staff_joined_at.is_none();
     // Otherwise only a person who was in the call ends it by leaving: a leave
-    // without an open presence row (an invitee cancelling, or a join whose
+    // without any presence row (an invitee cancelling, or a join whose
     // presence LiveKit has not reported yet) leaves the call to the age and
     // presence rules, so it cannot close a call the others may be entering.
-    if !initiator_cancels && (session_id.is_some() || closed_rows == 0) {
+    // The browser disconnects before it posts the leave, so LiveKit's own
+    // report has usually closed the leaver's row already: a row closed
+    // earlier counts as having been in the call.
+    let was_in_call = closed_rows > 0
+        || (session_id.is_none()
+            && !initiator_cancels
+            && sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS (SELECT 1 FROM video_call_presence
+                                  WHERE call_id = $1 AND user_id = $2)"#,
+            )
+            .bind(call_id)
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?);
+    if !initiator_cancels && (session_id.is_some() || !was_in_call) {
         tx.commit().await?;
         return Ok(LeaveOutcome::StillOpen);
     }

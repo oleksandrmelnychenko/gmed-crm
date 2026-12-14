@@ -1425,6 +1425,53 @@ async fn a_leave_by_someone_who_never_entered_keeps_the_conference_open() {
     );
 }
 
+/// The browser disconnects from LiveKit before it posts `/leave`, so the
+/// webhook usually closes the last person's presence first (live run of
+/// 14.12.2026): the leave of someone who was in the call still closes it.
+#[tokio::test]
+async fn the_last_person_leaving_closes_the_call_after_livekit_reported_the_leave() {
+    let Some(test) = video_test().await else {
+        return;
+    };
+    let (manager, manager_bearer) = colleague(&test, "leave-last", "patient_manager").await;
+    let (ceo, ceo_bearer) = colleague(&test, "leave-last", "ceo").await;
+    let (concierge, _) = colleague(&test, "leave-last", "concierge").await;
+    let call_id = started_call(&test, &manager_bearer, &[ceo, concierge]).await;
+    connect(&test, call_id, &[manager, ceo]).await;
+
+    assert_eq!(
+        post_action(&test.app, &ceo_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+    // LiveKit's `participant_left` for the manager arrives before the POST.
+    lifecycle::record_leave(
+        &test.state,
+        call_id,
+        manager,
+        Some(&session_of(manager)),
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+    let room = room_name(&test.pool, call_id).await;
+    test.livekit.set_room(&room, &[]);
+    assert_eq!(end_state(&test.pool, call_id).await, (false, None));
+
+    assert_eq!(
+        post_action(&test.app, &manager_bearer, call_id, "leave").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        end_state(&test.pool, call_id).await,
+        (true, Some("completed".to_string()))
+    );
+    assert_eq!(
+        audit_count(&test.pool, call_id, "video_call_ended").await,
+        1
+    );
+}
+
 #[tokio::test]
 async fn a_leave_by_someone_who_never_entered_does_not_close_with_a_wrong_reason() {
     let Some(test) = video_test().await else {
