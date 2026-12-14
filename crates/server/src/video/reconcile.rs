@@ -281,7 +281,7 @@ fn age_rule(call: &CallRow, now: DateTime<Utc>) -> Option<EndReason> {
 }
 
 /// The rules a tick runs without LiveKit (its rooms could not be listed):
-/// (1), (2) and (4a) from the presence rows alone.
+/// (1), (2), (4a) and (4b) from the presence rows alone.
 async fn database_rules(
     state: &AppState,
     call: &CallRow,
