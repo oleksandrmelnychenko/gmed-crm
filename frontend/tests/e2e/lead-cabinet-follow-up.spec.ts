@@ -431,6 +431,12 @@ async function choose(page: Page, select: Locator, option: string) {
 }
 
 const tab = (page: Page, step: string) => page.locator(`[data-step="${step}"]`);
+// On a phone the step strip is hidden and the steps are walked with Back/Next (owner 2026-12-14); the tabs stay in the DOM.
+const open = async (page: Page, step: string) => {
+  const target = tab(page, step);
+  if (await target.isVisible()) await target.click();
+  else await target.dispatchEvent("click");
+};
 
 /** A sent request whose follow-up blocks are open: what the server shows after its assessment. */
 function sentWithBlocks(blocks: string[]) {
@@ -559,23 +565,23 @@ test.describe("live country questions before first submission", () => {
         await choose(page, page.getByRole("combobox", { name: text.fields.country, exact: true }), scenario.country);
       }
       await expect.poll(() => calls.personalData.some((patch) => scenario.field === "country" ? patch.country === scenario.code : (patch.citizenships as string[] | undefined)?.includes(scenario.code))).toBe(true);
-      await expect(tab(page, "follow_up")).toBeVisible();
+      await expect(tab(page, "follow_up")).toHaveCount(1);
       expect(request.submitted_at).toBeNull();
       expect(request.identification.pep_self).toBeNull();
       expect(request.identification.sanctions_links).toBeNull();
-      await tab(page, "follow_up").click();
+      await open(page, "follow_up");
       await expect(page.getByTestId("lead-request-follow-up-explanation")).toHaveText(text.followUpBeforeSubmitIntro);
       await expect(page.getByTestId("lead-request-follow-up-submit")).toHaveCount(0);
       for (const block of ["K", "L", "A", "F"]) await expect(page.getByTestId(`lead-request-follow-up-${block}`)).toBeVisible();
       for (const block of ["I", "G", "H", "J"]) await expect(page.getByTestId(`lead-request-follow-up-${block}`)).toHaveCount(0);
       expect(await page.locator("body").innerText()).not.toMatch(RISK_WORDS);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await tab(page, "send").click();
+      await open(page, "send");
       await page.getByTestId("lead-request-declaration").getByRole("checkbox").check();
       await expect(page.getByTestId("lead-request-submit")).toBeDisabled();
       await page.getByTestId("lead-request-missing-follow_up").getByRole("button").first().click();
       await expect(page.getByTestId("lead-request-follow-up-L")).toBeVisible();
-      await tab(page, "person").click();
+      await open(page, "person");
       if (scenario.field === "citizenships") {
         await page.getByRole("button", { name: new RegExp(`: ${scenario.country}$`) }).click();
       } else {
@@ -585,7 +591,7 @@ test.describe("live country questions before first submission", () => {
       }
       await expect(tab(page, "follow_up")).toHaveCount(0);
       await expect(page.getByTestId("lead-request-step-person")).toBeVisible();
-      await tab(page, "send").click();
+      await open(page, "send");
       await expect(page.getByTestId("lead-request-send")).toBeVisible();
       await expect(page.getByTestId("lead-request-missing-follow_up")).toHaveCount(0);
       expect(calls.submits).toBe(0);
@@ -1056,7 +1062,7 @@ test.describe("lead cabinet stepper and follow-up", () => {
     await tab(page, "person").click();
     const person = page.getByTestId("lead-request-step-person");
     await expect(person).toBeVisible();
-    // Three fields side by side; the steps are a compact tab strip above the form (owner UI polish 2026-10-27).
+    // Two fields side by side (cabinet look 2026-12-14); the steps are a compact tab strip above the form (owner UI polish 2026-10-27).
     const first = await page.locator("#lead-request-first_name").boundingBox();
     const last = await page.locator("#lead-request-last_name").boundingBox();
     const middle = await page.locator("#lead-request-middle_name").boundingBox();
@@ -1071,7 +1077,7 @@ test.describe("lead cabinet stepper and follow-up", () => {
         ),
       ),
     );
-    expect(columns.size).toBe(3);
+    expect(columns.size).toBe(2);
     await page.screenshot({ path: testInfo.outputPath("cabinet-1440-person.png"), fullPage: true });
     await tab(page, "follow_up").click();
     await expect(page.getByTestId("lead-request-follow-up")).toBeVisible();
@@ -1101,7 +1107,7 @@ test.describe("lead cabinet stepper and follow-up", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByTestId("lead-request-step-title")).toContainText("Ergänzende Angaben");
     for (const step of ["person", "identity", "billing", "follow_up", "documents", "send"]) {
-      await tab(page, step).click();
+      await open(page, step);
       await expect(page.getByTestId("lead-request-step")).toHaveAttribute("data-current-step", step);
       const overflow = await page.evaluate(() => {
         const width = document.documentElement.clientWidth;
@@ -1116,9 +1122,9 @@ test.describe("lead cabinet stepper and follow-up", () => {
       });
       expect(overflow, `step ${step}`).toEqual({ scroll: 0, widest: 0 });
     }
-    await tab(page, "follow_up").click();
+    await open(page, "follow_up");
     await page.screenshot({ path: testInfo.outputPath("cabinet-390-follow-up.png"), fullPage: true });
-    await tab(page, "person").click();
+    await open(page, "person");
     await page.screenshot({ path: testInfo.outputPath("cabinet-390-person.png"), fullPage: true });
 
     // No visible step name is cut (QA 2026-10-10): on a phone the dots carry the names for screen

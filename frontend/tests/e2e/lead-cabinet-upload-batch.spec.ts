@@ -116,7 +116,7 @@ async function setup(page: Page, scenario: Scenario, failMiddle = false, multipl
     return route.fulfill({ json: [] });
   });
   await page.goto("/");
-  await page.locator(`[data-step="${scenario.step}"]`).dispatchEvent("click");
+  await page.locator(`[data-step="${scenario.step}"]`).click();
   return { first, last, calls, request, secondRequest };
 }
 
@@ -127,11 +127,11 @@ test("upload queue survives switching requests and does not hold back another re
   })));
   await expect.poll(() => calls.uploads).toBe(1);
   await page.getByRole("tab", { name: "Ben Muster", exact: true }).click();
-  await page.locator('[data-step="person"]').dispatchEvent("click");
+  await page.locator('[data-step="person"]').click();
   await page.locator("#lead-request-city").fill("Hamburg");
   await expect.poll(() => secondRequest.personal_data.city).toBe("Hamburg");
   await page.getByRole("tab", { name: "Anna Muster", exact: true }).click();
-  await page.locator('[data-step="send"]').dispatchEvent("click");
+  await page.locator('[data-step="send"]').click();
   await page.getByTestId("lead-request-declaration").getByRole("checkbox").check();
   await page.getByTestId("lead-request-submit").click();
   expect(calls.submits).toBe(0);
@@ -153,11 +153,11 @@ for (const scenario of scenarios) {
     await expect.poll(() => calls.uploads).toBe(1);
     if (scenario.step === "follow_up") {
       // The same submit remains reachable after leaving and remounting the upload field.
-      await page.locator('[data-step="person"]').dispatchEvent("click");
-      await page.locator('[data-step="follow_up"]').dispatchEvent("click");
+      await page.locator('[data-step="person"]').click();
+      await page.locator('[data-step="follow_up"]').click();
       await page.getByTestId("lead-request-follow-up-submit").click();
     } else {
-      await page.locator('[data-step="send"]').dispatchEvent("click");
+      await page.locator('[data-step="send"]').click();
       await page.getByTestId("lead-request-declaration").getByRole("checkbox").check();
       await page.getByTestId("lead-request-submit").click();
     }
@@ -178,7 +178,7 @@ test("upload batch: a failed medical file does not abandon later files or block 
     name: `proof-${index}.pdf`, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF\n"),
   })));
   await expect.poll(() => calls.uploads).toBe(1);
-  await page.locator('[data-step="send"]').dispatchEvent("click");
+  await page.locator('[data-step="send"]').click();
   await page.getByTestId("lead-request-declaration").getByRole("checkbox").check();
   await page.getByTestId("lead-request-submit").click();
   first.resolve();
