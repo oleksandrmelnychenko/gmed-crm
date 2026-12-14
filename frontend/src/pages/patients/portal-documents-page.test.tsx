@@ -336,4 +336,13 @@ describe("PatientDocumentsPage clickable preview triggers", () => {
     expect(esOriginalBarHtml).toContain("Documento original (DE)");
     expect(esOriginalBarHtml).toContain("Volver a la traducción");
   });
+
+  it("does not mount closed upload, translation, or preview dialogs on initial render", () => {
+    const html = renderToStaticMarkup(
+      <PatientDocumentsPage initialWorkspace={sampleWorkspace} />,
+    );
+    expect(html).not.toContain('data-testid="portal-document-preview-dialog"');
+    expect(html).not.toContain('id="portal-document-upload-file"');
+    expect(html).not.toContain('id="portal-translation-language"');
+  });
 });

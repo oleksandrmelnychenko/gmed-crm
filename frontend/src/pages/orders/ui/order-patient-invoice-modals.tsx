@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Suspense, lazy, useCallback, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   Banknote,
@@ -10,7 +10,6 @@ import {
   Trash2,
 } from "lucide-react";
 
-import { PdfPreview } from "@/components/pdf-pages-preview";
 import { Button } from "@/components/ui/button";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import {
@@ -58,6 +57,12 @@ import { INVOICE_PAYMENT_METHODS } from "@/pages/invoices/model/payment-correcti
 import type { InvoiceItem } from "@/pages/invoices/model/types";
 import { GuardedDateInput } from "@/pages/invoices/ui/guarded-date-input";
 import { ReleaseDueDateField } from "@/pages/invoices/ui/release-due-date-field";
+import { runWithFinally } from "../model/async-task";
+
+const LazyPdfPreview = lazy(async () => {
+  const mod = await import("@/components/pdf-pages-preview");
+  return { default: mod.PdfPreview };
+});
 
 const RELEASE_PRIMARY_CLASS =
   "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500";
@@ -91,6 +96,18 @@ function triggerBlobDownload(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+function openBlobInTab(tab: Window, pdf: Blob, filename: string) {
+  const url = URL.createObjectURL(pdf);
+  try {
+    tab.location.replace(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch {
+    URL.revokeObjectURL(url);
+    tab.close();
+    triggerBlobDownload(pdf, filename);
+  }
+}
+
 export async function downloadOrderInvoicePdf(invoiceId: string, invoiceNumber?: string | null) {
   const filename = invoiceNumber ? `${invoiceNumber}.pdf` : `invoice-${invoiceId.slice(0, 8)}.pdf`;
   const blob = await fetchInvoicePdfBlob(invoiceId);
@@ -105,15 +122,7 @@ export async function openOrderInvoicePdf(invoiceId: string, invoiceNumber?: str
     const blob = await fetchInvoicePdfBlob(invoiceId);
     const pdf = blob.type === "application/pdf" ? blob : new Blob([blob], { type: "application/pdf" });
     if (tab && !tab.closed) {
-      const url = URL.createObjectURL(pdf);
-      try {
-        tab.location.replace(url);
-        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      } catch {
-        URL.revokeObjectURL(url);
-        tab.close();
-        triggerBlobDownload(pdf, filename);
-      }
+      openBlobInTab(tab, pdf, filename);
     } else {
       triggerBlobDownload(pdf, filename);
     }
@@ -123,23 +132,41 @@ export async function openOrderInvoicePdf(invoiceId: string, invoiceNumber?: str
   }
 }
 
-export function OrderInvoiceReleaseDialog({
-  invoice,
-  currency,
-  lang,
-  onClose,
-  onReleased,
-}: {
+type OrderInvoiceReleaseDialogProps = {
   invoice: InvoiceItem | null;
   currency: string;
   lang: Lang;
   onClose: () => void;
   onReleased: (released: InvoiceItem) => void;
-}) {
+};
+
+export function OrderInvoiceReleaseDialog(props: OrderInvoiceReleaseDialogProps) {
+  if (!props.invoice) return null;
+  return (
+    <OrderInvoiceReleaseDialogContent
+      key={props.invoice.id}
+      invoice={props.invoice}
+      currency={props.currency}
+      lang={props.lang}
+      onClose={props.onClose}
+      onReleased={props.onReleased}
+    />
+  );
+}
+
+function OrderInvoiceReleaseDialogContent({
+  invoice,
+  currency,
+  lang,
+  onClose,
+  onReleased,
+}: Omit<OrderInvoiceReleaseDialogProps, "invoice"> & { invoice: InvoiceItem }) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
-  const [dueDate, setDueDate] = useState("");
-  const [notes, setNotes] = useState("");
+  const [dueDate, setDueDate] = useState(() =>
+    invoice.due_date ? String(invoice.due_date).slice(0, 10) : "",
+  );
+  const [notes, setNotes] = useState(() => invoice.notes ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<{
@@ -149,67 +176,52 @@ export function OrderInvoiceReleaseDialog({
   } | null>(null);
   const inFlight = useRef(false);
 
-  useEffect(() => {
-    if (!invoice) return;
-    setDueDate(invoice.due_date ? String(invoice.due_date).slice(0, 10) : "");
-    setNotes(invoice.notes ?? "");
-    setError(null);
-    setConfirmation(null);
-    setBusy(false);
-    inFlight.current = false;
-  }, [invoice?.id]);
-
-  const invCurrency = invoice?.currency || currency;
+  const invCurrency = invoice.currency || currency;
 
   async function submitRelease(confirmed: Record<string, boolean> = {}) {
-    if (!invoice || inFlight.current) return;
+    if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
     setConfirmation(null);
-    try {
-      const updated = await updateInvoiceStatus(invoice.id, {
-        status: "sent",
-        due_date: dueDate || null,
-        notes: notes.trim() || null,
-        ...confirmed,
-      });
-      clearApiCache("/invoices");
-      clearApiCache("/orders");
-      const num = updated.invoice_number ? ` ${updated.invoice_number}` : "";
-      toast.success(
-        de ? `Rechnung${num} wurde ausgestellt.` : `Счёт${num} выставлен.`,
-        6000,
-      );
-      onReleased(updated);
-      onClose();
-    } catch (cause: unknown) {
-      const field = invoiceConfirmationField(cause);
-      if (field && !confirmed[field]) {
-        setConfirmation({
-          field,
-          message: localizeInvoiceError(
+    await runWithFinally(
+      async () => {
+        try {
+          const updated = await updateInvoiceStatus(invoice.id, {
+            status: "sent",
+            due_date: dueDate || null,
+            notes: notes.trim() || null,
+            ...confirmed,
+          });
+          clearApiCache("/invoices");
+          clearApiCache("/orders");
+          const num = updated.invoice_number ? ` ${updated.invoice_number}` : "";
+          toast.success(
+            de ? `Rechnung${num} wurde ausgestellt.` : `Счёт${num} выставлен.`,
+            6000,
+          );
+          onReleased(updated);
+          onClose();
+        } catch (cause: unknown) {
+          const field = invoiceConfirmationField(cause);
+          const message = localizeInvoiceError(
             cause,
             lang,
             tx("Не удалось выставить счёт.", "Rechnung konnte nicht ausgestellt werden."),
             invCurrency,
-          ),
-          confirmed,
-        });
-      } else {
-        setError(
-          localizeInvoiceError(
-            cause,
-            lang,
-            tx("Не удалось выставить счёт.", "Rechnung konnte nicht ausgestellt werden."),
-            invCurrency,
-          ),
-        );
-      }
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
+          );
+          if (field && !confirmed[field]) {
+            setConfirmation({ field, message, confirmed });
+          } else {
+            setError(message);
+          }
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setBusy(false);
+      },
+    );
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -219,7 +231,7 @@ export function OrderInvoiceReleaseDialog({
 
   return (
     <Dialog
-      open={Boolean(invoice)}
+      open
       onOpenChange={(open) => {
         if (!open && !busy) onClose();
       }}
@@ -240,25 +252,23 @@ export function OrderInvoiceReleaseDialog({
             </DialogDescription>
           </DialogHeader>
 
-          {invoice ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs">
-              <div className="min-w-0 space-y-0.5">
-                <div className="font-medium text-foreground">
-                  {invoice.quote_number && invoiceBillsEstimate(invoice)
-                    ? `${tx("По смете", "Zu KV")} ${invoice.quote_number}`
-                    : tx("Черновик счёта", "Rechnungsentwurf")}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs">
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-medium text-foreground">
+                {invoice.quote_number && invoiceBillsEstimate(invoice)
+                  ? `${tx("По смете", "Zu KV")} ${invoice.quote_number}`
+                  : tx("Черновик счёта", "Rechnungsentwurf")}
+              </div>
+              {invoice.payer?.contact_name ? (
+                <div className="text-muted-foreground">
+                  {tx("Получатель", "Empfänger")}: {invoice.payer.contact_name}
                 </div>
-                {invoice.payer?.contact_name ? (
-                  <div className="text-muted-foreground">
-                    {tx("Получатель", "Empfänger")}: {invoice.payer.contact_name}
-                  </div>
-                ) : null}
-              </div>
-              <div className="font-mono text-base font-semibold tabular-nums text-foreground">
-                {formatMoneyAmount(invoice.total_gross, invCurrency)}
-              </div>
+              ) : null}
             </div>
-          ) : null}
+            <div className="font-mono text-base font-semibold tabular-nums text-foreground">
+              {formatMoneyAmount(invoice.total_gross, invCurrency)}
+            </div>
+          </div>
 
           <Field
             htmlFor="order-invoice-release-due-date"
@@ -354,22 +364,39 @@ export function OrderInvoiceReleaseDialog({
   );
 }
 
-export function OrderInvoicePaymentDialog({
-  invoice,
-  currency,
-  lang,
-  onClose,
-  onPaid,
-}: {
+type OrderInvoicePaymentDialogProps = {
   invoice: InvoiceItem | null;
   currency: string;
   lang: Lang;
   onClose: () => void;
   onPaid: () => void;
-}) {
+};
+
+export function OrderInvoicePaymentDialog(props: OrderInvoicePaymentDialogProps) {
+  if (!props.invoice) return null;
+  return (
+    <OrderInvoicePaymentDialogContent
+      key={props.invoice.id}
+      invoice={props.invoice}
+      currency={props.currency}
+      lang={props.lang}
+      onClose={props.onClose}
+      onPaid={props.onPaid}
+    />
+  );
+}
+
+function OrderInvoicePaymentDialogContent({
+  invoice,
+  currency,
+  lang,
+  onClose,
+  onPaid,
+}: Omit<OrderInvoicePaymentDialogProps, "invoice"> & { invoice: InvoiceItem }) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
-  const [amountGross, setAmountGross] = useState("");
+  const [today] = useState(() => appDateKey());
+  const [amountGross, setAmountGross] = useState(() => formatEditableAmount(invoice.balance_due));
   const [receivedOn, setReceivedOn] = useState(() => appDateKey());
   const dateRefusedRef = useRef(false);
   const [paymentMethod, setPaymentMethod] = useState("bank_transfer");
@@ -385,27 +412,12 @@ export function OrderInvoicePaymentDialog({
     dateRefusedRef.current = refused;
   }, []);
 
-  useEffect(() => {
-    if (!invoice) return;
-    setAmountGross(formatEditableAmount(invoice.balance_due));
-    setReceivedOn(appDateKey());
-    dateRefusedRef.current = false;
-    setPaymentMethod("bank_transfer");
-    setPaymentReference("");
-    setNote("");
-    requestIdRef.current = null;
-    setAcceptOverpayment(false);
-    setError(null);
-    setBusy(false);
-    inFlight.current = false;
-  }, [invoice?.id]);
-
-  const invCurrency = invoice?.currency || currency;
-  const excess = invoice ? paymentOverpayment(amountGross, invoice.balance_due) : 0;
+  const invCurrency = invoice.currency || currency;
+  const excess = paymentOverpayment(amountGross, invoice.balance_due);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!invoice || inFlight.current) return;
+    if (inFlight.current) return;
     const problem =
       moneyInputProblem(amountGross) ?? (amountGross.trim() === "" ? "not_positive" : null);
     if (problem) {
@@ -436,43 +448,48 @@ export function OrderInvoicePaymentDialog({
     inFlight.current = true;
     setBusy(true);
     setError(null);
-    try {
-      await createInvoicePayment(invoice.id, {
-        request_id: requestId,
-        amount_gross: parseMoneyInput(amountGross),
-        payment_method: paymentMethod,
-        payment_reference: paymentReference.trim() || null,
-        received_on: receivedOn,
-        note: note.trim() || null,
-        payer_name: null,
-        accept_overpayment: excess > 0 && acceptOverpayment,
-      });
-      clearApiCache("/invoices");
-      clearApiCache("/orders");
-      toast.success(
-        de ? "Zahlung wurde erfasst." : "Оплата записана.",
-        5000,
-      );
-      onPaid();
-      onClose();
-    } catch (cause: unknown) {
-      setError(
-        localizeInvoiceError(
-          cause,
-          lang,
-          tx("Не удалось записать оплату.", "Zahlung konnte nicht gespeichert werden."),
-          invCurrency,
-        ),
-      );
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await createInvoicePayment(invoice.id, {
+            request_id: requestId,
+            amount_gross: parseMoneyInput(amountGross),
+            payment_method: paymentMethod,
+            payment_reference: paymentReference.trim() || null,
+            received_on: receivedOn,
+            note: note.trim() || null,
+            payer_name: null,
+            accept_overpayment: excess > 0 && acceptOverpayment,
+          });
+          clearApiCache("/invoices");
+          clearApiCache("/orders");
+          toast.success(
+            de ? "Zahlung wurde erfasst." : "Оплата записана.",
+            5000,
+          );
+          onPaid();
+          onClose();
+        } catch (cause: unknown) {
+          setError(
+            localizeInvoiceError(
+              cause,
+              lang,
+              tx("Не удалось записать оплату.", "Zahlung konnte nicht gespeichert werden."),
+              invCurrency,
+            ),
+          );
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setBusy(false);
+      },
+    );
   }
 
   return (
     <Dialog
-      open={Boolean(invoice)}
+      open
       onOpenChange={(open) => {
         if (!open && !busy) onClose();
       }}
@@ -485,15 +502,13 @@ export function OrderInvoicePaymentDialog({
                 {tx("Записать оплату", "Zahlung erfassen")}
               </SectionHeading>
             </DialogTitle>
-            {invoice ? (
-              <DialogDescription>
-                {invoice.invoice_number || tx("Счёт", "Rechnung")} ·{" "}
-                {tx("К оплате", "Offen")}:{" "}
-                <span className="font-mono font-medium text-foreground">
-                  {formatMoneyAmount(invoice.balance_due, invCurrency)}
-                </span>
-              </DialogDescription>
-            ) : null}
+            <DialogDescription>
+              {invoice.invoice_number || tx("Счёт", "Rechnung")} ·{" "}
+              {tx("К оплате", "Offen")}:{" "}
+              <span className="font-mono font-medium text-foreground">
+                {formatMoneyAmount(invoice.balance_due, invCurrency)}
+              </span>
+            </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -512,7 +527,7 @@ export function OrderInvoicePaymentDialog({
               <GuardedDateInput
                 id="order-invoice-payment-date"
                 value={receivedOn}
-                max={appDateKey()}
+                max={today}
                 disabled={busy}
                 onChange={(event) => setReceivedOn(event.target.value)}
                 onRefusedChange={handleDateRefusedChange}
@@ -606,59 +621,73 @@ export function OrderInvoicePaymentDialog({
   );
 }
 
-export function OrderInvoiceDeleteDraftDialog({
-  invoice,
-  currency,
-  lang,
-  onClose,
-  onDeleted,
-}: {
+type OrderInvoiceDeleteDraftDialogProps = {
   invoice: InvoiceItem | null;
   currency: string;
   lang: Lang;
   onClose: () => void;
   onDeleted: () => void;
-}) {
+};
+
+export function OrderInvoiceDeleteDraftDialog(props: OrderInvoiceDeleteDraftDialogProps) {
+  if (!props.invoice) return null;
+  return (
+    <OrderInvoiceDeleteDraftDialogContent
+      key={props.invoice.id}
+      invoice={props.invoice}
+      currency={props.currency}
+      lang={props.lang}
+      onClose={props.onClose}
+      onDeleted={props.onDeleted}
+    />
+  );
+}
+
+function OrderInvoiceDeleteDraftDialogContent({
+  invoice,
+  currency,
+  lang,
+  onClose,
+  onDeleted,
+}: Omit<OrderInvoiceDeleteDraftDialogProps, "invoice"> & { invoice: InvoiceItem }) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (invoice) {
-      setError(null);
-      setBusy(false);
-    }
-  }, [invoice?.id]);
-
   async function handleDelete() {
-    if (!invoice || busy) return;
+    if (busy) return;
     setBusy(true);
     setError(null);
-    try {
-      await deleteInvoiceDraft(invoice.id);
-      clearApiCache("/invoices");
-      clearApiCache("/orders");
-      toast.success(de ? "Rechnungsentwurf gelöscht." : "Черновик счёта удалён.", 5000);
-      onDeleted();
-      onClose();
-    } catch (cause: unknown) {
-      setError(
-        localizeInvoiceError(
-          cause,
-          lang,
-          tx("Не удалось удалить черновик.", "Entwurf konnte nicht gelöscht werden."),
-          invoice.currency || currency,
-        ),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await deleteInvoiceDraft(invoice.id);
+          clearApiCache("/invoices");
+          clearApiCache("/orders");
+          toast.success(de ? "Rechnungsentwurf gelöscht." : "Черновик счёта удалён.", 5000);
+          onDeleted();
+          onClose();
+        } catch (cause: unknown) {
+          setError(
+            localizeInvoiceError(
+              cause,
+              lang,
+              tx("Не удалось удалить черновик.", "Entwurf konnte nicht gelöscht werden."),
+              invoice.currency || currency,
+            ),
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (
     <Dialog
-      open={Boolean(invoice)}
+      open
       onOpenChange={(open) => {
         if (!open && !busy) onClose();
       }}
@@ -677,16 +706,14 @@ export function OrderInvoiceDeleteDraftDialog({
             )}
           </DialogDescription>
         </DialogHeader>
-        {invoice ? (
-          <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs">
-            <span className="font-medium text-foreground">
-              {invoice.invoice_number || tx("Черновик счёта", "Rechnungsentwurf")}
-            </span>
-            <span className="font-mono font-semibold tabular-nums">
-              {formatMoneyAmount(invoice.total_gross, invoice.currency || currency)}
-            </span>
-          </div>
-        ) : null}
+        <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs">
+          <span className="font-medium text-foreground">
+            {invoice.invoice_number || tx("Черновик счёта", "Rechnungsentwurf")}
+          </span>
+          <span className="font-mono font-semibold tabular-nums">
+            {formatMoneyAmount(invoice.total_gross, invoice.currency || currency)}
+          </span>
+        </div>
         {error ? (
           <Banner tone="error" withIcon>
             {error}
@@ -712,12 +739,39 @@ export function OrderInvoiceDeleteDraftDialog({
   );
 }
 
+type OrderInvoicePdfPreviewData = {
+  invoiceId: string;
+  invoiceNumber?: string | null;
+  title: string;
+  data: ArrayBuffer;
+};
+
 export function OrderInvoicePdfPreviewDialog({
   preview,
   lang,
   onClose,
 }: {
-  preview: { invoiceId: string; invoiceNumber?: string | null; title: string; data: ArrayBuffer } | null;
+  preview: OrderInvoicePdfPreviewData | null;
+  lang: Lang;
+  onClose: () => void;
+}) {
+  if (!preview) return null;
+  return (
+    <OrderInvoicePdfPreviewDialogContent
+      key={preview.invoiceId}
+      preview={preview}
+      lang={lang}
+      onClose={onClose}
+    />
+  );
+}
+
+function OrderInvoicePdfPreviewDialogContent({
+  preview,
+  lang,
+  onClose,
+}: {
+  preview: OrderInvoicePdfPreviewData;
   lang: Lang;
   onClose: () => void;
 }) {
@@ -725,13 +779,9 @@ export function OrderInvoicePdfPreviewDialog({
   const tx = (ru: string, german: string) => (de ? german : ru);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setDownloadError(null);
-  }, [preview?.invoiceId]);
-
   return (
     <Dialog
-      open={Boolean(preview)}
+      open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -742,53 +792,51 @@ export function OrderInvoicePdfPreviewDialog({
             <div className="min-w-0 flex-1">
               <DialogTitle className="truncate text-base">
                 <SectionHeading icon={FileSearch}>
-                  {preview?.title || tx("Предпросмотр PDF", "PDF-Vorschau")}
+                  {preview.title || tx("Предпросмотр PDF", "PDF-Vorschau")}
                 </SectionHeading>
               </DialogTitle>
               <DialogDescription className="truncate">application/pdf</DialogDescription>
             </div>
-            {preview ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="min-h-9 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
-                  onClick={() =>
-                    void openOrderInvoicePdf(preview.invoiceId, preview.invoiceNumber).catch(
-                      (cause: unknown) =>
-                        setDownloadError(
-                          cause instanceof Error
-                            ? cause.message
-                            : tx("Не удалось открыть PDF.", "PDF konnte nicht geöffnet werden."),
-                        ),
-                    )
-                  }
-                >
-                  <ExternalLink className="size-3.5" />
-                  {tx("В новой вкладке", "In neuem Tab")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="min-h-9 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
-                  onClick={() =>
-                    void downloadOrderInvoicePdf(preview.invoiceId, preview.invoiceNumber).catch(
-                      (cause: unknown) =>
-                        setDownloadError(
-                          cause instanceof Error
-                            ? cause.message
-                            : tx("Не удалось скачать PDF.", "PDF konnte nicht heruntergeladen werden."),
-                        ),
-                    )
-                  }
-                >
-                  <Download className="size-3.5" />
-                  {tx("Скачать PDF", "PDF herunterladen")}
-                </Button>
-              </div>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="min-h-9 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
+                onClick={() =>
+                  void openOrderInvoicePdf(preview.invoiceId, preview.invoiceNumber).catch(
+                    (cause: unknown) =>
+                      setDownloadError(
+                        cause instanceof Error
+                          ? cause.message
+                          : tx("Не удалось открыть PDF.", "PDF konnte nicht geöffnet werden."),
+                      ),
+                  )
+                }
+              >
+                <ExternalLink className="size-3.5" />
+                {tx("В новой вкладке", "In neuem Tab")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="min-h-9 shrink-0 gap-1.5 rounded-lg pointer-coarse:min-h-11 lg:pointer-fine:h-8 lg:pointer-fine:min-h-0"
+                onClick={() =>
+                  void downloadOrderInvoicePdf(preview.invoiceId, preview.invoiceNumber).catch(
+                    (cause: unknown) =>
+                      setDownloadError(
+                        cause instanceof Error
+                          ? cause.message
+                          : tx("Не удалось скачать PDF.", "PDF konnte nicht heruntergeladen werden."),
+                      ),
+                  )
+                }
+              >
+                <Download className="size-3.5" />
+                {tx("Скачать PDF", "PDF herunterladen")}
+              </Button>
+            </div>
           </div>
           {downloadError ? (
             <div className="mt-2">
@@ -797,12 +845,18 @@ export function OrderInvoicePdfPreviewDialog({
           ) : null}
         </DialogHeader>
         <div className="min-h-0 flex-1 bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]">
-          {preview ? (
-            <PdfPreview
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center">
+                <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
+              </div>
+            }
+          >
+            <LazyPdfPreview
               source={preview.data}
               className="h-full overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch] rounded-lg border border-border bg-muted/40 p-3"
             />
-          ) : null}
+          </Suspense>
         </div>
       </DialogContent>
     </Dialog>

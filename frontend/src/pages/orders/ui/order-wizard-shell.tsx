@@ -4,6 +4,7 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { Lang } from "@/lib/i18n";
 
+const STEP_KEYS = ["facts", "intake", "services", "contract", "documents", "review"] as const;
 const STEP_ICONS = [UserRoundCheck, ClipboardList, ReceiptText, FileSignature, Files, ShieldCheck];
 
 export function OrderWizardShell({ title, description, lang, steps, step, disabled, busy, loading, dirty, onClose, onStepChange, children, footer, error }: {
@@ -55,7 +56,8 @@ export function OrderWizardShell({ title, description, lang, steps, step, disabl
           <div ref={tabsRef} className="flex w-max items-center gap-1" role="tablist">
             {steps.map((label, index) => {
               const Icon = STEP_ICONS[index];
-              return <button key={index} type="button" role="tab" data-workspace-tab id={`order-wizard-tab-${index}`} data-step={index} aria-controls="order-wizard-step-panel" aria-selected={step === index} aria-current={step === index ? "step" : undefined} tabIndex={step === index ? 0 : -1}
+              const stepKey = STEP_KEYS[index] ?? label;
+              return <button key={stepKey} type="button" role="tab" data-workspace-tab id={`order-wizard-tab-${index}`} data-step={index} aria-controls="order-wizard-step-panel" aria-selected={step === index} aria-current={step === index ? "step" : undefined} tabIndex={step === index ? 0 : -1}
                 className="inline-flex min-h-9 shrink-0 items-center gap-1.5 px-2.5 py-1.5 text-[13px] font-medium transition-colors max-sm:min-h-10 disabled:cursor-not-allowed disabled:opacity-50" disabled={disabled} onClick={() => onStepChange(index)}
                 onKeyDown={event => {
                   const next = event.key === "ArrowRight" ? (index + 1) % steps.length : event.key === "ArrowLeft" ? (index + steps.length - 1) % steps.length : event.key === "Home" ? 0 : event.key === "End" ? steps.length - 1 : null;

@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { DataTable } from "@/components/data-table/data-table";
 import type { ColumnDef } from "@/components/data-table/types";
 import { Badge } from "@/components/ui/badge";
@@ -39,11 +40,22 @@ export function taxProfileLabel(
   return `${profile.name} · ${String(Number(profile.vat_rate)).replace(".", ",")} %`;
 }
 
+const TAX_PROFILE_RATE_SUFFIX_RE = /\s*·?\s*\d+(?:[.,]\d+)?\s*%$/;
+const CATALOG_ROW_HEIGHT_OVERRIDES = { comfortable: 46 } as const;
+const CATALOG_MOBILE_DETAIL_COLUMN_IDS = [
+  "quantity",
+  "description",
+  "unit_price",
+  "discount",
+  "vat",
+  "total",
+];
+
 function taxProfileShortLabel(
   profile: Pick<PositionTaxProfile, "name" | "vat_rate"> & { profile_key?: string | null },
   lang = "ru",
 ) {
-  return taxProfileLabel(profile, lang).replace(/\s*·?\s*\d+(?:[.,]\d+)?\s*%$/, "");
+  return taxProfileLabel(profile, lang).replace(TAX_PROFILE_RATE_SUFFIX_RE, "");
 }
 
 export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lang, tx, disabled, describe, selectedPriceId: resolvePriceId, onQuantityChange, onPriceChange, onDiscountChange, onTaxProfileChange, taxProfiles = [], onDelete, totals, lineLocked }: {
@@ -61,6 +73,21 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
 }) {
   const locked = (line: ServiceLine) => lineLocked?.(line) ?? false;
   const translations = translationsFor(lang);
+  const { regularTaxProfiles, passthroughTaxProfiles, taxProfileById } = useMemo(() => {
+    const regular: PositionTaxProfile[] = [];
+    const passthrough: PositionTaxProfile[] = [];
+    const byId = new Map<string, PositionTaxProfile>();
+    for (const profile of taxProfiles) {
+      byId.set(profile.id, profile);
+      if (profile.vat_category === "pass_through") passthrough.push(profile);
+      else regular.push(profile);
+    }
+    return {
+      regularTaxProfiles: regular,
+      passthroughTaxProfiles: passthrough,
+      taxProfileById: byId,
+    };
+  }, [taxProfiles]);
   const lineService = (line: ServiceLine) => (line.agencyServiceId ? catalogById.get(line.agencyServiceId) : undefined);
   const displayName = (line: ServiceLine) => agencyServiceLineDisplayName(line.description, lineService(line), translations, lang);
   const displayDescription = (line: ServiceLine) =>
@@ -288,8 +315,8 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
       width: 200,
       render: (line) => {
         const rate = <span className="whitespace-nowrap font-mono tabular-nums">{formatMoneyValue(money(line.vat), lang)}%</span>;
-        const choices = taxProfilesForLine(line, taxProfiles);
-        const current = taxProfiles.find((profile) => profile.id === line.taxProfileId);
+        const choices = line.isCostPassthrough === true ? passthroughTaxProfiles : regularTaxProfiles;
+        const current = line.taxProfileId ? taxProfileById.get(line.taxProfileId) : undefined;
         if (onTaxProfileChange && choices.length && !disabled && !locked(line)) {
           return (
             <span className="flex items-center justify-end gap-1.5">
@@ -297,7 +324,7 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
               <NativeComboboxSelect
                 aria-label={`${tx("Налоговый профиль", "Steuerprofil")}: ${line.description}`}
                 value={line.taxProfileId ?? ""}
-                onChange={(event) => onTaxProfileChange(line, choices.find((profile) => profile.id === event.target.value) ?? null)}
+                onChange={(event) => onTaxProfileChange(line, taxProfileById.get(event.target.value) ?? null)}
                 className="min-h-9 min-w-0 max-w-44 rounded-md px-2 text-xs pointer-coarse:min-h-11 lg:pointer-fine:h-6 lg:pointer-fine:min-h-0 lg:max-w-36 lg:px-1.5 lg:text-[11px]"
               >
                 <option value="">{tx("По каталогу", "Standard des Katalogs")}</option>
@@ -355,11 +382,11 @@ export function OrderCatalogServicesTable({ lines, catalogById, effectiveOn, lan
                     columns={serviceLineColumns}
                     rowId={(line) => line.id}
                     density="comfortable"
-                    rowHeightOverrides={{ comfortable: 46 }}
+                    rowHeightOverrides={CATALOG_ROW_HEIGHT_OVERRIDES}
                     storageKey="wizard-order-lines-v4"
                     className="[&_article_dl>div:has([role=combobox])]:col-span-2"
                     mobilePrimaryColumnId="service"
-                    mobileDetailColumnIds={["quantity", "description", "unit_price", "discount", "vat", "total"]}
+                    mobileDetailColumnIds={CATALOG_MOBILE_DETAIL_COLUMN_IDS}
                     disableRowHover
                     rowActionsAlwaysVisible
                     rowActionsWidth={36}

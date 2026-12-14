@@ -34,12 +34,15 @@ export const PATIENT_TEAM_HUB_TABS: readonly string[] = [
   "timeline",
 ];
 
+const PATIENT_FINANCE_HUB_TAB_SET = new Set(PATIENT_FINANCE_HUB_TABS);
+const PATIENT_TEAM_HUB_TAB_SET = new Set(PATIENT_TEAM_HUB_TABS);
+
 export function isPatientFinanceHubTab(tab: string | null | undefined): boolean {
-  return Boolean(tab && PATIENT_FINANCE_HUB_TABS.includes(tab));
+  return Boolean(tab && PATIENT_FINANCE_HUB_TAB_SET.has(tab));
 }
 
 export function isPatientTeamHubTab(tab: string | null | undefined): boolean {
-  return Boolean(tab && PATIENT_TEAM_HUB_TABS.includes(tab));
+  return Boolean(tab && PATIENT_TEAM_HUB_TAB_SET.has(tab));
 }
 
 export function patientNavItemMatchesTab(

@@ -9,7 +9,9 @@ import { fetchDocuments, generateDocument } from "@/pages/documents/data/documen
 import { regenerateOutdatedDocument } from "@/pages/documents/data/regenerate-document-version";
 import { isOutdatedCurrentVersion } from "@/pages/documents/model/outdated-document-version";
 
-const GENERATING_ROLES = ["ceo", "patient_manager"];
+import { runWithFinally } from "../model/async-task";
+
+const GENERATING_ROLES = new Set(["ceo", "patient_manager"]);
 
 export function OrderResignAction({
   orderId,
@@ -27,53 +29,60 @@ export function OrderResignAction({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const de = lang === "de";
-  if (!GENERATING_ROLES.includes(user?.role ?? "") || (!patientId && !leadId)) return null;
+  if (!GENERATING_ROLES.has(user?.role ?? "") || (!patientId && !leadId)) return null;
 
   async function regenerate() {
     setBusy(true);
     setError(null);
-    try {
-      const documents = await fetchDocuments(`/documents?order_id=${encodeURIComponent(orderId)}`);
-      const previous = documents.find(
-        (doc) =>
-          doc.order_id === orderId &&
-          doc.generated_template_id === "single_order" &&
-          doc.is_latest_version &&
-          doc.status !== "archived",
-      );
-      const created = await generateDocument({
-        template_id: "single_order",
-        order_id: orderId,
-        ...(patientId ? { patient_id: patientId } : { lead_id: leadId }),
-        language: "de",
-        replace_document_id: previous?.id,
-      });
-      const outdatedEstimate = patientId
-        ? documents.find(
+    await runWithFinally(
+      async () => {
+        try {
+          const documents = await fetchDocuments(`/documents?order_id=${encodeURIComponent(orderId)}`);
+          const previous = documents.find(
             (doc) =>
               doc.order_id === orderId &&
-              doc.generated_template_id === "order_cost_estimate" &&
-              isOutdatedCurrentVersion(doc),
-          )
-        : undefined;
-      if (outdatedEstimate) {
-        try {
-          await regenerateOutdatedDocument(outdatedEstimate.id);
-        } catch (cause) {
-          const reason = cause instanceof Error ? cause.message : String(cause);
-          toast.error(
-            de
-              ? `Der Kostenvoranschlag wurde nicht erneuert: ${reason}`
-              : `Смету обновить не удалось: ${reason}`,
+              doc.generated_template_id === "single_order" &&
+              doc.is_latest_version &&
+              doc.status !== "archived",
           );
+          const created = await generateDocument({
+            template_id: "single_order",
+            order_id: orderId,
+            ...(patientId ? { patient_id: patientId } : { lead_id: leadId }),
+            language: "de",
+            replace_document_id: previous?.id,
+          });
+          const outdatedEstimate = patientId
+            ? documents.find(
+                (doc) =>
+                  doc.order_id === orderId &&
+                  doc.generated_template_id === "order_cost_estimate" &&
+                  isOutdatedCurrentVersion(doc),
+              )
+            : undefined;
+          if (outdatedEstimate) {
+            try {
+              await regenerateOutdatedDocument(outdatedEstimate.id);
+            } catch (cause) {
+              const reason = cause instanceof Error ? cause.message : String(cause);
+              toast.error(
+                de
+                  ? `Der Kostenvoranschlag wurde nicht erneuert: ${reason}`
+                  : `Смету обновить не удалось: ${reason}`,
+              );
+            }
+          }
+          staffGo(
+            `/documents?order_id=${encodeURIComponent(orderId)}&document=${encodeURIComponent(created.id)}`,
+          );
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause));
         }
-      }
-      staffGo(`/documents?order_id=${encodeURIComponent(orderId)}&document=${encodeURIComponent(created.id)}`);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

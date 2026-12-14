@@ -1,5 +1,6 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 
+import { appDateKey } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
 import type { ClinicalMedication } from "@/pages/patients/data/patient-clinical";
 import { darreichungsformLabel } from "../../../data/medication-options";
@@ -31,7 +32,13 @@ export function PatientMedicationTable({
   renderActions: (item: ClinicalMedication, index: number) => ReactNode;
   tx: Bilingual;
 }) {
-  const sections = groupedClinicalItems(indexed, groups, groupOf, tx("Другое", "Weitere"));
+  const language = uiLang(tx);
+  const fallbackLabel = tx("Другое", "Weitere");
+  const sections = useMemo(
+    () => groupedClinicalItems(indexed, groups, groupOf, fallbackLabel),
+    [fallbackLabel, groupOf, groups, indexed],
+  );
+  const today = appDateKey();
   const columnCount = canManage ? 13 : 12;
   const doseCell = (value: string | null) => {
     const normalized = value?.trim() ?? "";
@@ -54,9 +61,9 @@ export function PatientMedicationTable({
               </div>
             ) : null}
             {section.rows.map(({ item, index }) => {
-              const attribution = attributionLabel(item, uiLang(tx));
-              const ended = medicationHasEnded(item);
-              const formLabel = darreichungsformLabel(item.form, uiLang(tx));
+              const attribution = attributionLabel(item, language);
+              const ended = medicationHasEnded(item, today);
+              const formLabel = darreichungsformLabel(item.form, language);
               const subtitleParts = [item.staerke, formLabel].filter(Boolean);
               return (
                 <div
@@ -220,8 +227,8 @@ export function PatientMedicationTable({
                   </tr>
                 ) : null}
                 {section.rows.map(({ item, index }) => {
-                  const attribution = attributionLabel(item, uiLang(tx));
-                  const ended = medicationHasEnded(item);
+                  const attribution = attributionLabel(item, language);
+                  const ended = medicationHasEnded(item, today);
                   return (
                     <tr
                       key={item.id ?? index}
@@ -253,7 +260,7 @@ export function PatientMedicationTable({
                       </td>
                       <td className={cn(bodyCell, "whitespace-pre-line font-mono")}>{item.staerke || ""}</td>
                       <td className={cn(bodyCell, "whitespace-pre-line")}>
-                        {darreichungsformLabel(item.form, uiLang(tx))}
+                        {darreichungsformLabel(item.form, language)}
                       </td>
                       {item.on_hold ? (
                         <td colSpan={4} className="px-2.5 py-2 align-top text-left text-amber-800">

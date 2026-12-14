@@ -1,11 +1,18 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowUpRight,
   Banknote,
-  Building2,
   CheckCircle2,
   ChevronDown,
-  ClipboardList,
   FileSearch,
   FileSpreadsheet,
   LoaderCircle,
@@ -13,9 +20,7 @@ import {
   Plus,
   ReceiptText,
   Send,
-  ShoppingBasket,
   Trash2,
-  Wallet,
   XCircle,
 } from "lucide-react";
 
@@ -65,11 +70,8 @@ import type {
   InvoiceType,
   QuoteOption,
 } from "@/pages/invoices/model/types";
-import { CreateInvoiceDialog } from "@/pages/invoices/ui/create-invoice-dialog";
-import { DraftInvoiceEditorDialog } from "@/pages/invoices/ui/draft-invoice-editor";
-import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
-
-import { splitOrderBasketItem } from "../data/order-basket-api";
+import { splitOrderBasketItemsSequentially } from "../data/order-basket-api";
+import { runWithFinally } from "../model/async-task";
 import { type EstimateOutdatedGate, openEstimateOutdatedQuestion } from "../model/estimate-outdated";
 import { orderInvoiceCreateForm, orderInvoiceUnavailableMessage } from "../model/order-invoice-create";
 import { orderLineFormula } from "../model/order-line-formula";
@@ -78,13 +80,56 @@ import {
   orderInvoiceDrafts,
   type OrderInvoiceStripFigures,
 } from "../model/order-invoice-strip";
-import type { OrderCommercialSubTab } from "../sections";
-import {
-  OrderInvoiceDeleteDraftDialog,
-  OrderInvoicePaymentDialog,
-  OrderInvoicePdfPreviewDialog,
-  OrderInvoiceReleaseDialog,
-} from "./order-patient-invoice-modals";
+
+export { OrderCommercialSubNav } from "./order-commercial-subnav";
+
+const CreateInvoiceDialog = lazy(() =>
+  import("@/pages/invoices/ui/create-invoice-dialog").then((module) => ({
+    default: module.CreateInvoiceDialog,
+  })),
+);
+const DraftInvoiceEditorDialog = lazy(() =>
+  import("@/pages/invoices/ui/draft-invoice-editor").then((module) => ({
+    default: module.DraftInvoiceEditorDialog,
+  })),
+);
+const LeadConfirmDialog = lazy(() =>
+  import("@/pages/leads/ui/lead-confirm-dialog").then((module) => ({
+    default: module.LeadConfirmDialog,
+  })),
+);
+const OrderInvoiceDeleteDraftDialog = lazy(() =>
+  import("./order-patient-invoice-modals").then((module) => ({
+    default: module.OrderInvoiceDeleteDraftDialog,
+  })),
+);
+const OrderInvoicePaymentDialog = lazy(() =>
+  import("./order-patient-invoice-modals").then((module) => ({
+    default: module.OrderInvoicePaymentDialog,
+  })),
+);
+const OrderInvoicePdfPreviewDialog = lazy(() =>
+  import("./order-patient-invoice-modals").then((module) => ({
+    default: module.OrderInvoicePdfPreviewDialog,
+  })),
+);
+const OrderInvoiceReleaseDialog = lazy(() =>
+  import("./order-patient-invoice-modals").then((module) => ({
+    default: module.OrderInvoiceReleaseDialog,
+  })),
+);
+
+function buildStableLineItemKeys<
+  T extends { description: string; quantity: string; unit_price: string; line_gross: string },
+>(items: readonly T[]): Array<{ key: string; line: T }> {
+  const counts = new Map<string, number>();
+  return items.map((line) => {
+    const base = `${line.description}\u0000${line.quantity}\u0000${line.unit_price}\u0000${line.line_gross}`;
+    const seen = (counts.get(base) ?? 0) + 1;
+    counts.set(base, seen);
+    return { key: `${base}\u0000${seen}`, line };
+  });
+}
 
 const PRIMARY_ACTION_CLASS =
   "h-auto min-h-8 max-w-full whitespace-normal rounded-md bg-emerald-600 px-2.5 py-1 text-left text-xs text-white hover:bg-emerald-700 pointer-coarse:min-h-11 lg:pointer-fine:h-7 lg:pointer-fine:min-h-0 lg:pointer-fine:py-0 dark:bg-emerald-600 dark:hover:bg-emerald-500";
@@ -137,98 +182,6 @@ function DetailFact({
         {value}
       </div>
     </div>
-  );
-}
-
-export function OrderCommercialSubNav({
-  activeSubTab,
-  servicesCount,
-  externalInvoicesCount,
-  lang,
-  onSelect,
-}: {
-  activeSubTab: OrderCommercialSubTab;
-  servicesCount: number;
-  externalInvoicesCount: number;
-  lang: Lang;
-  onSelect: (sub: OrderCommercialSubTab) => void;
-}) {
-  const de = lang === "de";
-  const tx = (ru: string, german: string) => (de ? german : ru);
-
-  const tabs: Array<{
-    key: OrderCommercialSubTab;
-    label: string;
-    count?: number;
-    icon: typeof Wallet;
-  }> = [
-    {
-      key: "basket",
-      label: tx("Корзина", "Leistungskorb"),
-      icon: ShoppingBasket,
-    },
-    {
-      key: "services",
-      label: tx("Услуги и сметы", "Leistungen & KV"),
-      count: servicesCount,
-      icon: ClipboardList,
-    },
-    {
-      key: "invoices",
-      label: tx("Счета пациенту", "Patientenrechnungen"),
-      icon: Wallet,
-    },
-    {
-      key: "supplier-invoices",
-      label: tx("Счета клиник и партнёров", "Klinik- & Partnerrechnungen"),
-      count: externalInvoicesCount,
-      icon: Building2,
-    },
-  ];
-
-  return (
-    <nav
-      role="tablist"
-      aria-label={tx("Разделы финансов заказа", "Finanzbereiche des Auftrags")}
-      data-testid="order-commercial-subnav"
-      className="flex flex-wrap gap-1.5 rounded-xl border border-border/70 bg-card p-1.5"
-    >
-      {tabs.map((tab) => {
-        const isActive = activeSubTab === tab.key;
-        const Icon = tab.icon;
-        return (
-          <button
-            key={tab.key}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            data-testid={`order-commercial-subtab-${tab.key}`}
-            onClick={() => onSelect(tab.key)}
-            className={cn(
-              "inline-flex min-h-9 items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              isActive
-                ? "bg-primary text-primary-foreground shadow-xs"
-                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-            )}
-          >
-            <Icon className="size-3.5 shrink-0" />
-            <span>{tab.label}</span>
-            {typeof tab.count === "number" ? (
-              <span
-                className={cn(
-                  "rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
-                  isActive
-                    ? "bg-primary-foreground/20 text-primary-foreground"
-                    : "bg-muted text-muted-foreground",
-                )}
-              >
-                {tab.count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </nav>
   );
 }
 
@@ -337,10 +290,22 @@ export function OrderQuotesEmbeddedPanel({
 }) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
-  const [quotes, setQuotes] = useState<QuoteItem[] | null>(null);
+  const [quotesLoad, setQuotesLoad] = useState<{
+    orderId: string;
+    quotes: QuoteItem[];
+    forbidden: boolean;
+    error: string | null;
+  } | null>(null);
   const [localReload, setLocalReload] = useState(0);
-  const [forbidden, setForbidden] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [actionErrorState, setActionErrorState] = useState<{
+    orderId: string;
+    message: string;
+  } | null>(null);
+  const quotes = quotesLoad?.orderId === orderId ? quotesLoad.quotes : null;
+  const forbidden = quotesLoad?.orderId === orderId ? quotesLoad.forbidden : false;
+  const error =
+    (actionErrorState?.orderId === orderId ? actionErrorState.message : null) ??
+    (quotesLoad?.orderId === orderId ? quotesLoad.error : null);
   const [creating, setCreating] = useState(false);
   const [busyQuoteId, setBusyQuoteId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -350,35 +315,49 @@ export function OrderQuotesEmbeddedPanel({
   const [replaceAcceptedNumber, setReplaceAcceptedNumber] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    setForbidden(false);
+    const controller = new AbortController();
     apiFetch<QuoteItem[]>(`/quotes?order_id=${encodeURIComponent(orderId)}`, {
       forceFresh: reloadNonce > 0 || localReload > 0,
+      signal: controller.signal,
     })
       .then((rows) => {
-        if (!cancelled) {
-          setQuotes(Array.isArray(rows) ? rows : []);
-        }
+        if (controller.signal.aborted) return;
+        setQuotesLoad({
+          orderId,
+          quotes: Array.isArray(rows) ? rows : [],
+          forbidden: false,
+          error: null,
+        });
       })
       .catch((cause: unknown) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const status =
           typeof cause === "object" && cause !== null && "status" in cause
             ? Number((cause as { status?: unknown }).status)
             : 0;
         if (status === 403) {
-          setForbidden(true);
-          setQuotes([]);
+          setQuotesLoad({ orderId, quotes: [], forbidden: true, error: null });
         } else {
-          setError(cause instanceof Error ? cause.message : String(cause));
-          setQuotes([]);
+          setQuotesLoad({
+            orderId,
+            quotes: [],
+            forbidden: false,
+            error: cause instanceof Error ? cause.message : String(cause),
+          });
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [orderId, reloadNonce, localReload]);
+
+  const supersededQuoteIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const quote of quotes ?? []) {
+      if (quote.superseded_by_quote_id) ids.add(quote.superseded_by_quote_id);
+    }
+    return ids;
+  }, [quotes]);
 
   const notifyChanged = () => {
     clearApiCache("/quotes");
@@ -390,25 +369,33 @@ export function OrderQuotesEmbeddedPanel({
   async function handleCreateQuote() {
     if (creating || !canCreateQuote) return;
     setCreating(true);
-    setError(null);
-    try {
-      const created = await createQuote(orderId, {});
-      const kept = quotes?.some((quote) => quote.id === created.id) ?? false;
-      toast.success(
-        kept
-          ? tx(
-              `Услуги не изменились — смета ${created.quote_number} остаётся актуальной.`,
-              `Leistungen unverändert — KV ${created.quote_number} bleibt aktuell.`,
-            )
-          : tx(`Смета ${created.quote_number} создана.`, `Kostenvoranschlag ${created.quote_number} erstellt.`),
-        5000,
-      );
-      notifyChanged();
-    } catch (cause: unknown) {
-      setError(quoteCreateErrorMessage(cause, de));
-    } finally {
-      setCreating(false);
-    }
+    setActionErrorState(null);
+    await runWithFinally(
+      async () => {
+        try {
+          const created = await createQuote(orderId, {});
+          const kept = quotes?.some((quote) => quote.id === created.id) ?? false;
+          toast.success(
+            kept
+              ? tx(
+                  `Услуги не изменились — смета ${created.quote_number} остаётся актуальной.`,
+                  `Leistungen unverändert — KV ${created.quote_number} bleibt aktuell.`,
+                )
+              : tx(
+                  `Смета ${created.quote_number} создана.`,
+                  `Kostenvoranschlag ${created.quote_number} erstellt.`,
+                ),
+            5000,
+          );
+          notifyChanged();
+        } catch (cause: unknown) {
+          setActionErrorState({ orderId, message: quoteCreateErrorMessage(cause, de) });
+        }
+      },
+      () => {
+        setCreating(false);
+      },
+    );
   }
 
   function requestCreateQuote() {
@@ -424,30 +411,37 @@ export function OrderQuotesEmbeddedPanel({
   async function handleQuoteStatus(quoteId: string, nextStatus: "sent" | "rejected") {
     if (busyQuoteId) return;
     setBusyQuoteId(quoteId);
-    setError(null);
-    try {
-      await updateQuoteStatus(quoteId, { status: nextStatus });
-      toast.success(
-        nextStatus === "sent"
-          ? tx("Смета отмечена как отправленная.", "KV als gesendet markiert.")
-          : tx("Смета отклонена.", "KV abgelehnt."),
-        4000,
-      );
-      setQuoteDetails((current) => {
-        const next = { ...current };
-        delete next[quoteId];
-        return next;
-      });
-      notifyChanged();
-    } catch (cause: unknown) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : tx("Не удалось обновить статус сметы.", "KV-Status konnte nicht geändert werden."),
-      );
-    } finally {
-      setBusyQuoteId(null);
-    }
+    setActionErrorState(null);
+    await runWithFinally(
+      async () => {
+        try {
+          await updateQuoteStatus(quoteId, { status: nextStatus });
+          toast.success(
+            nextStatus === "sent"
+              ? tx("Смета отмечена как отправленная.", "KV als gesendet markiert.")
+              : tx("Смета отклонена.", "KV abgelehnt."),
+            4000,
+          );
+          setQuoteDetails((current) => {
+            const next = { ...current };
+            delete next[quoteId];
+            return next;
+          });
+          notifyChanged();
+        } catch (cause: unknown) {
+          setActionErrorState({
+            orderId,
+            message:
+              cause instanceof Error
+                ? cause.message
+                : tx("Не удалось обновить статус сметы.", "KV-Status konnte nicht geändert werden."),
+          });
+        }
+      },
+      () => {
+        setBusyQuoteId(null);
+      },
+    );
   }
 
   function requestSendQuote(quoteId: string) {
@@ -466,16 +460,24 @@ export function OrderQuotesEmbeddedPanel({
   async function handleDeleteQuote(quoteId: string) {
     if (busyQuoteId) return;
     setBusyQuoteId(quoteId);
-    setError(null);
-    try {
-      await deleteQuote(quoteId);
-      toast.success(tx("Черновик сметы удалён.", "KV-Entwurf gelöscht."), 4000);
-      notifyChanged();
-    } catch (cause: unknown) {
-      setError(quoteDeleteErrorMessage(cause instanceof Error ? cause.message : "", de));
-    } finally {
-      setBusyQuoteId(null);
-    }
+    setActionErrorState(null);
+    await runWithFinally(
+      async () => {
+        try {
+          await deleteQuote(quoteId);
+          toast.success(tx("Черновик сметы удалён.", "KV-Entwurf gelöscht."), 4000);
+          notifyChanged();
+        } catch (cause: unknown) {
+          setActionErrorState({
+            orderId,
+            message: quoteDeleteErrorMessage(cause instanceof Error ? cause.message : "", de),
+          });
+        }
+      },
+      () => {
+        setBusyQuoteId(null);
+      },
+    );
   }
 
   function toggleQuote(quote: QuoteItem) {
@@ -560,7 +562,7 @@ export function OrderQuotesEmbeddedPanel({
             const rowBusy = busyQuoteId === quote.id;
             const quoteCurrency = quote.currency || currency;
             const canSend = canCreateQuote && quote.status === "draft";
-            const replacedEarlier = quotes.some((other) => other.superseded_by_quote_id === quote.id);
+            const replacedEarlier = supersededQuoteIds.has(quote.id);
             const canDelete = canCreateQuote && quote.status === "draft" && !replacedEarlier;
             const canReject = canCreateQuote && quote.status === "draft" && replacedEarlier;
             const showActions = canSend || canDelete || canReject;
@@ -569,7 +571,7 @@ export function OrderQuotesEmbeddedPanel({
               <div
                 key={quote.id}
                 data-open={String(expanded)}
-                className="t-acc px-4 py-3 transition-colors hover:bg-muted/15"
+                className="t-acc px-4 py-3 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_88px] hover:bg-muted/15"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1 pl-3 sm:pl-[2.625rem]">
@@ -702,10 +704,10 @@ export function OrderQuotesEmbeddedPanel({
                         </div>
                       ) : fullQuote.line_items && fullQuote.line_items.length > 0 ? (
                         <ul className="divide-y divide-border/50 rounded-md border border-border/50 bg-card/70">
-                          {fullQuote.line_items.map((line, idx) => {
+                          {buildStableLineItemKeys(fullQuote.line_items).map(({ key, line }) => {
                             const amounts = orderLineFormula(line, quoteCurrency, de ? "de" : "ru");
                             return (
-                              <li key={idx} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2.5 py-1.5">
+                              <li key={key} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2.5 py-1.5">
                                 <span className="min-w-0 flex-1 break-words whitespace-normal text-foreground">{line.description}</span>
                                 <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
                                   {amounts.formula}{" "}
@@ -746,38 +748,44 @@ export function OrderQuotesEmbeddedPanel({
           })}
         </div>
       )}
-      <LeadConfirmDialog
-        open={sendConfirm !== null}
-        title={tx("Смета устарела", "KV veraltet")}
-        description={sendConfirm?.text}
-        confirmLabel={tx("Отметить как отправленную", "Als gesendet markieren")}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        testId="order-quote-send-outdated-confirm"
-        onConfirm={() => {
-          const quoteId = sendConfirm?.quoteId;
-          setSendConfirm(null);
-          if (quoteId) void handleQuoteStatus(quoteId, "sent");
-        }}
-        onCancel={() => setSendConfirm(null)}
-      />
-      <LeadConfirmDialog
-        open={replaceAcceptedNumber !== null}
-        title={tx("Заменить принятую смету?", "Angenommenen KV ersetzen?")}
-        description={replaceAcceptedNumber
-          ? tx(
+      {sendConfirm !== null ? (
+        <Suspense fallback={null}>
+          <LeadConfirmDialog
+            open
+            title={tx("Смета устарела", "KV veraltet")}
+            description={sendConfirm.text}
+            confirmLabel={tx("Отметить как отправленную", "Als gesendet markieren")}
+            cancelLabel={tx("Отмена", "Abbrechen")}
+            testId="order-quote-send-outdated-confirm"
+            onConfirm={() => {
+              const quoteId = sendConfirm.quoteId;
+              setSendConfirm(null);
+              void handleQuoteStatus(quoteId, "sent");
+            }}
+            onCancel={() => setSendConfirm(null)}
+          />
+        </Suspense>
+      ) : null}
+      {replaceAcceptedNumber !== null ? (
+        <Suspense fallback={null}>
+          <LeadConfirmDialog
+            open
+            title={tx("Заменить принятую смету?", "Angenommenen KV ersetzen?")}
+            description={tx(
               `Смета ${replaceAcceptedNumber} принята (подписана клиентом). Если услуги изменились, новая смета заменит её и будет принята только после подписи клиента.`,
               `KV ${replaceAcceptedNumber} ist angenommen (vom Kunden unterschrieben). Haben sich die Leistungen geändert, ersetzt ihn der neue KV, der erst mit der Unterschrift des Kunden angenommen ist.`,
-            )
-          : undefined}
-        confirmLabel={tx("Создать смету", "KV erstellen")}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        testId="order-quote-replace-accepted-confirm"
-        onConfirm={() => {
-          setReplaceAcceptedNumber(null);
-          void handleCreateQuote();
-        }}
-        onCancel={() => setReplaceAcceptedNumber(null)}
-      />
+            )}
+            confirmLabel={tx("Создать смету", "KV erstellen")}
+            cancelLabel={tx("Отмена", "Abbrechen")}
+            testId="order-quote-replace-accepted-confirm"
+            onConfirm={() => {
+              setReplaceAcceptedNumber(null);
+              void handleCreateQuote();
+            }}
+            onCancel={() => setReplaceAcceptedNumber(null)}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }
@@ -811,10 +819,22 @@ export function OrderPatientInvoicesPanel({
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
 
-  const [invoices, setInvoices] = useState<InvoiceItem[] | null>(null);
+  const [invoicesLoad, setInvoicesLoad] = useState<{
+    orderId: string;
+    invoices: InvoiceItem[];
+    forbidden: boolean;
+    error: string | null;
+  } | null>(null);
   const [localReload, setLocalReload] = useState(0);
-  const [forbidden, setForbidden] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [actionErrorState, setActionErrorState] = useState<{
+    orderId: string;
+    message: string;
+  } | null>(null);
+  const invoices = invoicesLoad?.orderId === orderId ? invoicesLoad.invoices : null;
+  const forbidden = invoicesLoad?.orderId === orderId ? invoicesLoad.forbidden : false;
+  const error =
+    (actionErrorState?.orderId === orderId ? actionErrorState.message : null) ??
+    (invoicesLoad?.orderId === orderId ? invoicesLoad.error : null);
 
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [invoiceDetails, setInvoiceDetails] = useState<Record<string, InvoiceItem>>({});
@@ -844,38 +864,42 @@ export function OrderPatientInvoicesPanel({
   const canManage = Boolean(access.canManage || canCreateInvoice);
 
   useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    setForbidden(false);
+    const controller = new AbortController();
     apiFetch<InvoiceListResponse | InvoiceItem[]>(
       `/invoices?order_id=${encodeURIComponent(orderId)}&order_lines=true&per_page=100`,
-      { forceFresh: reloadNonce > 0 || localReload > 0 },
+      {
+        forceFresh: reloadNonce > 0 || localReload > 0,
+        signal: controller.signal,
+      },
     )
       .then((res) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const items = Array.isArray(res)
           ? res
           : Array.isArray(res?.items)
             ? res.items
             : [];
-        setInvoices(items);
+        setInvoicesLoad({ orderId, invoices: items, forbidden: false, error: null });
       })
       .catch((cause: unknown) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const status =
           typeof cause === "object" && cause !== null && "status" in cause
             ? Number((cause as { status?: unknown }).status)
             : 0;
         if (status === 403) {
-          setForbidden(true);
-          setInvoices([]);
+          setInvoicesLoad({ orderId, invoices: [], forbidden: true, error: null });
         } else {
-          setError(cause instanceof Error ? cause.message : String(cause));
-          setInvoices([]);
+          setInvoicesLoad({
+            orderId,
+            invoices: [],
+            forbidden: false,
+            error: cause instanceof Error ? cause.message : String(cause),
+          });
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [orderId, reloadNonce, localReload]);
 
@@ -883,34 +907,41 @@ export function OrderPatientInvoicesPanel({
     async (preferredType?: InvoiceType): Promise<QuoteOption[] | null> => {
       setCreateOptionsBusy(true);
       setCreateOptionsError(null);
-      try {
-        const [orderQuotes, invoiceable] = await Promise.all([
-          apiFetch<QuoteOption[]>(`/quotes?order_id=${encodeURIComponent(orderId)}`, {
-            forceFresh: true,
-          }),
-          apiFetch<QuoteOption[]>("/quotes?invoiceable=true", { forceFresh: true }),
-        ]);
-        const merged = mergeQuoteOptions(
-          Array.isArray(invoiceable) ? invoiceable.filter((q) => q.order_id === orderId) : [],
-          Array.isArray(orderQuotes) ? orderQuotes : [],
-        );
-        setCreateQuotes(merged);
-        if (preferredType) {
-          const matchingQuote =
-            merged.find((q) => isQuoteAvailableForInvoice(q, preferredType)) ?? merged[0] ?? null;
-          setCreateForm(orderInvoiceCreateForm(matchingQuote, preferredType));
-        }
-        return merged;
-      } catch (cause: unknown) {
-        setCreateOptionsError(
-          cause instanceof Error
-            ? cause.message
-            : tx("Не удалось загрузить сметы заказа.", "Kostenvoranschläge konnten nicht geladen werden."),
-        );
-        return null;
-      } finally {
-        setCreateOptionsBusy(false);
-      }
+      return runWithFinally(
+        async () => {
+          try {
+            const [orderQuotes, invoiceable] = await Promise.all([
+              apiFetch<QuoteOption[]>(`/quotes?order_id=${encodeURIComponent(orderId)}`, {
+                forceFresh: true,
+              }),
+              apiFetch<QuoteOption[]>("/quotes?invoiceable=true", { forceFresh: true }),
+            ]);
+            const merged = mergeQuoteOptions(
+              Array.isArray(invoiceable) ? invoiceable.filter((q) => q.order_id === orderId) : [],
+              Array.isArray(orderQuotes) ? orderQuotes : [],
+            );
+            setCreateQuotes(merged);
+            if (preferredType) {
+              const matchingQuote =
+                merged.find((q) => isQuoteAvailableForInvoice(q, preferredType)) ?? merged[0] ?? null;
+              setCreateForm(orderInvoiceCreateForm(matchingQuote, preferredType));
+            }
+            return merged;
+          } catch (cause: unknown) {
+            setCreateOptionsError(
+              cause instanceof Error
+                ? cause.message
+                : de
+                  ? "Kostenvoranschläge konnten nicht geladen werden."
+                  : "Не удалось загрузить сметы заказа.",
+            );
+            return null;
+          }
+        },
+        () => {
+          setCreateOptionsBusy(false);
+        },
+      );
     },
     [orderId, de],
   );
@@ -918,23 +949,26 @@ export function OrderPatientInvoicesPanel({
   const [createPendingType, setCreatePendingType] = useState<InvoiceType | null>(null);
   async function openCreateDialog(invoiceType: InvoiceType) {
     if (createPendingType) return;
-    setError(null);
+    setActionErrorState(null);
     setCreateError(null);
     setCreateForm({ ...blankCreateForm(""), invoiceType });
     setCreatePendingType(invoiceType);
-    try {
-      const quotes = await loadOrderCreateQuotes(invoiceType);
-      const unavailable = quotes
-        ? orderInvoiceUnavailableMessage(quotes, invoiceType, de ? "de" : "ru")
-        : null;
-      if (unavailable) {
-        setError(unavailable);
-        return;
-      }
-      setCreateOpen(true);
-    } finally {
-      setCreatePendingType(null);
-    }
+    await runWithFinally(
+      async () => {
+        const quotes = await loadOrderCreateQuotes(invoiceType);
+        const unavailable = quotes
+          ? orderInvoiceUnavailableMessage(quotes, invoiceType, de ? "de" : "ru")
+          : null;
+        if (unavailable) {
+          setActionErrorState({ orderId, message: unavailable });
+          return;
+        }
+        setCreateOpen(true);
+      },
+      () => {
+        setCreatePendingType(null);
+      },
+    );
   }
 
   const selectedCreateQuote = useMemo(
@@ -979,101 +1013,116 @@ export function OrderPatientInvoicesPanel({
     setCreateBusy(true);
     setCreateError(null);
     let basketSplit = false;
-    try {
-      const selectedLines = invoiceLineSelectionPayload(createForm);
-      const documentTerms = createDocumentTermsPayload(createForm);
-      for (const split of interimServiceSplits(createForm, deliveredServices)) {
-        await splitOrderBasketItem(
-          selectedCreateQuote.order_id,
-          split.orderLeistungId,
-          split.quantity,
-          split.remainder,
-        );
-        basketSplit = true;
-      }
-      const created = await createInvoice(
-        createForm.quoteId,
-        prepaymentAdvance
-          ? {
-              invoice_type: "advance",
-              advance_basis: "prepayment",
-              due_date: createForm.dueDate || null,
-              notes: createForm.notes.trim() || null,
-              internal_note: createForm.internalNote.trim() || null,
-              ...documentTerms,
-            }
-          : {
-              invoice_type: createForm.invoiceType,
-              ...(createForm.invoiceType === "advance" ? { advance_basis: "positions" } : {}),
-              due_date: createForm.dueDate || null,
-              notes: createForm.notes.trim() || null,
-              internal_note: createForm.internalNote.trim() || null,
-              ...(overageOnly || closingFinal ? {} : { line_items: selectedLines }),
-              ...documentTerms,
-              ...(createForm.invoiceType === "final" || createForm.invoiceType === "interim"
-                ? { order_services: finalOrderServicesPayload(createForm, deliveredServices) }
-                : {}),
+    await runWithFinally(
+      async () => {
+        try {
+          const selectedLines = invoiceLineSelectionPayload(createForm);
+          const documentTerms = createDocumentTermsPayload(createForm);
+          await splitOrderBasketItemsSequentially(
+            selectedCreateQuote.order_id,
+            interimServiceSplits(createForm, deliveredServices),
+            () => {
+              basketSplit = true;
             },
-      );
-      setCreateOpen(false);
-      setCreateForm(blankCreateForm(""));
-      setCreateError(null);
-      notifyChanged();
-      toast.success(
-        canManage
-          ? tx(
-              "Черновик счёта создан — нажмите «Выставить счёт» прямо здесь.",
-              "Rechnungsentwurf erstellt — Sie können ihn direkt hier ausstellen.",
-            )
-          : tx("Черновик счёта создан.", "Rechnungsentwurf erstellt."),
-        5000,
-      );
-      if (canManage && created.status === "draft") {
-        setReleaseTarget(created);
-      }
-    } catch (cause: unknown) {
-      setCreateError(
-        invoiceCreationErrorMessage(
-          cause,
-          lang,
-          tx("Не удалось создать счёт.", "Rechnung konnte nicht erstellt werden."),
-        ),
-      );
-      if (basketSplit) notifyChanged();
-    } finally {
-      setCreateBusy(false);
-    }
+          );
+          const created = await createInvoice(
+            createForm.quoteId,
+            prepaymentAdvance
+              ? {
+                  invoice_type: "advance",
+                  advance_basis: "prepayment",
+                  due_date: createForm.dueDate || null,
+                  notes: createForm.notes.trim() || null,
+                  internal_note: createForm.internalNote.trim() || null,
+                  ...documentTerms,
+                }
+              : {
+                  invoice_type: createForm.invoiceType,
+                  ...(createForm.invoiceType === "advance" ? { advance_basis: "positions" } : {}),
+                  due_date: createForm.dueDate || null,
+                  notes: createForm.notes.trim() || null,
+                  internal_note: createForm.internalNote.trim() || null,
+                  ...(overageOnly || closingFinal ? {} : { line_items: selectedLines }),
+                  ...documentTerms,
+                  ...(createForm.invoiceType === "final" || createForm.invoiceType === "interim"
+                    ? { order_services: finalOrderServicesPayload(createForm, deliveredServices) }
+                    : {}),
+                },
+          );
+          setCreateOpen(false);
+          setCreateForm(blankCreateForm(""));
+          setCreateError(null);
+          notifyChanged();
+          toast.success(
+            canManage
+              ? tx(
+                  "Черновик счёта создан — нажмите «Выставить счёт» прямо здесь.",
+                  "Rechnungsentwurf erstellt — Sie können ihn direkt hier ausstellen.",
+                )
+              : tx("Черновик счёта создан.", "Rechnungsentwurf erstellt."),
+            5000,
+          );
+          if (canManage && created.status === "draft") {
+            setReleaseTarget(created);
+          }
+        } catch (cause: unknown) {
+          setCreateError(
+            invoiceCreationErrorMessage(
+              cause,
+              lang,
+              tx("Не удалось создать счёт.", "Rechnung konnte nicht erstellt werden."),
+            ),
+          );
+          if (basketSplit) notifyChanged();
+        }
+      },
+      () => {
+        setCreateBusy(false);
+      },
+    );
   }
 
   async function handlePreviewPdf(invoice: InvoiceItem) {
     if (pdfBusyId) return;
     setPdfBusyId(invoice.id);
-    setError(null);
-    try {
-      const blob = await pdfPreviewBlob(await fetchInvoicePdfBlob(invoice.id));
-      if (!blob) {
-        throw new Error(
-          tx("Не удалось загрузить PDF счёта.", "Rechnungs-PDF konnte nicht geladen werden."),
-        );
-      }
-      const data = await blob.arrayBuffer();
-      setPdfPreview({
-        invoiceId: invoice.id,
-        invoiceNumber: invoice.invoice_number,
-        title: invoice.invoice_number
-          ? `${invoice.invoice_number}.pdf`
-          : tx("Черновик счёта.pdf", "Rechnungsentwurf.pdf"),
-        data,
-      });
-    } catch (cause: unknown) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : tx("Не удалось открыть PDF.", "PDF konnte nicht geöffnet werden."),
-      );
-    } finally {
-      setPdfBusyId(null);
-    }
+    setActionErrorState(null);
+    await runWithFinally(
+      async () => {
+        try {
+          const blob = await pdfPreviewBlob(await fetchInvoicePdfBlob(invoice.id));
+          if (!blob) {
+            setActionErrorState({
+              orderId,
+              message: tx(
+                "Не удалось загрузить PDF счёта.",
+                "Rechnungs-PDF konnte nicht geladen werden.",
+              ),
+            });
+            return;
+          }
+          const data = await blob.arrayBuffer();
+          setPdfPreview({
+            invoiceId: invoice.id,
+            invoiceNumber: invoice.invoice_number,
+            title: invoice.invoice_number
+              ? `${invoice.invoice_number}.pdf`
+              : tx("Черновик счёта.pdf", "Rechnungsentwurf.pdf"),
+            data,
+          });
+        } catch (cause: unknown) {
+          setActionErrorState({
+            orderId,
+            message:
+              cause instanceof Error
+                ? cause.message
+                : tx("Не удалось открыть PDF.", "PDF konnte nicht geöffnet werden."),
+          });
+        }
+      },
+      () => {
+        setPdfBusyId(null);
+      },
+    );
   }
 
   function toggleExpanded(invoice: InvoiceItem) {
@@ -1262,7 +1311,7 @@ export function OrderPatientInvoicesPanel({
                 data-testid="order-patient-invoice-row"
                 data-open={String(expanded)}
                 className={cn(
-                  "t-acc px-4 py-3 transition-colors hover:bg-muted/15",
+                  "t-acc px-4 py-3 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_88px] hover:bg-muted/15",
                   (invoice.status === "cancelled" || invoice.status === "credited") && "opacity-75",
                 )}
               >
@@ -1486,10 +1535,10 @@ export function OrderPatientInvoicesPanel({
                         </div>
                       ) : fullInvoice.line_items && fullInvoice.line_items.length > 0 ? (
                         <ul className="divide-y divide-border/50 rounded-md border border-border/50 bg-card/70">
-                          {fullInvoice.line_items.map((line, idx) => {
+                          {buildStableLineItemKeys(fullInvoice.line_items).map(({ key, line }) => {
                             const amounts = orderLineFormula(line, invCurrency, de ? "de" : "ru");
                             return (
-                              <li key={idx} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2.5 py-1.5">
+                              <li key={key} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2.5 py-1.5">
                                 <span className="min-w-0 flex-1 break-words whitespace-normal text-foreground">
                                   {line.description}
                                 </span>
@@ -1545,79 +1594,101 @@ export function OrderPatientInvoicesPanel({
         </div>
       )}
 
-      <CreateInvoiceDialog
-        open={createOpen}
-        busy={createBusy}
-        dirty={createDirty}
-        optionsBusy={createOptionsBusy}
-        error={createError}
-        optionsError={createOptionsError}
-        form={createForm}
-        quotes={createQuotes}
-        selectedQuote={selectedCreateQuote}
-        onOpenChange={(open) => {
-          setCreateOpen(open);
-          if (!open) setCreateError(null);
-        }}
-        onFormChange={setCreateForm}
-        onSubmit={handleCreateSubmit}
-        onRetry={() => void loadOrderCreateQuotes()}
-        onOpenInvoice={(draftId) => {
-          setCreateOpen(false);
-          const found = (invoices ?? []).find((item) => item.id === draftId);
-          if (found && isOwnOrderInvoice(found, orderId)) setEditDraftTarget(found);
-        }}
-      />
-
-      {editDraftTarget ? (
-        <DraftInvoiceEditorDialog
-          open={Boolean(editDraftTarget)}
-          onOpenChange={(open) => {
-            if (!open) setEditDraftTarget(null);
-          }}
-          invoiceId={editDraftTarget.id}
-          currency={editDraftTarget.currency || currency}
-          lang={lang}
-          receivedDefaultGross={Number(editDraftTarget.balance_due ?? editDraftTarget.total_gross ?? 0)}
-          orderId={orderId}
-          canEditRecipient={access.canEditPayer}
-          onEditRecipient={() => staffGo(`/invoices?invoice=${encodeURIComponent(editDraftTarget.id)}`)}
-          onSaved={() => {
-            setEditDraftTarget(null);
-            notifyChanged();
-          }}
-        />
+      {createOpen ? (
+        <Suspense fallback={null}>
+          <CreateInvoiceDialog
+            open
+            busy={createBusy}
+            dirty={createDirty}
+            optionsBusy={createOptionsBusy}
+            error={createError}
+            optionsError={createOptionsError}
+            form={createForm}
+            quotes={createQuotes}
+            selectedQuote={selectedCreateQuote}
+            onOpenChange={(open) => {
+              setCreateOpen(open);
+              if (!open) setCreateError(null);
+            }}
+            onFormChange={setCreateForm}
+            onSubmit={handleCreateSubmit}
+            onRetry={() => void loadOrderCreateQuotes()}
+            onOpenInvoice={(draftId) => {
+              setCreateOpen(false);
+              const found = (invoices ?? []).find((item) => item.id === draftId);
+              if (found && isOwnOrderInvoice(found, orderId)) setEditDraftTarget(found);
+            }}
+          />
+        </Suspense>
       ) : null}
 
-      <OrderInvoiceReleaseDialog
-        invoice={releaseTarget}
-        currency={currency}
-        lang={lang}
-        onClose={() => setReleaseTarget(null)}
-        onReleased={() => notifyChanged()}
-      />
+      {editDraftTarget ? (
+        <Suspense fallback={null}>
+          <DraftInvoiceEditorDialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setEditDraftTarget(null);
+            }}
+            invoiceId={editDraftTarget.id}
+            currency={editDraftTarget.currency || currency}
+            lang={lang}
+            receivedDefaultGross={Number(editDraftTarget.balance_due ?? editDraftTarget.total_gross ?? 0)}
+            orderId={orderId}
+            canEditRecipient={access.canEditPayer}
+            onEditRecipient={() => staffGo(`/invoices?invoice=${encodeURIComponent(editDraftTarget.id)}`)}
+            onSaved={() => {
+              setEditDraftTarget(null);
+              notifyChanged();
+            }}
+          />
+        </Suspense>
+      ) : null}
 
-      <OrderInvoicePaymentDialog
-        invoice={paymentTarget}
-        currency={currency}
-        lang={lang}
-        onClose={() => setPaymentTarget(null)}
-        onPaid={() => notifyChanged()}
-      />
+      {releaseTarget ? (
+        <Suspense fallback={null}>
+          <OrderInvoiceReleaseDialog
+            invoice={releaseTarget}
+            currency={currency}
+            lang={lang}
+            onClose={() => setReleaseTarget(null)}
+            onReleased={() => notifyChanged()}
+          />
+        </Suspense>
+      ) : null}
 
-      <OrderInvoiceDeleteDraftDialog
-        invoice={deleteTarget}
-        currency={currency}
-        lang={lang}
-        onClose={() => setDeleteTarget(null)}
-        onDeleted={() => notifyChanged()}
-      />
+      {paymentTarget ? (
+        <Suspense fallback={null}>
+          <OrderInvoicePaymentDialog
+            invoice={paymentTarget}
+            currency={currency}
+            lang={lang}
+            onClose={() => setPaymentTarget(null)}
+            onPaid={() => notifyChanged()}
+          />
+        </Suspense>
+      ) : null}
 
-      <OrderInvoicePdfPreviewDialog
-        preview={pdfPreview}
-        lang={lang}
-        onClose={() => setPdfPreview(null)}
-      />
+      {deleteTarget ? (
+        <Suspense fallback={null}>
+          <OrderInvoiceDeleteDraftDialog
+            invoice={deleteTarget}
+            currency={currency}
+            lang={lang}
+            onClose={() => setDeleteTarget(null)}
+            onDeleted={() => notifyChanged()}
+          />
+        </Suspense>
+      ) : null}
+
+      {pdfPreview ? (
+        <Suspense fallback={null}>
+          <OrderInvoicePdfPreviewDialog
+            preview={pdfPreview}
+            lang={lang}
+            onClose={() => setPdfPreview(null)}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }

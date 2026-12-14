@@ -19,6 +19,7 @@ import {
   fetchExternalInvoiceAllocations,
   reverseExternalInvoiceAllocation,
 } from "../data/order-api";
+import { runWithFinally } from "../model/async-task";
 import type { ExternalInvoiceAllocationWorkspace } from "../model/types";
 
 type ExternalInvoiceAllocationSheetProps = {
@@ -125,17 +126,142 @@ function suggestedAmount(workspace: ExternalInvoiceAllocationWorkspace, invoiceI
   return moneyInputText(Math.max(0, Math.min(remaining, capacity)));
 }
 
-export function ExternalInvoiceAllocationSheet({
-  open,
+function AllocationHistorySection({
+  workspace,
+  currency,
+  lang,
+  busy,
+  reversalNote,
+  onReversalNoteChange,
+  onReverse,
+  onOpenInvoice,
+}: {
+  workspace: ExternalInvoiceAllocationWorkspace;
+  currency: string;
+  lang: string;
+  busy: boolean;
+  reversalNote: string;
+  onReversalNoteChange: (value: string) => void;
+  onReverse: (allocationId: string) => void;
+  onOpenInvoice: (patientInvoiceId: string) => void;
+}) {
+  const hasActiveAllocations = workspace.allocations.some((item) => item.is_effective);
+
+  return (
+    <section className="space-y-3 border-t border-border pt-5">
+      <h3 className="text-sm font-semibold text-foreground">
+        <SectionHeading icon={History}>
+          {lang === "de" ? "Zuordnungshistorie" : "История распределений"}
+        </SectionHeading>
+      </h3>
+      {hasActiveAllocations ? (
+        <Field htmlFor="allocation-reversal-note" label={lang === "de" ? "Stornogrund" : "Причина сторнирования"}>
+          <Input
+            id="allocation-reversal-note"
+            value={reversalNote}
+            onChange={(event) => onReversalNoteChange(event.target.value)}
+            placeholder={lang === "de" ? "Pflichtfeld vor Storno" : "Обязательно перед сторно"}
+            disabled={busy}
+          />
+        </Field>
+      ) : null}
+      {workspace.allocations.length === 0 ? (
+        <EmptyCell>
+          {lang === "de" ? "Noch keine Zuordnungen." : "Распределений пока нет."}
+        </EmptyCell>
+      ) : (
+        <div className="space-y-2">
+          {workspace.allocations.map((allocation) => (
+            <article key={allocation.id} className="rounded-xl border border-border p-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-sky-700 hover:text-sky-800"
+                    onClick={() => onOpenInvoice(allocation.patient_invoice_id)}
+                  >
+                    <Link2 className="size-4" />
+                    {allocation.invoice_number}
+                  </button>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {allocation.created_by_name ?? "—"} · {formatAppDateTime(allocation.created_at)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <StatusBadge
+                    tone={
+                      allocation.is_effective
+                        ? "success"
+                        : allocation.reversed_at
+                          ? "neutral"
+                          : allocation.invoice_status === "draft"
+                            ? "warning"
+                            : "neutral"
+                    }
+                  >
+                    {allocation.is_effective
+                      ? lang === "de" ? "Aktiv" : "Активно"
+                      : allocation.reversed_at
+                        ? lang === "de" ? "Storniert" : "Сторнировано"
+                        : allocation.invoice_status === "draft"
+                          ? lang === "de" ? "Entwurf" : "Черновик"
+                          : lang === "de" ? "Inaktiv" : "Неактивно"}
+                  </StatusBadge>
+                  <span className="money text-sm font-semibold">
+                    {formatMoneyAmount(allocation.amount_gross, currency)}
+                  </span>
+                </div>
+              </div>
+              {allocation.reversal_note ? (
+                <p className="mt-2 rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  {allocation.reversal_note}
+                </p>
+              ) : null}
+              {allocation.is_effective ? (
+                <div className="mt-3 flex justify-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onReverse(allocation.id)}
+                    disabled={busy}
+                  >
+                    <RotateCcw className="size-4" />
+                    {lang === "de" ? "Stornieren" : "Сторнировать"}
+                  </Button>
+                </div>
+              ) : null}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function ExternalInvoiceAllocationSheet(props: ExternalInvoiceAllocationSheetProps) {
+  if (!props.open) return null;
+  return (
+    <ExternalInvoiceAllocationSheetContent
+      key={`${props.orderId}:${props.externalInvoiceId ?? ""}`}
+      orderId={props.orderId}
+      externalInvoiceId={props.externalInvoiceId}
+      onOpenChange={props.onOpenChange}
+      onChanged={props.onChanged}
+    />
+  );
+}
+
+function ExternalInvoiceAllocationSheetContent({
   orderId,
   externalInvoiceId,
   onOpenChange,
   onChanged,
-}: ExternalInvoiceAllocationSheetProps) {
+}: Omit<ExternalInvoiceAllocationSheetProps, "open">) {
   const { lang } = useLang();
   const { staffGo } = useStaffNavigate();
   const [workspace, setWorkspace] = useState<ExternalInvoiceAllocationWorkspace | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => Boolean(orderId && externalInvoiceId));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [patientInvoiceId, setPatientInvoiceId] = useState("");
@@ -143,43 +269,68 @@ export function ExternalInvoiceAllocationSheet({
   const allocationRequestIdRef = useRef<string | null>(null);
   const [reversalNote, setReversalNote] = useState("");
 
-  const load = useCallback(async () => {
+  const applyLoadedWorkspace = useCallback((next: ExternalInvoiceAllocationWorkspace) => {
+    setWorkspace(next);
+    const nextInvoiceId = next.candidate_invoices[0]?.id ?? "";
+    setPatientInvoiceId(nextInvoiceId);
+    setAmountGross(suggestedAmount(next, nextInvoiceId));
+  }, []);
+
+  const reloadWorkspace = useCallback(async () => {
     if (!orderId || !externalInvoiceId) return;
     setLoading(true);
     setError("");
-    try {
-      const next = await fetchExternalInvoiceAllocations(orderId, externalInvoiceId);
-      setWorkspace(next);
-      const nextInvoiceId = next.candidate_invoices[0]?.id ?? "";
-      setPatientInvoiceId(nextInvoiceId);
-      setAmountGross(suggestedAmount(next, nextInvoiceId));
-    } catch (loadError) {
-      setError(
-        localizeExternalInvoiceAllocationError(
-          loadError,
-          lang,
-          lang === "de"
-            ? "Die Zuordnungen konnten nicht geladen werden."
-            : "Не удалось загрузить распределения.",
-        ),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [externalInvoiceId, lang, orderId]);
+    await runWithFinally(
+      async () => {
+        try {
+          const next = await fetchExternalInvoiceAllocations(orderId, externalInvoiceId);
+          applyLoadedWorkspace(next);
+        } catch (loadError) {
+          setError(
+            localizeExternalInvoiceAllocationError(
+              loadError,
+              lang,
+              lang === "de"
+                ? "Die Zuordnungen konnten nicht geladen werden."
+                : "Не удалось загрузить распределения.",
+            ),
+          );
+        }
+      },
+      () => {
+        setLoading(false);
+      },
+    );
+  }, [applyLoadedWorkspace, externalInvoiceId, lang, orderId]);
 
   useEffect(() => {
-    if (!open) {
-      setWorkspace(null);
-      setPatientInvoiceId("");
-      setAmountGross("");
-      allocationRequestIdRef.current = null;
-      setReversalNote("");
-      setError("");
-      return;
-    }
-    void load();
-  }, [load, open]);
+    if (!orderId || !externalInvoiceId) return;
+    let active = true;
+    fetchExternalInvoiceAllocations(orderId, externalInvoiceId)
+      .then((next) => {
+        if (!active) return;
+        applyLoadedWorkspace(next);
+        setError("");
+      })
+      .catch((loadError) => {
+        if (!active) return;
+        setError(
+          localizeExternalInvoiceAllocationError(
+            loadError,
+            lang,
+            lang === "de"
+              ? "Die Zuordnungen konnten nicht geladen werden."
+              : "Не удалось загрузить распределения.",
+          ),
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [applyLoadedWorkspace, externalInvoiceId, lang, orderId]);
 
   const selectedCandidate = useMemo(
     () => workspace?.candidate_invoices.find((candidate) => candidate.id === patientInvoiceId),
@@ -199,36 +350,41 @@ export function ExternalInvoiceAllocationSheet({
     allocationRequestIdRef.current = allocationRequestId;
     setBusy(true);
     setError("");
-    try {
-      await createExternalInvoiceAllocation(
-        orderId,
-        externalInvoiceId,
-        allocationRequestId,
-        patientInvoiceId,
-        normalizedAmount,
-      );
-      allocationRequestIdRef.current = null;
-      await load();
-      await onChanged();
-    } catch (saveError) {
-      if (
-        saveError instanceof Error
-        && saveError.message.toLowerCase().includes("request_id was already used")
-      ) {
-        allocationRequestIdRef.current = null;
-      }
-      setError(
-        localizeExternalInvoiceAllocationError(
-          saveError,
-          lang,
-          lang === "de"
-            ? "Die Zuordnung konnte nicht gespeichert werden."
-            : "Не удалось сохранить распределение.",
-        ),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await createExternalInvoiceAllocation(
+            orderId,
+            externalInvoiceId,
+            allocationRequestId,
+            patientInvoiceId,
+            normalizedAmount,
+          );
+          allocationRequestIdRef.current = null;
+          await reloadWorkspace();
+          await onChanged();
+        } catch (saveError) {
+          if (
+            saveError instanceof Error
+            && saveError.message.toLowerCase().includes("request_id was already used")
+          ) {
+            allocationRequestIdRef.current = null;
+          }
+          setError(
+            localizeExternalInvoiceAllocationError(
+              saveError,
+              lang,
+              lang === "de"
+                ? "Die Zuordnung konnte nicht gespeichert werden."
+                : "Не удалось сохранить распределение.",
+            ),
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   async function handleReverse(allocationId: string) {
@@ -243,36 +399,40 @@ export function ExternalInvoiceAllocationSheet({
     }
     setBusy(true);
     setError("");
-    try {
-      await reverseExternalInvoiceAllocation(
-        orderId,
-        externalInvoiceId,
-        allocationId,
-        reversalNote.trim(),
-      );
-      setReversalNote("");
-      await load();
-      await onChanged();
-    } catch (reverseError) {
-      setError(
-        localizeExternalInvoiceAllocationError(
-          reverseError,
-          lang,
-          lang === "de"
-            ? "Die Zuordnung konnte nicht storniert werden."
-            : "Не удалось сторнировать распределение.",
-        ),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await reverseExternalInvoiceAllocation(
+            orderId,
+            externalInvoiceId,
+            allocationId,
+            reversalNote.trim(),
+          );
+          setReversalNote("");
+          await reloadWorkspace();
+          await onChanged();
+        } catch (reverseError) {
+          setError(
+            localizeExternalInvoiceAllocationError(
+              reverseError,
+              lang,
+              lang === "de"
+                ? "Die Zuordnung konnte nicht storniert werden."
+                : "Не удалось сторнировать распределение.",
+            ),
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   const currency = workspace?.currency ?? "EUR";
-  const activeAllocations = workspace?.allocations.filter((item) => item.is_effective) ?? [];
 
   return (
-    <Sheet open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+    <Sheet open onOpenChange={(next) => !busy && onOpenChange(next)}>
       <SheetContent side="right" className="w-full border-l border-border p-0 sm:max-w-2xl">
         <AdminSheetScaffold
           icon={Link2}
@@ -383,92 +543,16 @@ export function ExternalInvoiceAllocationSheet({
                     </Banner>
                   </form>
 
-                  <section className="space-y-3 border-t border-border pt-5">
-                    <h3 className="text-sm font-semibold text-foreground">
-                      <SectionHeading icon={History}>{lang === "de" ? "Zuordnungshistorie" : "История распределений"}</SectionHeading>
-                    </h3>
-                    {activeAllocations.length > 0 ? (
-                      <Field htmlFor="allocation-reversal-note" label={lang === "de" ? "Stornogrund" : "Причина сторнирования"}>
-                        <Input
-                          id="allocation-reversal-note"
-                          value={reversalNote}
-                          onChange={(event) => setReversalNote(event.target.value)}
-                          placeholder={lang === "de" ? "Pflichtfeld vor Storno" : "Обязательно перед сторно"}
-                          disabled={busy}
-                        />
-                      </Field>
-                    ) : null}
-                    {workspace.allocations.length === 0 ? (
-                      <EmptyCell>
-                        {lang === "de" ? "Noch keine Zuordnungen." : "Распределений пока нет."}
-                      </EmptyCell>
-                    ) : (
-                      <div className="space-y-2">
-                        {workspace.allocations.map((allocation) => (
-                          <article key={allocation.id} className="rounded-xl border border-border p-3">
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div className="min-w-0">
-                                <button
-                                  type="button"
-                                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-sky-700 hover:text-sky-800"
-                                  onClick={() => staffGo(`/invoices?invoice=${encodeURIComponent(allocation.patient_invoice_id)}`)}
-                                >
-                                  <Link2 className="size-4" />
-                                  {allocation.invoice_number}
-                                </button>
-                                <p className="mt-1 text-xs text-muted-foreground">
-                                  {allocation.created_by_name ?? "—"} · {formatAppDateTime(allocation.created_at)}
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <StatusBadge
-                                  tone={
-                                    allocation.is_effective
-                                      ? "success"
-                                      : allocation.reversed_at
-                                        ? "neutral"
-                                        : allocation.invoice_status === "draft"
-                                          ? "warning"
-                                          : "neutral"
-                                  }
-                                >
-                                  {allocation.is_effective
-                                    ? lang === "de" ? "Aktiv" : "Активно"
-                                    : allocation.reversed_at
-                                      ? lang === "de" ? "Storniert" : "Сторнировано"
-                                      : allocation.invoice_status === "draft"
-                                        ? lang === "de" ? "Entwurf" : "Черновик"
-                                        : lang === "de" ? "Inaktiv" : "Неактивно"}
-                                </StatusBadge>
-                                <span className="money text-sm font-semibold">
-                                  {formatMoneyAmount(allocation.amount_gross, currency)}
-                                </span>
-                              </div>
-                            </div>
-                            {allocation.reversal_note ? (
-                              <p className="mt-2 rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                                {allocation.reversal_note}
-                              </p>
-                            ) : null}
-                            {allocation.is_effective ? (
-                              <div className="mt-3 flex justify-end">
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => void handleReverse(allocation.id)}
-                                  disabled={busy}
-                                >
-                                  <RotateCcw className="size-4" />
-                                  {lang === "de" ? "Stornieren" : "Сторнировать"}
-                                </Button>
-                              </div>
-                            ) : null}
-                          </article>
-                        ))}
-                      </div>
-                    )}
-                  </section>
+                  <AllocationHistorySection
+                    workspace={workspace}
+                    currency={currency}
+                    lang={lang}
+                    busy={busy}
+                    reversalNote={reversalNote}
+                    onReversalNoteChange={setReversalNote}
+                    onReverse={(id) => void handleReverse(id)}
+                    onOpenInvoice={(id) => staffGo(`/invoices?invoice=${encodeURIComponent(id)}`)}
+                  />
                 </>
               ) : null}
             </div>

@@ -11,9 +11,11 @@ import { cabinetStaffText } from "@/pages/patient-lead/lead-request-staff-mode";
 const headerBarClass = "flex min-w-0 items-center gap-2 border-b border-border/70 bg-muted/20 px-3.5 py-2.5";
 const headerTitleClass = "min-w-0 break-words text-[13px] font-semibold tracking-tight text-foreground";
 
-export function ConsentCard({ icon: Icon, title, fieldset = false, testId, children }: {
+export function ConsentCard(props: {
   icon?: LucideIcon; title?: ReactNode; fieldset?: boolean; testId?: string; children: ReactNode;
 }) {
+  const { icon: Icon, title, testId, children } = props;
+  const fieldset = props.fieldset ?? false;
   const header = title ? (
     <div className={headerBarClass} aria-hidden={fieldset || undefined}>
       {Icon ? <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /> : null}
@@ -39,10 +41,13 @@ export function ConsentCard({ icon: Icon, title, fieldset = false, testId, child
 
 const HOW_REQUIRED = { ru: "Выберите, как клиент сообщил.", de: "Bitte auswählen, wie der Kunde es mitgeteilt hat." } as const;
 
-export function ConsentRecordFields({ lang, testId, howLabel, how, note, onHow, onNote, missing = false, disabled = false }: {
+export function ConsentRecordFields(props: {
   lang: string; testId: string; howLabel: string; how: StaffConsentChannel | ""; note: string;
   onHow: (how: StaffConsentChannel | "") => void; onNote: (note: string) => void; missing?: boolean; disabled?: boolean;
 }) {
+  const { lang, testId, howLabel, how, note, onHow, onNote } = props;
+  const missing = props.missing ?? false;
+  const disabled = props.disabled ?? false;
   const text = cabinetStaffText(lang === "de" ? "de" : "ru");
   const howId = `${testId}-record-how`;
   const shown = missing && !how;

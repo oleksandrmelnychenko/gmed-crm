@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useMemo,
   useState,
   type Dispatch,
@@ -61,8 +63,13 @@ import type {
 import type { OrderFollowupSubTab } from "../../sections";
 import { OrderFollowupMilestones } from "../order-followup-milestones";
 import { OrderFollowupSubNav } from "../order-followup-subnav";
-import { OrderWorkCenterTasks } from "../order-work-center-tasks";
 import { EmptyState } from "../shared/orders-primitives";
+
+const LazyOrderWorkCenterTasks = lazy(() =>
+  import("../order-work-center-tasks").then((module) => ({
+    default: module.OrderWorkCenterTasks,
+  })),
+);
 
 export type OrderFollowupSectionProps = {
   orderDetail: OrderDetail;
@@ -450,13 +457,15 @@ export function OrderFollowupSection({
 
       {activeFollowupSubTab === "tasks" ? (
         <>
-          <OrderWorkCenterTasks
-            orderId={orderDetail.id}
-            patientId={detailPatientId}
-            lang={lang}
-            reloadNonce={reloadNonce}
-            canCreate={canManagePhase && !orderStepsLocked}
-          />
+          <Suspense fallback={null}>
+            <LazyOrderWorkCenterTasks
+              orderId={orderDetail.id}
+              patientId={detailPatientId}
+              lang={lang}
+              reloadNonce={reloadNonce}
+              canCreate={canManagePhase && !orderStepsLocked}
+            />
+          </Suspense>
           <section className="rounded-lg border border-border/70 bg-card p-6">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <h2 className={tokens.text.sectionTitle}>
@@ -558,12 +567,12 @@ export function OrderFollowupSection({
 
                     <div className="space-y-4">
                       {workflowChecklistGroups.map((group, index) => {
-                        const openItems = group.items.filter(
-                          (item) => !item.is_completed,
-                        ).length;
-                        const completedItems = group.items.filter(
-                          (item) => item.is_completed && !item.not_required,
-                        ).length;
+                        let openItems = 0;
+                        let completedItems = 0;
+                        for (const item of group.items) {
+                          if (!item.is_completed) openItems += 1;
+                          else if (!item.not_required) completedItems += 1;
+                        }
                         const groupIsActive = openItems > 0;
 
                         return (

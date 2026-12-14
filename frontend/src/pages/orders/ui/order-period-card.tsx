@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { CalendarRange, LoaderCircle } from "lucide-react";
 
 import { AdminSectionTitle } from "@/components/admin-page-patterns";
@@ -15,14 +15,20 @@ import { Input } from "@/components/ui/input";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { appDateKey, formatAppDate } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
-import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
 
 import { updateOrderCommercialBasis } from "../data/order-api";
+import { runWithFinally } from "../model/async-task";
 import {
   signedTermsChangeConfirmText,
   withSignedTermsConfirmation,
 } from "../model/client-signature";
 import { orderPeriodPastWarning } from "../model/order-date-warnings";
+
+const LeadConfirmDialog = lazy(() =>
+  import("@/pages/leads/ui/lead-confirm-dialog").then((module) => ({
+    default: module.LeadConfirmDialog,
+  })),
+);
 
 export function orderPeriodError(
   period: { date_from: string; date_to: string },
@@ -66,25 +72,34 @@ export function OrderPeriodCard({
     }
     setBusy(true);
     setError("");
-    try {
-      await withSignedTermsConfirmation(
-        (confirmSignatureReset) => updateOrderCommercialBasis(order.id, {
-          date_from: form.date_from,
-          date_to: form.date_to,
-          ...(confirmSignatureReset ? { confirm_signature_reset: true } : {}),
-        }),
-        (refusal) => new Promise<boolean>((resolve) => setSignedTermsAsk({
-          text: signedTermsChangeConfirmText(refusal, null),
-          resolve,
-        })),
-      );
-      setForm(null);
-      onSaved();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await withSignedTermsConfirmation(
+            (confirmSignatureReset) =>
+              updateOrderCommercialBasis(order.id, {
+                date_from: form.date_from,
+                date_to: form.date_to,
+                ...(confirmSignatureReset ? { confirm_signature_reset: true } : {}),
+              }),
+            (refusal) =>
+              new Promise<boolean>((resolve) =>
+                setSignedTermsAsk({
+                  text: signedTermsChangeConfirmText(refusal, null),
+                  resolve,
+                }),
+              ),
+          );
+          setForm(null);
+          onSaved();
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (
@@ -122,14 +137,14 @@ export function OrderPeriodCard({
           </Button>
         ) : null}
       </div>
-      <Dialog
-        open={form !== null}
-        onOpenChange={(open) => {
-          if (!open && !busy) setForm(null);
-        }}
-        dirty={!busy && form !== null && JSON.stringify(form) !== JSON.stringify(stored)}
-      >
-        {form ? (
+      {form ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !busy) setForm(null);
+          }}
+          dirty={!busy && (form.date_from !== stored.date_from || form.date_to !== stored.date_to)}
+        >
           <DialogContent className="sm:max-w-[480px]">
             <DialogHeader>
               <DialogTitle><SectionHeading icon={CalendarRange}>{tx("Период программы", "Programmzeitraum")}</SectionHeading></DialogTitle>
@@ -182,26 +197,30 @@ export function OrderPeriodCard({
                 </Button>
               </DialogFooter>
             </form>
-            <LeadConfirmDialog
-              open={Boolean(signedTermsAsk)}
-              testId="order-period-signed-terms-dialog"
-              title={tx("Изменить подписанные условия заказа?", "Unterschriebene Auftragsbedingungen ändern?")}
-              description={signedTermsAsk?.text}
-              confirmLabel={tx("Изменить, подпись сбросится", "Ändern, Unterschrift entfällt")}
-              cancelLabel={tx("Отмена", "Abbrechen")}
-              destructive
-              onConfirm={() => {
-                signedTermsAsk?.resolve(true);
-                setSignedTermsAsk(null);
-              }}
-              onCancel={() => {
-                signedTermsAsk?.resolve(false);
-                setSignedTermsAsk(null);
-              }}
-            />
+            {signedTermsAsk ? (
+              <Suspense fallback={null}>
+                <LeadConfirmDialog
+                  open
+                  testId="order-period-signed-terms-dialog"
+                  title={tx("Изменить подписанные условия заказа?", "Unterschriebene Auftragsbedingungen ändern?")}
+                  description={signedTermsAsk.text}
+                  confirmLabel={tx("Изменить, подпись сбросится", "Ändern, Unterschrift entfällt")}
+                  cancelLabel={tx("Отмена", "Abbrechen")}
+                  destructive
+                  onConfirm={() => {
+                    signedTermsAsk.resolve(true);
+                    setSignedTermsAsk(null);
+                  }}
+                  onCancel={() => {
+                    signedTermsAsk.resolve(false);
+                    setSignedTermsAsk(null);
+                  }}
+                />
+              </Suspense>
+            ) : null}
           </DialogContent>
-        ) : null}
-      </Dialog>
+        </Dialog>
+      ) : null}
     </section>
   );
 }

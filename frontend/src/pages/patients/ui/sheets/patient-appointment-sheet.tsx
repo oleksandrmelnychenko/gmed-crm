@@ -25,6 +25,7 @@ import { useProviderTaxonomyNodes } from "@/pages/providers/data/use-provider-ta
 import { doctorSpecialtyLabel, type SpecializationLabelLang } from "@/pages/providers/model/specialization-labels";
 import type { ProviderTaxonomyNode } from "@/pages/providers/model/types";
 import { ProviderSelectWithTaxonomyFilter } from "@/pages/providers/ui/provider-select-with-taxonomy-filter";
+import { runWithFinally } from "../../model/async-task";
 import { FormSection } from "../shared/patient-form-primitives";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
@@ -516,10 +517,19 @@ function PatientAppointmentSheetContent({
   const l = (key: string) => t.uiText[key] ?? key;
   const [form, setForm] = useState<FormState>(() => blankForm(defaultOrderId ?? ""));
   const [busy, setBusy] = useState(false);
-  const [orders, setOrders] = useState<PatientOrderOption[]>([]);
-  const [ordersLoading, setOrdersLoading] = useState(false);
-  const [providers, setProviders] = useState<ProviderSummary[]>([]);
-  const [providersLoading, setProvidersLoading] = useState(false);
+  const lookupsKey = open ? `${patientId}:${defaultOrderId ?? ""}` : "";
+  const [ordersState, setOrdersState] = useState<{
+    key: string;
+    rows: PatientOrderOption[];
+  }>({ key: "", rows: [] });
+  const [providersState, setProvidersState] = useState<{
+    key: string;
+    rows: ProviderSummary[];
+  }>({ key: "", rows: [] });
+  const orders = ordersState.rows;
+  const ordersLoading = Boolean(lookupsKey) && ordersState.key !== lookupsKey;
+  const providers = providersState.rows;
+  const providersLoading = Boolean(lookupsKey) && providersState.key !== lookupsKey;
   const taxonomyNodes = useProviderTaxonomyNodes();
   const [doctorOptionsState, setDoctorOptionsState] = useState<{
     providerId: string;
@@ -542,37 +552,35 @@ function PatientAppointmentSheetContent({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!lookupsKey) return;
 
     let active = true;
-    setProvidersLoading(true);
-    setOrdersLoading(true);
+    const controller = new AbortController();
+    const { signal } = controller;
     void apiFetch<ProviderSummary[]>("/providers", {
       cacheTtlMs: 60_000,
-      forceFresh: true,
+      signal,
     })
       .then((rows) => {
-        if (active) setProviders(rows);
+        if (active && !signal.aborted) setProvidersState({ key: lookupsKey, rows });
       })
       .catch(() => {
-        if (active) setProviders([]);
-      })
-      .finally(() => {
-        if (active) setProvidersLoading(false);
+        if (active && !signal.aborted) setProvidersState({ key: lookupsKey, rows: [] });
       });
 
     void apiFetch<PatientOrderOption[]>(`/orders?patient_id=${patientId}`, {
       forceFresh: true,
+      signal,
     })
       .then((rows) => {
-        if (!active) return;
+        if (!active || signal.aborted) return;
         const openOrders = (Array.isArray(rows) ? rows : []).filter(
           (order) =>
             order.status !== "cancelled" &&
             order.status !== "completed" &&
             order.intake_state !== "draft",
         );
-        setOrders(openOrders);
+        setOrdersState({ key: lookupsKey, rows: openOrders });
         if (!defaultOrderId && openOrders.length === 1) {
           setForm((current) =>
             current.orderId ? current : { ...current, orderId: openOrders[0].id },
@@ -580,16 +588,14 @@ function PatientAppointmentSheetContent({
         }
       })
       .catch(() => {
-        if (active) setOrders([]);
-      })
-      .finally(() => {
-        if (active) setOrdersLoading(false);
+        if (active && !signal.aborted) setOrdersState({ key: lookupsKey, rows: [] });
       });
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [defaultOrderId, open, patientId]);
+  }, [defaultOrderId, lookupsKey, patientId]);
 
   useEffect(() => {
     if (!form.providerId) return;
@@ -632,45 +638,51 @@ function PatientAppointmentSheetContent({
     }
     submitInFlightRef.current = true;
     setBusy(true);
-    try {
-      await apiFetch("/appointments", {
-        method: "POST",
-        body: JSON.stringify({
-          patient_id: patientId,
-          order_id: form.orderId || null,
-          provider_id: form.providerId || null,
-          doctor_id: form.doctorId || null,
-          owner_user_id: null,
-          interpreter_id: null,
-          appointment_type: form.appointmentType,
-          skip_medical_provider_binding:
-            form.appointmentType === "medical" &&
-            !form.providerId &&
-            form.skipMedicalProviderBinding,
-          care_path_kind:
-            form.appointmentType === "medical" ? form.carePathKind : "regular",
-          title: form.title.trim(),
-          date: form.date,
-          time_start: form.timeStart || null,
-          time_end: form.timeEnd || null,
-          location: form.location.trim() || null,
-          category: null,
-          notes: form.notes.trim() || null,
-          recurrence_frequency: null,
-          recurrence_interval: null,
-          recurrence_count: null,
-          recurrence_until: null,
-        }),
-      });
-      toast.success(l("patients_appointment_created"));
-      onOpenChange(false);
-      onSaved();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t.common_failed_create);
-    } finally {
-      submitInFlightRef.current = false;
-      setBusy(false);
-    }
+    const appointmentPayload = JSON.stringify({
+      patient_id: patientId,
+      order_id: form.orderId || null,
+      provider_id: form.providerId || null,
+      doctor_id: form.doctorId || null,
+      owner_user_id: null,
+      interpreter_id: null,
+      appointment_type: form.appointmentType,
+      skip_medical_provider_binding:
+        form.appointmentType === "medical" &&
+        !form.providerId &&
+        form.skipMedicalProviderBinding,
+      care_path_kind:
+        form.appointmentType === "medical" ? form.carePathKind : "regular",
+      title: form.title.trim(),
+      date: form.date,
+      time_start: form.timeStart || null,
+      time_end: form.timeEnd || null,
+      location: form.location.trim() || null,
+      category: null,
+      notes: form.notes.trim() || null,
+      recurrence_frequency: null,
+      recurrence_interval: null,
+      recurrence_count: null,
+      recurrence_until: null,
+    });
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch("/appointments", {
+            method: "POST",
+            body: appointmentPayload,
+          });
+          toast.success(l("patients_appointment_created"));
+          onOpenChange(false);
+          onSaved();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : t.common_failed_create);
+        }
+      },
+      () => {
+        submitInFlightRef.current = false;
+        setBusy(false);
+      },
+    );
   }
 
   return (

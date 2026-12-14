@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { ClipboardCheck, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,7 @@ import {
   type PatientRecommendation,
   type RecommendationLifecycleStatus,
 } from "@/pages/patients/data/patient-clinical";
+import { runWithFinally } from "../../../model/async-task";
 import { ClinicalRecordSource } from "../clinical-record-source";
 
 import {
@@ -39,6 +40,14 @@ const LazyRecommendationEditorDialog = lazy(async () => {
   const mod = await import("./recommendation-editor-dialog");
   return { default: mod.RecommendationEditorDialog };
 });
+
+const RECOMMENDATION_TYPE_MAP = new Map(
+  RECOMMENDATION_TYPE_OPTIONS.map((option) => [option.value, option] as const),
+);
+
+const LIFECYCLE_OPTION_MAP = new Map(
+  LIFECYCLE_OPTIONS.map((option) => [option.value, option] as const),
+);
 
 export function PatientRecommendationsSection({
   recommendations,
@@ -65,15 +74,24 @@ export function PatientRecommendationsSection({
     setEditing((current) => (current ? { ...current, ...patch } : current));
 
   const typeLabel = (value: string | null) => {
-    const option = RECOMMENDATION_TYPE_OPTIONS.find((o) => o.value === value);
+    if (!value) return null;
+    const option = RECOMMENDATION_TYPE_MAP.get(value);
     return option ? tx(option.ru, option.de) : null;
   };
-  const doctorOptions = deduplicateAllDoctorOptions(allDoctors);
+  const doctorOptions = useMemo(
+    () => deduplicateAllDoctorOptions(allDoctors),
+    [allDoctors],
+  );
+  const doctorById = useMemo(
+    () => new Map(doctorOptions.map((doctor) => [doctor.id, doctor] as const)),
+    [doctorOptions],
+  );
   const lifecycleLabel = (value: RecommendationLifecycleStatus) => {
-    const option = LIFECYCLE_OPTIONS.find((o) => o.value === value);
+    const option = LIFECYCLE_OPTION_MAP.get(value);
     return option ? tx(option.ru, option.de) : value;
   };
-  const doctorName = (rec: PatientRecommendation) => recommendationDoctorLabel(rec, doctorOptions, lang);
+  const doctorName = (rec: PatientRecommendation) =>
+    recommendationDoctorLabel(rec, doctorOptions, lang, doctorById);
   const validityLabel = (rec: PatientRecommendation) =>
     [rec.valid_from, rec.valid_to].some(Boolean)
       ? `${rec.valid_from ? formatAppDate(rec.valid_from) || rec.valid_from : "…"} – ${rec.valid_to ? formatAppDate(rec.valid_to) || rec.valid_to : "…"}`
@@ -85,110 +103,133 @@ export function PatientRecommendationsSection({
   async function submitDraft() {
     if (!editing || !isValid(editing)) return;
     setBusy(true);
-    try {
-      const payload = recommendationDraftPayload(editing);
-      if (editing.id) {
-        await updatePatientRecommendation(patientId, editing.id, payload);
-      } else {
-        await createPatientRecommendation(patientId, payload);
-      }
-      setEditing(null);
-      onReload();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const payload = recommendationDraftPayload(editing);
+          if (editing.id) {
+            await updatePatientRecommendation(patientId, editing.id, payload);
+          } else {
+            await createPatientRecommendation(patientId, payload);
+          }
+          setEditing(null);
+          onReload();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   async function removeRecommendation(rec: PatientRecommendation) {
     setBusy(true);
-    try {
-      await deletePatientRecommendation(patientId, rec.id);
-      onReload();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : tx("Не удалось удалить", "Löschen fehlgeschlagen"));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await deletePatientRecommendation(patientId, rec.id);
+          onReload();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : tx("Не удалось удалить", "Löschen fehlgeschlagen"));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
-  const activeRecs = recommendations.filter((rec) => rec.lifecycle_status !== "erfolg");
-  const doneRecs = recommendations.filter((rec) => rec.lifecycle_status === "erfolg");
+  const { activeRecs, doneRecs } = useMemo(() => {
+    const active: PatientRecommendation[] = [];
+    const done: PatientRecommendation[] = [];
+    for (const rec of recommendations) {
+      if (rec.lifecycle_status === "erfolg") done.push(rec);
+      else active.push(rec);
+    }
+    return { activeRecs: active, doneRecs: done };
+  }, [recommendations]);
 
-  const renderRow = (rec: PatientRecommendation, muted: boolean) => (
-    <div
-      key={rec.id}
-      className={cn(
-        "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg border border-border/40 bg-card px-3 py-2",
-        muted && "opacity-70",
-      )}
-    >
-      <div className="min-w-0 space-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <span className="min-w-0 max-w-full break-words text-sm font-medium text-foreground">{rec.title}</span>
-          {typeLabel(rec.recommendation_type) ? (
-            <Badge variant="outline" className="rounded-full text-[10px]">
-              {typeLabel(rec.recommendation_type)}
+  const renderRow = (rec: PatientRecommendation, muted: boolean) => {
+    const recTypeLabel = typeLabel(rec.recommendation_type);
+    const recValidityLabel = validityLabel(rec);
+    const recDueAtLabel = dueAtLabel(rec);
+    const recDoctorName = doctorName(rec);
+    return (
+      <div
+        key={rec.id}
+        className={cn(
+          "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg border border-border/40 bg-card px-3 py-2",
+          muted && "opacity-70",
+        )}
+      >
+        <div className="min-w-0 space-y-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="min-w-0 max-w-full break-words text-sm font-medium text-foreground">{rec.title}</span>
+            {recTypeLabel ? (
+              <Badge variant="outline" className="rounded-full text-[10px]">
+                {recTypeLabel}
+              </Badge>
+            ) : null}
+            <Badge variant="outline" className={cn("rounded-full text-[10px]", lifecycleBadgeClass(rec.lifecycle_status))}>
+              {lifecycleLabel(rec.lifecycle_status)}
             </Badge>
+            {rec.recommended_on ? (
+              <span className={datePillClass}>{formatAppDate(rec.recommended_on) || rec.recommended_on}</span>
+            ) : null}
+            {recValidityLabel ? (
+              <span className={periodPillClass}>
+                {tx("Период", "Zeitraum")}: {recValidityLabel}
+              </span>
+            ) : null}
+            {rec.reminder_at ? (
+              <span className={reminderPillClass}>
+                {tx("Дата напоминания", "Erinnerungsdatum")}: {formatAppDate(rec.reminder_at) || dateOnly(rec.reminder_at)}
+              </span>
+            ) : null}
+            {recDueAtLabel ? <span className={datePillClass}>{recDueAtLabel}</span> : null}
+          </div>
+          {rec.description ? (
+            <p className="min-w-0 max-w-full break-words text-[11px] text-muted-foreground">{rec.description}</p>
           ) : null}
-          <Badge variant="outline" className={cn("rounded-full text-[10px]", lifecycleBadgeClass(rec.lifecycle_status))}>
-            {lifecycleLabel(rec.lifecycle_status)}
-          </Badge>
-          {rec.recommended_on ? (
-            <span className={datePillClass}>{formatAppDate(rec.recommended_on) || rec.recommended_on}</span>
-          ) : null}
-          {validityLabel(rec) ? (
-            <span className={periodPillClass}>
-              {tx("Период", "Zeitraum")}: {validityLabel(rec)}
-            </span>
-          ) : null}
-          {rec.reminder_at ? (
-            <span className={reminderPillClass}>
-              {tx("Дата напоминания", "Erinnerungsdatum")}: {formatAppDate(rec.reminder_at) || dateOnly(rec.reminder_at)}
-            </span>
-          ) : null}
-          {dueAtLabel(rec) ? <span className={datePillClass}>{dueAtLabel(rec)}</span> : null}
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]">
+            {recDoctorName ? (
+              <span className="min-w-0 max-w-full break-words text-foreground">{recDoctorName}</span>
+            ) : null}
+          </div>
+          <ClinicalRecordSource item={rec} tx={tx} />
         </div>
-        {rec.description ? (
-          <p className="min-w-0 max-w-full break-words text-[11px] text-muted-foreground">{rec.description}</p>
+        {canManage ? (
+          <div className="flex shrink-0 gap-1">
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              className="size-7 rounded-md p-0"
+              aria-label={tx("Редактировать", "Bearbeiten")}
+              title={tx("Редактировать", "Bearbeiten")}
+              onClick={() => setEditing(recommendationToDraft(rec))}
+            >
+              <Pencil className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              className="size-7 rounded-md p-0 text-destructive"
+              aria-label={tx("Удалить", "Löschen")}
+              title={tx("Удалить", "Löschen")}
+              disabled={busy}
+              onClick={() => void removeRecommendation(rec)}
+            >
+              <Trash2 className="size-3.5" />
+            </Button>
+          </div>
         ) : null}
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]">
-          {doctorName(rec) ? (
-            <span className="min-w-0 max-w-full break-words text-foreground">{doctorName(rec)}</span>
-          ) : null}
-        </div>
-        <ClinicalRecordSource item={rec} tx={tx} />
       </div>
-      {canManage ? (
-        <div className="flex shrink-0 gap-1">
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            className="size-7 rounded-md p-0"
-            aria-label={tx("Редактировать", "Bearbeiten")}
-            title={tx("Редактировать", "Bearbeiten")}
-            onClick={() => setEditing(recommendationToDraft(rec))}
-          >
-            <Pencil className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            className="size-7 rounded-md p-0 text-destructive"
-            aria-label={tx("Удалить", "Löschen")}
-            title={tx("Удалить", "Löschen")}
-            disabled={busy}
-            onClick={() => void removeRecommendation(rec)}
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
-        </div>
-      ) : null}
-    </div>
-  );
+    );
+  };
 
   return (
     <section className="rounded-xl border border-border/70 bg-card">

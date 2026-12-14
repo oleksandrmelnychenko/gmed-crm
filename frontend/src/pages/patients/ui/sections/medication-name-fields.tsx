@@ -116,35 +116,37 @@ export function MedicationNameFields({ value, onChange, lang, inputClassName }: 
       setSearch(null);
       return;
     }
+    let result: Awaited<ReturnType<typeof fetchMedicationNames>>;
     try {
-      const result = await fetchMedicationNames(opposite, "", name, controller.signal);
-      if (!alive.current || controller.signal.aborted || revision.current !== currentRevision
-          || nameKey(latest.current[field] ?? "") !== key) return;
-      if (choosingLinkedName && result.items.some((item) => nameKey(item) === nameKey(link.value))) {
-        inferred.current = null;
-        anchor.current = null;
-        setSearch(null);
-        return;
-      }
-      const unique = uniqueMedicationCounterpart(result);
-      if (unique !== null) {
-        patchValues({ [opposite]: unique });
-        inferred.current = opposite;
-        committed.current[opposite] = nameKey(unique);
-        anchor.current = null;
-        setSearch(null);
-      } else if (result.items.length > 0 || result.has_more) {
-        patchValues({ [opposite]: "" });
-        delete committed.current[opposite];
-        inferred.current = null;
-        anchor.current = { field, value: name };
-        const nextSearch = { field: opposite, query: "", related: name };
-        setLookup({ key: JSON.stringify(nextSearch), result });
-        setSearch(nextSearch);
-        setFocusRequest({ field: opposite, revision: currentRevision });
-      }
+      result = await fetchMedicationNames(opposite, "", name, controller.signal);
     } catch {
       if (!controller.signal.aborted) delete committed.current[field];
+      return;
+    }
+    if (!alive.current || controller.signal.aborted || revision.current !== currentRevision
+        || nameKey(latest.current[field] ?? "") !== key) return;
+    if (choosingLinkedName && result.items.some((item) => nameKey(item) === nameKey(link.value))) {
+      inferred.current = null;
+      anchor.current = null;
+      setSearch(null);
+      return;
+    }
+    const unique = uniqueMedicationCounterpart(result);
+    if (unique !== null) {
+      patchValues({ [opposite]: unique });
+      inferred.current = opposite;
+      committed.current[opposite] = nameKey(unique);
+      anchor.current = null;
+      setSearch(null);
+    } else if (result.items.length > 0 || result.has_more) {
+      patchValues({ [opposite]: "" });
+      delete committed.current[opposite];
+      inferred.current = null;
+      anchor.current = { field, value: name };
+      const nextSearch = { field: opposite, query: "", related: name };
+      setLookup({ key: JSON.stringify(nextSearch), result });
+      setSearch(nextSearch);
+      setFocusRequest({ field: opposite, revision: currentRevision });
     }
   }
 

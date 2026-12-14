@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   Ban,
   CheckCircle2,
@@ -56,13 +56,19 @@ export type SupplierInvoiceMetrics = {
   liability: number;
 };
 
+const SERVICE_PREFIX_RE = /^(?:kostenübernahme|возмещение расходов)\s*[:–—-]?\s*/i;
+
 export function activeSupplierInvoiceTotals(invoices: readonly { status: string; amount_gross?: unknown }[]) {
-  const active = invoices.filter((invoice) => invoice.status !== "cancelled");
-  return {
-    total: active.length,
-    paid: active.filter((invoice) => invoice.status === "paid").length,
-    gross: active.reduce((sum, invoice) => sum + (numberFromUnknown(invoice.amount_gross) ?? 0), 0),
-  };
+  let total = 0;
+  let paid = 0;
+  let gross = 0;
+  for (const invoice of invoices) {
+    if (invoice.status === "cancelled") continue;
+    total += 1;
+    if (invoice.status === "paid") paid += 1;
+    gross += numberFromUnknown(invoice.amount_gross) ?? 0;
+  }
+  return { total, paid, gross };
 }
 
 export type SupplierInvoicesPanelLabels = {
@@ -91,7 +97,7 @@ export function distinctLinkedServiceLabel(
   const cleanProvider = providerName?.trim().toLowerCase();
   if (!cleanProvider) return cleanService;
   const normalizedService = cleanService
-    .replace(/^(?:kostenübernahme|возмещение расходов)\s*[:–—-]?\s*/i, "")
+    .replace(SERVICE_PREFIX_RE, "")
     .trim()
     .toLowerCase();
   if (
@@ -312,8 +318,12 @@ export function OrderSupplierInvoicesPanel({
   const de = lang === "de";
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [cancelTarget, setCancelTarget] = useState<ExternalInvoice | null>(null);
-  const serviceRequired = supplierInvoiceServiceRequired(leistungen);
-  const totals = activeSupplierInvoiceTotals(invoices);
+  const serviceRequired = useMemo(() => supplierInvoiceServiceRequired(leistungen), [leistungen]);
+  const totals = useMemo(() => activeSupplierInvoiceTotals(invoices), [invoices]);
+  const leistungenById = useMemo(
+    () => new Map(leistungen.map((leistung) => [leistung.id, leistung])),
+    [leistungen],
+  );
 
   const toggleExpanded = (invoiceId: string) => {
     setExpandedIds((current) => ({ ...current, [invoiceId]: !current[invoiceId] }));
@@ -427,9 +437,9 @@ export function OrderSupplierInvoicesPanel({
             const expanded = Boolean(expandedIds[invoice.id]);
             const invoiceUpdating = updatingId === invoice.id;
             const taxonomyLabel = providerTaxonomyText(invoice, lang);
-            const linkedService = leistungen.find(
-              (leistung) => leistung.id === invoice.order_leistung_id,
-            );
+            const linkedService = invoice.order_leistung_id
+              ? leistungenById.get(invoice.order_leistung_id)
+              : undefined;
             const normalizedLinkedService = linkedService
               ? normalizeLeistungDescription(linkedService.description)
               : null;
@@ -470,10 +480,11 @@ export function OrderSupplierInvoicesPanel({
               showDeliverButton ||
               showInlineServiceSelect;
 
-            const serviceOptions = supplierInvoiceServiceOptions(
-              leistungen,
-              invoice.order_leistung_id,
-            );
+            const needsServiceOptions =
+              canManage && (showInlineServiceSelect || expanded);
+            const serviceOptions = needsServiceOptions
+              ? supplierInvoiceServiceOptions(leistungen, invoice.order_leistung_id)
+              : [];
             const providerNode = invoice.provider_id ? (
               <StaffLink
                 to={`/providers/${invoice.provider_id}?return_to=/orders/${orderId}`}
@@ -487,35 +498,35 @@ export function OrderSupplierInvoicesPanel({
               </span>
             ) : null;
 
-            const metaParts: ReactNode[] = [];
-            if (providerNode) metaParts.push(providerNode);
-            if (taxonomyLabel) metaParts.push(<span key="tax">{taxonomyLabel}</span>);
+            const metaParts: Array<{ key: string; node: ReactNode }> = [];
+            if (providerNode) metaParts.push({ key: "provider", node: providerNode });
+            if (taxonomyLabel) metaParts.push({ key: "tax", node: <span>{taxonomyLabel}</span> });
             if (distinctService) {
-              metaParts.push(
-                <span key="svc" className="min-w-0 break-words">
-                  {distinctService}
-                </span>,
-              );
+              metaParts.push({
+                key: "svc",
+                node: <span className="min-w-0 break-words">{distinctService}</span>,
+              });
             }
             if (invoice.invoice_date) {
-              metaParts.push(
-                <span key="inv-date" className="tabular-nums">
-                  {formatDateLabel(invoice.invoice_date)}
-                </span>,
-              );
+              metaParts.push({
+                key: "inv-date",
+                node: <span className="tabular-nums">{formatDateLabel(invoice.invoice_date)}</span>,
+              });
             }
             if (invoice.due_date) {
-              metaParts.push(
-                <span
-                  key="due-date"
-                  className={cn(
-                    "tabular-nums",
-                    invoice.status === "overdue" && "font-medium text-destructive",
-                  )}
-                >
-                  {de ? "Fällig" : "до"} {formatDateLabel(invoice.due_date)}
-                </span>,
-              );
+              metaParts.push({
+                key: "due-date",
+                node: (
+                  <span
+                    className={cn(
+                      "tabular-nums",
+                      invoice.status === "overdue" && "font-medium text-destructive",
+                    )}
+                  >
+                    {de ? "Fällig" : "до"} {formatDateLabel(invoice.due_date)}
+                  </span>
+                ),
+              });
             }
 
             const renderServiceCombobox = (className: string) => (
@@ -549,7 +560,7 @@ export function OrderSupplierInvoicesPanel({
                 data-testid="external-invoice-row"
                 data-open={String(expanded)}
                 className={cn(
-                  "t-acc px-4 py-3 transition-colors hover:bg-muted/15",
+                  "t-acc px-4 py-3 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_88px] hover:bg-muted/15",
                   invoice.status === "cancelled" && "opacity-75",
                 )}
               >
@@ -597,13 +608,13 @@ export function OrderSupplierInvoicesPanel({
                     {metaParts.length > 0 ? (
                       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-5 text-muted-foreground">
                         {metaParts.map((part, partIndex) => (
-                          <span key={partIndex} className="inline-flex min-w-0 items-center gap-1.5">
+                          <span key={part.key} className="inline-flex min-w-0 items-center gap-1.5">
                             {partIndex > 0 ? (
                               <span aria-hidden="true" className="text-border">
                                 ·
                               </span>
                             ) : null}
-                            {part}
+                            {part.node}
                           </span>
                         ))}
                       </div>
@@ -886,19 +897,19 @@ export function OrderSupplierInvoicesPanel({
         </div>
       )}
 
-      <Dialog
-        open={cancelTarget !== null}
-        onOpenChange={(open) => (!open ? setCancelTarget(null) : undefined)}
-      >
-        <DialogContent className="sm:max-w-md" data-testid="external-invoice-cancel-dialog">
-          <DialogHeader>
-            <DialogTitle>
-              <SectionHeading icon={Ban}>
-                {de ? "Lieferantenrechnung stornieren?" : "Отменить счёт поставщика?"}
-              </SectionHeading>
-            </DialogTitle>
-          </DialogHeader>
-          {cancelTarget ? (
+      {cancelTarget !== null ? (
+        <Dialog
+          open
+          onOpenChange={(open) => (!open ? setCancelTarget(null) : undefined)}
+        >
+          <DialogContent className="sm:max-w-md" data-testid="external-invoice-cancel-dialog">
+            <DialogHeader>
+              <DialogTitle>
+                <SectionHeading icon={Ban}>
+                  {de ? "Lieferantenrechnung stornieren?" : "Отменить счёт поставщика?"}
+                </SectionHeading>
+              </DialogTitle>
+            </DialogHeader>
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs">
               <div className="min-w-0 space-y-0.5">
                 <div className="break-words font-mono font-medium text-foreground">
@@ -914,28 +925,27 @@ export function OrderSupplierInvoicesPanel({
                 {formatMoney(cancelTarget.amount_gross, cancelTarget.currency)}
               </div>
             </div>
-          ) : null}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setCancelTarget(null)}>
-              {de ? "Zurück" : "Назад"}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              data-testid="external-invoice-cancel-confirm"
-              onClick={() => {
-                if (!cancelTarget) return;
-                const invoiceId = cancelTarget.id;
-                setCancelTarget(null);
-                onUpdateStatus(invoiceId, "cancelled");
-              }}
-            >
-              <Ban className="size-4" />
-              {labels.cancel}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setCancelTarget(null)}>
+                {de ? "Zurück" : "Назад"}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                data-testid="external-invoice-cancel-confirm"
+                onClick={() => {
+                  const invoiceId = cancelTarget.id;
+                  setCancelTarget(null);
+                  onUpdateStatus(invoiceId, "cancelled");
+                }}
+              >
+                <Ban className="size-4" />
+                {labels.cancel}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </section>
   );
 }

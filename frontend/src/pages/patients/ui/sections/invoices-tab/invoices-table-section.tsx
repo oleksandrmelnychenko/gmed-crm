@@ -22,6 +22,21 @@ import {
 } from "./helpers";
 import { RowActionsMenu } from "./row-menus";
 
+function isPatientInvoiceOverdue(
+  invoice: InvoiceItem,
+  moneyValueNumber: (value?: string | null) => number,
+  todayKey: string,
+) {
+  return (
+    invoice.status === "overdue" ||
+    (invoice.status !== "draft" &&
+      invoice.status !== "cancelled" &&
+      Boolean(appDateKeyOf(invoice.due_date)) &&
+      moneyValueNumber(invoice.balance_due) > 0 &&
+      appDateKeyOf(invoice.due_date) < todayKey)
+  );
+}
+
 export function InvoicesTableSection({
   tabLoading,
   filteredInvoices,
@@ -53,13 +68,7 @@ export function InvoicesTableSection({
   onOpenInvoice: (invoiceId: string) => void;
   onManageInvoice: (invoice: InvoiceItem) => void;
 }) {
-  const invoiceIsOverdue = (invoice: InvoiceItem) =>
-    invoice.status === "overdue" ||
-    (invoice.status !== "draft" &&
-      invoice.status !== "cancelled" &&
-      Boolean(appDateKeyOf(invoice.due_date)) &&
-      moneyValueNumber(invoice.balance_due) > 0 &&
-      appDateKeyOf(invoice.due_date) < appDateKey());
+  const todayKey = appDateKey();
 
   const invoiceColumns = useMemo<ColumnDef<InvoiceItem>[]>(
     () => [
@@ -137,7 +146,9 @@ export function InvoicesTableSection({
           <span
             className={cn(
               "font-mono text-xs tabular-nums",
-              invoiceIsOverdue(invoice) ? "font-medium text-rose-600" : "text-foreground",
+              isPatientInvoiceOverdue(invoice, moneyValueNumber, todayKey)
+                ? "font-medium text-rose-600"
+                : "text-foreground",
             )}
           >
             {formatDate(invoice.due_date, commonNotSet)}
@@ -275,7 +286,7 @@ export function InvoicesTableSection({
         },
       },
     ],
-    [commonNotSet, formatDate, formatDateTime, formatMoney, invoiceTypeLabel, moneyValueNumber, statusColors, statusLabel, t],
+    [commonNotSet, formatDate, formatDateTime, formatMoney, invoiceTypeLabel, moneyValueNumber, statusColors, statusLabel, t, todayKey],
   );
 
   if (tabLoading) {

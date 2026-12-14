@@ -22,10 +22,8 @@ import type { PatientLabResult } from "../../../model/detail-resource-types";
 import {
   PatientLabCorrectionMetadata,
   PatientLabResultDeleteAction,
-  PatientLabResultDeleteSheet,
   PatientLabResultEditAction,
-  PatientLabResultEditSheet,
-} from "../../sheets/patient-lab-result-edit-sheet";
+} from "./lab-result-row-actions";
 import { ClinicalRecordSource } from "../clinical-record-source";
 import { LabResultsPdfAction } from "../lab-results-pdf-action";
 
@@ -45,6 +43,16 @@ import {
 const LazyPatientLabMergeSheet = lazy(async () => {
   const mod = await import("../../sheets/patient-lab-merge-sheet");
   return { default: mod.PatientLabMergeSheet };
+});
+
+const LazyPatientLabResultEditSheet = lazy(async () => {
+  const mod = await import("../../sheets/patient-lab-result-edit-sheet");
+  return { default: mod.PatientLabResultEditSheet };
+});
+
+const LazyPatientLabResultDeleteSheet = lazy(async () => {
+  const mod = await import("../../sheets/patient-lab-result-edit-sheet");
+  return { default: mod.PatientLabResultDeleteSheet };
 });
 
 function PatientLabHistoryTable({
@@ -195,19 +203,21 @@ function PatientLabHistoryTable({
         className="w-full min-w-0 shadow-none"
       />
 
-      <Dialog open={notePreview !== null} onOpenChange={(open) => !open && setNotePreview(null)}>
-        <DialogContent className="max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] overflow-y-auto sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle><SectionHeading icon={FlaskConical}>{tx("Примечание лаборатории", "Laborhinweis")}</SectionHeading></DialogTitle>
-            <DialogDescription>
-              {[notePreview?.analyte_name, notePreview?.reference_text].filter(Boolean).join(" · ")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="whitespace-pre-line rounded-xl border border-blue-100 bg-blue-50/60 p-4 text-sm leading-6 text-slate-700">
-            {notePreview?.interpretation_note}
-          </div>
-        </DialogContent>
-      </Dialog>
+      {notePreview ? (
+        <Dialog open onOpenChange={(open) => !open && setNotePreview(null)}>
+          <DialogContent className="max-h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] overflow-y-auto sm:max-w-xl">
+            <DialogHeader>
+              <DialogTitle><SectionHeading icon={FlaskConical}>{tx("Примечание лаборатории", "Laborhinweis")}</SectionHeading></DialogTitle>
+              <DialogDescription>
+                {[notePreview.analyte_name, notePreview.reference_text].filter(Boolean).join(" · ")}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="whitespace-pre-line rounded-xl border border-blue-100 bg-blue-50/60 p-4 text-sm leading-6 text-slate-700">
+              {notePreview.interpretation_note}
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </>
   );
 }
@@ -242,6 +252,7 @@ export function PatientLabHistorySection({
   const [labResultEditor, setLabResultEditor] = useState<PatientLabResult | null>(null);
   const [labResultDeleteTarget, setLabResultDeleteTarget] = useState<PatientLabResult | null>(null);
   const [labMergeOpen, setLabMergeOpen] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
   const filteredLabResults = useMemo(
     () => filterPatientLabResultsByPeriod(
@@ -371,11 +382,19 @@ export function PatientLabHistorySection({
           ) : null}
           {labResultGroups.map((group, groupIndex) => {
             const latest = group.rows[0];
+            const groupKey = group.name.toLocaleLowerCase();
+            const isOpen = openGroups[groupKey] ?? groupIndex === 0;
             return (
               <details
-                key={group.name.toLocaleLowerCase()}
-                open={groupIndex === 0}
-                className="group overflow-hidden rounded-lg border border-border/60 bg-card"
+                key={groupKey}
+                open={isOpen}
+                onToggle={(event) => {
+                  const nextOpen = event.currentTarget.open;
+                  setOpenGroups((current) =>
+                    current[groupKey] === nextOpen ? current : { ...current, [groupKey]: nextOpen },
+                  );
+                }}
+                className="group overflow-hidden rounded-lg border border-border/60 bg-card [content-visibility:auto] [contain-intrinsic-size:auto_76px]"
               >
                 <summary className="grid cursor-pointer list-none gap-2 px-3 py-2.5 sm:grid-cols-[minmax(220px,300px)_140px_minmax(0,1fr)_auto] sm:items-center [&::-webkit-details-marker]:hidden">
                   <div className="min-w-0">
@@ -408,16 +427,18 @@ export function PatientLabHistorySection({
                   <span aria-hidden className="text-xs text-muted-foreground transition-transform group-open:rotate-90">›</span>
                 </summary>
 
-                <div className="border-t border-border/50 bg-muted/40 p-1.5">
-                  <PatientLabHistoryTable
-                    rows={group.rows}
-                    storageKey={`patient-clinical:lab-history:${group.name.toLocaleLowerCase()}`}
-                    canManage={canManage}
-                    tx={tx}
-                    onEdit={setLabResultEditor}
-                    onDelete={setLabResultDeleteTarget}
-                  />
-                </div>
+                {isOpen ? (
+                  <div className="border-t border-border/50 bg-muted/40 p-1.5">
+                    <PatientLabHistoryTable
+                      rows={group.rows}
+                      storageKey={`patient-clinical:lab-history:${groupKey}`}
+                      canManage={canManage}
+                      tx={tx}
+                      onEdit={setLabResultEditor}
+                      onDelete={setLabResultDeleteTarget}
+                    />
+                  </div>
+                ) : null}
               </details>
             );
           })}
@@ -426,20 +447,24 @@ export function PatientLabHistorySection({
 
       {canManage ? (
         <>
-          <PatientLabResultEditSheet
-            patientId={patientId}
-            item={labResultEditor}
-            open={Boolean(labResultEditor)}
-            onOpenChange={(open) => {
-              if (!open) setLabResultEditor(null);
-            }}
-            onSaved={(updated) => {
-              onLabResultsChange((current) =>
-                current.map((item) => (item.id === updated.id ? updated : item)),
-              );
-              setLabResultEditor(null);
-            }}
-          />
+          {labResultEditor ? (
+            <Suspense fallback={null}>
+              <LazyPatientLabResultEditSheet
+                patientId={patientId}
+                item={labResultEditor}
+                open
+                onOpenChange={(open) => {
+                  if (!open) setLabResultEditor(null);
+                }}
+                onSaved={(updated) => {
+                  onLabResultsChange((current) =>
+                    current.map((item) => (item.id === updated.id ? updated : item)),
+                  );
+                  setLabResultEditor(null);
+                }}
+              />
+            </Suspense>
+          ) : null}
           {labMergeOpen ? (
             <Suspense fallback={null}>
               <LazyPatientLabMergeSheet
@@ -451,18 +476,22 @@ export function PatientLabHistorySection({
               />
             </Suspense>
           ) : null}
-          <PatientLabResultDeleteSheet
-            patientId={patientId}
-            item={labResultDeleteTarget}
-            open={Boolean(labResultDeleteTarget)}
-            onOpenChange={(open) => {
-              if (!open) setLabResultDeleteTarget(null);
-            }}
-            onDeleted={(labResultId) => {
-              onLabResultsChange((current) => current.filter((item) => item.id !== labResultId));
-              setLabResultDeleteTarget(null);
-            }}
-          />
+          {labResultDeleteTarget ? (
+            <Suspense fallback={null}>
+              <LazyPatientLabResultDeleteSheet
+                patientId={patientId}
+                item={labResultDeleteTarget}
+                open
+                onOpenChange={(open) => {
+                  if (!open) setLabResultDeleteTarget(null);
+                }}
+                onDeleted={(labResultId) => {
+                  onLabResultsChange((current) => current.filter((item) => item.id !== labResultId));
+                  setLabResultDeleteTarget(null);
+                }}
+              />
+            </Suspense>
+          ) : null}
         </>
       ) : null}
     </>

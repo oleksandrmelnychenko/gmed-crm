@@ -5,7 +5,9 @@ import { apiFetch } from "@/lib/api";
 import {
   deliverOrderLeistung,
   fetchOrderOpenConciergeServices,
+  fetchOrderWorkflowChecklist,
   fetchOrderWorkspace,
+  fetchPatientAssignments,
   normalizeOrderAmendment,
   orderGroupCandidates,
   normalizeOrderGroup,
@@ -44,6 +46,62 @@ describe("fetchOrderWorkspace", () => {
     expect(workspace.workflow).toBeNull();
     expect(workspace.assignments).toEqual([]);
     expect(workspace.detail.id).toBe("order-1");
+  });
+
+  it("defers workflow checklist and assignments when opted out for inactive sections", async () => {
+    const workspace = await fetchOrderWorkspace("order-1", {
+      includeWorkflow: false,
+      includeAssignments: false,
+    });
+    const paths = apiFetchMock.mock.calls.map(([path]) => path);
+    expect(paths).toContain("/orders/order-1");
+    expect(paths).toContain("/documents?order_id=order-1");
+    expect(paths).not.toContain("/orders/order-1/workflow-checklist");
+    expect(paths).not.toContain("/patients/patient-1/assignments");
+    expect(workspace.workflow).toBeNull();
+    expect(workspace.assignments).toEqual([]);
+  });
+
+  it("starts assignments in parallel with detail when knownPatientId is provided", async () => {
+    let resolveDetail!: (value: unknown) => void;
+    const detailPromise = new Promise((resolve) => {
+      resolveDetail = resolve;
+    });
+    apiFetchMock.mockImplementation((path: string) => {
+      if (path === "/orders/order-1") return detailPromise;
+      if (path.endsWith("/workflow-checklist")) return Promise.resolve({ items: [] });
+      return Promise.resolve([]);
+    });
+
+    const workspacePromise = fetchOrderWorkspace("order-1", {
+      knownPatientId: "patient-1",
+    });
+
+    // Assignments must already be requested before /orders/order-1 resolves (no waterfall).
+    const requestedBeforeDetail = apiFetchMock.mock.calls.map(([path]) => path);
+    expect(requestedBeforeDetail).toContain("/orders/order-1");
+    expect(requestedBeforeDetail).toContain("/documents?order_id=order-1");
+    expect(requestedBeforeDetail).toContain("/orders/order-1/workflow-checklist");
+    expect(requestedBeforeDetail).toContain("/patients/patient-1/assignments");
+
+    resolveDetail({ id: "order-1", patient_id: "patient-1" });
+    const workspace = await workspacePromise;
+    expect(workspace.detail.id).toBe("order-1");
+    expect(
+      apiFetchMock.mock.calls.filter(([path]) => path === "/patients/patient-1/assignments"),
+    ).toHaveLength(1);
+  });
+
+  it("supports standalone workflow checklist and assignment fetches with AbortSignal", async () => {
+    const controller = new AbortController();
+    await fetchOrderWorkflowChecklist("order-1", controller.signal);
+    await fetchPatientAssignments("patient-1", controller.signal);
+    expect(apiFetchMock).toHaveBeenCalledWith("/orders/order-1/workflow-checklist", {
+      signal: controller.signal,
+    });
+    expect(apiFetchMock).toHaveBeenCalledWith("/patients/patient-1/assignments", {
+      signal: controller.signal,
+    });
   });
 });
 

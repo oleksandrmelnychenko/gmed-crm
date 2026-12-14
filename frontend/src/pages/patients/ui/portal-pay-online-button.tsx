@@ -8,15 +8,13 @@ import { cn } from "@/lib/utils";
 import { startPortalMolliePayment } from "@/pages/patients/data/portal-api";
 import type { PortalInvoiceItem } from "@/pages/patients/model/portal-shared";
 
-export function PortalPayOnlineButton({
-  invoice,
-  className,
-  size = "sm",
-}: {
+export function PortalPayOnlineButton(props: {
   invoice: Pick<PortalInvoiceItem, "id" | "online_payment_available">;
   className?: string;
   size?: "sm" | "default";
 }) {
+  const { invoice, className } = props;
+  const size = props.size ?? "sm";
   const { lang } = useLang();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);

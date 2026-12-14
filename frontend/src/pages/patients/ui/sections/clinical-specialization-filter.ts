@@ -64,6 +64,14 @@ export function filterClinicalRecords<T extends SpecializedClinicalRecord>(
   );
 }
 
+function hasClinicalSpecializationId(
+  record: SpecializedClinicalRecord,
+  specializationId: string,
+): boolean {
+  if (record.specialization_ids?.some((id) => id === specializationId)) return true;
+  return record.specializations?.some((item) => item.id === specializationId) ?? false;
+}
+
 export function filterClinicalDiagnosisTree(
   diagnoses: ClinicalDiagnosis[],
   specializationId: string | null,
@@ -77,7 +85,7 @@ export function filterClinicalDiagnosisTree(
   );
   const included = new Set<string>();
   for (const item of diagnoses) {
-    if (!clinicalRecordSpecializationIds(item).includes(specializationId)) continue;
+    if (!hasClinicalSpecializationId(item, specializationId)) continue;
     let current: ClinicalDiagnosis | undefined = item;
     while (current) {
       const key = keyOf(current);

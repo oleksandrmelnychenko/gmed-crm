@@ -96,17 +96,35 @@ export function usePatientsListViewState() {
   const [filters, setFiltersState] = useState<PatientFilters>(() =>
     resolveInitialPatientFilters(searchParams, persistedFilters),
   );
+  const filtersRef = useRef(filters);
+  const persistedRef = useRef(persistedFilters);
+  useEffect(() => {
+    filtersRef.current = filters;
+  }, [filters]);
+  useEffect(() => {
+    persistedRef.current = persistedFilters;
+  }, [persistedFilters]);
   const setFilters: typeof setFiltersState = useCallback(
     (value) => {
-      setFiltersState((prev) => {
-        const next = typeof value === "function" ? (value as (p: PatientFilters) => PatientFilters)(prev) : value;
-        setPersistedFilters({
+      const next =
+        typeof value === "function"
+          ? (value as (p: PatientFilters) => PatientFilters)(filtersRef.current)
+          : value;
+      filtersRef.current = next;
+      setFiltersState(next);
+      if (
+        next.activeOnly !== persistedRef.current.activeOnly ||
+        next.providerId !== persistedRef.current.providerId ||
+        next.doctorId !== persistedRef.current.doctorId
+      ) {
+        const nextPersisted: PersistedPatientFilters = {
           activeOnly: next.activeOnly,
           providerId: next.providerId,
           doctorId: next.doctorId,
-        });
-        return next;
-      });
+        };
+        persistedRef.current = nextPersisted;
+        setPersistedFilters(nextPersisted);
+      }
     },
     [setPersistedFilters],
   );
@@ -163,17 +181,20 @@ export function usePatientsListViewState() {
     if (accessParam) {
       restoredFiltersSynced.current = true;
       const number = searchParams.get("q") ?? "";
-      setFiltersState({
-        ...DEFAULT_FILTERS,
-        search: number,
-        activeOnly: "",
-        providerId: "",
-        doctorId: "",
-        insuranceProvider: "",
+      const nextParams = buildPatientAccessSearchParams(searchParams);
+      startFilterTransition(() => {
+        setFiltersState({
+          ...DEFAULT_FILTERS,
+          search: number,
+          activeOnly: "",
+          providerId: "",
+          doctorId: "",
+          insuranceProvider: "",
+        });
+        setFilterPredicatesState([]);
+        setAccessTarget((current) => ({ id: accessParam, seq: (current?.seq ?? 0) + 1 }));
       });
-      setFilterPredicatesState([]);
-      setAccessTarget((current) => ({ id: accessParam, seq: (current?.seq ?? 0) + 1 }));
-      setSearchParams(buildPatientAccessSearchParams(searchParams), { replace: true });
+      setSearchParams(nextParams, { replace: true });
       return;
     }
     if (restoredFiltersSynced.current) return;

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { ClipboardCheck, Gauge, LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import { berlinLocalInputToIso, isoToBerlinLocalInput } from "@/lib/app-time-zon
 import { formatUnknownValue, useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { PatientRiskScore } from "@/pages/patients/model/detail-resource-types";
+import { runWithFinally } from "../../model/async-task";
 import { PatientFormSection as FormSection } from "../shared/patient-form-primitives";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
@@ -111,7 +112,22 @@ function formFromScore(score: PatientRiskScore | null | undefined): FormState {
 
 const riskScoreTextareaClassName = cn(textareaClass, "min-h-[96px]");
 
-export function PatientRiskScoreSheet({
+export function PatientRiskScoreSheet(props: {
+  patientId: string;
+  initialScore?: PatientRiskScore | null;
+  open: boolean;
+  onOpenChange: (value: boolean) => void;
+  onSaved: () => void;
+}) {
+  return (
+    <PatientRiskScoreSheetContent
+      key={`${props.patientId}:${props.open ? "open" : "closed"}:${props.initialScore?.id ?? "new"}:${props.initialScore?.computed_at ?? ""}`}
+      {...props}
+    />
+  );
+}
+
+function PatientRiskScoreSheetContent({
   patientId,
   initialScore,
   open,
@@ -126,12 +142,10 @@ export function PatientRiskScoreSheet({
 }) {
   const { lang, t } = useLang();
   const l = (key: string) => t.uiText[key] ?? key;
-  const [form, setForm] = useState<FormState>(blankForm);
+  const [form, setForm] = useState<FormState>(() =>
+    open ? formFromScore(initialScore) : blankForm(),
+  );
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    setForm(open ? formFromScore(initialScore) : blankForm());
-  }, [initialScore, open]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -150,31 +164,37 @@ export function PatientRiskScoreSheet({
       toast.error(l("patients_score_value_exceeds_scale_max"));
       return;
     }
+    const endpoint = initialScore?.id
+      ? `/patients/${patientId}/risk-scores/${initialScore.id}/update`
+      : `/patients/${patientId}/risk-scores`;
+    const riskScoreBody = JSON.stringify({
+      computed_at: computedAt,
+      score_type: form.scoreType,
+      score_value: scoreValue,
+      scale_max: scaleMax,
+      interpretation: form.interpretation.trim() || null,
+      source: form.source.trim() || null,
+      inputs: initialScore?.inputs ?? null,
+    });
     setBusy(true);
-    try {
-      const endpoint = initialScore?.id
-        ? `/patients/${patientId}/risk-scores/${initialScore.id}/update`
-        : `/patients/${patientId}/risk-scores`;
-      await apiFetch(endpoint, {
-        method: "POST",
-        body: JSON.stringify({
-          computed_at: computedAt,
-          score_type: form.scoreType,
-          score_value: scoreValue,
-          scale_max: scaleMax,
-          interpretation: form.interpretation.trim() || null,
-          source: form.source.trim() || null,
-          inputs: initialScore?.inputs ?? null,
-        }),
-      });
-      toast.success(l("patients_risk_score_saved"));
-      onOpenChange(false);
-      onSaved();
-    } catch (error) {
-      toast.error(riskScoreErrorMessage(error, l, t.common_failed_create));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(endpoint, {
+            method: "POST",
+            body: riskScoreBody,
+          });
+          toast.success(l("patients_risk_score_saved"));
+          onOpenChange(false);
+          onSaved();
+        } catch (error) {
+          toast.error(riskScoreErrorMessage(error, l, t.common_failed_create));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

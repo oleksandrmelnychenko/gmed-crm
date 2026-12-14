@@ -15,6 +15,7 @@ import { appDateKey } from "@/lib/app-time-zone";
 import { uiText, useLang } from "@/lib/i18n";
 
 import { createPatient } from "../../data/patient-mutations";
+import { runWithFinally } from "../../model/async-task";
 import {
   blankPatientForm,
   computeAge,
@@ -158,72 +159,79 @@ function CreatePatientSheet({
       error: "",
     });
 
-    try {
-      const age = computeAge(form.birthDate);
-      const isMinor = age !== null && age < 18;
-      const contactPayload = patientContactFormsToPayload(form.contacts);
-      const trustedContacts = patientTrustedContactsToPayload(
-        withMinorGuardianRelations(form.trustedContacts, isMinor),
-      );
-      const primaryTrustedContact = trustedContacts[0];
-      const patientRelations = trustedContacts.map((contact) => ({
-        related_patient_id: contact.relatedPatientId,
-        related_name: contact.name,
-        email: toOptional(contact.email),
-        relation_type: contact.relation,
-        is_emergency_contact: true,
-        phone: toOptional(contact.phone),
-        notes: toOptional(contact.notes),
-        ...patientTrustedContactIdentityPayload(contact),
-      }));
-      const citizenships = normalizeCitizenships(form.citizenships);
-      const created = await createPatient({
-        title: toOptional(form.title),
-        first_name: form.firstName.trim(),
-        last_name: form.lastName.trim(),
-        birth_date: form.birthDate,
-        gender: form.gender,
-        nationality: citizenships[0] ?? toOptional(form.nationality),
-        citizenships,
-        residence_country: toOptional(form.residenceCountry),
-        languages: parseLanguages(form.languages),
-        functional_labels: parseFunctionalLabels(form.functionalLabels),
-        phone_primary: toOptional(contactPayload.phonePrimary),
-        phone_secondary: toOptional(contactPayload.phoneSecondary),
-        email: toOptional(contactPayload.email),
-        contacts: contactPayload.contacts,
-        address_supplement: toOptional(form.addressSupplement),
-        address_street: toOptional(form.addressStreet),
-        address_city: toOptional(form.addressCity),
-        address_zip: toOptional(form.addressZip),
-        address_country: toOptional(form.addressCountry),
-        insurance_provider: toOptional(form.insuranceProvider),
-        insurance_number: toOptional(form.insuranceNumber),
-        insurance_type: toOptional(form.insuranceType),
-        emergency_contact_name: toOptional(primaryTrustedContact?.name ?? ""),
-        emergency_contact_phone: toOptional(primaryTrustedContact?.phone ?? ""),
-        emergency_contact_relation: toOptional(primaryTrustedContact?.relation ?? ""),
-        patient_relations: patientRelations,
-        notes: toOptional(form.notes),
-        check_duplicates: duplicates.length === 0,
-      });
-      onOpenChange(false);
-      onCreated(created.id);
-    } catch (submitError) {
-      const named = possibleDuplicatePatients(submitError);
-      if (named?.length) {
-        dispatchSheetState({ duplicates: named, error: "" });
-        return;
-      }
-      dispatchSheetState({
-        error:
-          submitError instanceof Error
-            ? submitError.message
-            : dictionary.common_failed_create,
-      });
-    } finally {
-      dispatchSheetState({ busy: false });
-    }
+    const age = computeAge(form.birthDate);
+    const isMinor = age !== null && age < 18;
+    const contactPayload = patientContactFormsToPayload(form.contacts);
+    const trustedContacts = patientTrustedContactsToPayload(
+      withMinorGuardianRelations(form.trustedContacts, isMinor),
+    );
+    const primaryTrustedContact = trustedContacts[0];
+    const patientRelations = trustedContacts.map((contact) => ({
+      related_patient_id: contact.relatedPatientId,
+      related_name: contact.name,
+      email: toOptional(contact.email),
+      relation_type: contact.relation,
+      is_emergency_contact: true,
+      phone: toOptional(contact.phone),
+      notes: toOptional(contact.notes),
+      ...patientTrustedContactIdentityPayload(contact),
+    }));
+    const citizenships = normalizeCitizenships(form.citizenships);
+    const createPayload = {
+      title: toOptional(form.title),
+      first_name: form.firstName.trim(),
+      last_name: form.lastName.trim(),
+      birth_date: form.birthDate,
+      gender: form.gender,
+      nationality: citizenships[0] ?? toOptional(form.nationality),
+      citizenships,
+      residence_country: toOptional(form.residenceCountry),
+      languages: parseLanguages(form.languages),
+      functional_labels: parseFunctionalLabels(form.functionalLabels),
+      phone_primary: toOptional(contactPayload.phonePrimary),
+      phone_secondary: toOptional(contactPayload.phoneSecondary),
+      email: toOptional(contactPayload.email),
+      contacts: contactPayload.contacts,
+      address_supplement: toOptional(form.addressSupplement),
+      address_street: toOptional(form.addressStreet),
+      address_city: toOptional(form.addressCity),
+      address_zip: toOptional(form.addressZip),
+      address_country: toOptional(form.addressCountry),
+      insurance_provider: toOptional(form.insuranceProvider),
+      insurance_number: toOptional(form.insuranceNumber),
+      insurance_type: toOptional(form.insuranceType),
+      emergency_contact_name: toOptional(primaryTrustedContact?.name ?? ""),
+      emergency_contact_phone: toOptional(primaryTrustedContact?.phone ?? ""),
+      emergency_contact_relation: toOptional(primaryTrustedContact?.relation ?? ""),
+      patient_relations: patientRelations,
+      notes: toOptional(form.notes),
+      check_duplicates: duplicates.length === 0,
+    };
+
+    await runWithFinally(
+      async () => {
+        try {
+          const created = await createPatient(createPayload);
+          onOpenChange(false);
+          onCreated(created.id);
+        } catch (submitError) {
+          const named = possibleDuplicatePatients(submitError);
+          if (named?.length) {
+            dispatchSheetState({ duplicates: named, error: "" });
+            return;
+          }
+          dispatchSheetState({
+            error:
+              submitError instanceof Error
+                ? submitError.message
+                : dictionary.common_failed_create,
+          });
+        }
+      },
+      () => {
+        dispatchSheetState({ busy: false });
+      },
+    );
   }
 
   return (

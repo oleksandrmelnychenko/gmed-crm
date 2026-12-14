@@ -130,6 +130,8 @@ export function OrderConciergeServiceRow({
   );
 }
 
+const EMPTY_CONCIERGE_SERVICES: OrderConciergeService[] = [];
+
 export function OrderConciergeServicesList({
   orderId,
   patientId,
@@ -142,46 +144,62 @@ export function OrderConciergeServicesList({
   reloadNonce?: number;
 }) {
   const copy = COPY[lang === "de" ? "de" : "ru"];
-  const [services, setServices] = useState<OrderConciergeService[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const scopeKey = `${orderId}:${patientId ?? ""}`;
+  const [loadState, setLoadState] = useState<{
+    key: string;
+    items: OrderConciergeService[];
+    failed: boolean;
+  } | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    if (!patientId) {
-      setServices([]);
-      return () => {
-        cancelled = true;
-      };
-    }
-    setFailed(false);
+    if (!patientId) return;
+    const controller = new AbortController();
     apiFetch<OrderConciergeService[]>(
       `/concierge-services?patient_id=${encodeURIComponent(patientId)}`,
-      { forceFresh: reloadNonce > 0 },
+      { forceFresh: reloadNonce > 0, signal: controller.signal },
     )
       .then((rows) => {
-        if (!cancelled) setServices(orderConciergeServices(Array.isArray(rows) ? rows : [], orderId));
+        if (!controller.signal.aborted) {
+          setLoadState({
+            key: scopeKey,
+            items: orderConciergeServices(Array.isArray(rows) ? rows : [], orderId),
+            failed: false,
+          });
+        }
       })
       .catch(() => {
-        if (!cancelled) {
-          setServices([]);
-          setFailed(true);
+        if (!controller.signal.aborted) {
+          setLoadState({ key: scopeKey, items: [], failed: true });
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [orderId, patientId, reloadNonce]);
+  }, [orderId, patientId, reloadNonce, scopeKey]);
+
+  const services = !patientId
+    ? EMPTY_CONCIERGE_SERVICES
+    : loadState?.key === scopeKey
+      ? loadState.items
+      : null;
+  const failed = Boolean(patientId && loadState?.key === scopeKey && loadState.failed);
 
   if (services === null || failed) return null;
-  const active = services.filter((service) => service.status !== "cancelled");
+  let activeCount = 0;
+  let securedCount = 0;
+  for (const service of services) {
+    if (service.status === "cancelled") continue;
+    activeCount += 1;
+    if (isSecuredConciergeService(service)) securedCount += 1;
+  }
 
   return (
     <div className="md:col-span-2" data-testid="order-concierge-services">
       <div className="flex flex-wrap items-baseline justify-between gap-2 py-2">
         <span className="text-sm text-muted-foreground">{copy.title}</span>
-        {active.length > 0 ? (
+        {activeCount > 0 ? (
           <span className="text-sm font-semibold text-foreground">
-            {copy.confirmed(active.filter(isSecuredConciergeService).length, active.length)}
+            {copy.confirmed(securedCount, activeCount)}
           </span>
         ) : null}
       </div>

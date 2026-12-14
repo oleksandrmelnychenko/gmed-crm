@@ -1,5 +1,4 @@
-import { RepeatIntakePicker } from "./repeat-intake-picker";
-import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
+import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import {
   AlertTriangle,
@@ -29,7 +28,6 @@ import {
 } from "../../model/patient-navigation";
 import { PatientHubSubNav } from "./patient-hub-subnav";
 import { PatientPortalHeaderActions } from "./patient-portal-header-actions";
-import { PatientOperationalSpotlight } from "../sections/patient-operational-spotlight";
 import {
   canCompletePatientChecklistItem,
   PATIENT_LABEL_FORMAT_OPTIONS,
@@ -60,36 +58,60 @@ import {
   createClinicalDocumentImport,
   fetchClinicalDocumentImports,
   type ClinicalDocumentImport,
-  type ClinicalDocumentImportSummary,
 } from "../../data/clinical-document-import";
 import {
   functionalLabelChipClass,
   humanizeFunctionalLabel,
 } from "../shared/patient-form-primitives";
-import { PatientOverviewCard } from "../sections/patient-overview-card";
-import { CustomFieldsSection } from "@/components/custom-fields/custom-fields-section";
 import { PatientClinicalDocumentActions } from "../sections/patient-clinical-document-actions";
 import type { ProfileEditorFocus } from "../../model/profile-validation";
 import type { DocumentUploadFormState } from "../../model/sheet-forms";
 
-const loadPatientProfileTab = () => import("../sections/patient-profile-section");
-const loadPatientCuratorsTab = () => import("../sections/patient-curators-tab");
-const loadPatientRelationsTab = () => import("../sections/patient-relations-tab");
-const loadPatientOrdersTab = () => import("../sections/patient-orders-tab");
-const loadPatientAppointmentsTab = () => import("../sections/patient-appointments-tab");
-const loadPatientClinicalTab = () => import("../sections/patient-clinical-tab");
-const loadPatientMedicationAiTab = () => import("../sections/patient-medication-ai-tab");
-const loadPatientDocumentsTab = () => import("../sections/patient-documents-tab");
-const loadPatientContractsTab = () => import("../sections/patient-contracts-tab");
-const loadPatientInvoicesTab = () => import("../sections/patient-invoices-tab");
-const loadPatientFinanceTab = () => import("../sections/patient-finance-tab");
-const loadPatientBillingTab = () => import("../sections/patient-billing-tab");
-const loadPatientWorkflowTab = () => import("../sections/patient-workflow-section");
-const loadPatientTimelineTab = () => import("../sections/patient-timeline-section");
-const loadLeadWizard = () => import("@/pages/leads/ui/lead-wizard");
+import {
+  loadCustomFieldsSection,
+  loadLeadWizard,
+  loadPatientAppointmentsTab,
+  loadPatientBillingTab,
+  loadPatientClinicalTab,
+  loadPatientContractsTab,
+  loadPatientCuratorsTab,
+  loadPatientDocumentsTab,
+  loadPatientFinanceTab,
+  loadPatientInvoicesTab,
+  loadPatientMedicationAiTab,
+  loadPatientOperationalSpotlight,
+  loadPatientOrdersTab,
+  loadPatientOverviewCard,
+  loadPatientProfileTab,
+  loadPatientRelationsTab,
+  loadPatientTimelineTab,
+  loadPatientWorkflowTab,
+  loadRepeatIntakePicker,
+  preloadPatientWorkspaceTab,
+} from "./patient-workspace-tab-loaders";
 const LazyPatientOrderCreateSheet = lazy(async () => {
   const mod = await import("../sheets/patient-order-create-sheet");
   return { default: mod.PatientOrderCreateSheet };
+});
+
+const LazyPatientOperationalSpotlight = lazy(async () => {
+  const mod = await loadPatientOperationalSpotlight();
+  return { default: mod.PatientOperationalSpotlight };
+});
+
+const LazyPatientOverviewCard = lazy(async () => {
+  const mod = await loadPatientOverviewCard();
+  return { default: mod.PatientOverviewCard };
+});
+
+const LazyCustomFieldsSection = lazy(async () => {
+  const mod = await loadCustomFieldsSection();
+  return { default: mod.CustomFieldsSection };
+});
+
+const LazyRepeatIntakePicker = lazy(async () => {
+  const mod = await loadRepeatIntakePicker();
+  return { default: mod.RepeatIntakePicker };
 });
 
 const LazyPatientProfileTab = lazy(async () => {
@@ -166,55 +188,6 @@ const LazyLeadWizard = lazy(async () => {
   const mod = await loadLeadWizard();
   return { default: mod.LeadWizard };
 });
-
-function preloadPatientWorkspaceTab(tab: string) {
-  switch (tab) {
-    case "profile":
-      void loadPatientProfileTab();
-      break;
-    case "curators":
-      void loadPatientCuratorsTab();
-      break;
-    case "relations":
-      void loadPatientRelationsTab();
-      break;
-    case "orders":
-      void loadPatientOrdersTab();
-      break;
-    case "appointments":
-      void loadPatientAppointmentsTab();
-      break;
-    case "clinical":
-      void loadPatientClinicalTab();
-      break;
-    case "medication-ai":
-      void loadPatientMedicationAiTab();
-      break;
-    case "documents":
-      void loadPatientDocumentsTab();
-      break;
-    case "contracts":
-      void loadPatientContractsTab();
-      break;
-    case "invoices":
-      void loadPatientInvoicesTab();
-      break;
-    case "finance":
-      void loadPatientFinanceTab();
-      break;
-    case "billing":
-      void loadPatientBillingTab();
-      break;
-    case "workflow":
-      void loadPatientWorkflowTab();
-      break;
-    case "timeline":
-      void loadPatientTimelineTab();
-      break;
-    default:
-      break;
-  }
-}
 
 type LocalizeFn = (key: string) => string;
 type DateFormatter = (value?: string | null, fallback?: string) => string;
@@ -360,6 +333,7 @@ type PatientDetailWorkspaceContentProps = {
   onOpenPatient: (patientId: string) => void;
   onOpenProfileEditor: (focus?: ProfileEditorFocus) => void;
   onOpenUpload: (initialForm?: DocumentUploadFormState) => void;
+  onPreloadOverlayLayers?: () => void;
   onPrintPatientLabel: (format: PatientLabelFormatId) => void;
   onResetDocumentFilters: () => void;
   onResetTimelineFilters: () => void;
@@ -423,6 +397,362 @@ type PatientDetailWorkspaceContentProps = {
   workspaceTabs: WorkspaceTab[];
 };
 
+const ACTIVE_CLINICAL_IMPORT_POLL_STATUSES = new Set([
+  "queued",
+  "processing",
+  "applying",
+]);
+const ATTENTION_CLINICAL_IMPORT_STATUSES = new Set([
+  "queued",
+  "processing",
+  "review_required",
+  "applying",
+]);
+const FINANCE_BALANCE_TABS = new Set(["finance", "invoices", "billing"]);
+
+type PatientHeaderAccountBalanceProps = {
+  patientId: string | undefined;
+  activeTab: string;
+  accountRevision: number;
+  reloadVersion: number;
+  canViewFinance: boolean;
+  canCreateInvoices: boolean;
+  lang: "de" | "ru";
+  balanceTitleLabel: string;
+  formatMoney: MoneyFormatter;
+  onOpenFinanceTab: () => void;
+};
+
+/**
+ * Colocates the header balance / prepayment fetch and auto-refresh state so
+ * periodic balance updates never re-render the 1,400-line patient workspace or
+ * active tab content.
+ */
+const PatientHeaderAccountBalance = memo(function PatientHeaderAccountBalance({
+  patientId,
+  activeTab,
+  accountRevision,
+  reloadVersion,
+  canViewFinance,
+  canCreateInvoices,
+  lang,
+  balanceTitleLabel,
+  formatMoney,
+  onOpenFinanceTab,
+}: PatientHeaderAccountBalanceProps) {
+  const [autoRevision, setAutoRevision] = useState(0);
+  const [statementState, setStatementState] = useState<{
+    requestKey: string;
+    statement: PatientAccountStatement | null;
+    settled: boolean;
+  }>({ requestKey: "", statement: null, settled: true });
+
+  const isFinanceTab = FINANCE_BALANCE_TABS.has(activeTab);
+  const requestKey =
+    patientId && canViewFinance
+      ? `${patientId}:${reloadVersion}:${accountRevision}:${autoRevision}:${isFinanceTab ? activeTab : "other"}`
+      : "";
+  const accountStatementLoading =
+    Boolean(requestKey) && statementState.requestKey !== requestKey;
+  const refreshAuto = useCallback(() => setAutoRevision((value) => value + 1), []);
+  useFinanceAutoRefresh(refreshAuto, accountStatementLoading, Boolean(patientId && canViewFinance));
+
+  useEffect(() => {
+    if (!requestKey || !patientId) return;
+    const controller = new AbortController();
+    void apiFetch<PatientAccountStatement>(`/patients/${patientId}/account-statement`, {
+      forceFresh: true,
+      signal: controller.signal,
+    })
+      .then((statement) => {
+        if (!controller.signal.aborted) {
+          startTransition(() => {
+            setStatementState({ requestKey, statement, settled: true });
+          });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          startTransition(() => {
+            setStatementState({ requestKey, statement: null, settled: true });
+          });
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [patientId, requestKey]);
+
+  if (!canViewFinance) return null;
+
+  const accountStatement =
+    statementState.statement && statementState.statement.patient_id === patientId
+      ? statementState.statement
+      : null;
+  const availablePrepayment = accountStatement
+    ? Number(accountStatement.summary.available_prepayment ?? 0)
+    : 0;
+  const balanceSummary = accountStatement ? accountStatement.summary : null;
+  const balance = staffBalanceWithoutUnappliedAdvance(
+    resolvePatientBalancePresentation(balanceSummary),
+    balanceSummary,
+  );
+  const balanceSideLabel =
+    balance?.side === "debit"
+      ? lang === "de" ? "Offener Betrag" : "Долг"
+      : balance?.side === "credit"
+        ? staffCreditSideLabel(accountStatement?.summary, lang, balance)
+        : "";
+  const balanceValue = balance?.needsReconciliation
+    ? [
+        balance.signedAmount != null
+          ? formatMoney(String(balance.signedAmount), accountStatement?.currency)
+          : null,
+        lang === "de" ? "Abstimmung erforderlich" : "Требуется сверка",
+      ].filter(Boolean).join(" · ")
+    : balance?.amount != null
+      ? [formatMoney(String(balance.amount), accountStatement?.currency), balanceSideLabel]
+          .filter(Boolean)
+          .join(" ")
+      : accountStatementLoading ? "…" : "—";
+  const balanceDisplay = balance?.needsReconciliation
+    ? <>
+      {balance.signedAmount != null
+        ? <><span className="money">{formatMoney(String(balance.signedAmount), accountStatement?.currency)}</span> · </>
+        : null}
+      {lang === "de" ? "Abstimmung erforderlich" : "Требуется сверка"}
+    </>
+    : balance?.amount != null
+      ? <><span className="money">{formatMoney(String(balance.amount), accountStatement?.currency)}</span>{balanceSideLabel ? ` ${balanceSideLabel}` : ""}</>
+      : balanceValue;
+  const balanceThirdPartyNote = balance?.thirdPartyDue
+    ? lang === "de"
+      ? `Nicht enthalten: ${formatMoney(String(balance.thirdPartyDue), accountStatement?.currency)} offen auf Rechnungen, die ein Dritter zahlt. `
+      : `Не включено: ${formatMoney(String(balance.thirdPartyDue), accountStatement?.currency)} открыто по счетам, которые оплачивает третье лицо. `
+    : "";
+  const balanceTitle = balance?.needsReconciliation
+    ? lang === "de"
+      ? "Berechneter Saldo – Abstimmung erforderlich. Finanzübersicht öffnen."
+      : "Расчётное сальдо — требуется сверка. Открыть финансовый обзор."
+    : lang === "de"
+      ? `${balanceThirdPartyNote}Finanzübersicht öffnen`
+      : `${balanceThirdPartyNote}Открыть финансовый обзор`;
+
+  return (
+    <>
+      <button
+        type="button"
+        className="group shrink-0 rounded-md px-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={`${balanceTitleLabel}: ${balanceValue}. ${balanceTitle}`}
+        title={balanceTitle}
+        onClick={onOpenFinanceTab}
+      >
+        <span className="block text-[10px] font-medium text-muted-foreground">
+          {balanceTitleLabel}
+        </span>
+        <span
+          className={cn(
+            "flex items-center gap-1 text-sm font-semibold tabular-nums transition-colors",
+            balance?.side === "debit"
+              ? "text-red-600 group-hover:text-red-700"
+              : balance?.side === "credit"
+                ? "text-emerald-600 group-hover:text-emerald-700"
+                : balance?.needsReconciliation
+                  ? "text-amber-700 group-hover:text-amber-800"
+                  : "text-foreground group-hover:text-primary",
+          )}
+        >
+          <span>{balanceDisplay}</span>
+          {balance?.needsReconciliation ? (
+            <AlertTriangle className="size-3.5 text-amber-600" aria-hidden="true" />
+          ) : null}
+        </span>
+      </button>
+      {availablePrepayment > 0 ? (
+        <div data-testid="patient-header-prepayment" className="shrink-0 px-1 text-left">
+          <span className="block text-[10px] font-medium text-muted-foreground">
+            {lang === "de" ? "Vorauszahlung (nicht verrechnet)" : "Предоплата (не зачтена)"}
+          </span>
+          <span className="flex flex-wrap items-center gap-2 text-sm font-semibold tabular-nums text-emerald-700">
+            <span className="money">{formatMoney(String(availablePrepayment), accountStatement?.currency)}</span>
+            {canCreateInvoices ? (
+              <>
+                <StaffLink
+                  to={`/invoices?create=1&patient=${encodeURIComponent(patientId ?? "")}&invoice_type=final`}
+                  className="inline-flex items-center rounded-md border border-emerald-300 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 pointer-coarse:min-h-11 pointer-coarse:px-3 pointer-coarse:text-xs"
+                  title={
+                    lang === "de"
+                      ? "Schlussrechnung erstellen: die Vorauszahlung wird bei der Ausgabe verrechnet"
+                      : "Создать итоговый счёт: предоплата зачтётся при выпуске"
+                  }
+                >
+                  {lang === "de" ? "Rechnung erstellen" : "Создать счёт"}
+                </StaffLink>
+                <StaffLink
+                  to={`/invoices?create=1&patient=${encodeURIComponent(patientId ?? "")}&invoice_type=interim`}
+                  data-testid="patient-header-interim-invoice"
+                  className="inline-flex items-center rounded-md border border-border px-1.5 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted pointer-coarse:min-h-11 pointer-coarse:px-3 pointer-coarse:text-xs"
+                >
+                  {lang === "de" ? "Zwischenrechnung" : "Промежуточный"}
+                </StaffLink>
+              </>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
+    </>
+  );
+});
+
+type PatientClinicalDocumentActionsBarProps = {
+  patientId: string;
+  lang: "de" | "ru";
+  canViewClinical: boolean;
+  canImportDocuments: boolean;
+  canPollImports: boolean;
+  refreshTrigger: number;
+  onScan: () => void;
+};
+
+/**
+ * Colocates clinical-import badge polling so 5-second background polls only
+ * run while active import jobs exist and never re-render the surrounding
+ * patient workspace or active tab.
+ */
+const PatientClinicalDocumentActionsBar = memo(function PatientClinicalDocumentActionsBar({
+  patientId,
+  lang,
+  canViewClinical,
+  canImportDocuments,
+  canPollImports,
+  refreshTrigger,
+  onScan,
+}: PatientClinicalDocumentActionsBarProps) {
+  const [pollState, setPollState] = useState<{
+    patientId: string;
+    attentionCount: number;
+    hasActiveJobs: boolean;
+    forbidden: boolean;
+  }>({
+    patientId,
+    attentionCount: 0,
+    hasActiveJobs: false,
+    forbidden: false,
+  });
+
+  useEffect(() => {
+    if (!patientId || !canPollImports) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    void fetchClinicalDocumentImports(patientId, { signal })
+      .then(({ items }) => {
+        if (signal.aborted) return;
+        const rows = Array.isArray(items) ? items : [];
+        let attentionCount = 0;
+        let hasActiveJobs = false;
+        for (const item of rows) {
+          if (ATTENTION_CLINICAL_IMPORT_STATUSES.has(item.status)) attentionCount += 1;
+          if (ACTIVE_CLINICAL_IMPORT_POLL_STATUSES.has(item.status)) hasActiveJobs = true;
+        }
+        startTransition(() => {
+          setPollState((current) =>
+            current.patientId === patientId &&
+            current.attentionCount === attentionCount &&
+            current.hasActiveJobs === hasActiveJobs &&
+            !current.forbidden
+              ? current
+              : { patientId, attentionCount, hasActiveJobs, forbidden: false },
+          );
+        });
+      })
+      .catch((error: unknown) => {
+        if (signal.aborted) return;
+        if (error instanceof ApiRequestError && error.status === 403) {
+          startTransition(() => {
+            setPollState({ patientId, attentionCount: 0, hasActiveJobs: false, forbidden: true });
+          });
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [canPollImports, patientId, refreshTrigger]);
+
+  const shouldPoll =
+    canPollImports &&
+    pollState.patientId === patientId &&
+    pollState.hasActiveJobs &&
+    !pollState.forbidden;
+
+  useEffect(() => {
+    if (!shouldPoll) return;
+    let activeController: AbortController | null = null;
+    let cancelled = false;
+
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      const { signal } = controller;
+      void fetchClinicalDocumentImports(patientId, { signal })
+        .then(({ items }) => {
+          if (cancelled || signal.aborted) return;
+          const rows = Array.isArray(items) ? items : [];
+          let attentionCount = 0;
+          let hasActiveJobs = false;
+          for (const item of rows) {
+            if (ATTENTION_CLINICAL_IMPORT_STATUSES.has(item.status)) attentionCount += 1;
+            if (ACTIVE_CLINICAL_IMPORT_POLL_STATUSES.has(item.status)) hasActiveJobs = true;
+          }
+          startTransition(() => {
+            setPollState((current) =>
+              current.patientId === patientId &&
+              current.attentionCount === attentionCount &&
+              current.hasActiveJobs === hasActiveJobs
+                ? current
+                : { patientId, attentionCount, hasActiveJobs, forbidden: false },
+            );
+          });
+        })
+        .catch((error: unknown) => {
+          if (cancelled || signal.aborted) return;
+          if (error instanceof ApiRequestError && error.status === 403) {
+            window.clearInterval(timer);
+            startTransition(() => {
+              setPollState({ patientId, attentionCount: 0, hasActiveJobs: false, forbidden: true });
+            });
+          }
+        });
+    }, 5_000);
+
+    return () => {
+      cancelled = true;
+      activeController?.abort();
+      window.clearInterval(timer);
+    };
+  }, [patientId, shouldPoll]);
+
+  const importAttentionCount =
+    pollState.patientId === patientId ? pollState.attentionCount : 0;
+
+  return (
+    <PatientClinicalDocumentActions
+      patientId={patientId}
+      lang={lang}
+      canViewClinical={canViewClinical}
+      canImportDocuments={canImportDocuments}
+      importAttentionCount={importAttentionCount}
+      onScan={onScan}
+    />
+  );
+});
+
 function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceContentProps) {
   const { patientLabelFormatLabel } = usePatientDetailLabels();
   const { user: currentUser } = useAuth();
@@ -452,15 +782,11 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
     canOpenDocumentsWorkspace,
     canPrintPatientLabel,
     canUseMedicationAi,
-    canViewAppointments = false,
-    canViewAssignments = false,
-    canViewCareHistory = false,
     canViewClinical,
     canViewContracts,
     canViewDocuments,
     canViewInvoices,
     canViewFinance,
-    canViewOperationalSurface = false,
     complianceExportBusy,
     contractPendingCount,
     contractSignedCount,
@@ -533,6 +859,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
     onOpenPatient,
     onOpenProfileEditor,
     onOpenUpload,
+    onPreloadOverlayLayers,
     onPrintPatientLabel,
     onResetDocumentFilters,
     onResetTimelineFilters,
@@ -561,7 +888,6 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
     relationTypeLabel,
     relations,
     reload,
-    reloadVersion = 0,
     roleColors,
     roleLabel,
     selectedAssignee,
@@ -595,6 +921,11 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
     workflowItemCount,
     workspaceTabs,
   } = props;
+  const canViewAppointments = Boolean(props.canViewAppointments);
+  const canViewAssignments = Boolean(props.canViewAssignments);
+  const canViewCareHistory = Boolean(props.canViewCareHistory);
+  const canViewOperationalSurface = Boolean(props.canViewOperationalSurface);
+  const reloadVersion = props.reloadVersion ?? 0;
   const processingRestricted =
     typeof detail.legal_status === "object" &&
     detail.legal_status !== null &&
@@ -605,12 +936,9 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
   const [clinicalDocumentImportOpen, setClinicalDocumentImportOpen] = useState(false);
   const [initialClinicalDocumentImport, setInitialClinicalDocumentImport] =
     useState<ClinicalDocumentImport | null>(null);
-  const [clinicalImports, setClinicalImports] = useState<ClinicalDocumentImportSummary[]>([]);
-  const [accountStatement, setAccountStatement] = useState<PatientAccountStatement | null>(null);
-  const [accountStatementLoading, setAccountStatementLoading] = useState(false);
+  const [clinicalImportRefreshTick, setClinicalImportRefreshTick] = useState(0);
   const [accountRevision, setAccountRevision] = useState(0);
-  const refreshAccount = useCallback(() => setAccountRevision(value => value + 1), []);
-  useFinanceAutoRefresh(refreshAccount, accountStatementLoading, Boolean(id && canViewFinance));
+  const refreshAccount = useCallback(() => setAccountRevision((value) => value + 1), []);
   const [repeatIntakeLeadId, setRepeatIntakeLeadId] = useState<string | null>(null);
   const [repeatIntakeOpen, setRepeatIntakeOpen] = useState(false);
   const [repeatPickerOpen, setRepeatPickerOpen] = useState(false);
@@ -621,114 +949,30 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
   const [createOrderOpen, setCreateOrderOpen] = useState(false);
   const [intakeOrderId, setIntakeOrderId] = useState<string | undefined>();
 
-  useEffect(() => {
-    if (!id || !canViewFinance) {
-      setAccountStatement(null);
-      setAccountStatementLoading(false);
-      return;
+  const groupedWorkspaceTabs = useMemo(() => {
+    const groups = new Map<string, { label: string; tabs: WorkspaceTab[] }>();
+    for (const tab of workspaceTabs) {
+      const existing = groups.get(tab.group);
+      if (existing) {
+        existing.tabs.push(tab);
+      } else {
+        groups.set(tab.group, { label: tab.groupLabel, tabs: [tab] });
+      }
     }
+    return Array.from(groups.entries());
+  }, [workspaceTabs]);
 
-    const controller = new AbortController();
-    setAccountStatementLoading(true);
-    void apiFetch<PatientAccountStatement>(`/patients/${id}/account-statement`, {
-      forceFresh: true,
-      signal: controller.signal,
-    })
-      .then((statement) => {
-        if (!controller.signal.aborted) setAccountStatement(statement);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setAccountStatement(null);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setAccountStatementLoading(false);
-      });
+  const handleWorkspaceTabChange = useCallback(
+    (nextTab: string) => {
+      preloadPatientWorkspaceTab(nextTab);
+      handleTabChange(nextTab);
+    },
+    [handleTabChange],
+  );
 
-    return () => {
-      controller.abort();
-    };
-  }, [activeTab, accountRevision, canViewFinance, detail, id]);
-
-  const availablePrepayment =
-    accountStatement && accountStatement.patient_id === id
-      ? Number(accountStatement.summary.available_prepayment ?? 0)
-      : 0;
-  const balanceSummary = accountStatement && accountStatement.patient_id === id ? accountStatement.summary : null;
-  const balance = staffBalanceWithoutUnappliedAdvance(resolvePatientBalancePresentation(balanceSummary), balanceSummary);
-  const balanceSideLabel =
-    balance?.side === "debit"
-      ? lang === "de" ? "Offener Betrag" : "Долг"
-      : balance?.side === "credit"
-        ? staffCreditSideLabel(accountStatement?.summary, lang, balance)
-        : "";
-  const balanceValue = balance?.needsReconciliation
-    ? [
-        balance.signedAmount != null
-          ? formatMoney(String(balance.signedAmount), accountStatement?.currency)
-          : null,
-        lang === "de" ? "Abstimmung erforderlich" : "Требуется сверка",
-      ].filter(Boolean).join(" · ")
-    : balance?.amount != null
-      ? [formatMoney(String(balance.amount), accountStatement?.currency), balanceSideLabel]
-          .filter(Boolean)
-          .join(" ")
-      : accountStatementLoading ? "…" : "—";
-  const balanceDisplay = balance?.needsReconciliation
-    ? <>
-      {balance.signedAmount != null
-        ? <><span className="money">{formatMoney(String(balance.signedAmount), accountStatement?.currency)}</span> · </>
-        : null}
-      {lang === "de" ? "Abstimmung erforderlich" : "Требуется сверка"}
-    </>
-    : balance?.amount != null
-      ? <><span className="money">{formatMoney(String(balance.amount), accountStatement?.currency)}</span>{balanceSideLabel ? ` ${balanceSideLabel}` : ""}</>
-      : balanceValue;
-  const balanceThirdPartyNote = balance?.thirdPartyDue
-    ? lang === "de"
-      ? `Nicht enthalten: ${formatMoney(String(balance.thirdPartyDue), accountStatement?.currency)} offen auf Rechnungen, die ein Dritter zahlt. `
-      : `Не включено: ${formatMoney(String(balance.thirdPartyDue), accountStatement?.currency)} открыто по счетам, которые оплачивает третье лицо. `
-    : "";
-  const balanceTitle = balance?.needsReconciliation
-    ? lang === "de"
-      ? "Berechneter Saldo – Abstimmung erforderlich. Finanzübersicht öffnen."
-      : "Расчётное сальдо — требуется сверка. Открыть финансовый обзор."
-    : lang === "de"
-      ? `${balanceThirdPartyNote}Finanzübersicht öffnen`
-      : `${balanceThirdPartyNote}Открыть финансовый обзор`;
-
-  const clinicalImportAttentionCount = clinicalImports.filter((item) =>
-    ["queued", "processing", "review_required", "applying"].includes(item.status),
-  ).length;
-
-  useEffect(() => {
-    if (!id || !canImportClinicalDocuments) return;
-    let cancelled = false;
-
-    const refreshClinicalImports = () => {
-      void fetchClinicalDocumentImports(id)
-        .then(({ items }) => {
-          if (cancelled) return;
-          setClinicalImports(Array.isArray(items) ? items : []);
-        })
-        .catch((error: unknown) => {
-          if (error instanceof ApiRequestError && error.status === 403) {
-            window.clearInterval(timer);
-          }
-        });
-    };
-
-    const timer = window.setInterval(refreshClinicalImports, 5_000);
-    refreshClinicalImports();
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [canImportClinicalDocuments, id]);
-
-  function handleWorkspaceTabChange(nextTab: string) {
-    preloadPatientWorkspaceTab(nextTab);
-    handleTabChange(nextTab);
-  }
+  const handleOpenFinanceTab = useCallback(() => {
+    handleWorkspaceTabChange("finance");
+  }, [handleWorkspaceTabChange]);
 
   const clearInitialClinicalDocumentImport = useCallback(() => {
     setInitialClinicalDocumentImport(null);
@@ -736,20 +980,29 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
 
   function handleClinicalDocumentImportOpenChange(nextOpen: boolean) {
     setClinicalDocumentImportOpen(nextOpen);
-    if (!nextOpen) setInitialClinicalDocumentImport(null);
+    if (!nextOpen) {
+      setInitialClinicalDocumentImport(null);
+      setClinicalImportRefreshTick((value) => value + 1);
+    }
   }
 
-  function openClinicalDocumentImport() {
+  const activeTabRef = useRef(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  const openClinicalDocumentImport = useCallback(() => {
     setInitialClinicalDocumentImport(null);
     preloadPatientWorkspaceTab("clinical");
-    if (activeTab !== "clinical") handleTabChange("clinical");
+    if (activeTabRef.current !== "clinical") handleTabChange("clinical");
     setClinicalDocumentImportOpen(true);
-  }
+  }, [handleTabChange]);
 
   async function recognizeExistingPatientDocument(documentId: string) {
     if (!id) return;
     const created = await createClinicalDocumentImport(id, documentId);
     setInitialClinicalDocumentImport(created);
+    setClinicalImportRefreshTick((value) => value + 1);
     preloadPatientWorkspaceTab("clinical");
     if (activeTab !== "clinical") handleTabChange("clinical");
     setClinicalDocumentImportOpen(true);
@@ -784,68 +1037,18 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
           </div>
           <p className="mt-0.5 text-[12px] font-mono text-muted-foreground">{detail.patient_id}</p>
         </div>
-        {canViewFinance ? (
-          <button
-            type="button"
-            className="group shrink-0 rounded-md px-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label={`${t.invoices_workspace_balance}: ${balanceValue}. ${balanceTitle}`}
-            title={balanceTitle}
-            onClick={() => handleWorkspaceTabChange("finance")}
-          >
-            <span className="block text-[10px] font-medium text-muted-foreground">
-              {t.invoices_workspace_balance}
-            </span>
-            <span
-              className={cn(
-                "flex items-center gap-1 text-sm font-semibold tabular-nums transition-colors",
-                balance?.side === "debit"
-                  ? "text-red-600 group-hover:text-red-700"
-                  : balance?.side === "credit"
-                    ? "text-emerald-600 group-hover:text-emerald-700"
-                    : balance?.needsReconciliation
-                      ? "text-amber-700 group-hover:text-amber-800"
-                      : "text-foreground group-hover:text-primary",
-              )}
-            >
-              <span>{balanceDisplay}</span>
-              {balance?.needsReconciliation ? (
-                <AlertTriangle className="size-3.5 text-amber-600" aria-hidden="true" />
-              ) : null}
-            </span>
-          </button>
-        ) : null}
-        {canViewFinance && availablePrepayment > 0 ? (
-          <div data-testid="patient-header-prepayment" className="shrink-0 px-1 text-left">
-            <span className="block text-[10px] font-medium text-muted-foreground">
-              {lang === "de" ? "Vorauszahlung (nicht verrechnet)" : "Предоплата (не зачтена)"}
-            </span>
-            <span className="flex flex-wrap items-center gap-2 text-sm font-semibold tabular-nums text-emerald-700">
-              <span className="money">{formatMoney(String(availablePrepayment), accountStatement?.currency)}</span>
-              {hasCapability(currentUser, "invoices.create") ? (
-                <>
-                  <StaffLink
-                    to={`/invoices?create=1&patient=${encodeURIComponent(id ?? "")}&invoice_type=final`}
-                    className="inline-flex items-center rounded-md border border-emerald-300 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 pointer-coarse:min-h-11 pointer-coarse:px-3 pointer-coarse:text-xs"
-                    title={
-                      lang === "de"
-                        ? "Schlussrechnung erstellen: die Vorauszahlung wird bei der Ausgabe verrechnet"
-                        : "Создать итоговый счёт: предоплата зачтётся при выпуске"
-                    }
-                  >
-                    {lang === "de" ? "Rechnung erstellen" : "Создать счёт"}
-                  </StaffLink>
-                  <StaffLink
-                    to={`/invoices?create=1&patient=${encodeURIComponent(id ?? "")}&invoice_type=interim`}
-                    data-testid="patient-header-interim-invoice"
-                    className="inline-flex items-center rounded-md border border-border px-1.5 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted pointer-coarse:min-h-11 pointer-coarse:px-3 pointer-coarse:text-xs"
-                  >
-                    {lang === "de" ? "Zwischenrechnung" : "Промежуточный"}
-                  </StaffLink>
-                </>
-              ) : null}
-            </span>
-          </div>
-        ) : null}
+        <PatientHeaderAccountBalance
+          patientId={id}
+          activeTab={activeTab}
+          accountRevision={accountRevision}
+          reloadVersion={reloadVersion}
+          canViewFinance={canViewFinance}
+          canCreateInvoices={hasCapability(currentUser, "invoices.create")}
+          lang={lang}
+          balanceTitleLabel={t.invoices_workspace_balance}
+          formatMoney={formatMoney}
+          onOpenFinanceTab={handleOpenFinanceTab}
+        />
         <div className="flex basis-full flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
         <div className="flex flex-wrap items-center gap-2">
           {id ? (
@@ -890,9 +1093,16 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
             size="sm"
             variant="outline"
             className="h-9 rounded-lg gap-1.5 px-3.5 whitespace-nowrap"
-            onMouseEnter={() => void loadLeadWizard()}
-            onFocus={() => void loadLeadWizard()}
+            onMouseEnter={() => {
+              void loadRepeatIntakePicker();
+              void loadLeadWizard();
+            }}
+            onFocus={() => {
+              void loadRepeatIntakePicker();
+              void loadLeadWizard();
+            }}
             onClick={() => {
+              void loadRepeatIntakePicker();
               setRepeatPickerOpen(true);
             }}
           >
@@ -901,7 +1111,13 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
           </Button>
         ) : null}
         {canEditPatientProfile && !processingRestricted ? (
-          <Button size="sm" className="h-9 rounded-lg gap-1.5 px-3.5" onClick={() => onOpenProfileEditor()}>
+          <Button
+            size="sm"
+            className="h-9 rounded-lg gap-1.5 px-3.5"
+            onMouseEnter={onPreloadOverlayLayers}
+            onFocus={onPreloadOverlayLayers}
+            onClick={() => onOpenProfileEditor()}
+          >
             <SquarePen className="size-3.5" />
             {l("patients_edit_profile")}
           </Button>
@@ -910,14 +1126,17 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
         </div>
       </div>
 
-      {id ? <PatientClinicalDocumentActions
-        patientId={id}
-        lang={lang}
-        canViewClinical={canViewClinical}
-        canImportDocuments={canStartClinicalImport}
-        importAttentionCount={clinicalImportAttentionCount}
-        onScan={openClinicalDocumentImport}
-      /> : null}
+      {id ? (
+        <PatientClinicalDocumentActionsBar
+          patientId={id}
+          lang={lang}
+          canViewClinical={canViewClinical}
+          canImportDocuments={canStartClinicalImport}
+          canPollImports={canImportClinicalDocuments}
+          refreshTrigger={reloadVersion + clinicalImportRefreshTick}
+          onScan={openClinicalDocumentImport}
+        />
+      ) : null}
 
       <Tabs value={activeTab} onValueChange={handleWorkspaceTabChange}>
         <div className="rounded-xl border border-border/70 bg-card p-3 shadow-sm lg:hidden">
@@ -931,9 +1150,11 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
             }
             onChange={(event) => handleWorkspaceTabChange(event.target.value)}
           >
-            {[...new Map(workspaceTabs.map(tab => [tab.group, tab.groupLabel])).entries()].map(([group, label]) => (
+            {groupedWorkspaceTabs.map(([group, { label, tabs }]) => (
               <optgroup key={group} label={label}>
-                {workspaceTabs.filter(tab => tab.group === group).map(tab => <option key={tab.key} value={tab.key}>{tab.label}</option>)}
+                {tabs.map((tab) => (
+                  <option key={tab.key} value={tab.key}>{tab.label}</option>
+                ))}
               </optgroup>
             ))}
           </NativeComboboxSelect>
@@ -950,6 +1171,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
           canViewAssignments={canViewAssignments}
           canViewCareHistory={canViewCareHistory}
           onSelectTab={handleWorkspaceTabChange}
+          onPreloadTab={preloadPatientWorkspaceTab}
         />
 
         {tabActionError || tabError ? (
@@ -962,7 +1184,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
           {activeTab === "profile" ? (
             <div className="space-y-4">
               {id ? (
-                <PatientOperationalSpotlight
+                <LazyPatientOperationalSpotlight
                   key={id}
                   patientId={id}
                   lang={lang}
@@ -991,7 +1213,7 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
                   }
                 />
               ) : null}
-              <PatientOverviewCard
+              <LazyPatientOverviewCard
                 patientId={id ?? ""}
                 caveNote={detail.clinical_warnings ?? null}
                 canViewClinical={canViewClinical}
@@ -1033,12 +1255,13 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
               openProfileEditor={onOpenProfileEditor}
               patientDetailStatusLabel={patientDetailStatusLabel}
               reload={reload}
+              reloadVersion={reloadVersion}
               staffGo={staffGo}
               t={t}
               tr={tr}
             />
               {id ? (
-                <CustomFieldsSection
+                <LazyCustomFieldsSection
                   key={`custom-fields-${id}`}
                   entityId={id}
                   locked={processingRestricted}
@@ -1340,7 +1563,16 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
         </Suspense>
       ) : null}
 
-      {repeatPickerOpen ? <RepeatIntakePicker patientId={detail.id} lang={lang} onPick={openRepeatIntake} onClose={() => setRepeatPickerOpen(false)} /> : null}
+      {repeatPickerOpen ? (
+        <Suspense fallback={null}>
+          <LazyRepeatIntakePicker
+            patientId={detail.id}
+            lang={lang}
+            onPick={openRepeatIntake}
+            onClose={() => setRepeatPickerOpen(false)}
+          />
+        </Suspense>
+      ) : null}
       {repeatIntakeOpen ? (
         <Suspense
           fallback={(
@@ -1395,6 +1627,8 @@ function usePatientDetailWorkspaceContentContent(props: PatientDetailWorkspaceCo
   );
 }
 
-export function PatientDetailWorkspaceContent(...args: Parameters<typeof usePatientDetailWorkspaceContentContent>) {
-  return usePatientDetailWorkspaceContentContent(...args);
-}
+export const PatientDetailWorkspaceContent = memo(function PatientDetailWorkspaceContent(
+  props: PatientDetailWorkspaceContentProps,
+) {
+  return usePatientDetailWorkspaceContentContent(props);
+});

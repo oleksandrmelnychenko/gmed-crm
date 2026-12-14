@@ -23,11 +23,8 @@ type PatientMedicationAiTabProps = {
 
 const stepIcons = [Database, ScanSearch, ClipboardCheck];
 
-export function PatientMedicationAiTab({ patientId }: PatientMedicationAiTabProps) {
-  const { lang } = useLang();
-  const [aboutOpen, setAboutOpen] = useState(false);
-
-  const copy = lang === "de" ? {
+const ABOUT_COPY = {
+  de: {
     action: "So funktioniert die KI-Analyse",
     title: "Was macht die KI-Analyse?",
     description: "Kurz erklärt: welche Daten geprüft werden, was das Ergebnis bedeutet und wofür es verwendet wird.",
@@ -55,7 +52,8 @@ export function PatientMedicationAiTab({ patientId }: PatientMedicationAiTabProp
       "Die abschließende klinische Beurteilung trifft ausschließlich eine autorisierte medizinische Fachkraft.",
     ],
     privacy: "Wenn ein externer KI-Anbieter freigegeben und eingerichtet ist, erhält er nur einen minimierten, de-identifizierten Evidenz-Snapshot. Die vollständige Patientenakte wird nicht übertragen.",
-  } : {
+  },
+  ru: {
     action: "Как работает AI-анализ",
     title: "Что делает AI-анализ?",
     description: "Коротко: какие данные он проверяет, что означает результат и для чего он нужен.",
@@ -83,7 +81,14 @@ export function PatientMedicationAiTab({ patientId }: PatientMedicationAiTabProp
       "Финальное клиническое решение принимает только уполномоченный медицинский специалист.",
     ],
     privacy: "Если внешний AI-провайдер разрешён и настроен, ему передаётся только минимизированный обезличенный снимок доказательств. Полная карточка пациента не передаётся.",
-  };
+  },
+} as const;
+
+export function PatientMedicationAiTab({ patientId }: PatientMedicationAiTabProps) {
+  const { lang } = useLang();
+  const [aboutOpen, setAboutOpen] = useState(false);
+
+  const copy = lang === "de" ? ABOUT_COPY.de : ABOUT_COPY.ru;
 
   return (
     <section className="space-y-4" aria-label={lang === "de" ? "KI-Medikationsanalyse" : "AI-анализ медикаментов"}>
@@ -110,8 +115,9 @@ export function PatientMedicationAiTab({ patientId }: PatientMedicationAiTabProp
       <MedicationEvidenceReviewPanel patientId={patientId} />
       <MedicationIntelligencePanel patientId={patientId} />
 
-      <Dialog open={aboutOpen} onOpenChange={(open) => setAboutOpen(open)}>
-        <DialogContent className="sm:max-w-2xl">
+      {aboutOpen ? (
+        <Dialog open onOpenChange={setAboutOpen}>
+          <DialogContent className="sm:max-w-2xl">
           <DialogHeader className="border-b border-border/70 pb-3">
             <div className="flex items-center gap-2">
 
@@ -155,6 +161,7 @@ export function PatientMedicationAiTab({ patientId }: PatientMedicationAiTabProp
           <DialogFooter showCloseButton />
         </DialogContent>
       </Dialog>
+      ) : null}
     </section>
   );
 }

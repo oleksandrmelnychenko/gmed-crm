@@ -1,3 +1,4 @@
+import { memo, type ReactNode } from "react";
 import { ChevronRight, CreditCard, LoaderCircle, ReceiptText } from "lucide-react";
 
 import { MollieMark } from "@/components/mollie-mark";
@@ -25,14 +26,7 @@ import {
 } from "../../model/portal-invoices-model";
 import { PortalDateChip, PortalSection as Section } from "../portal-page-layout";
 
-export function PortalInvoicePayOnlineButton({
-  invoice,
-  payBusyId,
-  label,
-  compact = false,
-  className,
-  onPayOnline,
-}: {
+export function PortalInvoicePayOnlineButton(props: {
   invoice: PortalInvoiceItem;
   payBusyId: string;
   label: string;
@@ -40,6 +34,8 @@ export function PortalInvoicePayOnlineButton({
   className?: string;
   onPayOnline: (invoiceId: string) => void;
 }) {
+  const { invoice, payBusyId, label, className, onPayOnline } = props;
+  const compact = props.compact ?? false;
   if (!invoice.online_payment_available) return null;
   return (
     <Button
@@ -71,6 +67,216 @@ export function PortalInvoicePayOnlineButton({
     </Button>
   );
 }
+
+type PortalInvoiceRowProps = {
+  invoice: PortalInvoiceItem;
+  isSelected: boolean;
+  isPayBusy: boolean;
+  amountsVisible: boolean;
+  creditLine: string;
+  thirdPartyPaidByText: string | null;
+  statusLabel: string;
+  typeLabel: string;
+  formattedTotal: string;
+  openAmount: string;
+  paymentProof: ReactNode;
+  copy: PortalInvoicesCopy;
+  onSelectInvoice: (invoiceId: string) => void;
+  onPayOnline: (invoiceId: string) => void;
+};
+
+const PortalInvoiceTableRow = memo(function PortalInvoiceTableRow({
+  invoice,
+  isSelected,
+  isPayBusy,
+  creditLine,
+  thirdPartyPaidByText,
+  statusLabel,
+  typeLabel,
+  formattedTotal,
+  openAmount,
+  paymentProof,
+  copy,
+  onSelectInvoice,
+  onPayOnline,
+}: PortalInvoiceRowProps) {
+  const openInvoice = () => onSelectInvoice(invoice.id);
+  return (
+    <tr
+      tabIndex={0}
+      onClick={openInvoice}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openInvoice();
+        }
+      }}
+      className={cn(
+        "cursor-pointer bg-card outline-none transition-colors hover:bg-muted/25 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40",
+        isSelected && "bg-primary/5",
+      )}
+    >
+      <td className="px-4 py-3">
+        <button
+          type="button"
+          className="font-semibold text-foreground hover:underline"
+          onClick={openInvoice}
+        >
+          {invoice.invoice_number}
+        </button>
+        <div className="mt-0.5 text-xs text-muted-foreground">
+          {invoice.order_number}
+        </div>
+        {thirdPartyPaidByText ? (
+          <div
+            className="mt-0.5 text-xs text-muted-foreground"
+            data-testid="portal-invoice-third-party"
+          >
+            {thirdPartyPaidByText}
+          </div>
+        ) : null}
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
+        <PortalDateChip timestamp={invoice.issued_at} />
+      </td>
+      <td className="px-4 py-3">
+        <StatusBadge status={portalInvoiceShownStatus(invoice)}>
+          {statusLabel}
+        </StatusBadge>
+      </td>
+      <td className="px-4 py-3">
+        <StatusBadge tone={invoiceTypeBadgeTone(invoice.invoice_type)}>
+          {typeLabel}
+        </StatusBadge>
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-right font-mono tabular-nums">
+        {formattedTotal}
+        {creditLine ? (
+          <div className="mt-0.5 font-sans text-xs text-muted-foreground">
+            {creditLine}
+          </div>
+        ) : null}
+      </td>
+      <td className="px-4 py-3 text-right">
+        <div className="flex flex-col items-end gap-1.5">
+          <span className="whitespace-nowrap font-mono font-semibold tabular-nums text-foreground">
+            {openAmount}
+          </span>
+          <PortalInvoicePayOnlineButton
+            invoice={invoice}
+            payBusyId={isPayBusy ? invoice.id : ""}
+            label={copy.payOnline}
+            compact
+            onPayOnline={onPayOnline}
+          />
+        </div>
+      </td>
+      <td className="px-4 py-3 text-xs text-muted-foreground">
+        {paymentProof}
+      </td>
+    </tr>
+  );
+});
+
+const PortalInvoiceCardItem = memo(function PortalInvoiceCardItem({
+  invoice,
+  isSelected,
+  isPayBusy,
+  creditLine,
+  thirdPartyPaidByText,
+  statusLabel,
+  typeLabel,
+  formattedTotal,
+  openAmount,
+  paymentProof,
+  copy,
+  onSelectInvoice,
+  onPayOnline,
+}: PortalInvoiceRowProps) {
+  const openInvoice = () => onSelectInvoice(invoice.id);
+  return (
+    <article
+      className={cn(
+        "portal-list-item min-w-0 space-y-3 rounded-xl border border-border/60 bg-card p-3 shadow-none transition-colors hover:border-border hover:bg-muted/30 [overflow-wrap:anywhere] [content-visibility:auto] [contain-intrinsic-size:auto_180px]",
+        isSelected &&
+          "border-primary/60 bg-primary/5 ring-2 ring-primary/15",
+      )}
+    >
+      <button
+        type="button"
+        onClick={openInvoice}
+        className="block w-full cursor-pointer space-y-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className={tokens.text.eyebrow}>{invoice.invoice_number}</div>
+            <h2 className="mt-1 text-base font-semibold text-foreground">
+              {invoice.order_number}
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {copy.issued} <PortalDateChip timestamp={invoice.issued_at} />
+            </p>
+            {thirdPartyPaidByText ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {thirdPartyPaidByText}
+              </p>
+            ) : null}
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <StatusBadge status={portalInvoiceShownStatus(invoice)}>
+                {statusLabel}
+              </StatusBadge>
+              <StatusBadge tone={invoiceTypeBadgeTone(invoice.invoice_type)}>
+                {typeLabel}
+              </StatusBadge>
+            </div>
+          </div>
+          <ChevronRight
+            aria-hidden="true"
+            className="mt-0.5 size-4 shrink-0 text-muted-foreground/70"
+          />
+        </div>
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-2">
+            <div className={cn("rounded-lg px-2.5 py-2", tokens.surface.mutedCard)}>
+              <div className="text-[11px] text-muted-foreground">{copy.total}</div>
+              <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-foreground">
+                {formattedTotal}
+              </div>
+              {creditLine ? (
+                <div className="mt-0.5 text-[11px] leading-tight text-muted-foreground">
+                  {creditLine}
+                </div>
+              ) : null}
+            </div>
+            <div className={cn("rounded-lg px-2.5 py-2", tokens.surface.mutedCard)}>
+              <div className="text-[11px] text-muted-foreground">{copy.open}</div>
+              <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-foreground">
+                {openAmount}
+              </div>
+            </div>
+          </div>
+          <div
+            className={cn(
+              "flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs",
+              tokens.surface.mutedCard,
+            )}
+          >
+            <span className="text-muted-foreground">{copy.paymentProof}</span>
+            <span className="font-medium text-foreground">
+              {paymentProof}
+            </span>
+          </div>
+        </div>
+      </button>
+      <PortalInvoicePayOnlineButton
+        invoice={invoice}
+        payBusyId={isPayBusy ? invoice.id : ""}
+        label={copy.payOnline}
+        onPayOnline={onPayOnline}
+      />
+    </article>
+  );
+});
 
 export function PortalInvoiceListSection({
   invoices,
@@ -172,87 +378,32 @@ export function PortalInvoiceListSection({
               <tbody className="divide-y divide-border/60">
                 {invoices.map((invoice) => {
                   const amountsVisible = invoiceAmountsVisible(invoice);
-                  const openInvoice = () => onSelectInvoice(invoice.id);
                   const creditLine = amountsVisible
                     ? portalInvoiceCreditLine(invoice, portalLang, formatPortalCurrency)
                     : "";
+                  const formattedTotal = amountsVisible
+                    ? formatPortalCurrency(portalInvoiceNetTotal(invoice), invoice.currency)
+                    : copy.hidden;
                   return (
-                    <tr
+                    <PortalInvoiceTableRow
                       key={`table:${invoice.id}`}
-                      tabIndex={0}
-                      onClick={openInvoice}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          openInvoice();
-                        }
-                      }}
-                      className={cn(
-                        "cursor-pointer bg-card outline-none transition-colors hover:bg-muted/25 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40",
-                        selectedInvoiceId === invoice.id && "bg-primary/5",
-                      )}
-                    >
-                      <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          className="font-semibold text-foreground hover:underline"
-                          onClick={openInvoice}
-                        >
-                          {invoice.invoice_number}
-                        </button>
-                        <div className="mt-0.5 text-xs text-muted-foreground">
-                          {invoice.order_number}
-                        </div>
-                        {portalInvoiceIsThirdParty(invoice) ? (
-                          <div
-                            className="mt-0.5 text-xs text-muted-foreground"
-                            data-testid="portal-invoice-third-party"
-                          >
-                            {thirdPartyPaidByText(invoice)}
-                          </div>
-                        ) : null}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
-                        <PortalDateChip timestamp={invoice.issued_at} />
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge status={portalInvoiceShownStatus(invoice)}>
-                          {portalStatusLabel(portalInvoiceShownStatus(invoice))}
-                        </StatusBadge>
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge tone={invoiceTypeBadgeTone(invoice.invoice_type)}>
-                          {invoiceTypeLabel(invoice.invoice_type)}
-                        </StatusBadge>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono tabular-nums">
-                        {amountsVisible
-                          ? formatPortalCurrency(portalInvoiceNetTotal(invoice), invoice.currency)
-                          : copy.hidden}
-                        {creditLine ? (
-                          <div className="mt-0.5 font-sans text-xs text-muted-foreground">
-                            {creditLine}
-                          </div>
-                        ) : null}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex flex-col items-end gap-1.5">
-                          <span className="whitespace-nowrap font-mono font-semibold tabular-nums text-foreground">
-                            {openAmountText(invoice)}
-                          </span>
-                          <PortalInvoicePayOnlineButton
-                            invoice={invoice}
-                            payBusyId={payBusyId}
-                            label={copy.payOnline}
-                            compact
-                            onPayOnline={onPayOnline}
-                          />
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-muted-foreground">
-                        {paymentProofText(invoice)}
-                      </td>
-                    </tr>
+                      invoice={invoice}
+                      isSelected={selectedInvoiceId === invoice.id}
+                      isPayBusy={payBusyId === invoice.id}
+                      amountsVisible={amountsVisible}
+                      creditLine={creditLine}
+                      thirdPartyPaidByText={
+                        portalInvoiceIsThirdParty(invoice) ? thirdPartyPaidByText(invoice) : null
+                      }
+                      statusLabel={portalStatusLabel(portalInvoiceShownStatus(invoice))}
+                      typeLabel={invoiceTypeLabel(invoice.invoice_type)}
+                      formattedTotal={formattedTotal}
+                      openAmount={openAmountText(invoice)}
+                      paymentProof={paymentProofText(invoice)}
+                      copy={copy}
+                      onSelectInvoice={onSelectInvoice}
+                      onPayOnline={onPayOnline}
+                    />
                   );
                 })}
               </tbody>
@@ -262,99 +413,33 @@ export function PortalInvoiceListSection({
           <div className="grid gap-3 @[63rem]:hidden">
             {invoices.map((invoice) => {
               const amountsVisible = invoiceAmountsVisible(invoice);
-              const openInvoice = () => onSelectInvoice(invoice.id);
               const creditLine = amountsVisible
                 ? portalInvoiceCreditLine(invoice, portalLang, formatPortalCurrency)
                 : "";
+              const formattedTotal = amountsVisible
+                ? formatPortalCurrency(portalInvoiceNetTotal(invoice), invoice.currency)
+                : copy.hidden;
 
               return (
-                <article
+                <PortalInvoiceCardItem
                   key={invoice.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={openInvoice}
-                  onKeyDown={(event) => {
-                    if (event.target !== event.currentTarget) return;
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      openInvoice();
-                    }
-                  }}
-                  className={cn(
-                    "portal-list-item min-w-0 cursor-pointer space-y-3 rounded-xl border border-border/60 bg-card p-3 shadow-none outline-none transition-colors hover:border-border hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-primary/40 [overflow-wrap:anywhere]",
-                    selectedInvoiceId === invoice.id &&
-                      "border-primary/60 bg-primary/5 ring-2 ring-primary/15",
-                  )}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className={tokens.text.eyebrow}>{invoice.invoice_number}</div>
-                      <h2 className="mt-1 text-base font-semibold text-foreground">
-                        {invoice.order_number}
-                      </h2>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {copy.issued} <PortalDateChip timestamp={invoice.issued_at} />
-                      </p>
-                      {portalInvoiceIsThirdParty(invoice) ? (
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {thirdPartyPaidByText(invoice)}
-                        </p>
-                      ) : null}
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        <StatusBadge status={portalInvoiceShownStatus(invoice)}>
-                          {portalStatusLabel(portalInvoiceShownStatus(invoice))}
-                        </StatusBadge>
-                        <StatusBadge tone={invoiceTypeBadgeTone(invoice.invoice_type)}>
-                          {invoiceTypeLabel(invoice.invoice_type)}
-                        </StatusBadge>
-                      </div>
-                    </div>
-                    <ChevronRight
-                      aria-hidden="true"
-                      className="mt-0.5 size-4 shrink-0 text-muted-foreground/70"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className={cn("rounded-lg px-2.5 py-2", tokens.surface.mutedCard)}>
-                        <div className="text-[11px] text-muted-foreground">{copy.total}</div>
-                        <div className="mt-0.5 font-mono text-xs font-medium tabular-nums text-foreground">
-                          {amountsVisible
-                            ? formatPortalCurrency(portalInvoiceNetTotal(invoice), invoice.currency)
-                            : copy.hidden}
-                        </div>
-                        {creditLine ? (
-                          <div className="mt-0.5 text-[11px] leading-tight text-muted-foreground">
-                            {creditLine}
-                          </div>
-                        ) : null}
-                      </div>
-                      <div className={cn("rounded-lg px-2.5 py-2", tokens.surface.mutedCard)}>
-                        <div className="text-[11px] text-muted-foreground">{copy.open}</div>
-                        <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-foreground">
-                          {openAmountText(invoice)}
-                        </div>
-                      </div>
-                    </div>
-                    <div
-                      className={cn(
-                        "flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs",
-                        tokens.surface.mutedCard,
-                      )}
-                    >
-                      <span className="text-muted-foreground">{copy.paymentProof}</span>
-                      <span className="font-medium text-foreground">
-                        {paymentProofText(invoice)}
-                      </span>
-                    </div>
-                  </div>
-                  <PortalInvoicePayOnlineButton
-                    invoice={invoice}
-                    payBusyId={payBusyId}
-                    label={copy.payOnline}
-                    onPayOnline={onPayOnline}
-                  />
-                </article>
+                  invoice={invoice}
+                  isSelected={selectedInvoiceId === invoice.id}
+                  isPayBusy={payBusyId === invoice.id}
+                  amountsVisible={amountsVisible}
+                  creditLine={creditLine}
+                  thirdPartyPaidByText={
+                    portalInvoiceIsThirdParty(invoice) ? thirdPartyPaidByText(invoice) : null
+                  }
+                  statusLabel={portalStatusLabel(portalInvoiceShownStatus(invoice))}
+                  typeLabel={invoiceTypeLabel(invoice.invoice_type)}
+                  formattedTotal={formattedTotal}
+                  openAmount={openAmountText(invoice)}
+                  paymentProof={paymentProofText(invoice)}
+                  copy={copy}
+                  onSelectInvoice={onSelectInvoice}
+                  onPayOnline={onPayOnline}
+                />
               );
             })}
           </div>

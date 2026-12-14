@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,7 @@ import {
   readSpecializationChecklist,
   type SpecializationChecklist,
 } from "@/pages/patients/data/specialization-checklist";
+import { runWithFinally } from "../../model/async-task";
 import { ClinicalSpecializationsField } from "./clinical-specializations-field";
 import { SpecializationChecklistForm } from "./specialization-checklist-form";
 import { ClinicalRecordSource } from "./clinical-record-source";
@@ -89,18 +90,29 @@ function isNarrativeTemplateLabel(line: string): boolean {
   );
 }
 
+const LINE_SPLIT_RE = /\r?\n/;
+
 export function withoutUnfilledTemplateLabels(text: string | null | undefined): string {
   if (!text) return "";
-  const lines = text.split(/\r?\n/);
-  const kept: string[] = [];
-  lines.forEach((line, index) => {
-    if (isNarrativeTemplateLabel(line)) {
-      const next = lines.slice(index + 1).find((candidate) => candidate.trim() !== "");
-      if (next === undefined || isNarrativeTemplateLabel(next)) return;
+  const lines = text.split(LINE_SPLIT_RE);
+  const nextNonEmptyLine: (string | undefined)[] = new Array<string | undefined>(lines.length);
+  let nextNonEmpty: string | undefined;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    nextNonEmptyLine[index] = nextNonEmpty;
+    if (lines[index].trim() !== "") {
+      nextNonEmpty = lines[index];
     }
-    if (line.trim() === "" && (kept.length === 0 || kept[kept.length - 1].trim() === "")) return;
+  }
+  const kept: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (isNarrativeTemplateLabel(line)) {
+      const next = nextNonEmptyLine[index];
+      if (next === undefined || isNarrativeTemplateLabel(next)) continue;
+    }
+    if (line.trim() === "" && (kept.length === 0 || kept[kept.length - 1].trim() === "")) continue;
     kept.push(line);
-  });
+  }
   return kept.join("\n").trim();
 }
 
@@ -203,17 +215,9 @@ function versionDate(version: ClinicalNarrative): string {
   return formatTimestamp(version.anamnese_at ?? version.updated_at ?? version.created_at) || "—";
 }
 
-export function AnamneseSection({
-  active,
-  specializations = [],
-  canManage,
-  lang,
-  onDelete,
-  onSave,
-  loadHistory,
-  requireCurrent = false,
-  className,
-}: {
+const EMPTY_SPECIALIZATIONS: SpecializationItem[] = [];
+
+export function AnamneseSection(props: {
   active: ClinicalNarrative | null;
   specializations?: SpecializationItem[];
   canManage: boolean;
@@ -224,6 +228,17 @@ export function AnamneseSection({
   requireCurrent?: boolean;
   className?: string;
 }): JSX.Element {
+  const {
+    active,
+    canManage,
+    lang,
+    onDelete,
+    onSave,
+    loadHistory,
+    className,
+  } = props;
+  const specializations = props.specializations ?? EMPTY_SPECIALIZATIONS;
+  const requireCurrent = props.requireCurrent ?? false;
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
   const fields = narrativeFields(tx);
 
@@ -234,31 +249,39 @@ export function AnamneseSection({
   const [deleteBusy, setDeleteBusy] = useState(false);
 
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [history, setHistory] = useState<ClinicalNarrative[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyState, setHistoryState] = useState<{
+    key: string;
+    rows: ClinicalNarrative[];
+  } | null>(null);
+  const loadHistoryRef = useRef(loadHistory);
+  const langRef = useRef(lang);
+  useEffect(() => {
+    loadHistoryRef.current = loadHistory;
+    langRef.current = lang;
+  }, [lang, loadHistory]);
+
+  const historyKey = `${active?.id ?? ""}|${active?.updated_at ?? ""}|${active?.anamnese_at ?? ""}`;
+  const history = historyState?.key === historyKey ? historyState.rows : [];
+  const historyLoading = historyOpen && historyState?.key !== historyKey;
 
   useEffect(() => {
     if (!historyOpen) return;
     let alive = true;
-    setHistoryLoading(true);
-    loadHistory()
+    loadHistoryRef.current()
       .then((rows) => {
-        if (alive) setHistory(rows);
+        if (alive) setHistoryState({ key: historyKey, rows });
       })
       .catch((error: unknown) => {
         if (alive) {
-          toast.error(
-            error instanceof Error ? error.message : tx("Не удалось загрузить", "Laden fehlgeschlagen"),
-          );
+          const loadErrorText = langRef.current === "de" ? "Laden fehlgeschlagen" : "Не удалось загрузить";
+          setHistoryState({ key: historyKey, rows: [] });
+          toast.error(error instanceof Error ? error.message : loadErrorText);
         }
-      })
-      .finally(() => {
-        if (alive) setHistoryLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [historyOpen, active]);
+  }, [historyKey, historyOpen]);
 
   function toggleHistory() {
     setHistoryOpen((open) => !open);
@@ -316,19 +339,24 @@ export function AnamneseSection({
     const anamneseAt = new Date(editing.anamnese_at ?? "");
     if (Number.isNaN(anamneseAt.getTime())) return;
     setBusy(true);
-    try {
-      await onSave({
-        ...editing,
-        anamnese_at: anamneseAt.toISOString(),
-      });
-      setEditing(null);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await onSave({
+            ...editing,
+            anamnese_at: anamneseAt.toISOString(),
+          });
+          setEditing(null);
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"),
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   async function confirmDelete() {
@@ -336,18 +364,27 @@ export function AnamneseSection({
     if (!id || !onDelete) return;
 
     setDeleteBusy(true);
-    try {
-      await onDelete(id);
-      setHistory((current) => current.filter((version) => version.id !== id));
-      setEditing((current) => (current?.id === id ? null : current));
-      setDeleteTarget(null);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : tx("Не удалось удалить", "Löschen fehlgeschlagen"),
-      );
-    } finally {
-      setDeleteBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await onDelete(id);
+          setHistoryState((current) =>
+            current
+              ? { ...current, rows: current.rows.filter((version) => version.id !== id) }
+              : current,
+          );
+          setEditing((current) => (current?.id === id ? null : current));
+          setDeleteTarget(null);
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : tx("Не удалось удалить", "Löschen fehlgeschlagen"),
+          );
+        }
+      },
+      () => {
+        setDeleteBusy(false);
+      },
+    );
   }
 
   const activeNonEmpty = active
@@ -658,10 +695,11 @@ export function AnamneseSection({
         ) : null}
       </div>
 
-      <Dialog open={Boolean(editing)} onOpenChange={(open) => {
-        if (!open) setEditing(null);
-      }}>
-        <DialogContent overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]" className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[860px] sm:pb-0" data-testid="anamnesis-editor-dialog">
+      {editing ? (
+        <Dialog open onOpenChange={(open) => {
+          if (!open) setEditing(null);
+        }}>
+          <DialogContent overlayClassName="bg-[color-mix(in_srgb,var(--overlay,#000)_40%,transparent)]" className="flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[860px] sm:pb-0" data-testid="anamnesis-editor-dialog">
           <DialogHeader className="shrink-0 border-b border-border/50 bg-card px-4 py-3 pr-14 text-left">
             <DialogTitle className="text-[15px] font-semibold">
               <SectionHeading icon={History}>{editingMode === "edit"
@@ -914,23 +952,26 @@ export function AnamneseSection({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      ) : null}
 
-      <DirtyDismissConfirmDialog
-        open={Boolean(deleteTarget)}
-        title={tx("Удалить анамнез?", "Anamnese löschen?")}
-        message={tx(
-          "Версия анамнеза будет удалена.",
-          "Diese Anamnese-Version wird gelöscht.",
-        )}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        confirmLabel={deleteBusy ? tx("Удаление…", "Löschen…") : tx("Удалить", "Löschen")}
-        onCancel={() => {
-          if (!deleteBusy) setDeleteTarget(null);
-        }}
-        onConfirm={() => {
-          if (!deleteBusy) void confirmDelete();
-        }}
-      />
+      {deleteTarget ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={tx("Удалить анамнез?", "Anamnese löschen?")}
+          message={tx(
+            "Версия анамнеза будет удалена.",
+            "Diese Anamnese-Version wird gelöscht.",
+          )}
+          cancelLabel={tx("Отмена", "Abbrechen")}
+          confirmLabel={deleteBusy ? tx("Удаление…", "Löschen…") : tx("Удалить", "Löschen")}
+          onCancel={() => {
+            if (!deleteBusy) setDeleteTarget(null);
+          }}
+          onConfirm={() => {
+            if (!deleteBusy) void confirmDelete();
+          }}
+        />
+      ) : null}
     </section>
   );
 }

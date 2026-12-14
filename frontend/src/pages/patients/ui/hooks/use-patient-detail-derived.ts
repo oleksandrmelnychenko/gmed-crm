@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type SetStateAction } from "react";
+import { startTransition, useEffect, useMemo, useState } from "react";
 
 import { apiFetch, clearApiCache } from "@/lib/api";
 import { appDateKey, appDateKeyOf } from "@/lib/app-time-zone";
@@ -6,6 +6,7 @@ import type { Lang } from "@/lib/i18n";
 import { useDebouncedRealtimeSubscription } from "@/lib/realtime";
 import { localizeWorkflowGroupLabel } from "@/lib/workflow-labels";
 
+import { ASSIGNABLE_STAFF_CACHE_TTL_MS } from "../../data/use-patient-detail-core-data";
 import {
   mergePatientAssignStaffFallback,
   patientAssignStaffFallbackPaths,
@@ -20,7 +21,6 @@ import {
   timelineDateGroupKey,
   uniqueSortedNonEmpty,
   usePatientDetailLanguageHelpers,
-  type WorkflowChecklistFormState,
 } from "../../model/detail-page-helpers";
 import type { PatientDetailUser } from "../../model/detail-page-state";
 import type {
@@ -40,13 +40,31 @@ import type {
   StaffOption,
 } from "../../model/list-model";
 
+const EMPTY_STAFF_OPTIONS: StaffOption[] = [];
+const EMPTY_STRINGS: string[] = [];
+const EMPTY_TIMELINE: PatientTimelineItem[] = [];
+const EMPTY_TIMELINE_GROUPS: Array<{
+  key: string;
+  label: string;
+  items: PatientTimelineItem[];
+}> = [];
+const EMPTY_TIMELINE_RANGE_OPTIONS: Array<{
+  value: PatientTimelineRangeFilter;
+  label: string;
+}> = [];
+const EMPTY_WORKFLOW_GROUPS: Array<{
+  key: string;
+  label: string;
+  items: WorkflowChecklistItem[];
+}> = [];
+const EMPTY_DOCUMENTS: DocumentItem[] = [];
+
 type UsePatientDetailDerivedParams = {
   id: string | undefined;
   user: PatientDetailUser;
   lang: Lang;
   l: (key: string) => string;
   canManage: boolean;
-  version: number;
   reload: () => void;
   activeTab: string;
   detail: PatientDetail | null;
@@ -68,8 +86,6 @@ type UsePatientDetailDerivedParams = {
   timelineRangeFilter: PatientTimelineRangeFilter;
   deferredTimelineSearch: string;
   timelineOffset: number;
-  workflowOwnerUserId: string;
-  setWorkflowForm: (value: SetStateAction<WorkflowChecklistFormState>) => void;
 };
 
 export function usePatientDetailDerived({
@@ -78,7 +94,6 @@ export function usePatientDetailDerived({
   lang,
   l,
   canManage,
-  version,
   reload,
   activeTab,
   detail,
@@ -100,8 +115,6 @@ export function usePatientDetailDerived({
   timelineRangeFilter,
   deferredTimelineSearch,
   timelineOffset,
-  workflowOwnerUserId,
-  setWorkflowForm,
 }: UsePatientDetailDerivedParams) {
   const {
     timelineDateGroupLabel,
@@ -113,40 +126,66 @@ export function usePatientDetailDerived({
     getPatientLegalStatusCompletion,
   } = useLegalStatusLabels();
 
+  const isCuratorsTabActive = activeTab === "curators";
   const assignStaffFallbackKey = patientAssignStaffFallbackPaths(user, canManage).join("|");
   const needsAssignStaffFallback = assignStaffFallbackKey !== "";
-  const [fallbackAssignStaff, setFallbackAssignStaff] = useState<StaffOption[]>([]);
+  const shouldLoadFallbackStaff = needsAssignStaffFallback && isCuratorsTabActive;
+  const [fallbackAssignState, setFallbackAssignState] = useState<{
+    key: string;
+    items: StaffOption[];
+  }>({ key: "", items: EMPTY_STAFF_OPTIONS });
 
   useEffect(() => {
-    if (!assignStaffFallbackKey) {
-      setFallbackAssignStaff([]);
-      return;
-    }
+    if (!shouldLoadFallbackStaff) return;
+    let cancelled = false;
     const controller = new AbortController();
+    const { signal } = controller;
     const paths = new Set(assignStaffFallbackKey.split("|"));
     const load = (path: string) =>
       paths.has(path)
         ? apiFetch<Array<StaffOption & { assignable?: boolean }>>(path, {
-            signal: controller.signal,
+            cacheTtlMs: ASSIGNABLE_STAFF_CACHE_TTL_MS,
+            signal,
           })
         : Promise.resolve([] as Array<StaffOption & { assignable?: boolean }>);
-    Promise.all([load("/appointments/meta/staff"), load("/appointments/meta/interpreters")])
+    void Promise.all([load("/appointments/meta/staff"), load("/appointments/meta/interpreters")])
       .then(([staffRows, interpreterRows]) => {
-        if (controller.signal.aborted) return;
-        setFallbackAssignStaff(mergePatientAssignStaffFallback(staffRows, interpreterRows));
+        if (!cancelled && !signal.aborted) {
+          startTransition(() => {
+            setFallbackAssignState({
+              key: assignStaffFallbackKey,
+              items: mergePatientAssignStaffFallback(staffRows, interpreterRows),
+            });
+          });
+        }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFallbackAssignStaff([]);
+        if (!cancelled && !signal.aborted) {
+          startTransition(() => {
+            setFallbackAssignState({ key: assignStaffFallbackKey, items: EMPTY_STAFF_OPTIONS });
+          });
+        }
       });
-    return () => controller.abort();
-  }, [assignStaffFallbackKey, version]);
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [assignStaffFallbackKey, shouldLoadFallbackStaff]);
+
+  const userRole = user?.role;
+  const fallbackAssignStaff =
+    needsAssignStaffFallback && fallbackAssignState.key === assignStaffFallbackKey
+      ? fallbackAssignState.items
+      : EMPTY_STAFF_OPTIONS;
 
   const assignableStaff = useMemo(
     () =>
-      (needsAssignStaffFallback ? fallbackAssignStaff : staff).filter((s) =>
-        canAssignTarget(user?.role, s.role),
-      ),
-    [fallbackAssignStaff, needsAssignStaffFallback, staff, user?.role],
+      isCuratorsTabActive
+        ? (needsAssignStaffFallback ? fallbackAssignStaff : staff).filter((s) =>
+            canAssignTarget(userRole, s.role),
+          )
+        : EMPTY_STAFF_OPTIONS,
+    [fallbackAssignStaff, isCuratorsTabActive, needsAssignStaffFallback, staff, userRole],
   );
 
   const activeWorkflowAssignees = useMemo(
@@ -165,20 +204,18 @@ export function usePatientDetailDerived({
 
   const timelineCategoryOptions = useMemo(
     () =>
-      isTimelineTabActive ? timelineCategoryFacets.map((facet) => facet.value) : [],
+      isTimelineTabActive ? timelineCategoryFacets.map((facet) => facet.value) : EMPTY_STRINGS,
     [isTimelineTabActive, timelineCategoryFacets],
   );
   const timelineSourceOptions = useMemo(
     () =>
-      isTimelineTabActive ? timelineSourceFacets.map((facet) => facet.value) : [],
+      isTimelineTabActive ? timelineSourceFacets.map((facet) => facet.value) : EMPTY_STRINGS,
     [isTimelineTabActive, timelineSourceFacets],
   );
 
-  const filteredTimeline = useMemo(
-    () => (isTimelineTabActive ? timeline : []),
-    [isTimelineTabActive, timeline],
-  );
+  const filteredTimeline = isTimelineTabActive ? timeline : EMPTY_TIMELINE;
   const groupedTimeline = useMemo(() => {
+    if (!isTimelineTabActive || filteredTimeline.length === 0) return EMPTY_TIMELINE_GROUPS;
     const groups: Array<{
       key: string;
       label: string;
@@ -191,8 +228,6 @@ export function usePatientDetailDerived({
           items: PatientTimelineItem[];
         }
       | null = null;
-
-    if (!isTimelineTabActive) return groups;
 
     for (const item of filteredTimeline) {
       const key = timelineDateGroupKey(item.happened_at);
@@ -210,20 +245,24 @@ export function usePatientDetailDerived({
   }, [filteredTimeline, isTimelineTabActive, timelineDateGroupLabel]);
 
   const localizedTimelineRangeOptions = useMemo(
-    () => (isTimelineTabActive ? timelineRangeOptions() : []),
+    () => (isTimelineTabActive ? timelineRangeOptions() : EMPTY_TIMELINE_RANGE_OPTIONS),
     [isTimelineTabActive, timelineRangeOptions],
   );
   const timelineHasNextPage =
     isTimelineTabActive && timelineOffset + timeline.length < timelineTotal;
 
   const workflowChecklistGroups = useMemo(() => {
-    if (!isWorkflowTabActive) return [];
+    if (!isWorkflowTabActive) return EMPTY_WORKFLOW_GROUPS;
     const items = workflowChecklist?.items ?? [];
+    if (items.length === 0) return EMPTY_WORKFLOW_GROUPS;
     const grouped = new Map<string, WorkflowChecklistItem[]>();
     for (const item of items) {
-      const current = grouped.get(item.checklist_key) ?? [];
-      current.push(item);
-      grouped.set(item.checklist_key, current);
+      const current = grouped.get(item.checklist_key);
+      if (current) {
+        current.push(item);
+      } else {
+        grouped.set(item.checklist_key, [item]);
+      }
     }
     return Array.from(grouped.entries()).map(([key, groupItems]) => ({
       key,
@@ -231,6 +270,15 @@ export function usePatientDetailDerived({
       items: groupItems,
     }));
   }, [isWorkflowTabActive, l, workflowChecklist, workflowChecklistLabel]);
+
+  const defaultWorkflowOwnerUserId = useMemo(() => {
+    if (!isWorkflowTabActive) return "";
+    return (
+      activeWorkflowAssignees.find((item) => item.user_id === user?.id)?.user_id ??
+      activeWorkflowAssignees[0]?.user_id ??
+      ""
+    );
+  }, [activeWorkflowAssignees, isWorkflowTabActive, user?.id]);
 
   const legalStatus = useMemo(
     () => normalizePatientLegalStatus(detail?.legal_status),
@@ -245,18 +293,30 @@ export function usePatientDetailDerived({
     [getPatientLegalStatusCompletion, legalStatus],
   );
 
-  const documentStatusOptions = useMemo(() => {
-    if (!isDocumentsTabActive) return [];
-    return uniqueSortedNonEmpty(documents.map((item) => item.status));
-  }, [documents, isDocumentsTabActive]);
-
-  const documentCategoryOptions = useMemo(() => {
-    if (!isDocumentsTabActive) return [];
-    return uniqueSortedNonEmpty(documents.map((item) => item.category));
+  const { documentStatusOptions, documentCategoryOptions } = useMemo(() => {
+    if (!isDocumentsTabActive || documents.length === 0) {
+      return {
+        documentStatusOptions: EMPTY_STRINGS,
+        documentCategoryOptions: EMPTY_STRINGS,
+      };
+    }
+    const statuses: Array<string | null | undefined> = [];
+    const categories: Array<string | null | undefined> = [];
+    for (const item of documents) {
+      statuses.push(item.status);
+      categories.push(item.category);
+    }
+    return {
+      documentStatusOptions: uniqueSortedNonEmpty(statuses),
+      documentCategoryOptions: uniqueSortedNonEmpty(categories),
+    };
   }, [documents, isDocumentsTabActive]);
 
   const filteredDocuments = useMemo(() => {
-    if (!isDocumentsTabActive) return [];
+    if (!isDocumentsTabActive) return EMPTY_DOCUMENTS;
+    if (documentStatusFilter === "all" && documentCategoryFilter === "all") {
+      return documents;
+    }
     return documents.filter((item) => {
       if (documentStatusFilter !== "all" && (item.status ?? "") !== documentStatusFilter) {
         return false;
@@ -272,52 +332,61 @@ export function usePatientDetailDerived({
     isDocumentsTabActive &&
     (documentStatusFilter !== "all" || documentCategoryFilter !== "all");
 
-  const contractSignedCount = useMemo(
-    () =>
-      isContractsTabActive
-        ? contracts.filter((item) => item.status === "signed" || item.status === "active").length
-        : 0,
-    [contracts, isContractsTabActive],
-  );
-  const contractPendingCount = useMemo(
-    () =>
-      isContractsTabActive
-        ? contracts.filter((item) => item.status === "draft" || item.status === "sent").length
-        : 0,
-    [contracts, isContractsTabActive],
-  );
+  const { contractSignedCount, contractPendingCount } = useMemo(() => {
+    if (!isContractsTabActive || contracts.length === 0) {
+      return { contractSignedCount: 0, contractPendingCount: 0 };
+    }
+    let signed = 0;
+    let pending = 0;
+    for (const item of contracts) {
+      if (item.status === "signed" || item.status === "active") signed += 1;
+      else if (item.status === "draft" || item.status === "sent") pending += 1;
+    }
+    return { contractSignedCount: signed, contractPendingCount: pending };
+  }, [contracts, isContractsTabActive]);
 
-  const invoiceOutstandingAmount = useMemo(
-    () =>
-      isInvoicesTabActive
-        ? invoices.reduce((sum, item) => sum + moneyValueNumber(item.balance_due), 0)
-        : 0,
-    [invoices, isInvoicesTabActive],
-  );
-  const invoicePaidAmountTotal = useMemo(
-    () =>
-      isInvoicesTabActive
-        ? invoices.reduce((sum, item) => sum + moneyValueNumber(item.paid_amount), 0)
-        : 0,
-    [invoices, isInvoicesTabActive],
-  );
-  const invoiceOpenCount = useMemo(
-    () =>
-      isInvoicesTabActive
-        ? invoices.filter((item) => moneyValueNumber(item.balance_due) > 0).length
-        : 0,
-    [invoices, isInvoicesTabActive],
-  );
-  const invoiceOverdueCount = useMemo(() => {
-    if (!isInvoicesTabActive) return 0;
+  const {
+    invoiceOutstandingAmount,
+    invoicePaidAmountTotal,
+    invoiceOpenCount,
+    invoiceOverdueCount,
+  } = useMemo(() => {
+    if (!isInvoicesTabActive || invoices.length === 0) {
+      return {
+        invoiceOutstandingAmount: 0,
+        invoicePaidAmountTotal: 0,
+        invoiceOpenCount: 0,
+        invoiceOverdueCount: 0,
+      };
+    }
     const today = appDateKey();
-    return invoices.filter((item) => {
-      if (item.status === "overdue") return true;
-      if (item.status === "draft" || item.status === "cancelled") return false;
-      if (moneyValueNumber(item.balance_due) <= 0 || !item.due_date) return false;
-      const dueDate = appDateKeyOf(item.due_date);
-      return Boolean(dueDate) && dueDate < today;
-    }).length;
+    let outstanding = 0;
+    let paidTotal = 0;
+    let openCount = 0;
+    let overdueCount = 0;
+    for (const item of invoices) {
+      const balanceDue = moneyValueNumber(item.balance_due);
+      outstanding += balanceDue;
+      paidTotal += moneyValueNumber(item.paid_amount);
+      if (balanceDue > 0) openCount += 1;
+      if (item.status === "overdue") {
+        overdueCount += 1;
+      } else if (
+        item.status !== "draft" &&
+        item.status !== "cancelled" &&
+        balanceDue > 0 &&
+        item.due_date
+      ) {
+        const dueDate = appDateKeyOf(item.due_date);
+        if (dueDate && dueDate < today) overdueCount += 1;
+      }
+    }
+    return {
+      invoiceOutstandingAmount: outstanding,
+      invoicePaidAmountTotal: paidTotal,
+      invoiceOpenCount: openCount,
+      invoiceOverdueCount: overdueCount,
+    };
   }, [invoices, isInvoicesTabActive]);
 
   const hasTimelineFilters =
@@ -345,6 +414,9 @@ export function usePatientDetailDerived({
       clearApiCache(`/patients/${id}/appointments`);
       clearApiCache(`/patients/${id}/documents`);
       clearApiCache(`/patients/${id}/document-alerts`);
+      clearApiCache(`/patients/${id}/relations`);
+      clearApiCache(`/patients/${id}/clinical`);
+      clearApiCache(`/patients/${id}/recommendations`);
       clearApiCache(`/patients/${id}/framework-contracts`);
       clearApiCache(`/patients/${id}/financial-ledger`);
       clearApiCache(`/patients/${id}/financial-summary`);
@@ -358,29 +430,10 @@ export function usePatientDetailDerived({
     250,
   );
 
-  useEffect(() => {
-    if (!isWorkflowTabActive) return;
-    if (workflowOwnerUserId) return;
-    const preferredAssignee =
-      activeWorkflowAssignees.find((item) => item.user_id === user?.id)?.user_id ??
-      activeWorkflowAssignees[0]?.user_id ??
-      "";
-    if (!preferredAssignee) return;
-    setWorkflowForm((current) => ({
-      ...current,
-      ownerUserId: preferredAssignee,
-    }));
-  }, [
-    activeWorkflowAssignees,
-    isWorkflowTabActive,
-    setWorkflowForm,
-    user?.id,
-    workflowOwnerUserId,
-  ]);
-
   return {
     assignableStaff,
     activeWorkflowAssignees,
+    defaultWorkflowOwnerUserId,
     timelineCategoryOptions,
     timelineSourceOptions,
     filteredTimeline,

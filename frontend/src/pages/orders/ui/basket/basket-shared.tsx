@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Download, FileText, ReceiptText } from "lucide-react";
 
 import { StaffLink } from "@/components/staff-link";
@@ -155,7 +156,10 @@ function SumRow({
   );
 }
 
-export function BasketSumsFooter({
+const EMPTY_RECEIPTS: readonly BasketConciergeReceipt[] = [];
+const EMPTY_WAITING: readonly NonNullable<OrderBasket["concierge_awaiting_price"]>[number][] = [];
+
+export const BasketSumsFooter = memo(function BasketSumsFooter({
   basket,
   tx,
   money,
@@ -185,7 +189,7 @@ export function BasketSumsFooter({
       </dl>
     </div>
   );
-}
+});
 
 const RECEIPT_STATE_TONE: Record<BasketConciergeReceipt["state"], StatusChipTone> = {
   awaiting_rebilling: "warning",
@@ -195,7 +199,7 @@ const RECEIPT_STATE_TONE: Record<BasketConciergeReceipt["state"], StatusChipTone
   not_rebilled: "neutral",
 };
 
-export function BasketConciergeRows({
+export const BasketConciergeRows = memo(function BasketConciergeRows({
   basket,
   tx,
   de,
@@ -204,8 +208,8 @@ export function BasketConciergeRows({
   tx: Tx;
   de: boolean;
 }) {
-  const receipts = basket.concierge_receipts ?? [];
-  const waiting = basket.concierge_awaiting_price ?? [];
+  const receipts = basket.concierge_receipts ?? EMPTY_RECEIPTS;
+  const waiting = basket.concierge_awaiting_price ?? EMPTY_WAITING;
   if (receipts.length === 0 && waiting.length === 0) return null;
   return (
     <div className="space-y-1 rounded-xl border border-border/70 bg-card p-3" data-testid="basket-concierge-rows">
@@ -240,4 +244,4 @@ export function BasketConciergeRows({
       </ul>
     </div>
   );
-}
+});

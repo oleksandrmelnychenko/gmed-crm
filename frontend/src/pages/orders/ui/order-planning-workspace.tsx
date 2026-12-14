@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { servicesPermissions } from "@/pages/services.model";
 
 import { updateOrderPlanningPreparation } from "../data/order-api";
+import { runWithFinally } from "../model/async-task";
 import { PLANNING_ANCHOR_IDS } from "../model/blocking-reasons";
 import { interpreterPlanningLine } from "../model/interpreter-assignment";
 import { unreleasedPlanCount } from "../model/order-planned-appointments";
@@ -42,18 +43,37 @@ import {
 import { storedPlannerDraftCount } from "../model/order-visit-planner";
 import type { OrderDetail, OrderPlanningFormState } from "../model/types";
 import type { OrderPlanningStep } from "../sections";
-import { OrderConciergeServicesList } from "./order-concierge-services";
-import { OrderInterpreterCallout } from "./order-interpreter-callout";
-import { OrderInterpretersByDay } from "./order-interpreters-by-day";
-import {
-  OrderNonMedicalAppointmentDialog,
-  type NonMedicalAppointmentSeed,
-} from "./order-non-medical-appointment-dialog";
-import { OrderPlanAgreement } from "./order-plan-agreement";
+import type { NonMedicalAppointmentSeed } from "./order-non-medical-appointment-dialog";
 import {
   OrderPlannedAppointments,
   PlanReleaseButton,
 } from "./order-planned-appointments";
+
+const OrderConciergeServicesList = lazy(() =>
+  import("./order-concierge-services").then((module) => ({
+    default: module.OrderConciergeServicesList,
+  })),
+);
+const OrderInterpreterCallout = lazy(() =>
+  import("./order-interpreter-callout").then((module) => ({
+    default: module.OrderInterpreterCallout,
+  })),
+);
+const OrderInterpretersByDay = lazy(() =>
+  import("./order-interpreters-by-day").then((module) => ({
+    default: module.OrderInterpretersByDay,
+  })),
+);
+const OrderNonMedicalAppointmentDialog = lazy(() =>
+  import("./order-non-medical-appointment-dialog").then((module) => ({
+    default: module.OrderNonMedicalAppointmentDialog,
+  })),
+);
+const OrderPlanAgreement = lazy(() =>
+  import("./order-plan-agreement").then((module) => ({
+    default: module.OrderPlanAgreement,
+  })),
+);
 
 export type OrderPlanningWorkspaceProps = {
   orderDetail: OrderDetail;
@@ -137,57 +157,89 @@ export function OrderPlanningWorkspace({
 
   const [scopeSaving, setScopeSaving] = useState(false);
   const scopeSavingRef = useRef(false);
-  const [scopeError, setScopeError] = useState<string | null>(null);
+  const [scopeErrorState, setScopeErrorState] = useState<{
+    orderId: string;
+    message: string;
+  } | null>(null);
+  const scopeError = scopeErrorState?.orderId === orderDetail.id ? scopeErrorState.message : null;
+  const portalReloadKey = `${orderDetail.id}:${reloadNonce}`;
   const [portalState, setPortalState] = useState<{
     orderId: string;
+    loadedKey: string;
     unreleased: number;
     pendingDrafts: number;
   }>({
     orderId: orderDetail.id,
+    loadedKey: "",
     unreleased: 0,
     pendingDrafts: detailPatientId ? storedPlannerDraftCount(orderDetail.id) : 0,
   });
-  const effectivePortalState =
-    portalState.orderId === orderDetail.id
+  const effectivePortalState = !detailPatientId
+    ? {
+        orderId: orderDetail.id,
+        loadedKey: "",
+        unreleased: 0,
+        pendingDrafts: 0,
+      }
+    : portalState.orderId === orderDetail.id
       ? portalState
       : {
           orderId: orderDetail.id,
+          loadedKey: "",
           unreleased: 0,
-          pendingDrafts: detailPatientId ? storedPlannerDraftCount(orderDetail.id) : 0,
+          pendingDrafts: storedPlannerDraftCount(orderDetail.id),
         };
   const [releasingPortal, setReleasingPortal] = useState(false);
-  const [confirmPortalRelease, setConfirmPortalRelease] = useState(false);
-  const [portalReleaseError, setPortalReleaseError] = useState<string | null>(null);
+  const [confirmPortalReleaseOrderId, setConfirmPortalReleaseOrderId] = useState<string | null>(
+    null,
+  );
+  const confirmPortalRelease = confirmPortalReleaseOrderId === orderDetail.id;
+  const [portalReleaseErrorState, setPortalReleaseErrorState] = useState<{
+    orderId: string;
+    message: string;
+  } | null>(null);
+  const portalReleaseError =
+    portalReleaseErrorState?.orderId === orderDetail.id ? portalReleaseErrorState.message : null;
   const releasingPortalRef = useRef(false);
-  const [nonMedicalDialogSeed, setNonMedicalDialogSeed] =
-    useState<NonMedicalAppointmentSeed | null>(null);
-  const [nonMedicalNotice, setNonMedicalNotice] = useState("");
+  const [nonMedicalDialogState, setNonMedicalDialogState] = useState<{
+    orderId: string;
+    seed: NonMedicalAppointmentSeed;
+  } | null>(null);
+  const nonMedicalDialogSeed =
+    nonMedicalDialogState?.orderId === orderDetail.id ? nonMedicalDialogState.seed : null;
+  const [nonMedicalNoticeState, setNonMedicalNoticeState] = useState<{
+    orderId: string;
+    text: string;
+  } | null>(null);
+  const nonMedicalNotice =
+    nonMedicalNoticeState?.orderId === orderDetail.id ? nonMedicalNoticeState.text : "";
   const { user } = useAuth();
+  const portalLoadedKeyRef = useRef("");
+  const orderPeriod = useMemo(
+    () =>
+      orderDetail.date_from || orderDetail.date_to
+        ? {
+            dateFrom: orderDetail.date_from ?? null,
+            dateTo: orderDetail.date_to ?? null,
+          }
+        : null,
+    [orderDetail.date_from, orderDetail.date_to],
+  );
 
   useEffect(() => {
-    setNonMedicalDialogSeed(null);
-    setNonMedicalNotice("");
-    setConfirmPortalRelease(false);
-    setPortalReleaseError(null);
-    setPortalState({
-      orderId: orderDetail.id,
-      unreleased: 0,
-      pendingDrafts: detailPatientId ? storedPlannerDraftCount(orderDetail.id) : 0,
-    });
-  }, [detailPatientId, orderDetail.id]);
-
-  useEffect(() => {
-    if (!detailPatientId) {
-      setPortalState({ orderId: orderDetail.id, unreleased: 0, pendingDrafts: 0 });
-      return;
-    }
-    let cancelled = false;
-    apiFetch<OrderPipeline>(`/orders/${orderDetail.id}/pipeline`)
+    if (!detailPatientId || activeStep === "appointments") return;
+    if (portalLoadedKeyRef.current === portalReloadKey) return;
+    const controller = new AbortController();
+    apiFetch<OrderPipeline>(`/orders/${orderDetail.id}/pipeline`, {
+      signal: controller.signal,
+    })
       .then((pipeline) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const localized = localizePipelineAppointments(pipeline).appointments;
+        portalLoadedKeyRef.current = portalReloadKey;
         setPortalState({
           orderId: orderDetail.id,
+          loadedKey: portalReloadKey,
           unreleased: unreleasedPlanCount(localized),
           pendingDrafts: storedPlannerDraftCount(orderDetail.id),
         });
@@ -195,21 +247,23 @@ export function OrderPlanningWorkspace({
       .catch(() => {
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [detailPatientId, orderDetail.id, reloadNonce]);
+  }, [activeStep, detailPatientId, orderDetail.id, portalReloadKey]);
 
   const handlePortalStateChange = useCallback(
     (next: { unreleased: number; pendingDrafts: number }) => {
+      portalLoadedKeyRef.current = portalReloadKey;
       setPortalState((current) =>
         current.orderId === orderDetail.id &&
+        current.loadedKey === portalReloadKey &&
         current.unreleased === next.unreleased &&
         current.pendingDrafts === next.pendingDrafts
           ? current
-          : { orderId: orderDetail.id, ...next },
+          : { orderId: orderDetail.id, loadedKey: portalReloadKey, ...next },
       );
     },
-    [orderDetail.id],
+    [orderDetail.id, portalReloadKey],
   );
 
   if (!planning) return null;
@@ -225,35 +279,42 @@ export function OrderPlanningWorkspace({
     if (!canEditScope || scopeSavingRef.current) return;
     scopeSavingRef.current = true;
     setScopeSaving(true);
-    setScopeError(null);
-    try {
-      const payload: Record<string, unknown> = { ...patch };
-      if (patch.interpreter_required === false) {
-        payload.interpreter_briefing_status = "not_needed";
-      } else if (
-        patch.interpreter_required === true &&
-        planning.interpreter_briefing_status === "not_needed"
-      ) {
-        payload.interpreter_briefing_status = "pending";
-      }
-      await updateOrderPlanningPreparation(orderDetail.id, payload);
-      onReload();
-    } catch (error) {
-      setScopeError(
-        error instanceof Error ? error.message : l("orders_error_update_planning"),
-      );
-    } finally {
-      scopeSavingRef.current = false;
-      setScopeSaving(false);
-    }
+    setScopeErrorState(null);
+    await runWithFinally(
+      async () => {
+        try {
+          const payload: Record<string, unknown> = { ...patch };
+          if (patch.interpreter_required === false) {
+            payload.interpreter_briefing_status = "not_needed";
+          } else if (
+            patch.interpreter_required === true &&
+            planning.interpreter_briefing_status === "not_needed"
+          ) {
+            payload.interpreter_briefing_status = "pending";
+          }
+          await updateOrderPlanningPreparation(orderDetail.id, payload);
+          onReload();
+        } catch (error) {
+          setScopeErrorState({
+            orderId: orderDetail.id,
+            message:
+              error instanceof Error ? error.message : l("orders_error_update_planning"),
+          });
+        }
+      },
+      () => {
+        scopeSavingRef.current = false;
+        setScopeSaving(false);
+      },
+    );
   };
 
   const handleReleaseToPortal = () => {
-    setConfirmPortalRelease(false);
+    setConfirmPortalReleaseOrderId(null);
     if (releasingPortalRef.current || effectivePortalState.pendingDrafts > 0) return;
     releasingPortalRef.current = true;
     setReleasingPortal(true);
-    setPortalReleaseError(null);
+    setPortalReleaseErrorState(null);
     apiFetch(`/orders/${orderDetail.id}/appointments/release-to-portal`, {
       method: "POST",
     })
@@ -261,9 +322,10 @@ export function OrderPlanningWorkspace({
         onReload();
       })
       .catch((reason: unknown) => {
-        setPortalReleaseError(
-          reason instanceof Error ? reason.message : String(reason),
-        );
+        setPortalReleaseErrorState({
+          orderId: orderDetail.id,
+          message: reason instanceof Error ? reason.message : String(reason),
+        });
       })
       .finally(() => {
         releasingPortalRef.current = false;
@@ -609,16 +671,19 @@ export function OrderPlanningWorkspace({
               onAddNonMedical={
                 canCreateNonMedicalAppointment && !orderPaused
                   ? (seed) => {
-                      setNonMedicalNotice("");
-                      setNonMedicalDialogSeed(seed);
+                      setNonMedicalNoticeState(null);
+                      setNonMedicalDialogState({ orderId: orderDetail.id, seed });
                     }
                   : undefined
               }
               onEditNonMedical={
                 detailPatientId
                   ? (appointmentId) => {
-                      setNonMedicalNotice("");
-                      setNonMedicalDialogSeed({ appointmentId });
+                      setNonMedicalNoticeState(null);
+                      setNonMedicalDialogState({
+                        orderId: orderDetail.id,
+                        seed: { appointmentId },
+                      });
                     }
                   : undefined
               }
@@ -694,8 +759,11 @@ export function OrderPlanningWorkspace({
                       disabled={orderPaused}
                       title={orderPaused ? pausedTitle : undefined}
                       onClick={() => {
-                        setNonMedicalNotice("");
-                        setNonMedicalDialogSeed({ mode: "non_medical" });
+                        setNonMedicalNoticeState(null);
+                        setNonMedicalDialogState({
+                          orderId: orderDetail.id,
+                          seed: { mode: "non_medical" },
+                        });
                       }}
                     >
                       <Plus className="size-3.5" />
@@ -712,8 +780,11 @@ export function OrderPlanningWorkspace({
                       disabled={orderPaused}
                       title={orderPaused ? pausedTitle : undefined}
                       onClick={() => {
-                        setNonMedicalNotice("");
-                        setNonMedicalDialogSeed({ mode: "concierge" });
+                        setNonMedicalNoticeState(null);
+                        setNonMedicalDialogState({
+                          orderId: orderDetail.id,
+                          seed: { mode: "concierge" },
+                        });
                       }}
                     >
                       <Plus className="size-3.5" />
@@ -739,12 +810,14 @@ export function OrderPlanningWorkspace({
                   )}
                 </p>
               ) : null}
-              <OrderConciergeServicesList
-                orderId={orderDetail.id}
-                patientId={detailPatientId}
-                lang={lang}
-                reloadNonce={reloadNonce}
-              />
+              <Suspense fallback={null}>
+                <OrderConciergeServicesList
+                  orderId={orderDetail.id}
+                  patientId={detailPatientId}
+                  lang={lang}
+                  reloadNonce={reloadNonce}
+                />
+              </Suspense>
             </div>
           ) : null}
         </div>
@@ -797,48 +870,57 @@ export function OrderPlanningWorkspace({
                     count={effectivePortalState.unreleased}
                     busy={releasingPortal}
                     lang={lang}
-                    onRelease={() => setConfirmPortalRelease(true)}
+                    onRelease={() => setConfirmPortalReleaseOrderId(orderDetail.id)}
                     pendingDrafts={effectivePortalState.pendingDrafts}
                     onShowDrafts={() => onStepChange("appointments")}
                   />
                 ) : null}
               </div>
 
-              <DirtyDismissConfirmDialog
-                open={
-                  confirmPortalRelease &&
-                  effectivePortalState.unreleased > 0 &&
-                  effectivePortalState.pendingDrafts === 0
-                }
-                title={tx("Показать план пациенту?", "Plan dem Patienten zeigen?")}
-                message={tx(
-                  `Пациент увидит в портале приёмы плана (${effectivePortalState.unreleased}) и получит уведомление. Раздел «Мои визиты» открыт в портале только при активном тарифе в заказе.`,
-                  `Der Patient sieht die Termine des Plans (${effectivePortalState.unreleased}) im Portal und wird benachrichtigt. Der Bereich «Meine Termine» ist im Portal nur mit einem aktiven Tarif im Auftrag geöffnet.`,
-                )}
-                cancelLabel={tx("Отмена", "Abbrechen")}
-                confirmLabel={tx("Показать", "Zeigen")}
-                confirmDisabled={releasingPortal}
-                onCancel={() => setConfirmPortalRelease(false)}
-                onConfirm={handleReleaseToPortal}
-              />
+              {confirmPortalRelease &&
+              effectivePortalState.unreleased > 0 &&
+              effectivePortalState.pendingDrafts === 0 ? (
+                <DirtyDismissConfirmDialog
+                  open
+                  title={tx("Показать план пациенту?", "Plan dem Patienten zeigen?")}
+                  message={tx(
+                    `Пациент увидит в портале приёмы плана (${effectivePortalState.unreleased}) и получит уведомление. Раздел «Мои визиты» открыт в портале только при активном тарифе в заказе.`,
+                    `Der Patient sieht die Termine des Plans (${effectivePortalState.unreleased}) im Portal und wird benachrichtigt. Der Bereich «Meine Termine» ist im Portal nur mit einem aktiven Tarif im Auftrag geöffnet.`,
+                  )}
+                  cancelLabel={tx("Отмена", "Abbrechen")}
+                  confirmLabel={tx("Показать", "Zeigen")}
+                  confirmDisabled={releasingPortal}
+                  onCancel={() => setConfirmPortalReleaseOrderId(null)}
+                  onConfirm={handleReleaseToPortal}
+                />
+              ) : null}
             </section>
           ) : null}
 
           <div id={PLANNING_ANCHOR_IDS.planAgreement} className="scroll-mt-4">
-            <OrderPlanAgreement
-              key={orderDetail.id}
-              orderId={orderDetail.id}
-              patientId={detailPatientId}
-              lang={lang}
-              status={planning.treatment_plan_status}
-              note={planning.treatment_plan_note}
-              statusUpdatedAt={planning.treatment_plan_status_updated_at}
-              statusUpdatedByName={planning.treatment_plan_status_updated_by_name}
-              appointmentsLastAddedAt={planning.appointments_last_added_at}
-              canEdit={canEditPlanAgreement}
-              reloadNonce={reloadNonce}
-              onChanged={onReload}
-            />
+            <Suspense
+              fallback={
+                <div className="flex items-center gap-2 rounded-xl border border-border bg-card p-3 text-xs text-muted-foreground">
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                  {tx("Загружаем план…", "Plan wird geladen…")}
+                </div>
+              }
+            >
+              <OrderPlanAgreement
+                key={orderDetail.id}
+                orderId={orderDetail.id}
+                patientId={detailPatientId}
+                lang={lang}
+                status={planning.treatment_plan_status}
+                note={planning.treatment_plan_note}
+                statusUpdatedAt={planning.treatment_plan_status_updated_at}
+                statusUpdatedByName={planning.treatment_plan_status_updated_by_name}
+                appointmentsLastAddedAt={planning.appointments_last_added_at}
+                canEdit={canEditPlanAgreement}
+                reloadNonce={reloadNonce}
+                onChanged={onReload}
+              />
+            </Suspense>
           </div>
         </div>
       ) : null}
@@ -849,27 +931,36 @@ export function OrderPlanningWorkspace({
             id={PLANNING_ANCHOR_IDS.interpreters}
             className="scroll-mt-4 space-y-2 empty:hidden"
           >
-            {!interpretersByDayShown || interpreterDaysEmpty ? (
-              <OrderInterpreterCallout
+            <Suspense
+              fallback={
+                <div className="flex items-center gap-2 rounded-xl border border-border bg-card p-3 text-xs text-muted-foreground">
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                  {tx("Загружаем переводчиков…", "Dolmetscher werden geladen…")}
+                </div>
+              }
+            >
+              {!interpretersByDayShown || interpreterDaysEmpty ? (
+                <OrderInterpreterCallout
+                  orderId={orderDetail.id}
+                  patientId={detailPatientId}
+                  lang={lang}
+                  reloadNonce={reloadNonce}
+                  planning={planning}
+                  appointmentsHref={detailAppointmentsHref}
+                  onNavigate={onNavigate}
+                />
+              ) : null}
+
+              <OrderInterpretersByDay
                 orderId={orderDetail.id}
                 patientId={detailPatientId}
                 lang={lang}
                 reloadNonce={reloadNonce}
-                planning={planning}
-                appointmentsHref={detailAppointmentsHref}
-                onNavigate={onNavigate}
+                locked={orderStepsLocked}
+                onChanged={onReload}
+                onEmptyChange={onInterpreterDaysEmptyChange}
               />
-            ) : null}
-
-            <OrderInterpretersByDay
-              orderId={orderDetail.id}
-              patientId={detailPatientId}
-              lang={lang}
-              reloadNonce={reloadNonce}
-              locked={orderStepsLocked}
-              onChanged={onReload}
-              onEmptyChange={onInterpreterDaysEmptyChange}
-            />
+            </Suspense>
           </div>
 
           <div
@@ -1042,28 +1133,23 @@ export function OrderPlanningWorkspace({
         </div>
       ) : null}
 
-      {detailPatientId ? (
-        <OrderNonMedicalAppointmentDialog
-          open={nonMedicalDialogSeed !== null}
-          orderId={orderDetail.id}
-          patientId={detailPatientId}
-          seed={nonMedicalDialogSeed}
-          lang={lang}
-          orderPeriod={
-            orderDetail.date_from || orderDetail.date_to
-              ? {
-                  dateFrom: orderDetail.date_from ?? null,
-                  dateTo: orderDetail.date_to ?? null,
-                }
-              : null
-          }
-          canCreateCalendarSlot={canCreateNonMedicalAppointment}
-          onClose={() => setNonMedicalDialogSeed(null)}
-          onCreated={(notice) => {
-            setNonMedicalNotice(notice);
-            onReload();
-          }}
-        />
+      {detailPatientId && nonMedicalDialogSeed !== null ? (
+        <Suspense fallback={null}>
+          <OrderNonMedicalAppointmentDialog
+            open
+            orderId={orderDetail.id}
+            patientId={detailPatientId}
+            seed={nonMedicalDialogSeed}
+            lang={lang}
+            orderPeriod={orderPeriod}
+            canCreateCalendarSlot={canCreateNonMedicalAppointment}
+            onClose={() => setNonMedicalDialogState(null)}
+            onCreated={(notice) => {
+              setNonMedicalNoticeState({ orderId: orderDetail.id, text: notice });
+              onReload();
+            }}
+          />
+        </Suspense>
       ) : null}
     </section>
   );

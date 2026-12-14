@@ -81,20 +81,22 @@ export function OrderPlanningContext({
               {tx("Диагнозы", "Diagnosen")} {diagnoses.length} · CAVE {caves.length} · {tx("Аллергии", "Allergien")} {allergies.length} · {tx("Медикаменты", "Medikamente")} {medications.length}
             </span>
           </summary>
-          <div className="border-t border-border/60">
-            <PatientOverviewCard
-              patientId={patientId ?? ""}
-              caveNote={profile.cave_note ?? null}
-              canViewClinical
-              embedded
-              footer={anamnesis ? (
-                <div className="border-t border-border/60 pt-3">
-                  <ColumnTitle icon={NotebookText}>{tx("Актуальный анамнез", "Aktuelle Anamnese")}</ColumnTitle>
-                  <p className="whitespace-pre-line text-[13px] leading-snug">{anamnesis}</p>
-                </div>
-              ) : null}
-            />
-          </div>
+          {open ? (
+            <div className="border-t border-border/60">
+              <PatientOverviewCard
+                patientId={patientId ?? ""}
+                caveNote={profile.cave_note ?? null}
+                canViewClinical
+                embedded
+                footer={anamnesis ? (
+                  <div className="border-t border-border/60 pt-3">
+                    <ColumnTitle icon={NotebookText}>{tx("Актуальный анамнез", "Aktuelle Anamnese")}</ColumnTitle>
+                    <p className="whitespace-pre-line text-[13px] leading-snug">{anamnesis}</p>
+                  </div>
+                ) : null}
+              />
+            </div>
+          ) : null}
         </details>
       ) : null}
     </div>

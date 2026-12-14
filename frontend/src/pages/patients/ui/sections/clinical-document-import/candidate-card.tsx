@@ -103,10 +103,12 @@ export function ClinicalImportCandidateCard({
       data-clinical-import-candidate-id={candidate.id}
       tabIndex={-1}
       className={cn(
-        "rounded-xl border px-4 py-4 transition-all",
+        "rounded-xl border px-4 py-4 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_160px]",
         targetCardTone[candidate.target],
       )}
-      onClick={onActivate}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) onActivate();
+      }}
     >
       <div className="flex items-start gap-3">
         {candidate.target !== "medication" && candidate.target !== "lab_result" ? (
@@ -244,6 +246,7 @@ export function ClinicalImportCandidateCard({
           ) : (
             <textarea
               data-clinical-import-candidate-editor
+              aria-label={tx("Текст записи для импорта", "Eintragstext für den Import")}
               ref={candidate.target === "diagnosis" ? autosizeCandidateTextArea : undefined}
               value={candidate.value}
               disabled={snapshotReadOnly || !candidate.selected}

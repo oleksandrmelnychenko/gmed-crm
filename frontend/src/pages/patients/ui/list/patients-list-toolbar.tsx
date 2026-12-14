@@ -1,5 +1,5 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
-import type { RefObject } from "react";
+import { memo, type RefObject } from "react";
 import { Info, Search, X } from "lucide-react";
 
 import { ColumnVisibilityMenu } from "@/components/data-table/column-visibility-menu";
@@ -77,7 +77,7 @@ type PatientsListToolbarProps = {
   t: Record<string, string>;
 };
 
-export function PatientsListToolbar({
+export const PatientsListToolbar = memo(function PatientsListToolbar({
   anyTopFilterActive,
   canFilterLifecycle,
   columns,
@@ -289,4 +289,4 @@ export function PatientsListToolbar({
       </div>
     </div>
   );
-}
+});

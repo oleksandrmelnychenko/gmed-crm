@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, memo, startTransition, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -56,11 +56,11 @@ import { LinkedTasksSection, OPEN_PATIENT_TASK_CREATOR_EVENT } from "@/pages/con
 import { identityDocumentLabels } from "../../model/identity-document-labels";
 import type { ProfileEditorFocus } from "../../model/profile-validation";
 import { nationalityNameForDisplay } from "../../model/nationalities";
-import { PATIENT_RELATIONS_UPDATED_EVENT } from "../../data/patient-detail-mutations";
-
 import {
   fetchPatientRelations,
+  PATIENT_RELATIONS_UPDATED_EVENT,
 } from "../../data/patient-detail-mutations";
+import { PATIENT_DETAIL_TAB_CACHE_TTL_MS } from "../../data/use-patient-detail-tab-data";
 import { usePatientDetailLabels } from "../../model/detail-model";
 import type { DocumentItem, RelationItem } from "../../model/detail-tab-types";
 import {
@@ -105,6 +105,13 @@ const LazyPatientNotesSheet = lazy(async () => {
   return { default: mod.PatientNotesSheet };
 });
 
+const DOCUMENT_BOUND_BY_CHECKLIST_KEY = new Map<
+  string,
+  (typeof DOCUMENT_BOUND_LEGAL_STATUS_ITEMS)[number]
+>(
+  DOCUMENT_BOUND_LEGAL_STATUS_ITEMS.map((entry) => [entry.checklistKey, entry] as const),
+);
+
 type LocalizeFn = (key: string) => string;
 type DateFormatter = (value?: string | null, fallback?: string) => string;
 type StatusLabelFn = (status: string) => string;
@@ -130,40 +137,66 @@ function profileRecordString(record: Record<string, unknown>, key: string) {
 
 export { isPatientIdentityDocument };
 
+const FLOW_SEPARATOR_RE = /[\s-]+/g;
+const IGNORED_CONTACT_NOTE_PARTS = new Set([
+  "WhatsApp",
+  "Questionnaire contact consent: granted",
+  "Questionnaire contact consent: declined",
+  "Mobile",
+  "Home",
+  "Work",
+  "Other",
+]);
+const EMPTY_RELATIONS: RelationItem[] = [];
+const EMPTY_IDENTITY_DOCUMENTS: DocumentItem[] = [];
+
 function useLivePatientRelations(patientId: string): LiveRelationsState {
   const [state, setState] = useState<LiveRelationsState>({
     patientId,
     status: "loading",
-    items: [],
+    items: EMPTY_RELATIONS,
   });
 
   useEffect(() => {
-    let active = true;
-    const load = () => {
-      void fetchPatientRelations(patientId)
+    let activeController: AbortController | null = null;
+    const load = (forceFresh: boolean) => {
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      void fetchPatientRelations(patientId, {
+        cacheTtlMs: PATIENT_DETAIL_TAB_CACHE_TTL_MS,
+        forceFresh,
+        signal: controller.signal,
+      })
         .then((items) => {
-          if (active) setState({ patientId, status: "loaded", items });
+          if (controller.signal.aborted) return;
+          startTransition(() => {
+            setState({ patientId, status: "loaded", items });
+          });
         })
         .catch(() => {
-          if (active) setState({ patientId, status: "unavailable", items: [] });
+          if (controller.signal.aborted) return;
+          startTransition(() => {
+            setState({ patientId, status: "unavailable", items: EMPTY_RELATIONS });
+          });
         });
     };
     const handleRelationsUpdated = (event: Event) => {
       const updatedPatientId = (event as CustomEvent<{ patientId?: string }>).detail?.patientId;
-      if (!updatedPatientId || updatedPatientId === patientId) load();
+      if (!updatedPatientId || updatedPatientId === patientId) load(true);
     };
-    load();
+    load(false);
     window.addEventListener(PATIENT_RELATIONS_UPDATED_EVENT, handleRelationsUpdated);
 
     return () => {
-      active = false;
+      activeController?.abort();
       window.removeEventListener(PATIENT_RELATIONS_UPDATED_EVENT, handleRelationsUpdated);
     };
   }, [patientId]);
 
   return state.patientId === patientId
     ? state
-    : { patientId, status: "loading", items: [] };
+    : { patientId, status: "loading", items: EMPTY_RELATIONS };
 }
 
 function useSpecializationCatalog(needed: boolean) {
@@ -173,7 +206,7 @@ function useSpecializationCatalog(needed: boolean) {
     let active = true;
     void fetchSpecializations()
       .then((next) => {
-        if (active) setItems(next);
+        if (active) startTransition(() => setItems(next));
       })
       .catch(() => undefined);
     return () => {
@@ -202,7 +235,7 @@ function intakeDiscoverySourceLabel(value: string | null, t: Translations) {
 
 function intakeFlowDisplay(value: string | null, t: Translations) {
   if (!value) return null;
-  const normalized = value.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const normalized = value.trim().toLowerCase().replace(FLOW_SEPARATOR_RE, "_");
   const german = t.lead_type_questionnaire === "Fragebogen";
   const labels: Record<string, string> = {
     eu: t.lead_option_location_eu,
@@ -420,13 +453,15 @@ function PatientEmergencyContactSummary({
   const intakeContacts = leadOrigin.records("trusted_contacts");
   if (intakeContacts.length > 0) {
     return intakeContacts.map((contact, index) => {
-      const contactId = profileRecordString(contact, "id") ?? `trusted-contact-${index + 1}`;
       const name = profileRecordString(contact, "name");
       const phone = profileRecordString(contact, "phone");
       const email = profileRecordString(contact, "email");
       const relation = profileRecordString(contact, "relation");
       const birthDate = profileRecordString(contact, "birth_date");
       const address = profileRecordString(contact, "address");
+      const contactId =
+        profileRecordString(contact, "id") ??
+        `trusted-contact:${name ?? ""}:${phone ?? ""}:${email ?? ""}:${relation ?? ""}:${birthDate ?? ""}:${address ?? ""}`;
       return (
         <div key={contactId} className={cn(index > 0 && "mt-2 border-t border-border pt-2")}>
           <ProfileSummaryLine label={t.patients_emergency_name} value={fieldValue(name, t.common_not_set)} />
@@ -470,19 +505,16 @@ function PatientEmergencyContactSummary({
   );
 }
 
-function ProfileActionCard({
-  icon,
-  title,
-  disabled = false,
-  busy = false,
-  onClick,
-}: {
+function ProfileActionCard(props: {
   icon: LucideIcon;
   title: ReactNode;
   disabled?: boolean;
   busy?: boolean;
   onClick: () => void;
 }) {
+  const { icon, title, onClick } = props;
+  const disabled = props.disabled ?? false;
+  const busy = props.busy ?? false;
   return (
     <button
       type="button"
@@ -560,6 +592,7 @@ type PatientProfileTabProps = {
   openProfileEditor: (focus?: ProfileEditorFocus) => void;
   patientDetailStatusLabel: StatusLabelFn;
   reload: () => void;
+  reloadVersion?: number;
   staffGo: (to: string) => void;
   t: Translations;
   tr: Record<string, string>;
@@ -586,6 +619,7 @@ function usePatientProfileTabContent({
   openProfileEditor,
   patientDetailStatusLabel,
   reload,
+  reloadVersion,
   staffGo,
   t,
   tr,
@@ -610,15 +644,15 @@ function usePatientProfileTabContent({
   const {
     canCreateTasks,
     canEditPatientProfile,
-    profileLocked = false,
     canExportPatientCompliance,
     canOpenComplianceWorkspace,
     canViewContracts,
     canViewDocuments,
     canViewInvoices,
-    canViewLeads = false,
-    canManageDocuments = false,
   } = profileControls;
+  const profileLocked = profileControls.profileLocked ?? false;
+  const canViewLeads = profileControls.canViewLeads ?? false;
+  const canManageDocuments = profileControls.canManageDocuments ?? false;
   const editAction = canEditPatientProfile && !profileLocked ? openProfileEditor : undefined;
   const editAt = (focus: ProfileEditorFocus) => (editAction ? () => editAction(focus) : undefined);
   const legalStatusEvidence = useMemo(
@@ -645,38 +679,53 @@ function usePatientProfileTabContent({
         : undefined,
     [detail.first_name, detail.languages, detail.last_name, detail.patient_id, id],
   );
+  const passportHidden = patientFieldHidden(detail, "passport");
+  const identityFetchKey =
+    id && canViewDocuments && !passportHidden ? `${id}:${detail.updated_at ?? ""}` : "";
   const [identityDocumentsState, setIdentityDocumentsState] = useState<{
-    patientId: string;
-    documents: DocumentItem[] | null;
-  }>({ patientId: id ?? "", documents: null });
+    fetchKey: string;
+    documents: DocumentItem[];
+  }>({ fetchKey: "", documents: EMPTY_IDENTITY_DOCUMENTS });
 
   useEffect(() => {
-    if (!id || !canViewDocuments) {
-      setIdentityDocumentsState({ patientId: id ?? "", documents: [] });
+    if (!identityFetchKey || !id) {
       return;
     }
-    let active = true;
-    setIdentityDocumentsState({ patientId: id, documents: null });
-    void apiFetch<DocumentItem[]>(`/patients/${id}/documents`)
+    const controller = new AbortController();
+    void apiFetch<DocumentItem[]>(`/patients/${id}/documents`, {
+      cacheTtlMs: PATIENT_DETAIL_TAB_CACHE_TTL_MS,
+      signal: controller.signal,
+    })
       .then((documents) => {
-        if (active) {
-          setIdentityDocumentsState({
-            patientId: id,
-            documents: documents.filter(isPatientIdentityDocument),
+        if (!controller.signal.aborted) {
+          startTransition(() => {
+            setIdentityDocumentsState({
+              fetchKey: identityFetchKey,
+              documents: documents.filter(isPatientIdentityDocument),
+            });
           });
         }
       })
       .catch(() => {
-        if (active) setIdentityDocumentsState({ patientId: id, documents: [] });
+        if (!controller.signal.aborted) {
+          startTransition(() => {
+            setIdentityDocumentsState({
+              fetchKey: identityFetchKey,
+              documents: EMPTY_IDENTITY_DOCUMENTS,
+            });
+          });
+        }
       });
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [canViewDocuments, detail.updated_at, id]);
+  }, [id, identityFetchKey]);
 
-  const identityDocuments = identityDocumentsState.patientId === (id ?? "")
-    ? identityDocumentsState.documents
-    : null;
+  const identityDocuments = !identityFetchKey
+    ? EMPTY_IDENTITY_DOCUMENTS
+    : identityDocumentsState.fetchKey === identityFetchKey
+      ? identityDocumentsState.documents
+      : null;
 
   function handleLegalStatusSheetOpenChange(open: boolean) {
     if (open) void loadPatientLegalStatusSheet();
@@ -688,7 +737,8 @@ function usePatientProfileTabContent({
     onNotesSheetOpenChange(open);
   }
 
-  const leadOrigin = createPatientLeadOrigin(detail);
+  const leadOrigin = useMemo(() => createPatientLeadOrigin(detail), [detail]);
+  const contactRows = useMemo(() => patientProfileContactRows(detail, t, l), [detail, l, t]);
   const intakeSource = leadOrigin.string("source");
   const intakeSourceKind = leadOrigin.string("intake_source");
   const intakeFlow = leadOrigin.string("flow");
@@ -847,7 +897,7 @@ function usePatientProfileTabContent({
           icon={Phone}
           title={t.patient_profile_contact}
         >
-          {patientProfileContactRows(detail, t, l).map((contact) => (
+          {contactRows.map((contact) => (
             <ProfileSummaryLine
               key={contact.key}
               label={contact.label}
@@ -903,7 +953,11 @@ function usePatientProfileTabContent({
         </ProfileSummaryCard>
 
         {canViewInvoices && id ? (
-          <PatientPayerSummaryCard patientId={id} staffGo={staffGo} reloadKey={detail} />
+          <PatientPayerSummaryCard
+            patientId={id}
+            staffGo={staffGo}
+            reloadKey={reloadVersion ?? detail.updated_at ?? ""}
+          />
         ) : null}
 
         {id && canReadPatientConsentChoices(user?.role) ? <PatientConsentChoicesCard patientId={id} /> : null}
@@ -1273,7 +1327,14 @@ function usePatientProfileTabContent({
           <div className="flex flex-wrap items-center gap-2">
             <LegalStatusPill status={legalStatus} />
             {canEditPatientProfile && !profileLocked ? (
-              <Button type="button" size="sm" className="h-8 rounded-lg gap-1.5" onClick={() => handleLegalStatusSheetOpenChange(true)}>
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 rounded-lg gap-1.5"
+                onMouseEnter={() => void loadPatientLegalStatusSheet()}
+                onFocus={() => void loadPatientLegalStatusSheet()}
+                onClick={() => handleLegalStatusSheetOpenChange(true)}
+              >
                 <Pencil className="size-3.5" />
                 {t.patient_profile_update_status}
               </Button>
@@ -1348,9 +1409,7 @@ function usePatientProfileTabContent({
 
         <div className="overflow-hidden rounded-xl border border-border bg-card">
           {legalStatusChecklist.map((item) => {
-            const documentBound = DOCUMENT_BOUND_LEGAL_STATUS_ITEMS.find(
-              (entry) => entry.checklistKey === item.key,
-            );
+            const documentBound = DOCUMENT_BOUND_BY_CHECKLIST_KEY.get(item.key);
             if (documentBound) {
               return (
                 <LegalStatusDocumentItem
@@ -1497,6 +1556,8 @@ function usePatientProfileTabContent({
               type="button"
               size="sm"
               className="h-8 rounded-lg gap-1.5"
+              onMouseEnter={() => void loadPatientNotesSheet()}
+              onFocus={() => void loadPatientNotesSheet()}
               onClick={() => handleNotesSheetOpenChange(true)}
             >
               {detail.notes ? <Pencil className="size-3.5" /> : <Plus className="size-3.5" />}
@@ -1532,9 +1593,11 @@ function usePatientProfileTabContent({
   );
 }
 
-export function PatientProfileTab(...args: Parameters<typeof usePatientProfileTabContent>) {
-  return usePatientProfileTabContent(...args);
-}
+export const PatientProfileTab = memo(function PatientProfileTab(
+  props: PatientProfileTabProps,
+) {
+  return usePatientProfileTabContent(props);
+});
 
 function editPatientFieldLabel(label: string, template: string) {
   return template.replace("{label}", label);
@@ -1560,22 +1623,18 @@ function patientProfileContactRows(
   const contacts = (detail.contacts ?? []).filter((contact) => contact.value.trim());
   if (contacts.length > 0) {
     return contacts.map((contact, index) => {
-      const noteParts = (contact.notes ?? "")
-        .split(";")
-        .map((part) => part.trim())
-        .filter(Boolean);
-      const isWhatsApp = noteParts.includes("WhatsApp");
-      const consentGranted = noteParts.includes("Questionnaire contact consent: granted");
-      const consentDeclined = noteParts.includes("Questionnaire contact consent: declined");
-      const retainedNotes = noteParts.filter((part) => ![
-        "WhatsApp",
-        "Questionnaire contact consent: granted",
-        "Questionnaire contact consent: declined",
-        "Mobile",
-        "Home",
-        "Work",
-        "Other",
-      ].includes(part));
+      let isWhatsApp = false;
+      let consentGranted = false;
+      let consentDeclined = false;
+      const retainedNotes: string[] = [];
+      for (const rawPart of (contact.notes ?? "").split(";")) {
+        const part = rawPart.trim();
+        if (!part) continue;
+        if (part === "WhatsApp") isWhatsApp = true;
+        else if (part === "Questionnaire contact consent: granted") consentGranted = true;
+        else if (part === "Questionnaire contact consent: declined") consentDeclined = true;
+        if (!IGNORED_CONTACT_NOTE_PARTS.has(part)) retainedNotes.push(part);
+      }
       const kindLabel = isWhatsApp
         ? "WhatsApp"
         : contact.contact_kind === "email"

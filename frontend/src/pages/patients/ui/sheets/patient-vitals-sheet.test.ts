@@ -64,9 +64,9 @@ describe("buildPatientVitalPayload", () => {
 
   it("omits undefined provenance fields on create without an existing measurement", () => {
     const payload = buildPatientVitalPayload(baseForm, "2026-10-10T08:00:00.000Z", null);
-    const serialized = JSON.parse(JSON.stringify(payload)) as Record<string, unknown>;
 
-    expect(serialized).not.toHaveProperty("source_country");
-    expect(serialized.bmi).toBe(24.7);
+    expect(payload.source_country).toBeUndefined();
+    expect(JSON.stringify(payload)).not.toContain("source_country");
+    expect(payload.bmi).toBe(24.7);
   });
 });

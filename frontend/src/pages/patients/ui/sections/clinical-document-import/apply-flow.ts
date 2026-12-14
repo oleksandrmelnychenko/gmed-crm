@@ -47,40 +47,105 @@ export function getMedicationDisposition(
     : null;
 }
 
+const EMPTY_SERIES_OPTIONS: ExistingClinicalImportItem[] = [];
+const COLLAPSE_WHITESPACE_RE = /\s+/g;
+
+export function normalizeMedicationBatchIdentity(
+  candidate: ClinicalDocumentImportCandidate,
+): string | null {
+  if (candidate.target !== "medication") return null;
+  const identity = normalizedString(candidate, "wirkstoff")
+    ?.trim()
+    .toLocaleLowerCase("de-DE")
+    .replace(COLLAPSE_WHITESPACE_RE, " ");
+  return identity || null;
+}
+
+export function indexMedicationSeriesByIdentity(
+  existingItems: ExistingClinicalImportItems,
+): Map<string, ExistingClinicalImportItem[]> {
+  const grouped = new Map<string, Map<string, ExistingClinicalImportItem>>();
+  for (const item of existingItems.medication) {
+    if (!item.medicationSeriesId) continue;
+    const identity = item.medicationIdentity?.trim().toLocaleLowerCase("de-DE");
+    if (!identity) continue;
+    let bySeries = grouped.get(identity);
+    if (!bySeries) {
+      bySeries = new Map();
+      grouped.set(identity, bySeries);
+    }
+    bySeries.set(item.medicationSeriesId, item);
+  }
+  const index = new Map<string, ExistingClinicalImportItem[]>();
+  for (const [identity, bySeries] of grouped) {
+    index.set(identity, Array.from(bySeries.values()));
+  }
+  return index;
+}
+
+export function lookupMedicationSeriesOptions(
+  candidate: ClinicalDocumentImportCandidate,
+  seriesIndex: ReadonlyMap<string, ExistingClinicalImportItem[]>,
+): ExistingClinicalImportItem[] {
+  if (candidate.target !== "medication") return EMPTY_SERIES_OPTIONS;
+  const identity = normalizedString(candidate, "wirkstoff")?.trim().toLocaleLowerCase("de-DE");
+  if (!identity) return EMPTY_SERIES_OPTIONS;
+  return seriesIndex.get(identity) ?? EMPTY_SERIES_OPTIONS;
+}
+
+export function indexSelectedBatchMedicationCounts(
+  candidates: readonly ClinicalDocumentImportCandidate[],
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of candidates) {
+    if (!item.selected) continue;
+    const identity = normalizeMedicationBatchIdentity(item);
+    if (!identity) continue;
+    counts.set(identity, (counts.get(identity) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export function lookupMatchingBatchMedicationCount(
+  candidate: ClinicalDocumentImportCandidate,
+  selectedCounts: ReadonlyMap<string, number>,
+): number {
+  const identity = normalizeMedicationBatchIdentity(candidate);
+  if (!identity) return 0;
+  return (selectedCounts.get(identity) ?? 0) + (candidate.selected ? 0 : 1);
+}
+
 export function getMedicationSeriesOptions(
   candidate: ClinicalDocumentImportCandidate,
   existingItems: ExistingClinicalImportItems,
 ): ExistingClinicalImportItem[] {
-  if (candidate.target !== "medication") return [];
+  if (candidate.target !== "medication") return EMPTY_SERIES_OPTIONS;
   const identity = normalizedString(candidate, "wirkstoff")?.trim().toLocaleLowerCase("de-DE");
-  if (!identity) return [];
-  const matches = existingItems.medication.filter(
-    (item) =>
-      Boolean(item.medicationSeriesId) &&
-      item.medicationIdentity?.trim().toLocaleLowerCase("de-DE") === identity,
-  );
-  return Array.from(
-    new Map(matches.map((item) => [item.medicationSeriesId as string, item])).values(),
-  );
+  if (!identity) return EMPTY_SERIES_OPTIONS;
+  const bySeries = new Map<string, ExistingClinicalImportItem>();
+  for (const item of existingItems.medication) {
+    if (
+      item.medicationSeriesId &&
+      item.medicationIdentity?.trim().toLocaleLowerCase("de-DE") === identity
+    ) {
+      bySeries.set(item.medicationSeriesId, item);
+    }
+  }
+  return Array.from(bySeries.values());
 }
 
 export function getMatchingBatchMedicationCount(
   candidate: ClinicalDocumentImportCandidate,
   candidates: readonly ClinicalDocumentImportCandidate[],
 ): number {
-  if (candidate.target !== "medication") return 0;
-  const identity = normalizedString(candidate, "wirkstoff")
-    ?.trim()
-    .toLocaleLowerCase("de-DE")
-    .replace(/\s+/g, " ");
+  const identity = normalizeMedicationBatchIdentity(candidate);
   if (!identity) return 0;
-  return candidates.filter((item) => {
-    if (item.target !== "medication" || (!item.selected && item.id !== candidate.id)) return false;
-    return normalizedString(item, "wirkstoff")
-      ?.trim()
-      .toLocaleLowerCase("de-DE")
-      .replace(/\s+/g, " ") === identity;
-  }).length;
+  let count = 0;
+  for (const item of candidates) {
+    if (item.target !== "medication" || (!item.selected && item.id !== candidate.id)) continue;
+    if (normalizeMedicationBatchIdentity(item) === identity) count += 1;
+  }
+  return count;
 }
 
 export function isCandidateSelectionBlocked(

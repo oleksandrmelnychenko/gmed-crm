@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Check, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,7 @@ type PlannerHeaderProps = {
   onNextWeek: () => void;
 };
 
-export function PlannerHeader({
+export const PlannerHeader = memo(function PlannerHeader({
   lang,
   draftMode,
   draftCount,
@@ -136,4 +137,4 @@ export function PlannerHeader({
       </div>
     </div>
   );
-}
+});

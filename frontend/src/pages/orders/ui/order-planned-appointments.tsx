@@ -29,13 +29,24 @@ import {
   type OrderPipelineEstimateService,
 } from "../model/order-pipeline";
 import { storedPlannerDraftCount } from "../model/order-visit-planner";
-import { OrderVisitPlanner, type PlannerWorkType } from "./order-visit-planner";
+import type { PlannerWorkType } from "./order-visit-planner";
 import { appDateKey } from "@/lib/app-time-zone";
 import { appointmentLastDay } from "@/pages/appointments/model/appointment-span";
 import { formatCount } from "@/lib/i18n/plural";
 import { cn } from "@/lib/utils";
 
 const OrderVisitEditSheet = lazy(() => import("./order-visit-edit-sheet"));
+const OrderVisitPlanner = lazy(() =>
+  import("./order-visit-planner").then((module) => ({
+    default: module.OrderVisitPlanner,
+  })),
+);
+
+const EMPTY_PLANNING_DOCTORS: PlanningDoctor[] = [];
+const EMPTY_SPECIALTY_CODES: string[] = [];
+const EMPTY_WORK_TYPES: PlannerWorkType[] = [];
+const EMPTY_ESTIMATE_SERVICES: OrderPipelineEstimateService[] = [];
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 type OrderPlannedAppointmentsProps = {
   orderId: string;
@@ -226,17 +237,38 @@ export function OrderPlannedAppointments({
     orderId: string;
     doctors: PlanningDoctor[];
   }>({ orderId, doctors: [] });
-  const [entryNotice, setEntryNotice] = useState("");
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [entryNoticeState, setEntryNoticeState] = useState<{
+    orderId: string;
+    text: string;
+  } | null>(null);
+  const entryNotice = entryNoticeState?.orderId === orderId ? entryNoticeState.text : "";
+  const [loadErrorState, setLoadErrorState] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+  const [actionErrorState, setActionErrorState] = useState<{
+    orderId: string;
+    message: string;
+  } | null>(null);
+  const actionError = actionErrorState?.orderId === orderId ? actionErrorState.message : null;
   const [releaseNonce, setReleaseNonce] = useState(0);
+  const loadKey = `${orderId}:${reloadNonce}:${releaseNonce}`;
+  const loadError = loadErrorState?.key === loadKey ? loadErrorState.message : null;
   const [releasing, setReleasing] = useState(false);
   const [confirmRelease, setConfirmRelease] = useState(false);
-  const draftDirtyRef = useRef(false);
-  const handleDraftDirtyChange = useCallback((dirty: boolean) => {
-    draftDirtyRef.current = dirty;
-  }, []);
-  const [pendingViewSwitch, setPendingViewSwitch] = useState<GroupBy | null>(null);
+  const draftDirtyRef = useRef<{ orderId: string; dirty: boolean }>({ orderId, dirty: false });
+  const handleDraftDirtyChange = useCallback(
+    (dirty: boolean) => {
+      draftDirtyRef.current = { orderId, dirty };
+    },
+    [orderId],
+  );
+  const [pendingViewSwitchState, setPendingViewSwitchState] = useState<{
+    orderId: string;
+    target: GroupBy;
+  } | null>(null);
+  const pendingViewSwitch =
+    pendingViewSwitchState?.orderId === orderId ? pendingViewSwitchState.target : null;
   const releasingRef = useRef(false);
   const [pending, setPending] = useState<{ orderId: string; count: number } | null>(null);
   const pendingDrafts = planning
@@ -244,27 +276,29 @@ export function OrderPlannedAppointments({
       ? pending.count
       : storedPlannerDraftCount(orderId)
     : 0;
-
+  const onPortalStateChangeRef = useRef(onPortalStateChange);
+  const pendingDraftsRef = useRef(pendingDrafts);
   useEffect(() => {
-    setActionError(null);
-    setEntryNotice("");
-    draftDirtyRef.current = false;
-    setPendingViewSwitch(null);
-  }, [orderId]);
+    onPortalStateChangeRef.current = onPortalStateChange;
+    pendingDraftsRef.current = pendingDrafts;
+  }, [onPortalStateChange, pendingDrafts]);
 
   const releasePlan = () => {
     setConfirmRelease(false);
     if (releasingRef.current || pendingDrafts > 0) return;
     releasingRef.current = true;
     setReleasing(true);
-    setActionError(null);
+    setActionErrorState(null);
     apiFetch(`/orders/${orderId}/appointments/release-to-portal`, { method: "POST" })
       .then(() => {
         setReleaseNonce((value) => value + 1);
         onChanged?.();
       })
       .catch((reason: unknown) => {
-        setActionError(reason instanceof Error ? reason.message : String(reason));
+        setActionErrorState({
+          orderId,
+          message: reason instanceof Error ? reason.message : String(reason),
+        });
       })
       .finally(() => {
         releasingRef.current = false;
@@ -273,64 +307,89 @@ export function OrderPlannedAppointments({
   };
 
   useEffect(() => {
-    let cancelled = false;
-    setLoadError(null);
-    apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`)
+    const controller = new AbortController();
+    apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`, { signal: controller.signal })
       .then((pipeline) => {
-        if (!cancelled) {
-          setLoaded({
-            orderId,
-            items: localizePipelineAppointments(pipeline).appointments,
-            careTeam: pipeline.care_team ?? [],
-            workTypes: pipeline.medical?.visible ? (pipeline.medical.work_types ?? []) : [],
-            estimateServices: pipeline.medical?.visible ? (pipeline.medical.estimate_services ?? []) : [],
-          });
-        }
+        if (controller.signal.aborted) return;
+        const localized = localizePipelineAppointments(pipeline).appointments;
+        setLoaded({
+          orderId,
+          items: localized,
+          careTeam: pipeline.care_team ?? [],
+          workTypes: pipeline.medical?.visible ? (pipeline.medical.work_types ?? []) : [],
+          estimateServices: pipeline.medical?.visible ? (pipeline.medical.estimate_services ?? []) : [],
+        });
+        onPortalStateChangeRef.current?.({
+          unreleased: unreleasedPlanCount(localized),
+          pendingDrafts: pendingDraftsRef.current,
+        });
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setLoadError(reason instanceof Error ? reason.message : String(reason));
+        if (controller.signal.aborted) return;
+        setLoadErrorState({
+          key: loadKey,
+          message: reason instanceof Error ? reason.message : String(reason),
+        });
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [orderId, reloadNonce, releaseNonce]);
+  }, [loadKey, orderId]);
 
   const appointments = loaded?.orderId === orderId ? loaded.items : null;
   const careTeam = loaded?.orderId === orderId ? loaded.careTeam : null;
-  const extraDoctors = addedDoctors.orderId === orderId ? addedDoctors.doctors : [];
-  const unreleased = appointments ? unreleasedPlanCount(appointments) : 0;
-
-  useEffect(() => {
-    if (!onPortalStateChange) return;
-    onPortalStateChange({ unreleased, pendingDrafts });
-  }, [onPortalStateChange, pendingDrafts, unreleased]);
-  const unconfirmed = (appointments ?? []).filter(
-    (appointment) => appointment.status === "planned" && !appointment.is_blocked,
-  );
-  const plannedVisitIds = useMemo(
-    () => new Set((appointments ?? []).filter((item) => item.status === "planned" && !item.is_blocked).map((item) => item.id)),
-    [appointments],
-  );
+  const extraDoctors =
+    addedDoctors.orderId === orderId ? addedDoctors.doctors : EMPTY_PLANNING_DOCTORS;
+  const {
+    unreleased,
+    unconfirmed,
+    plannedVisitIds,
+    editableVisitIds,
+    outsideQuoteCount,
+    appointmentsById,
+  } = useMemo(() => {
+    const nextUnconfirmed: OrderPipelineAppointment[] = [];
+    const nextPlannedIds = new Set<string>();
+    const nextEditableIds = new Set<string>();
+    const nextById = new Map<string, OrderPipelineAppointment>();
+    let nextOutsideQuoteCount = 0;
+    for (const appointment of appointments ?? []) {
+      nextById.set(appointment.id, appointment);
+      if (appointment.status === "planned" && !appointment.is_blocked) {
+        nextUnconfirmed.push(appointment);
+        nextPlannedIds.add(appointment.id);
+      }
+      if (
+        !appointment.is_blocked &&
+        appointment.status !== "completed" &&
+        appointment.status !== "cancelled"
+      ) {
+        nextEditableIds.add(appointment.id);
+      }
+      if (appointment.outside_signed_quote && appointment.status !== "cancelled") {
+        nextOutsideQuoteCount += 1;
+      }
+    }
+    return {
+      unreleased: appointments ? unreleasedPlanCount(appointments) : 0,
+      unconfirmed: nextUnconfirmed,
+      plannedVisitIds: nextPlannedIds,
+      editableVisitIds: nextEditableIds,
+      outsideQuoteCount: nextOutsideQuoteCount,
+      appointmentsById: nextById,
+    };
+  }, [appointments]);
   const [confirming, setConfirming] = useState<string[] | null>(null);
   const confirmingSet = useMemo(() => (confirming ? new Set(confirming) : null), [confirming]);
   const [confirmAllOpen, setConfirmAllOpen] = useState(false);
   const [confirmOneId, setConfirmOneId] = useState<string | null>(null);
-  const confirmOne = (appointments ?? []).find((item) => item.id === confirmOneId) ?? null;
+  const confirmOne = confirmOneId ? (appointmentsById.get(confirmOneId) ?? null) : null;
   const [cancelOneId, setCancelOneId] = useState<string | null>(null);
-  const cancelOne = (appointments ?? []).find((item) => item.id === cancelOneId) ?? null;
+  const cancelOne = cancelOneId ? (appointmentsById.get(cancelOneId) ?? null) : null;
   const [editId, setEditId] = useState<string | null>(null);
-  const editableVisitIds = useMemo(
-    () =>
-      new Set(
-        (appointments ?? [])
-          .filter((item) => !item.is_blocked && item.status !== "completed" && item.status !== "cancelled")
-          .map((item) => item.id),
-      ),
-    [appointments],
-  );
   const handleEditSaved = (notice: string) => {
     setEditId(null);
-    setEntryNotice(notice);
+    setEntryNoticeState({ orderId, text: notice });
     if (onChanged) onChanged();
     else setReleaseNonce((value) => value + 1);
   };
@@ -338,11 +397,14 @@ export function OrderPlannedAppointments({
     if (confirmingRef.current) return;
     confirmingRef.current = true;
     setConfirming([id]);
-    setActionError(null);
+    setActionErrorState(null);
     try {
       await updateAppointmentStatus(id, "cancelled");
     } catch (reason) {
-      setActionError(reason instanceof Error ? reason.message : String(reason));
+      setActionErrorState({
+        orderId,
+        message: reason instanceof Error ? reason.message : String(reason),
+      });
     }
     confirmingRef.current = false;
     setConfirming(null);
@@ -355,32 +417,35 @@ export function OrderPlannedAppointments({
     if (confirmingRef.current || ids.length === 0) return;
     confirmingRef.current = true;
     setConfirming(ids);
-    setActionError(null);
+    setActionErrorState(null);
+    const settled = await Promise.allSettled(
+      ids.map((id) => updateAppointmentStatus(id, "confirmed")),
+    );
     let failed = 0;
     let firstError = "";
-    for (const id of ids) {
-      try {
-        await updateAppointmentStatus(id, "confirmed");
-      } catch (reason) {
+    for (const outcome of settled) {
+      if (outcome.status === "rejected") {
         failed += 1;
-        if (!firstError) firstError = reason instanceof Error ? reason.message : String(reason);
+        if (!firstError) {
+          firstError =
+            outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+        }
       }
     }
     confirmingRef.current = false;
     setConfirming(null);
     if (failed > 0) {
-      setActionError(
-        ids.length === 1
-          ? firstError
-          : `${tx("Не подтверждено приёмов", "Nicht bestätigte Termine")}: ${failed}. ${firstError}`,
-      );
+      setActionErrorState({
+        orderId,
+        message:
+          ids.length === 1
+            ? firstError
+            : `${tx("Не подтверждено приёмов", "Nicht bestätigte Termine")}: ${failed}. ${firstError}`,
+      });
     }
     if (onChanged) onChanged();
     else setReleaseNonce((value) => value + 1);
   };
-  const outsideQuoteCount = (appointments ?? []).filter(
-    (appointment) => appointment.outside_signed_quote && appointment.status !== "cancelled",
-  ).length;
   const gridShown = gridAllowed && effectiveGroupBy === "grid";
   const [requestedSpecialties, setRequestedSpecialties] = useState<{
     leadId: string;
@@ -389,15 +454,18 @@ export function OrderPlannedAppointments({
   } | null>(null);
   useEffect(() => {
     if (!leadId || !(planning || drafting)) return;
-    let cancelled = false;
-    apiFetch<{ requested_specialties?: unknown; program_date_from?: unknown }>(`/leads/${leadId}`)
+    const controller = new AbortController();
+    apiFetch<{ requested_specialties?: unknown; program_date_from?: unknown }>(
+      `/leads/${leadId}`,
+      { signal: controller.signal },
+    )
       .then((lead) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const codes = Array.isArray(lead?.requested_specialties)
           ? lead.requested_specialties.filter((code): code is string => typeof code === "string")
           : [];
         const programDateFrom =
-          typeof lead?.program_date_from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(lead.program_date_from)
+          typeof lead?.program_date_from === "string" && ISO_DATE_RE.test(lead.program_date_from)
             ? lead.program_date_from
             : null;
         setRequestedSpecialties({ leadId, codes, programDateFrom });
@@ -405,11 +473,13 @@ export function OrderPlannedAppointments({
       .catch(() => {
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [leadId, planning, drafting]);
   const preferredSpecialtyCodes =
-    requestedSpecialties && requestedSpecialties.leadId === leadId ? requestedSpecialties.codes : [];
+    requestedSpecialties && requestedSpecialties.leadId === leadId
+      ? requestedSpecialties.codes
+      : EMPTY_SPECIALTY_CODES;
   const gridDoctors = useMemo(() => {
     if (!gridShown || !appointments) return [];
     const specialtyByKey = new Map<string, string>();
@@ -447,13 +517,20 @@ export function OrderPlannedAppointments({
   );
   const gridFirstDay = useMemo(() => {
     const today = appDateKey();
-    const next = (appointments ?? [])
-      .filter((appointment) => appointment.status !== "cancelled" && appointmentLastDay(appointment) >= today)
-      .map((appointment) => (appointment.date < today ? today : appointment.date))
-      .sort()[0];
-    if (next) return next;
-    const planned = (appointments ?? []).some((appointment) => appointment.status !== "cancelled");
-    return !planned && programFirstDay && programFirstDay > today ? programFirstDay : today;
+    let earliestUpcoming: string | null = null;
+    let hasPlanned = false;
+    for (const appointment of appointments ?? []) {
+      if (appointment.status === "cancelled") continue;
+      hasPlanned = true;
+      if (appointmentLastDay(appointment) >= today) {
+        const candidate = appointment.date < today ? today : appointment.date;
+        if (earliestUpcoming === null || candidate < earliestUpcoming) {
+          earliestUpcoming = candidate;
+        }
+      }
+    }
+    if (earliestUpcoming) return earliestUpcoming;
+    return !hasPlanned && programFirstDay && programFirstDay > today ? programFirstDay : today;
   }, [appointments, programFirstDay]);
   const addDoctor = (doctor: PlanningDoctor) =>
     setAddedDoctors((current) => ({
@@ -467,7 +544,7 @@ export function OrderPlannedAppointments({
   }, [appointments, effectiveGroupBy]);
 
   const handleCreated = (notice: string) => {
-    setEntryNotice(notice);
+    setEntryNoticeState({ orderId, text: notice });
     if (onChanged) onChanged();
     else setReleaseNonce((value) => value + 1);
   };
@@ -498,19 +575,21 @@ export function OrderPlannedAppointments({
               {tx(`Подтвердить все (${unconfirmed.length})`, `Alle bestätigen (${unconfirmed.length})`)}
             </button>
           ) : null}
-          <DirtyDismissConfirmDialog
-            open={confirmAllOpen && unconfirmed.length > 0}
-            title={tx("Клиника подтвердила приёмы?", "Hat die Klinik die Termine bestätigt?")}
-            message={tx(
-              `Приёмы (${unconfirmed.length}) получат статус «Подтверждён».`,
-              `Die Termine (${unconfirmed.length}) erhalten den Status „Bestätigt“.`,
-            )}
-            cancelLabel={tx("Отмена", "Abbrechen")}
-            confirmLabel={tx("Подтвердить", "Bestätigen")}
-            confirmDisabled={confirming !== null}
-            onCancel={() => setConfirmAllOpen(false)}
-            onConfirm={() => void confirmVisits(unconfirmed.map((appointment) => appointment.id))}
-          />
+          {confirmAllOpen && unconfirmed.length > 0 ? (
+            <DirtyDismissConfirmDialog
+              open
+              title={tx("Клиника подтвердила приёмы?", "Hat die Klinik die Termine bestätigt?")}
+              message={tx(
+                `Приёмы (${unconfirmed.length}) получат статус «Подтверждён».`,
+                `Die Termine (${unconfirmed.length}) erhalten den Status „Bestätigt“.`,
+              )}
+              cancelLabel={tx("Отмена", "Abbrechen")}
+              confirmLabel={tx("Подтвердить", "Bestätigen")}
+              confirmDisabled={confirming !== null}
+              onCancel={() => setConfirmAllOpen(false)}
+              onConfirm={() => void confirmVisits(unconfirmed.map((appointment) => appointment.id))}
+            />
+          ) : null}
           {canReleasePlan && showReleaseButton ? (
             <PlanReleaseButton
               count={unreleased}
@@ -521,19 +600,21 @@ export function OrderPlannedAppointments({
               onShowDrafts={() => setGroupBy("grid")}
             />
           ) : null}
-          <DirtyDismissConfirmDialog
-            open={confirmRelease && unreleased > 0 && pendingDrafts === 0}
-            title={tx("Показать план пациенту?", "Plan dem Patienten zeigen?")}
-            message={tx(
-              `Пациент увидит в портале приёмы плана (${unreleased}) и получит уведомление. Раздел «Мои визиты» открыт в портале только при активном тарифе в заказе.`,
-              `Der Patient sieht die Termine des Plans (${unreleased}) im Portal und wird benachrichtigt. Der Bereich «Meine Termine» ist im Portal nur mit einem aktiven Tarif im Auftrag geöffnet.`,
-            )}
-            cancelLabel={tx("Отмена", "Abbrechen")}
-            confirmLabel={tx("Показать", "Zeigen")}
-            confirmDisabled={releasing}
-            onCancel={() => setConfirmRelease(false)}
-            onConfirm={releasePlan}
-          />
+          {confirmRelease && unreleased > 0 && pendingDrafts === 0 ? (
+            <DirtyDismissConfirmDialog
+              open
+              title={tx("Показать план пациенту?", "Plan dem Patienten zeigen?")}
+              message={tx(
+                `Пациент увидит в портале приёмы плана (${unreleased}) и получит уведомление. Раздел «Мои визиты» открыт в портале только при активном тарифе в заказе.`,
+                `Der Patient sieht die Termine des Plans (${unreleased}) im Portal und wird benachrichtigt. Der Bereich «Meine Termine» ist im Portal nur mit einem aktiven Tarif im Auftrag geöffnet.`,
+              )}
+              cancelLabel={tx("Отмена", "Abbrechen")}
+              confirmLabel={tx("Показать", "Zeigen")}
+              confirmDisabled={releasing}
+              onCancel={() => setConfirmRelease(false)}
+              onConfirm={releasePlan}
+            />
+          ) : null}
           {gridAllowed ? (
             <div className="inline-flex rounded-lg border border-border/70 bg-muted/30 p-0.5" role="group">
               {(
@@ -547,8 +628,14 @@ export function OrderPlannedAppointments({
                   type="button"
                   aria-pressed={effectiveGroupBy === value}
                   onClick={() => {
-                    if (effectiveGroupBy === "grid" && value !== "grid" && drafting && draftDirtyRef.current) {
-                      setPendingViewSwitch(value);
+                    if (
+                      effectiveGroupBy === "grid" &&
+                      value !== "grid" &&
+                      drafting &&
+                      draftDirtyRef.current.orderId === orderId &&
+                      draftDirtyRef.current.dirty
+                    ) {
+                      setPendingViewSwitchState({ orderId, target: value });
                       return;
                     }
                     setGroupBy(value);
@@ -600,61 +687,73 @@ export function OrderPlannedAppointments({
         ) : null}
         {entryNotice ? <Banner tone="warning">{entryNotice}</Banner> : null}
         {gridShown && appointments ? (
-          <OrderVisitPlanner
-            key={orderId}
-            orderId={orderId}
-            lang={lang}
-            doctors={gridDoctors}
-            onAddDoctor={addDoctor}
-            firstDay={gridFirstDay}
-            onCreated={() => handleCreated("")}
-            mode={drafting ? "draft" : "create"}
-            preferredSpecialtyCodes={preferredSpecialtyCodes}
-            onPendingChange={(count) => setPending({ orderId, count })}
-            workTypes={loaded?.orderId === orderId ? loaded.workTypes : []}
-            estimateServices={loaded?.orderId === orderId ? loaded.estimateServices : []}
-            existingAppointments={appointments}
-            appointmentsHref={appointmentsHref}
-            onAddToEstimate={onAddToEstimate}
-            plannedVisitIds={planning ? plannedVisitIds : undefined}
-            confirmingVisitIds={confirming}
-            onConfirmVisit={setConfirmOneId}
-            onCancelVisit={setCancelOneId}
-            editableVisitIds={planning ? editableVisitIds : undefined}
-            onEditNonMedical={onEditNonMedical}
-            onVisitUpdated={(notice) => handleCreated(notice ?? "")}
-            onDraftDirtyChange={handleDraftDirtyChange}
-            onAddNonMedical={onAddNonMedical}
-            orderPeriod={orderPeriod}
-            reloadNonce={reloadNonce}
+          <Suspense
+            fallback={
+              <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
+                <LoaderCircle className="size-4 animate-spin" />
+                {tx("Загружаем сетку планирования…", "Planungsraster wird geladen…")}
+              </div>
+            }
+          >
+            <OrderVisitPlanner
+              key={orderId}
+              orderId={orderId}
+              lang={lang}
+              doctors={gridDoctors}
+              onAddDoctor={addDoctor}
+              firstDay={gridFirstDay}
+              onCreated={() => handleCreated("")}
+              mode={drafting ? "draft" : "create"}
+              preferredSpecialtyCodes={preferredSpecialtyCodes}
+              onPendingChange={(count) => {
+                setPending({ orderId, count });
+                onPortalStateChange?.({ unreleased, pendingDrafts: planning ? count : 0 });
+              }}
+              workTypes={loaded?.orderId === orderId ? loaded.workTypes : EMPTY_WORK_TYPES}
+              estimateServices={
+                loaded?.orderId === orderId ? loaded.estimateServices : EMPTY_ESTIMATE_SERVICES
+              }
+              existingAppointments={appointments}
+              appointmentsHref={appointmentsHref}
+              onAddToEstimate={onAddToEstimate}
+              plannedVisitIds={planning ? plannedVisitIds : undefined}
+              confirmingVisitIds={confirming}
+              onConfirmVisit={setConfirmOneId}
+              onCancelVisit={setCancelOneId}
+              editableVisitIds={planning ? editableVisitIds : undefined}
+              onEditNonMedical={onEditNonMedical}
+              onVisitUpdated={(notice) => handleCreated(notice ?? "")}
+              onDraftDirtyChange={handleDraftDirtyChange}
+              onAddNonMedical={onAddNonMedical}
+              orderPeriod={orderPeriod}
+              reloadNonce={reloadNonce}
+            />
+          </Suspense>
+        ) : null}
+        {pendingViewSwitch !== null ? (
+          <DirtyDismissConfirmDialog
+            open
+            title={tx("Есть несохранённый черновик плана", "Ungespeicherter Planentwurf")}
+            message={tx(
+              "Переключение в список сбросит несохранённые изменения черновика. Сохраните черновик или подтвердите переход без сохранения.",
+              "Beim Wechsel in die Liste gehen ungespeicherte Entwurfsänderungen verloren. Speichern Sie den Entwurf oder wechseln Sie ohne Speichern.",
+            )}
+            cancelLabel={tx("Остаться в сетке", "Im Raster bleiben")}
+            confirmLabel={tx("Перейти без сохранения", "Ohne Speichern wechseln")}
+            onCancel={() => setPendingViewSwitchState(null)}
+            onConfirm={() => {
+              const next = pendingViewSwitch;
+              setPendingViewSwitchState(null);
+              draftDirtyRef.current = { orderId, dirty: false };
+              setGroupBy(next);
+            }}
           />
         ) : null}
-        <DirtyDismissConfirmDialog
-          open={pendingViewSwitch !== null}
-          title={tx("Есть несохранённый черновик плана", "Ungespeicherter Planentwurf")}
-          message={tx(
-            "Переключение в список сбросит несохранённые изменения черновика. Сохраните черновик или подтвердите переход без сохранения.",
-            "Beim Wechsel in die Liste gehen ungespeicherte Entwurfsänderungen verloren. Speichern Sie den Entwurf oder wechseln Sie ohne Speichern.",
-          )}
-          cancelLabel={tx("Остаться в сетке", "Im Raster bleiben")}
-          confirmLabel={tx("Перейти без сохранения", "Ohne Speichern wechseln")}
-          onCancel={() => setPendingViewSwitch(null)}
-          onConfirm={() => {
-            const next = pendingViewSwitch;
-            setPendingViewSwitch(null);
-            draftDirtyRef.current = false;
-            if (next) setGroupBy(next);
-          }}
-        />
-        {planning ? (
+        {planning && confirmOne !== null ? (
           <DirtyDismissConfirmDialog
-            open={confirmOne !== null}
+            open
             title={tx("Клиника подтвердила приём?", "Hat die Klinik den Termin bestätigt?")}
-            message={
-              confirmOne
-                ? `${[plannedDayLabel(confirmOne.date, lang), plannedTimeLabel(confirmOne), confirmOne.title].filter(Boolean).join(" · ")}. ${tx("Приём получит статус «Подтверждён».", "Der Termin erhält den Status „Bestätigt“.")}`
-                : ""
-            }
+            message={`${[plannedDayLabel(confirmOne.date, lang), plannedTimeLabel(confirmOne), confirmOne.title].filter(Boolean).join(" · ")}. ${tx("Приём получит статус «Подтверждён».", "Der Termin erhält den Status „Bestätigt“.")}`}
             cancelLabel={tx("Отмена", "Abbrechen")}
             confirmLabel={tx("Подтвердить", "Bestätigen")}
             confirmDisabled={confirming !== null}
@@ -666,15 +765,11 @@ export function OrderPlannedAppointments({
             }}
           />
         ) : null}
-        {planning ? (
+        {planning && cancelOne !== null ? (
           <DirtyDismissConfirmDialog
-            open={cancelOne !== null}
+            open
             title={tx("Отменить приём?", "Termin absagen?")}
-            message={
-              cancelOne
-                ? `${[plannedDayLabel(cancelOne.date, lang), plannedTimeLabel(cancelOne), cancelOne.title].filter(Boolean).join(" · ")}. ${tx("Приём получит статус «Отменён».", "Der Termin erhält den Status „Abgesagt“.")}`
-                : ""
-            }
+            message={`${[plannedDayLabel(cancelOne.date, lang), plannedTimeLabel(cancelOne), cancelOne.title].filter(Boolean).join(" · ")}. ${tx("Приём получит статус «Отменён».", "Der Termin erhält den Status „Abgesagt“.")}`}
             cancelLabel={tx("Назад", "Zurück")}
             confirmLabel={tx("Отменить приём", "Termin absagen")}
             confirmDisabled={confirming !== null}
@@ -823,7 +918,7 @@ export function OrderPlannedAppointments({
               onSaved={handleEditSaved}
               onError={(message) => {
                 setEditId(null);
-                setActionError(message);
+                setActionErrorState({ orderId, message });
               }}
             />
           </Suspense>

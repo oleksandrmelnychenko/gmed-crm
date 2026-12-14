@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { Banknote, LoaderCircle, ReceiptText, Wallet } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -18,9 +18,9 @@ import { formatAppDate } from "@/lib/app-time-zone";
 import type { Lang } from "@/lib/i18n";
 import { formatMoneyAmount } from "@/lib/money";
 import { paymentStatusLabel } from "@/lib/payment-status";
-import { LeadConfirmDialog } from "@/pages/leads/ui/lead-confirm-dialog";
 
 import { updateOrderCommercialBasis } from "../data/order-api";
+import { runWithFinally } from "../model/async-task";
 import {
   signedTermsChangeConfirmText,
   withSignedTermsConfirmation,
@@ -33,6 +33,12 @@ import {
   type OrderPrepaymentTerms,
 } from "../model/order-prepayment";
 import { OrderPrepaymentFields } from "./order-prepayment-fields";
+
+const LeadConfirmDialog = lazy(() =>
+  import("@/pages/leads/ui/lead-confirm-dialog").then((module) => ({
+    default: module.LeadConfirmDialog,
+  })),
+);
 
 export function OrderPrepaymentCard({
   order,
@@ -77,24 +83,33 @@ export function OrderPrepaymentCard({
     }
     setBusy(true);
     setError("");
-    try {
-      await withSignedTermsConfirmation(
-        (confirmSignatureReset) => updateOrderCommercialBasis(order.id, {
-          ...orderPrepaymentUpdate(form),
-          ...(confirmSignatureReset ? { confirm_signature_reset: true } : {}),
-        }),
-        (refusal) => new Promise<boolean>((resolve) => setSignedTermsAsk({
-          text: signedTermsChangeConfirmText(refusal, null),
-          resolve,
-        })),
-      );
-      setForm(null);
-      onSaved();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await withSignedTermsConfirmation(
+            (confirmSignatureReset) =>
+              updateOrderCommercialBasis(order.id, {
+                ...orderPrepaymentUpdate(form),
+                ...(confirmSignatureReset ? { confirm_signature_reset: true } : {}),
+              }),
+            (refusal) =>
+              new Promise<boolean>((resolve) =>
+                setSignedTermsAsk({
+                  text: signedTermsChangeConfirmText(refusal, null),
+                  resolve,
+                }),
+              ),
+          );
+          setForm(null);
+          onSaved();
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (
@@ -171,14 +186,19 @@ export function OrderPrepaymentCard({
           ) : null}
         </div>
       </div>
-      <Dialog
-        open={form !== null}
-        onOpenChange={(open) => {
-          if (!open && !busy) setForm(null);
-        }}
-        dirty={!busy && form !== null && JSON.stringify(form) !== JSON.stringify(stored)}
-      >
-        {form ? (
+      {form ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !busy) setForm(null);
+          }}
+          dirty={
+            !busy &&
+            (form.prepayment_required !== stored.prepayment_required ||
+              form.prepayment_amount !== stored.prepayment_amount ||
+              form.prepayment_due_at !== stored.prepayment_due_at)
+          }
+        >
           <DialogContent className="sm:max-w-[480px]">
             <DialogHeader>
               <DialogTitle><SectionHeading icon={Wallet}>{tx("Изменить предоплату", "Vorauszahlung ändern")}</SectionHeading></DialogTitle>
@@ -223,26 +243,30 @@ export function OrderPrepaymentCard({
                 </Button>
               </DialogFooter>
             </form>
-            <LeadConfirmDialog
-              open={Boolean(signedTermsAsk)}
-              testId="order-prepayment-signed-terms-dialog"
-              title={tx("Изменить подписанные условия заказа?", "Unterschriebene Auftragsbedingungen ändern?")}
-              description={signedTermsAsk?.text}
-              confirmLabel={tx("Изменить, подпись сбросится", "Ändern, Unterschrift entfällt")}
-              cancelLabel={tx("Отмена", "Abbrechen")}
-              destructive
-              onConfirm={() => {
-                signedTermsAsk?.resolve(true);
-                setSignedTermsAsk(null);
-              }}
-              onCancel={() => {
-                signedTermsAsk?.resolve(false);
-                setSignedTermsAsk(null);
-              }}
-            />
+            {signedTermsAsk ? (
+              <Suspense fallback={null}>
+                <LeadConfirmDialog
+                  open
+                  testId="order-prepayment-signed-terms-dialog"
+                  title={tx("Изменить подписанные условия заказа?", "Unterschriebene Auftragsbedingungen ändern?")}
+                  description={signedTermsAsk.text}
+                  confirmLabel={tx("Изменить, подпись сбросится", "Ändern, Unterschrift entfällt")}
+                  cancelLabel={tx("Отмена", "Abbrechen")}
+                  destructive
+                  onConfirm={() => {
+                    signedTermsAsk.resolve(true);
+                    setSignedTermsAsk(null);
+                  }}
+                  onCancel={() => {
+                    signedTermsAsk.resolve(false);
+                    setSignedTermsAsk(null);
+                  }}
+                />
+              </Suspense>
+            ) : null}
           </DialogContent>
-        ) : null}
-      </Dialog>
+        </Dialog>
+      ) : null}
     </section>
   );
 }

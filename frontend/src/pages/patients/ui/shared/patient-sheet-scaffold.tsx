@@ -19,26 +19,7 @@ const SHEET_WIDTH_BY_PRESET: Record<PatientSheetWidthPreset, string> = {
   "detail-wide": "sm:max-w-[860px]",
 };
 
-export function PatientSheetScaffold({
-  open,
-  dirty,
-  requireChanges,
-  onOpenChange,
-  icon,
-  title,
-  description,
-  width = "default",
-  presentation = "sheet",
-  maxWidthClassName,
-  onSubmit,
-  noValidate,
-  children,
-  footer,
-  footerError,
-  headerClassName,
-  bodyClassName,
-  bodyWrapperClassName,
-}: {
+export function PatientSheetScaffold(props: {
   open: boolean;
   dirty?: boolean;
   requireChanges?: boolean;
@@ -60,6 +41,26 @@ export function PatientSheetScaffold({
   bodyClassName?: string;
   bodyWrapperClassName?: string;
 }) {
+  const {
+    open,
+    dirty,
+    requireChanges,
+    onOpenChange,
+    icon,
+    title,
+    description,
+    maxWidthClassName,
+    onSubmit,
+    noValidate,
+    children,
+    footer,
+    footerError,
+    headerClassName,
+    bodyClassName,
+    bodyWrapperClassName,
+  } = props;
+  const width = props.width ?? "default";
+  const presentation = props.presentation ?? "sheet";
   if (presentation === "dialog") {
     const dialogContent = (
       <>

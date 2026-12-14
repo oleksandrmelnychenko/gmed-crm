@@ -57,6 +57,16 @@ import {
 import { PortalDateChip, PortalInfoRow as InfoRow } from "../portal-page-layout";
 import { PortalInvoicePayOnlineButton } from "./portal-invoice-list-section";
 
+function withStableLineKeys<T>(items: readonly T[], getBaseKey: (item: T) => string) {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const base = getBaseKey(item);
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    return { item, key: count === 1 ? base : `${base}#${count}` };
+  });
+}
+
 function InvoiceLineCard({ line, currency }: { line: PortalInvoiceLineItem; currency?: string }) {
   const { portalLang } = usePortalLang();
   const copy = portalInvoicesText(portalLang);
@@ -487,9 +497,12 @@ export function PortalInvoiceDetailSheet({
                               <div className="mt-1 text-xs text-muted-foreground">
                                 <PortalDateChip timestamp={credit.issued_on} /> · {credit.reason}
                               </div>
-                              {(credit.line_items ?? []).map((line, index) => (
+                              {withStableLineKeys(
+                                credit.line_items ?? [],
+                                (line) => `${credit.id}|${line.description}|${line.vat_rate}|${line.line_gross}`,
+                              ).map(({ item: line, key }) => (
                                 <div
-                                  key={`${index}-${line.description}`}
+                                  key={key}
                                   className="mt-1 text-xs text-muted-foreground"
                                 >
                                   {line.description} · {line.vat_rate} % ·{" "}
@@ -868,15 +881,19 @@ export function PortalInvoiceDetailSheet({
                         {copy.noLineItems}
                       </div>
                     ) : (
-                      detail.line_items.map((line, index) => (
-                        <InvoiceLineCard
-                          key={`${[
+                      withStableLineKeys(
+                        detail.line_items,
+                        (line) =>
+                          [
                             detail.id,
                             line.description,
                             line.quantity,
                             line.unit_price,
                             line.line_gross,
-                          ].join("|")}-${index}`}
+                          ].join("|"),
+                      ).map(({ item: line, key }) => (
+                        <InvoiceLineCard
+                          key={key}
                           line={line}
                           currency={detail.currency}
                         />

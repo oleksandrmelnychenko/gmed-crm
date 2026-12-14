@@ -9,15 +9,7 @@ import { X } from "lucide-react";
 
 type Bilingual = (ru: string, de: string) => string;
 
-export function ClinicalSpecializationsField({
-  ids,
-  selected,
-  options,
-  lang,
-  tx,
-  onChange,
-  compact = false,
-}: {
+export function ClinicalSpecializationsField(props: {
   ids: string[];
   selected: SpecializationItem[];
   options: SpecializationItem[];
@@ -26,6 +18,8 @@ export function ClinicalSpecializationsField({
   onChange: (ids: string[], selected: SpecializationItem[]) => void;
   compact?: boolean;
 }) {
+  const { ids, selected, options, lang, tx, onChange } = props;
+  const compact = props.compact ?? false;
   const labelLang = lang === "de" ? "de" : "ru";
   const selectedIdSet = new Set(ids);
   const availableById = useMemo(() => {

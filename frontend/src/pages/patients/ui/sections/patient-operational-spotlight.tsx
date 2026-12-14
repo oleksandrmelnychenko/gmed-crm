@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, startTransition, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   CalendarClock,
@@ -22,9 +22,14 @@ import { appointmentStatusBadgeClassName } from "@/pages/appointments/appearance
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
 import type { AppointmentStatus } from "@/pages/appointments/model/types";
 
+import { PATIENT_DETAIL_TAB_CACHE_TTL_MS } from "../../data/use-patient-detail-tab-data";
 import type { AppointmentItem, OrderItem } from "../../model/detail-tab-types";
 
 const PHASE_STEPS = ["discovery", "intake", "execution", "closure", "followup"] as const;
+const PHASE_STEP_INDEX = new Map<string, number>(
+  PHASE_STEPS.map((step, index) => [step, index]),
+);
+const ORDER_METADATA_LINE_RE = /^[^:]{1,40}:/;
 
 function orderAmountText(order: OrderItem): string | null {
   if (order.read_scope) return null;
@@ -37,30 +42,18 @@ function orderAmountText(order: OrderItem): string | null {
 
 function orderConcernLine(order: OrderItem): string | null {
   if (order.read_scope || !order.needs_description) return null;
-  const lines = order.needs_description
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-  return (
-    lines.find((line) => !/^[^:]{1,40}:/.test(line)) ?? lines[0] ?? null
-  );
+  const lines = order.needs_description.split("\n");
+  let firstLine: string | null = null;
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (!firstLine) firstLine = trimmed;
+    if (!ORDER_METADATA_LINE_RE.test(trimmed)) return trimmed;
+  }
+  return firstLine;
 }
 
-export function PatientOperationalSpotlight({
-  patientId,
-  lang,
-  reloadKey = 0,
-  canViewOrders,
-  canViewAppointments,
-  canCreateOrders,
-  orderPhaseLabel,
-  statusLabel,
-  onOpenOrder,
-  onOpenAppointment,
-  onOpenOrdersTab,
-  onOpenAppointmentsTab,
-  onStartNewOrder,
-}: {
+export const PatientOperationalSpotlight = memo(function PatientOperationalSpotlight(props: {
   patientId: string;
   lang: Lang;
   reloadKey?: number;
@@ -75,6 +68,21 @@ export function PatientOperationalSpotlight({
   onOpenAppointmentsTab: () => void;
   onStartNewOrder?: () => void;
 }) {
+  const {
+    patientId,
+    lang,
+    canViewOrders,
+    canViewAppointments,
+    canCreateOrders,
+    orderPhaseLabel,
+    statusLabel,
+    onOpenOrder,
+    onOpenAppointment,
+    onOpenOrdersTab,
+    onOpenAppointmentsTab,
+    onStartNewOrder,
+  } = props;
+  const reloadKey = props.reloadKey ?? 0;
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
   const { statusLabel: appointmentStatusLabel } = useAppointmentLabels();
@@ -84,17 +92,29 @@ export function PatientOperationalSpotlight({
     orders: OrderItem[];
     appointments: AppointmentItem[];
   } | null>(null);
+  const lastFetchedReloadRef = useRef<{ patientId: string; reloadKey: number }>({
+    patientId: "",
+    reloadKey: 0,
+  });
 
   useEffect(() => {
     if (!patientId || (!canViewOrders && !canViewAppointments)) return;
-    let cancelled = false;
-    const forceFresh = reloadKey > 0;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const prev = lastFetchedReloadRef.current;
+    const isExplicitReload = prev.patientId === patientId && reloadKey > prev.reloadKey;
+    lastFetchedReloadRef.current = { patientId, reloadKey };
+    const fetchInit = {
+      cacheTtlMs: PATIENT_DETAIL_TAB_CACHE_TTL_MS,
+      forceFresh: isExplicitReload,
+      signal,
+    };
     Promise.all([
       canViewOrders
-        ? apiFetch<OrderItem[]>(`/patients/${patientId}/orders`, { forceFresh }).catch(() => [])
+        ? apiFetch<OrderItem[]>(`/patients/${patientId}/orders`, fetchInit).catch(() => [])
         : Promise.resolve([]),
       canViewAppointments
-        ? apiFetch<AppointmentItem[]>(`/patients/${patientId}/appointments`, { forceFresh })
+        ? apiFetch<AppointmentItem[]>(`/patients/${patientId}/appointments`, fetchInit)
             .then((rows) =>
               Array.isArray(rows)
                 ? rows.map((item) => localizeBlockedAppointmentTitle(item))
@@ -103,41 +123,68 @@ export function PatientOperationalSpotlight({
             .catch(() => [])
         : Promise.resolve([]),
     ]).then(([loadedOrders, loadedAppointments]) => {
-      if (cancelled) return;
-      setLoaded({
-        patientId,
-        orders: Array.isArray(loadedOrders) ? loadedOrders : [],
-        appointments: Array.isArray(loadedAppointments) ? loadedAppointments : [],
+      if (signal.aborted) return;
+      startTransition(() => {
+        setLoaded({
+          patientId,
+          orders: Array.isArray(loadedOrders) ? loadedOrders : [],
+          appointments: Array.isArray(loadedAppointments) ? loadedAppointments : [],
+        });
       });
     });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [canViewAppointments, canViewOrders, patientId, reloadKey]);
 
-  if (!canViewOrders && !canViewAppointments) return null;
-  if (!loaded || loaded.patientId !== patientId) return null;
-  const { orders, appointments } = loaded;
-
-  const activeOrders = orders.filter(
-    (order) => order.status === "active" || order.status === "paused" || order.intake_state === "draft",
-  );
-  const primaryOrder = activeOrders[0] ?? null;
-  const today = appDateKey();
-  const upcomingAppointments = appointments
-    .filter(
-      (item) =>
+  const currentLoaded = loaded && loaded.patientId === patientId ? loaded : null;
+  const { activeOrdersCount, primaryOrder, upcomingAppointments } = useMemo(() => {
+    if (!currentLoaded) {
+      return {
+        activeOrdersCount: 0,
+        primaryOrder: null as OrderItem | null,
+        upcomingAppointments: [] as AppointmentItem[],
+      };
+    }
+    let activeCount = 0;
+    let firstActive: OrderItem | null = null;
+    for (const order of currentLoaded.orders) {
+      if (
+        order.status === "active" ||
+        order.status === "paused" ||
+        order.intake_state === "draft"
+      ) {
+        activeCount += 1;
+        if (!firstActive) firstActive = order;
+      }
+    }
+    const today = appDateKey();
+    const upcoming: AppointmentItem[] = [];
+    for (const item of currentLoaded.appointments) {
+      if (
         item.status !== "cancelled" &&
         item.status !== "completed" &&
-        (item.end_date ?? item.date) >= today,
-    )
-    .sort((a, b) =>
+        (item.end_date ?? item.date) >= today
+      ) {
+        upcoming.push(item);
+      }
+    }
+    upcoming.sort((a, b) =>
       `${a.date} ${a.time_start ?? ""}`.localeCompare(`${b.date} ${b.time_start ?? ""}`),
-    )
-    .slice(0, 3);
+    );
+    return {
+      activeOrdersCount: activeCount,
+      primaryOrder: firstActive,
+      upcomingAppointments: upcoming.slice(0, 3),
+    };
+  }, [currentLoaded]);
+
+  if (!canViewOrders && !canViewAppointments) return null;
+  if (!currentLoaded) return null;
+  const { orders } = currentLoaded;
 
   const primaryPhaseIndex = primaryOrder
-    ? PHASE_STEPS.indexOf(primaryOrder.phase as (typeof PHASE_STEPS)[number])
+    ? (PHASE_STEP_INDEX.get(primaryOrder.phase) ?? -1)
     : -1;
   const primaryAmount = primaryOrder ? orderAmountText(primaryOrder) : null;
   const primaryConcern = primaryOrder ? orderConcernLine(primaryOrder) : null;
@@ -161,13 +208,13 @@ export function PatientOperationalSpotlight({
           <h2 className="text-xs font-semibold uppercase tracking-wide text-foreground">
             {tx("Сейчас в работе", "Aktuell in Arbeit")}
           </h2>
-          {activeOrders.length > 1 ? (
+          {activeOrdersCount > 1 ? (
             <button
               type="button"
               onClick={onOpenOrdersTab}
               className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/15"
             >
-              {tx(`Всего активных заказов: ${activeOrders.length}`, `Aktive Aufträge: ${activeOrders.length}`)}
+              {tx(`Всего активных заказов: ${activeOrdersCount}`, `Aktive Aufträge: ${activeOrdersCount}`)}
             </button>
           ) : null}
         </div>
@@ -363,4 +410,4 @@ export function PatientOperationalSpotlight({
       </div>
     </section>
   );
-}
+});

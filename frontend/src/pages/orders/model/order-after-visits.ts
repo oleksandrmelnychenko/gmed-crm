@@ -125,6 +125,85 @@ export function unsortedInvoices(invoices: readonly VisitInvoice[]) {
   return invoices.filter((invoice) => invoice.appointment_ids.length === 0 && invoice.status !== "cancelled");
 }
 
+export function indexAfterVisitDocuments<T extends AfterVisitDocument>(documents: readonly T[]) {
+  const byAppointmentId = new Map<string, T[]>();
+  const unsorted: T[] = [];
+  for (const document of documents) {
+    if (!document.is_medical || document.status === "archived" || isGmedOwnPaper(document)) {
+      continue;
+    }
+    if (!document.appointment_id) {
+      unsorted.push(document);
+      continue;
+    }
+    const list = byAppointmentId.get(document.appointment_id);
+    if (list) list.push(document);
+    else byAppointmentId.set(document.appointment_id, [document]);
+  }
+  return { byAppointmentId, unsorted };
+}
+
+export function indexAfterVisitInvoices(invoices: readonly VisitInvoice[]) {
+  const byAppointmentId = new Map<string, VisitInvoice[]>();
+  const unsorted: VisitInvoice[] = [];
+  const active: Array<{ invoice: VisitInvoice; appointmentIdSet: Set<string> }> = [];
+  for (const invoice of invoices) {
+    if (invoice.status === "cancelled") continue;
+    const appointmentIdSet = new Set(invoice.appointment_ids);
+    active.push({ invoice, appointmentIdSet });
+    if (invoice.appointment_ids.length === 0) {
+      unsorted.push(invoice);
+      continue;
+    }
+    for (const appointmentId of appointmentIdSet) {
+      const list = byAppointmentId.get(appointmentId);
+      if (list) list.push(invoice);
+      else byAppointmentId.set(appointmentId, [invoice]);
+    }
+  }
+  return { byAppointmentId, unsorted, active };
+}
+
+export function buildNextVisitById(
+  appointments: readonly OrderPipelineAppointment[],
+): Map<string, OrderPipelineAppointment> {
+  const key = (item: OrderPipelineAppointment) => `${item.date} ${item.time_start ?? ""}`;
+  const activeSorted = appointments
+    .filter((item) => item.status !== "cancelled")
+    .sort((a, b) => key(a).localeCompare(key(b)));
+  const byDoctor = new Map<string, OrderPipelineAppointment[]>();
+  const byProvider = new Map<string, OrderPipelineAppointment[]>();
+  for (const item of activeSorted) {
+    if (item.doctor_id) {
+      const list = byDoctor.get(item.doctor_id);
+      if (list) list.push(item);
+      else byDoctor.set(item.doctor_id, [item]);
+    }
+    if (item.provider_id) {
+      const list = byProvider.get(item.provider_id);
+      if (list) list.push(item);
+      else byProvider.set(item.provider_id, [item]);
+    }
+  }
+  const nextById = new Map<string, OrderPipelineAppointment>();
+  for (const appointment of appointments) {
+    const bucket = appointment.doctor_id
+      ? byDoctor.get(appointment.doctor_id)
+      : appointment.provider_id
+        ? byProvider.get(appointment.provider_id)
+        : undefined;
+    if (!bucket || bucket.length === 0) continue;
+    const targetKey = key(appointment);
+    for (const candidate of bucket) {
+      if (candidate.id !== appointment.id && key(candidate) > targetKey) {
+        nextById.set(appointment.id, candidate);
+        break;
+      }
+    }
+  }
+  return nextById;
+}
+
 export function hoursLabel(hours: number, lang: string) {
   const value = hours.toLocaleString("de-DE", { maximumFractionDigits: 2 });
   return lang === "de" ? `${value} Std.` : `${value} ч`;

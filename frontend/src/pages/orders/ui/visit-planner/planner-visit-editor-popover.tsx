@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { LoaderCircle, Trash2, TriangleAlert, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -43,6 +44,8 @@ import {
 } from "./planner-popover-frame";
 import { doctorName } from "./types";
 
+const NEWLINES_RE = /[\r\n]+/g;
+
 type EndDateRefusalController = ReturnType<typeof useEndDateRefusal>;
 
 type PlannerVisitEditorPopoverProps = Omit<PlannerPopoverFrameProps, "testId" | "className" | "children"> & {
@@ -73,230 +76,147 @@ type PlannerVisitEditorPopoverProps = Omit<PlannerPopoverFrameProps, "testId" | 
   onSaveVisit: () => void;
 };
 
-export function PlannerVisitEditorPopover({
-  popoverKind,
+function VisitAdditionalDoctorsSection({
   lang,
+  tx,
   activeDraft,
-  activeSpan,
-  editingVisit,
-  doctors,
-  visitDoctorOptions,
+  activeDoctorIds,
+  extraCandidates,
   preferredSpecialtyCodes,
-  estimateItems,
-  interpreterOptions,
-  orderPeriod,
-  endDateRefusal,
-  endTimeError,
-  visitSaving,
-  visitError,
-  onUpdateDraft,
   onAddDoctor,
   onAddAdditionalDoctor,
   onRemoveAdditionalDoctor,
+}: {
+  lang: string;
+  tx: (ru: string, german: string) => string;
+  activeDraft: DraftVisit;
+  activeDoctorIds: string[];
+  extraCandidates: readonly PlanningDoctor[];
+  preferredSpecialtyCodes: readonly string[];
+  onAddDoctor: (doctor: PlanningDoctor) => void;
+  onAddAdditionalDoctor: (draft: DraftVisit, extra: PlanningDoctor) => void;
+  onRemoveAdditionalDoctor: (draft: DraftVisit, doctorId: string) => void;
+}) {
+  const additionalDoctors = activeDraft.additionalDoctors ?? [];
+  const candidateByKey = useMemo(
+    () => new Map(extraCandidates.map((item) => [doctorKeyOf(item), item])),
+    [extraCandidates],
+  );
+
+  return (
+    <div
+      data-testid="order-visit-planner-additional-doctors"
+      className="space-y-1.5 rounded-lg border border-border/60 bg-muted/20 p-2"
+    >
+      <div className="text-[11px] font-medium text-muted-foreground">
+        {tx("Дополнительные врачи", "Weitere Ärzte")}
+      </div>
+      {additionalDoctors.length > 0 ? (
+        <div className="flex flex-wrap gap-1">
+          {additionalDoctors.map((extra) => (
+            <span
+              key={extra.doctorId ?? doctorKeyOf(extra)}
+              data-testid="order-visit-planner-additional-doctor-chip"
+              title={extra.providerName}
+              className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-xs text-foreground"
+            >
+              <span className="truncate font-medium">{doctorName(extra)}</span>
+              <button
+                type="button"
+                aria-label={tx(
+                  `Убрать врача ${doctorName(extra)}`,
+                  `Arzt ${doctorName(extra)} entfernen`,
+                )}
+                onClick={() => extra.doctorId && onRemoveAdditionalDoctor(activeDraft, extra.doctorId)}
+                className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X aria-hidden="true" className="size-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {extraCandidates.length > 0 ? (
+        <NativeComboboxSelect
+          aria-label={tx("Добавить дополнительного врача", "Weiteren Arzt hinzufügen")}
+          data-testid="order-visit-planner-add-additional-doctor"
+          value=""
+          onChange={(event) => {
+            const picked = candidateByKey.get(event.target.value);
+            if (picked) onAddAdditionalDoctor(activeDraft, picked);
+          }}
+          className={appointmentSelectControlClassName}
+        >
+          <option value="">
+            {tx("+ Ещё врач (совместный приём / операция)…", "+ Weiterer Arzt (gemeinsamer Termin / OP)…")}
+          </option>
+          {extraCandidates.map((doctor) => (
+            <option key={doctorKeyOf(doctor)} value={doctorKeyOf(doctor)}>
+              {doctor.doctorName ? `${doctor.doctorName} · ${doctor.providerName}` : doctor.providerName}
+            </option>
+          ))}
+        </NativeComboboxSelect>
+      ) : null}
+      <PlanningDoctorPicker
+        lang={lang}
+        stacked
+        requireDoctor
+        excludeDoctorIds={activeDoctorIds}
+        preferredSpecialtyCodes={preferredSpecialtyCodes}
+        triggerLabel={tx("Найти ещё врача…", "Anderen Arzt suchen…")}
+        onAdd={(picked) => {
+          if (!picked.doctorId) return;
+          onAddDoctor(picked);
+          onAddAdditionalDoctor(activeDraft, picked);
+        }}
+      />
+    </div>
+  );
+}
+
+function VisitScheduleFieldsSection({
+  lang,
+  de,
+  tx,
+  activeDraft,
+  activeSpan,
+  activeEndDate,
+  allDay,
+  allDayEditable,
+  popoverKind,
+  editingVisit,
+  visitSaving,
+  endDateRefusal,
+  endTimeError,
+  editDateWarnings,
+  onUpdateDraft,
   onChangeDraftStart,
   onChangeDraftEnd,
   onChangeDraftEndTime,
   onClearEndTimeError,
-  onRemoveDraft,
-  onSaveVisit,
-  onClose,
-  ...frameProps
-}: PlannerVisitEditorPopoverProps) {
-  const de = lang === "de";
-  const tx = (ru: string, german: string) => (de ? german : ru);
-  const activeEndDate = activeSpan.end_date;
-  const unchangedExistingVisit =
-    popoverKind === "visit"
-    && editingVisit
-    && editingVisit.detail.date === activeDraft.date
-    && (editingVisit.detail.end_date ?? null) === (activeEndDate ?? null);
-  const editDateWarnings = unchangedExistingVisit
-    ? []
-    : buildVisitDateWarnings({
-        status: popoverKind === "visit" && editingVisit ? editingVisit.detail.status : "planned",
-        date: activeDraft.date,
-        endDate: activeEndDate,
-        orderPeriod,
-      });
-  const allDay = Boolean(activeDraft.allDay);
-  const allDayEditable =
-    popoverKind === "draft" ||
-    (popoverKind === "visit" && Boolean(editingVisit) && !editingVisit?.detail.recurrence_series_id);
-  const activeDoctorIds = draftDoctorIds(activeDraft);
-  const activeDoctorIdSet = new Set(activeDoctorIds);
-  const extraCandidates = doctors.filter(
-    (doctor) => Boolean(doctor.doctorId) && !activeDoctorIdSet.has(doctor.doctorId!),
-  );
-  const additionalDoctors = activeDraft.additionalDoctors ?? [];
-
+}: {
+  lang: string;
+  de: boolean;
+  tx: (ru: string, german: string) => string;
+  activeDraft: DraftVisit;
+  activeSpan: ReturnType<typeof draftSpan>;
+  activeEndDate: string | null;
+  allDay: boolean;
+  allDayEditable: boolean;
+  popoverKind: "draft" | "visit";
+  editingVisit: { detail: AppointmentDetail; draft: DraftVisit } | null;
+  visitSaving: boolean;
+  endDateRefusal: EndDateRefusalController;
+  endTimeError: string | null;
+  editDateWarnings: ReturnType<typeof buildVisitDateWarnings>;
+  onUpdateDraft: (key: string, patch: Partial<DraftVisit>) => void;
+  onChangeDraftStart: (draft: DraftVisit, nextDate: string, nextStartTime: string) => void;
+  onChangeDraftEnd: (draft: DraftVisit, endDate: string, timeEnd: string) => void;
+  onChangeDraftEndTime: (draft: DraftVisit, timeEnd: string) => void;
+  onClearEndTimeError: () => void;
+}) {
   return (
-    <PlannerPopoverFrame
-      {...frameProps}
-      onClose={onClose}
-      testId="order-visit-planner-editor"
-      className={cn(
-        POPOVER_SHELL_BASE,
-        "max-w-[min(26rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] lg:w-[26rem] lg:max-w-[calc(100vw-2rem)]",
-      )}
-    >
-      <div>
-        {popoverKind === "visit" ? (
-          <NativeComboboxSelect
-            aria-label={tx("Врач", "Arzt")}
-            data-testid="order-visit-planner-editor-doctor"
-            value={doctorKeyOf(activeDraft.doctor)}
-            onChange={(event) => {
-              const next = visitDoctorOptions.find((doctor) => doctorKeyOf(doctor) === event.target.value);
-              if (!next) return;
-              const filteredAdditional = (activeDraft.additionalDoctors ?? []).filter(
-                (item) => item.doctorId !== next.doctorId,
-              );
-              onUpdateDraft(activeDraft.key, {
-                doctor: next,
-                additionalDoctors: filteredAdditional.length > 0 ? filteredAdditional : undefined,
-              });
-            }}
-            className={cn(appointmentSelectControlClassName, "mb-1 font-semibold")}
-          >
-            {visitDoctorOptions.map((doctor) => (
-              <option key={doctorKeyOf(doctor)} value={doctorKeyOf(doctor)}>
-                {doctor.doctorName ? `${doctor.doctorName} · ${doctor.providerName}` : doctor.providerName}
-              </option>
-            ))}
-          </NativeComboboxSelect>
-        ) : (
-          <div className="font-semibold">{doctorName(activeDraft.doctor)}</div>
-        )}
-        <div className="text-xs text-muted-foreground tabular-nums">
-          {allDay ? (
-            `${tx("Весь день", "Ganztägig")}: ${plannedDayLabel(activeDraft.date, lang)}${
-              activeEndDate ? ` – ${plannedDayLabel(activeEndDate, lang)}` : ""
-            }`
-          ) : activeEndDate ? (
-            `${plannedDayLabel(activeDraft.date, lang)}, ${activeSpan.time_start} – ${plannedDayLabel(activeEndDate, lang)}, ${activeSpan.time_end}`
-          ) : (
-            <>
-              {plannedDayLabel(activeDraft.date, lang)}, {minutesToTime(activeDraft.start)}–
-              {minutesToTime(activeDraft.start + activeDraft.duration)}
-            </>
-          )}
-        </div>
-      </div>
-      <div
-        data-testid="order-visit-planner-additional-doctors"
-        className="space-y-1.5 rounded-lg border border-border/60 bg-muted/20 p-2"
-      >
-        <div className="text-[11px] font-medium text-muted-foreground">
-          {tx("Дополнительные врачи", "Weitere Ärzte")}
-        </div>
-        {additionalDoctors.length > 0 ? (
-          <div className="flex flex-wrap gap-1">
-            {additionalDoctors.map((extra) => (
-              <span
-                key={extra.doctorId ?? doctorKeyOf(extra)}
-                data-testid="order-visit-planner-additional-doctor-chip"
-                title={extra.providerName}
-                className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-xs text-foreground"
-              >
-                <span className="truncate font-medium">{doctorName(extra)}</span>
-                <button
-                  type="button"
-                  aria-label={tx(
-                    `Убрать врача ${doctorName(extra)}`,
-                    `Arzt ${doctorName(extra)} entfernen`,
-                  )}
-                  onClick={() => extra.doctorId && onRemoveAdditionalDoctor(activeDraft, extra.doctorId)}
-                  className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <X aria-hidden="true" className="size-3" />
-                </button>
-              </span>
-            ))}
-          </div>
-        ) : null}
-        {extraCandidates.length > 0 ? (
-          <NativeComboboxSelect
-            aria-label={tx("Добавить дополнительного врача", "Weiteren Arzt hinzufügen")}
-            data-testid="order-visit-planner-add-additional-doctor"
-            value=""
-            onChange={(event) => {
-              const picked = extraCandidates.find((item) => doctorKeyOf(item) === event.target.value);
-              if (picked) onAddAdditionalDoctor(activeDraft, picked);
-            }}
-            className={appointmentSelectControlClassName}
-          >
-            <option value="">
-              {tx("+ Ещё врач (совместный приём / операция)…", "+ Weiterer Arzt (gemeinsamer Termin / OP)…")}
-            </option>
-            {extraCandidates.map((doctor) => (
-              <option key={doctorKeyOf(doctor)} value={doctorKeyOf(doctor)}>
-                {doctor.doctorName ? `${doctor.doctorName} · ${doctor.providerName}` : doctor.providerName}
-              </option>
-            ))}
-          </NativeComboboxSelect>
-        ) : null}
-        <PlanningDoctorPicker
-          lang={lang}
-          stacked
-          requireDoctor
-          excludeDoctorIds={activeDoctorIds}
-          preferredSpecialtyCodes={preferredSpecialtyCodes}
-          triggerLabel={tx("Найти ещё врача…", "Anderen Arzt suchen…")}
-          onAdd={(picked) => {
-            if (!picked.doctorId) return;
-            onAddDoctor(picked);
-            onAddAdditionalDoctor(activeDraft, picked);
-          }}
-        />
-      </div>
-      <div className="space-y-1">
-        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
-          <span>{tx("Название приёма", "Bezeichnung des Termins")}</span>
-          <FieldAudienceBadge audience="patient" lang={lang} />
-        </div>
-        <Input
-          value={activeDraft.title}
-          aria-label={tx("Название приёма", "Bezeichnung des Termins")}
-          placeholder={tx("Название приёма", "Bezeichnung des Termins")}
-          aria-invalid={!activeDraft.title.trim() ? true : undefined}
-          onChange={(event) => onUpdateDraft(activeDraft.key, { title: event.target.value })}
-          className={cn(
-            "h-9 text-base pointer-coarse:text-base lg:h-8 lg:text-[13px]",
-            fieldAudienceInputClass("patient"),
-            !activeDraft.title.trim() && "border-destructive",
-          )}
-        />
-      </div>
-      {estimateItems.length > 0 ? (
-        <NativeComboboxSelect
-          aria-label={tx("Из сметы", "Aus dem Kostenvoranschlag")}
-          data-testid="order-visit-planner-work-type"
-          value={matchDraftEstimateKey(activeDraft, estimateItems)}
-          onChange={(event) => {
-            const picked = estimateItems.find((item) => item.key === event.target.value);
-            if (!picked) return;
-            const nextPatch: Partial<DraftVisit> = { title: picked.visitTitle };
-            if (!activeEndDate && picked.durationMinutes && activeDraft.duration === DEFAULT_VISIT_MINUTES) {
-              nextPatch.duration = clampDraftDuration(activeDraft.start, picked.durationMinutes);
-            }
-            onClearEndTimeError();
-            onUpdateDraft(activeDraft.key, nextPatch);
-          }}
-          className={appointmentSelectControlClassName}
-        >
-          <option value="">{tx("Из сметы…", "Aus dem Kostenvoranschlag…")}</option>
-          {estimateItems.map((item) => {
-            const prefix = item.state === "pending" ? "" : "✓ ";
-            const base = item.subtitle ? `${item.subtitle}: ${item.label}` : item.label;
-            const dur = item.durationMinutes ? ` (${visitDurationLabel(item.durationMinutes, de)})` : "";
-            return (
-              <option key={item.key} value={item.key}>
-                {`${prefix}${base}${dur}`}
-              </option>
-            );
-          })}
-        </NativeComboboxSelect>
-      ) : null}
+    <>
       {allDayEditable ? (
         <AllDayToggle
           form={{ allDay }}
@@ -402,11 +322,7 @@ export function PlannerVisitEditorPopover({
         </p>
       ) : null}
       {editDateWarnings.length > 0 ? (
-        <div
-          role="status"
-          data-testid="order-visit-planner-date-warnings"
-          className="space-y-1"
-        >
+        <div role="status" data-testid="order-visit-planner-date-warnings" className="space-y-1">
           {editDateWarnings.map((warning) => (
             <p
               key={warning.kind}
@@ -419,6 +335,211 @@ export function PlannerVisitEditorPopover({
           ))}
         </div>
       ) : null}
+    </>
+  );
+}
+
+export function PlannerVisitEditorPopover({
+  popoverKind,
+  lang,
+  activeDraft,
+  activeSpan,
+  editingVisit,
+  doctors,
+  visitDoctorOptions,
+  preferredSpecialtyCodes,
+  estimateItems,
+  interpreterOptions,
+  orderPeriod,
+  endDateRefusal,
+  endTimeError,
+  visitSaving,
+  visitError,
+  onUpdateDraft,
+  onAddDoctor,
+  onAddAdditionalDoctor,
+  onRemoveAdditionalDoctor,
+  onChangeDraftStart,
+  onChangeDraftEnd,
+  onChangeDraftEndTime,
+  onClearEndTimeError,
+  onRemoveDraft,
+  onSaveVisit,
+  onClose,
+  ...frameProps
+}: PlannerVisitEditorPopoverProps) {
+  const de = lang === "de";
+  const tx = (ru: string, german: string) => (de ? german : ru);
+  const activeEndDate = activeSpan.end_date;
+  const unchangedExistingVisit =
+    popoverKind === "visit" &&
+    editingVisit &&
+    editingVisit.detail.date === activeDraft.date &&
+    (editingVisit.detail.end_date ?? null) === (activeEndDate ?? null);
+  const editDateWarnings = unchangedExistingVisit
+    ? []
+    : buildVisitDateWarnings({
+        status: popoverKind === "visit" && editingVisit ? editingVisit.detail.status : "planned",
+        date: activeDraft.date,
+        endDate: activeEndDate,
+        orderPeriod,
+      });
+  const allDay = Boolean(activeDraft.allDay);
+  const allDayEditable =
+    popoverKind === "draft" ||
+    (popoverKind === "visit" && Boolean(editingVisit) && !editingVisit?.detail.recurrence_series_id);
+  const activeDoctorIds = useMemo(() => draftDoctorIds(activeDraft), [activeDraft]);
+  const extraCandidates = useMemo(() => {
+    const activeSet = new Set(activeDoctorIds);
+    return doctors.filter((doctor) => Boolean(doctor.doctorId) && !activeSet.has(doctor.doctorId!));
+  }, [activeDoctorIds, doctors]);
+  const visitDoctorByKey = useMemo(
+    () => new Map(visitDoctorOptions.map((doctor) => [doctorKeyOf(doctor), doctor])),
+    [visitDoctorOptions],
+  );
+  const estimateItemByKey = useMemo(
+    () => new Map(estimateItems.map((item) => [item.key, item])),
+    [estimateItems],
+  );
+
+  return (
+    <PlannerPopoverFrame
+      {...frameProps}
+      onClose={onClose}
+      testId="order-visit-planner-editor"
+      className={cn(
+        POPOVER_SHELL_BASE,
+        "max-w-[min(26rem,calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right)))] lg:w-[26rem] lg:max-w-[calc(100vw-2rem)]",
+      )}
+    >
+      <div>
+        {popoverKind === "visit" ? (
+          <NativeComboboxSelect
+            aria-label={tx("Врач", "Arzt")}
+            data-testid="order-visit-planner-editor-doctor"
+            value={doctorKeyOf(activeDraft.doctor)}
+            onChange={(event) => {
+              const next = visitDoctorByKey.get(event.target.value);
+              if (!next) return;
+              const filteredAdditional = (activeDraft.additionalDoctors ?? []).filter(
+                (item) => item.doctorId !== next.doctorId,
+              );
+              onUpdateDraft(activeDraft.key, {
+                doctor: next,
+                additionalDoctors: filteredAdditional.length > 0 ? filteredAdditional : undefined,
+              });
+            }}
+            className={cn(appointmentSelectControlClassName, "mb-1 font-semibold")}
+          >
+            {visitDoctorOptions.map((doctor) => (
+              <option key={doctorKeyOf(doctor)} value={doctorKeyOf(doctor)}>
+                {doctor.doctorName ? `${doctor.doctorName} · ${doctor.providerName}` : doctor.providerName}
+              </option>
+            ))}
+          </NativeComboboxSelect>
+        ) : (
+          <div className="font-semibold">{doctorName(activeDraft.doctor)}</div>
+        )}
+        <div className="text-xs text-muted-foreground tabular-nums">
+          {allDay ? (
+            `${tx("Весь день", "Ganztägig")}: ${plannedDayLabel(activeDraft.date, lang)}${
+              activeEndDate ? ` – ${plannedDayLabel(activeEndDate, lang)}` : ""
+            }`
+          ) : activeEndDate ? (
+            `${plannedDayLabel(activeDraft.date, lang)}, ${activeSpan.time_start} – ${plannedDayLabel(activeEndDate, lang)}, ${activeSpan.time_end}`
+          ) : (
+            <>
+              {plannedDayLabel(activeDraft.date, lang)}, {minutesToTime(activeDraft.start)}–
+              {minutesToTime(activeDraft.start + activeDraft.duration)}
+            </>
+          )}
+        </div>
+      </div>
+
+      <VisitAdditionalDoctorsSection
+        lang={lang}
+        tx={tx}
+        activeDraft={activeDraft}
+        activeDoctorIds={activeDoctorIds}
+        extraCandidates={extraCandidates}
+        preferredSpecialtyCodes={preferredSpecialtyCodes}
+        onAddDoctor={onAddDoctor}
+        onAddAdditionalDoctor={onAddAdditionalDoctor}
+        onRemoveAdditionalDoctor={onRemoveAdditionalDoctor}
+      />
+
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
+          <span>{tx("Название приёма", "Bezeichnung des Termins")}</span>
+          <FieldAudienceBadge audience="patient" lang={lang} />
+        </div>
+        <Input
+          value={activeDraft.title}
+          aria-label={tx("Название приёма", "Bezeichnung des Termins")}
+          placeholder={tx("Название приёма", "Bezeichnung des Termins")}
+          aria-invalid={!activeDraft.title.trim() ? true : undefined}
+          onChange={(event) => onUpdateDraft(activeDraft.key, { title: event.target.value })}
+          className={cn(
+            "h-9 text-base pointer-coarse:text-base lg:h-8 lg:text-[13px]",
+            fieldAudienceInputClass("patient"),
+            !activeDraft.title.trim() && "border-destructive",
+          )}
+        />
+      </div>
+
+      {estimateItems.length > 0 ? (
+        <NativeComboboxSelect
+          aria-label={tx("Из сметы", "Aus dem Kostenvoranschlag")}
+          data-testid="order-visit-planner-work-type"
+          value={matchDraftEstimateKey(activeDraft, estimateItems)}
+          onChange={(event) => {
+            const picked = estimateItemByKey.get(event.target.value);
+            if (!picked) return;
+            const nextPatch: Partial<DraftVisit> = { title: picked.visitTitle };
+            if (!activeEndDate && picked.durationMinutes && activeDraft.duration === DEFAULT_VISIT_MINUTES) {
+              nextPatch.duration = clampDraftDuration(activeDraft.start, picked.durationMinutes);
+            }
+            onClearEndTimeError();
+            onUpdateDraft(activeDraft.key, nextPatch);
+          }}
+          className={appointmentSelectControlClassName}
+        >
+          <option value="">{tx("Из сметы…", "Aus dem Kostenvoranschlag…")}</option>
+          {estimateItems.map((item) => {
+            const prefix = item.state === "pending" ? "" : "✓ ";
+            const base = item.subtitle ? `${item.subtitle}: ${item.label}` : item.label;
+            const dur = item.durationMinutes ? ` (${visitDurationLabel(item.durationMinutes, de)})` : "";
+            return (
+              <option key={item.key} value={item.key}>
+                {`${prefix}${base}${dur}`}
+              </option>
+            );
+          })}
+        </NativeComboboxSelect>
+      ) : null}
+
+      <VisitScheduleFieldsSection
+        lang={lang}
+        de={de}
+        tx={tx}
+        activeDraft={activeDraft}
+        activeSpan={activeSpan}
+        activeEndDate={activeEndDate}
+        allDay={allDay}
+        allDayEditable={allDayEditable}
+        popoverKind={popoverKind}
+        editingVisit={editingVisit}
+        visitSaving={visitSaving}
+        endDateRefusal={endDateRefusal}
+        endTimeError={endTimeError}
+        editDateWarnings={editDateWarnings}
+        onUpdateDraft={onUpdateDraft}
+        onChangeDraftStart={onChangeDraftStart}
+        onChangeDraftEnd={onChangeDraftEnd}
+        onChangeDraftEndTime={onChangeDraftEndTime}
+        onClearEndTimeError={onClearEndTimeError}
+      />
+
       <label className="flex min-h-9 items-center gap-2 pointer-coarse:min-h-11 lg:pointer-fine:min-h-0">
         <input
           type="checkbox"
@@ -447,6 +568,7 @@ export function PlannerVisitEditorPopover({
           ))}
         </NativeComboboxSelect>
       ) : null}
+
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
           <span>{tx("Текст для пациента", "Text für den Patienten")}</span>
@@ -457,7 +579,11 @@ export function PlannerVisitEditorPopover({
           value={activeDraft.patientPlanText}
           aria-label={tx("Текст для пациента", "Text für den Patienten")}
           placeholder={tx("Текст для пациента (строка в плане)", "Text für den Patienten (Zeile im Plan)")}
-          onChange={(event) => onUpdateDraft(activeDraft.key, { patientPlanText: event.target.value.replace(/[\r\n]+/g, " ") })}
+          onChange={(event) =>
+            onUpdateDraft(activeDraft.key, {
+              patientPlanText: event.target.value.replace(NEWLINES_RE, " "),
+            })
+          }
           className={cn(
             appointmentTextareaControlClassName,
             "min-h-[3.25rem] resize-y text-base pointer-coarse:text-base lg:text-[13px]",
@@ -465,6 +591,7 @@ export function PlannerVisitEditorPopover({
           )}
         />
       </div>
+
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
           <span>{tx("Примечание", "Hinweis")}</span>
@@ -475,7 +602,11 @@ export function PlannerVisitEditorPopover({
           value={activeDraft.patientPreparationNote}
           aria-label={tx("Примечание", "Hinweis")}
           placeholder={tx("Примечание, напр. «Пожалуйста, не завтракайте!»", "Hinweis, z. B. «Bitte nicht frühstücken!»")}
-          onChange={(event) => onUpdateDraft(activeDraft.key, { patientPreparationNote: event.target.value.replace(/[\r\n]+/g, " ") })}
+          onChange={(event) =>
+            onUpdateDraft(activeDraft.key, {
+              patientPreparationNote: event.target.value.replace(NEWLINES_RE, " "),
+            })
+          }
           className={cn(
             appointmentTextareaControlClassName,
             "min-h-[3.25rem] resize-y text-base pointer-coarse:text-base lg:text-[13px]",
@@ -483,6 +614,7 @@ export function PlannerVisitEditorPopover({
           )}
         />
       </div>
+
       {popoverKind === "visit" ? (
         <>
           {visitError ? (

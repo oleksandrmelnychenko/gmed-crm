@@ -13,7 +13,7 @@ import {
 import { useParams, useSearchParams } from "react-router-dom";
 import { OrderWorkspaceNav } from "@/components/order-workspace-nav";
 import { ReadOnlyScope } from "@/components/read-only-scope";
-import { useAuth } from "@/lib/auth";
+import { useAuth, type User } from "@/lib/auth";
 import { useLang } from "@/lib/i18n";
 import { hasCapability } from "@/lib/permissions";
 import { useStaffNavigate } from "@/lib/use-staff-navigate";
@@ -38,7 +38,6 @@ import {
   ordersPageReducer,
   type OrdersPageState,
 } from "./model/orders-page-helpers";
-import type { LeistungFormState } from "./model/types";
 import { useOrdersPageActions } from "./model/use-orders-page-actions";
 import { useOrdersPageData } from "./model/use-orders-page-data";
 import { useOrdersPageDerived } from "./model/use-orders-page-derived";
@@ -130,10 +129,9 @@ function createInitialOrdersPageState(seed: {
   };
 }
 
-function useOrdersPageContent() {
+function useOrdersPageContent(user: User | null) {
   const { t, lang } = useLang();
   const tx = t as unknown as Record<string, string>;
-  const { user } = useAuth();
   const { staffGo } = useStaffNavigate();
   const { orderId: routeOrderIdParam } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -151,7 +149,7 @@ function useOrdersPageContent() {
     rawOrderSection,
     searchParams.get("sub"),
   );
-  const permissions = orderPermissions(user);
+  const permissions = useMemo(() => orderPermissions(user), [user]);
   const canManageOrderGroupAndAmendments =
     permissions.canManagePhase || hasCapability(user, "invoices.finance");
   const canManageDebt = hasCapability(user, "orders.economics");
@@ -173,13 +171,6 @@ function useOrdersPageContent() {
     [],
   );
 
-  const [createSheetState, setCreateSheetState] = useState<{
-    initialPatientId: string;
-  } | null>(null);
-  const [leistungSheetState, setLeistungSheetState] = useState<{
-    form: LeistungFormState;
-    appointmentId: string | null;
-  } | null>(null);
   const [externalInvoiceSheetState, setExternalInvoiceSheetState] = useState<{
     visitTarget: VisitClinicInvoiceTarget | null;
   } | null>(null);
@@ -206,31 +197,12 @@ function useOrdersPageContent() {
   const [basketOutlayDraft, setBasketOutlayDraft] = useState<BasketOutlayDraft | null>(null);
   const clearBasketOutlayDraft = useCallback(() => setBasketOutlayDraft(null), []);
 
-  const closeOrderBoundSheets = useCallback(() => {
+  const closeExtraOrderSheets = useCallback(() => {
     setServiceGroupWizardOpen(false);
     setWorkflowCreateOpen(false);
     setDebtManagementSheetOpen(false);
-    setLeistungSheetState(null);
     setExternalInvoiceSheetState(null);
   }, []);
-
-  const resetOrderWorkspace = useCallback(() => {
-    dispatch({
-      selectedOrderId: null,
-      orderDetail: null,
-      orderServiceGroups: [],
-      serviceGroupPreviews: {},
-      serviceGroupsError: null,
-      serviceGroupsLoading: false,
-      generatingServiceGroupId: null,
-      workflowChecklist: null,
-      workflowAssignments: [],
-      detailError: null,
-      processGateError: null,
-      processGateForm: blankOrderProcessGateForm(),
-    });
-    closeOrderBoundSheets();
-  }, [closeOrderBoundSheets]);
 
   const {
     approvingLeistungId,
@@ -275,22 +247,24 @@ function useOrdersPageContent() {
     workflowChecklist,
   } = state;
 
-  function buildWorkspaceHref(
-    orderId: string,
-    section: OrderSectionKey = DEFAULT_ORDER_SECTION,
-    patientIdOverride = "",
-    agencyServiceId = "",
-    options?: { sub?: string | null; step?: OrderPlanningStep | null },
-  ) {
-    return buildOrderWorkspaceHref(
-      orderId,
-      { filters, patientContextId, searchParams },
-      section,
-      patientIdOverride,
-      agencyServiceId,
-      options,
-    );
-  }
+  const buildWorkspaceHref = useCallback(
+    (
+      orderId: string,
+      section: OrderSectionKey = DEFAULT_ORDER_SECTION,
+      patientIdOverride = "",
+      agencyServiceId = "",
+      options?: { sub?: string | null; step?: OrderPlanningStep | null },
+    ) =>
+      buildOrderWorkspaceHref(
+        orderId,
+        { filters, patientContextId, searchParams },
+        section,
+        patientIdOverride,
+        agencyServiceId,
+        options,
+      ),
+    [filters, patientContextId, searchParams],
+  );
 
   const derived = useOrdersPageDerived({
     state,
@@ -306,19 +280,23 @@ function useOrdersPageContent() {
     dispatch,
     routeOrderId,
     isOrderRouteDetail,
-    searchParams,
-    setSearchParams,
-    staffGo,
+    activeOrderSection,
+    activeCommercialSubTab,
     permissions,
     canViewDebt,
     labels,
     estimateLeistungen: derived.estimateLeistungen,
-    isLeistungSheetOpen: leistungSheetState !== null,
-    setLeistungSheetState,
-    setCreateSheetState,
-    closeOrderBoundSheets,
-    resetOrderWorkspace,
+    hasProviderSheetOpen: Boolean(externalInvoiceSheetState || serviceGroupWizardOpen),
+    hasAssignmentSheetOpen: Boolean(workflowCreateOpen || debtManagementSheetOpen),
+    closeExtraOrderSheets,
   });
+  const {
+    createSheetState,
+    setCreateSheetState,
+    leistungSheetState,
+    setLeistungSheetState,
+    resetOrderWorkspace,
+  } = data;
 
   const actions = useOrdersPageActions({
     state,
@@ -397,7 +375,9 @@ function useOrdersPageContent() {
         params.delete(key);
       }
     });
-    setSearchParams(params, { replace: true });
+    startTransition(() => {
+      setSearchParams(params, { replace: true });
+    });
   }
 
   function closeOrderWorkspace() {
@@ -732,9 +712,9 @@ function useOrdersPageContent() {
   );
 }
 
-export function OrdersPage(...args: Parameters<typeof useOrdersPageContent>) {
+export function OrdersPage() {
   const { user } = useAuth();
-  const content = useOrdersPageContent(...args);
+  const content = useOrdersPageContent(user);
   const readOnly =
     !hasCapability(user, "orders.edit") && !hasCapability(user, "orders.economics");
   return (

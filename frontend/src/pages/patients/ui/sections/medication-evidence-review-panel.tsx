@@ -45,6 +45,7 @@ import {
 } from "lucide-react";
 
 import { officialSourceLabel } from "../../data/official-medication-source-label";
+import { runWithFinally } from "../../model/async-task";
 
 export { officialSourceLabel } from "../../data/official-medication-source-label";
 
@@ -217,19 +218,20 @@ function SummaryStrip({ summary, tx }: { summary: MedicationEvidenceSummary; tx:
   );
 }
 
-export function MedicationEvidenceReviewPanelContent({
-  preview = null,
-  loading = false,
-  error = null,
-  operation = "idle",
-  operationError = null,
-  language,
-  onRetryPreview,
-  onCreate,
-  onRetryCreate,
-  onRefreshStale,
-  onViewLatest,
-}: MedicationEvidenceReviewPanelContentProps) {
+export function MedicationEvidenceReviewPanelContent(props: MedicationEvidenceReviewPanelContentProps) {
+  const {
+    language,
+    onRetryPreview,
+    onCreate,
+    onRetryCreate,
+    onRefreshStale,
+    onViewLatest,
+  } = props;
+  const preview = props.preview ?? null;
+  const loading = props.loading ?? false;
+  const error = props.error ?? null;
+  const operation = props.operation ?? "idle";
+  const operationError = props.operationError ?? null;
   const { lang: activeLanguage } = useLang();
   const lang = language ?? activeLanguage;
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
@@ -427,16 +429,7 @@ function CitationRefs({
   );
 }
 
-function DraftGroup({
-  icon,
-  title,
-  items,
-  citations,
-  lang,
-  emptyText,
-  collapsible = false,
-  defaultOpen = true,
-}: {
+function DraftGroup(props: {
   icon?: LucideIcon;
   title: string;
   items: MedicationEvidenceDraftItem[];
@@ -446,6 +439,9 @@ function DraftGroup({
   collapsible?: boolean;
   defaultOpen?: boolean;
 }) {
+  const { icon, title, items, citations, lang, emptyText } = props;
+  const collapsible = props.collapsible ?? false;
+  const defaultOpen = props.defaultOpen ?? true;
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
   const header = (
     <div className="flex items-center gap-2 bg-muted/15 px-3 py-2.5">
@@ -461,8 +457,8 @@ function DraftGroup({
         <p className="px-3 py-5 text-center text-xs text-muted-foreground">{emptyText}</p>
       ) : (
         <ol className="divide-y divide-border/50">
-          {items.map((item, index) => (
-            <li key={`${index}:${item.citation_refs.join(":")}`} className="px-3 py-2.5">
+          {items.map((item) => (
+            <li key={`${item.text_de}:${item.text_ru}:${item.citation_refs.join(":")}`} className="px-3 py-2.5">
               <p className="break-words text-xs leading-relaxed text-foreground">
                 {evidenceText(lang === "de" ? item.text_de : item.text_ru, lang)}
               </p>
@@ -621,14 +617,12 @@ function ProvenanceDetails({ review, lang, tx }: { review: MedicationEvidenceRev
   );
 }
 
-export function MedicationEvidenceReviewContent({
-  review = null,
-  loading = false,
-  error = null,
-  language,
-  showOverview = true,
-  onRetry,
-}: MedicationEvidenceReviewContentProps) {
+export function MedicationEvidenceReviewContent(props: MedicationEvidenceReviewContentProps) {
+  const { language, onRetry } = props;
+  const review = props.review ?? null;
+  const loading = props.loading ?? false;
+  const error = props.error ?? null;
+  const showOverview = props.showOverview ?? true;
   const { lang: activeLanguage } = useLang();
   const lang = language ?? activeLanguage;
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
@@ -1021,19 +1015,22 @@ export function medicationAiRealtimeEventMatches(
     && event.payload.review_id === reviewId;
 }
 
-export function MedicationEvidenceReviewPanel({
-  patientId,
-  refreshKey,
-  fetchPreviewer = fetchMedicationEvidenceReviewPreview,
-}: MedicationEvidenceReviewPanelProps) {
+export function MedicationEvidenceReviewPanel(props: MedicationEvidenceReviewPanelProps) {
+  return <MedicationEvidenceReviewPanelInner key={props.patientId} {...props} />;
+}
+
+function MedicationEvidenceReviewPanelInner(props: MedicationEvidenceReviewPanelProps) {
+  const { patientId, refreshKey } = props;
+  const fetchPreviewer = props.fetchPreviewer ?? fetchMedicationEvidenceReviewPreview;
   const { lang } = useLang();
   const [reloadToken, setReloadToken] = useState(0);
+  const previewRequestKey = `${patientId}|${String(refreshKey ?? "")}|${reloadToken}`;
   const [previewState, setPreviewState] = useState<{
-    patientId: string;
+    key: string;
     data: MedicationEvidenceReviewPreview | null;
     loading: boolean;
     error: boolean;
-  }>({ patientId, data: null, loading: true, error: false });
+  } | null>(null);
   const [operation, setOperation] = useState<"idle" | "creating" | "stale" | "error">("idle");
   const [operationError, setOperationError] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -1056,50 +1053,29 @@ export function MedicationEvidenceReviewPanel({
 
   useEffect(() => {
     let active = true;
-    setPreviewState({ patientId, data: null, loading: true, error: false });
     void fetchPreviewer(patientId)
       .then((data) => {
-        if (active) setPreviewState({ patientId, data, loading: false, error: false });
+        if (active) setPreviewState({ key: previewRequestKey, data, loading: false, error: false });
       })
       .catch(() => {
-        if (active) setPreviewState({ patientId, data: null, loading: false, error: true });
+        if (active) setPreviewState({ key: previewRequestKey, data: null, loading: false, error: true });
       });
     return () => {
       active = false;
     };
-  }, [fetchPreviewer, patientId, refreshKey, reloadToken]);
-
-  useEffect(() => {
-    requestEpochRef.current += 1;
-    dialogOpenRef.current = false;
-    activeReviewIdRef.current = null;
-    setDialogOpen(false);
-    setDialogTab("ai");
-    setReview(null);
-    setReviewId(null);
-    setReviewError(null);
-    setAiAnalysis(null);
-    setAiLoading(false);
-    setAiError(null);
-    setOperation("idle");
-    setOperationError(null);
-    idempotencyKeyRef.current = null;
-    aiIdempotencyAttemptRef.current = null;
-    pendingFingerprintRef.current = null;
-    aiRequestEpochRef.current += 1;
-    aiLoadRunner.clear();
-  }, [aiLoadRunner, patientId]);
+  }, [fetchPreviewer, patientId, previewRequestKey]);
 
   useEffect(() => () => {
+    requestEpochRef.current += 1;
     aiRequestEpochRef.current += 1;
     dialogOpenRef.current = false;
     activeReviewIdRef.current = null;
     aiLoadRunner.clear();
   }, [aiLoadRunner]);
 
-  const currentPreview = previewState.patientId === patientId
+  const currentPreview = previewState?.key === previewRequestKey
     ? previewState
-    : { patientId, data: null, loading: true, error: false };
+    : { key: previewRequestKey, data: null, loading: true, error: false };
 
   const loadExistingAiAnalysis = useCallback((nextReviewId: string, showLoading = true) => {
     if (showLoading) setAiLoading(true);
@@ -1107,33 +1083,40 @@ export function MedicationEvidenceReviewPanel({
     return aiLoadRunner.run(requestKey, async (signal) => {
       const epoch = ++aiRequestEpochRef.current;
       setAiError(null);
-      try {
-        const loaded = await fetchMedicationAiAnalysis(patientId, nextReviewId, signal);
-        if (epoch !== aiRequestEpochRef.current) return;
-        if (!medicationAiAnalysisBelongsToReview(loaded, nextReviewId)) {
-          setAiAnalysis(null);
-          setAiError(lang === "de"
-            ? "Die KI-Antwort gehört nicht zur geöffneten Evidenzprüfung."
-            : "Ответ AI не относится к открытой проверке доказательств.");
-          return;
-        }
-        aiIdempotencyAttemptRef.current = clearMedicationAiIdempotencyAttempt(
-          aiIdempotencyAttemptRef.current,
-          patientId,
-          nextReviewId,
-        );
-        setAiAnalysis(loaded);
-      } catch (loadError) {
-        if (epoch !== aiRequestEpochRef.current) return;
-        if (isMedicationAiRequestAbort(loadError)) return;
-        if (loadError instanceof ApiRequestError && loadError.status === 404) {
-          setAiAnalysis(null);
-        } else {
-          setAiError(lang === "de" ? "Der KI-Status konnte nicht geladen werden." : "Не удалось загрузить статус AI-анализа.");
-        }
-      } finally {
-        if (epoch === aiRequestEpochRef.current) setAiLoading(false);
-      }
+      await runWithFinally(
+        async () => {
+          let loaded: MedicationAiAnalysis;
+          try {
+            loaded = await fetchMedicationAiAnalysis(patientId, nextReviewId, signal);
+          } catch (loadError) {
+            if (epoch !== aiRequestEpochRef.current) return;
+            if (isMedicationAiRequestAbort(loadError)) return;
+            if (loadError instanceof ApiRequestError && loadError.status === 404) {
+              setAiAnalysis(null);
+            } else {
+              setAiError(lang === "de" ? "Der KI-Status konnte nicht geladen werden." : "Не удалось загрузить статус AI-анализа.");
+            }
+            return;
+          }
+          if (epoch !== aiRequestEpochRef.current) return;
+          if (!medicationAiAnalysisBelongsToReview(loaded, nextReviewId)) {
+            setAiAnalysis(null);
+            setAiError(lang === "de"
+              ? "Die KI-Antwort gehört nicht zur geöffneten Evidenzprüfung."
+              : "Ответ AI не относится к открытой проверке доказательств.");
+            return;
+          }
+          aiIdempotencyAttemptRef.current = clearMedicationAiIdempotencyAttempt(
+            aiIdempotencyAttemptRef.current,
+            patientId,
+            nextReviewId,
+          );
+          setAiAnalysis(loaded);
+        },
+        () => {
+          if (epoch === aiRequestEpochRef.current) setAiLoading(false);
+        },
+      );
     });
   }, [aiLoadRunner, lang, patientId]);
 
@@ -1170,28 +1153,35 @@ export function MedicationEvidenceReviewPanel({
     aiIdempotencyAttemptRef.current = attempt;
     setAiLoading(true);
     setAiError(null);
-    try {
-      const created = await createMedicationAiAnalysis(patientId, nextReviewId, attempt.key);
-      if (epoch !== aiRequestEpochRef.current) return;
-      if (!medicationAiAnalysisBelongsToReview(created, nextReviewId)) {
-        setAiError(lang === "de"
-          ? "Die KI-Antwort gehört nicht zur geöffneten Evidenzprüfung."
-          : "Ответ AI не относится к открытой проверке доказательств.");
-        return;
-      }
-      setAiAnalysis(created);
-      aiIdempotencyAttemptRef.current = clearMedicationAiIdempotencyAttempt(
-        aiIdempotencyAttemptRef.current,
-        patientId,
-        nextReviewId,
-        attempt.key,
-      );
-    } catch {
-      if (epoch !== aiRequestEpochRef.current) return;
-      setAiError(lang === "de" ? "Die KI-Analyse konnte nicht angefordert werden." : "Не удалось запустить AI-анализ.");
-    } finally {
-      if (epoch === aiRequestEpochRef.current) setAiLoading(false);
-    }
+    await runWithFinally(
+      async () => {
+        let created: MedicationAiAnalysis;
+        try {
+          created = await createMedicationAiAnalysis(patientId, nextReviewId, attempt.key);
+        } catch {
+          if (epoch !== aiRequestEpochRef.current) return;
+          setAiError(lang === "de" ? "Die KI-Analyse konnte nicht angefordert werden." : "Не удалось запустить AI-анализ.");
+          return;
+        }
+        if (epoch !== aiRequestEpochRef.current) return;
+        if (!medicationAiAnalysisBelongsToReview(created, nextReviewId)) {
+          setAiError(lang === "de"
+            ? "Die KI-Antwort gehört nicht zur geöffneten Evidenzprüfung."
+            : "Ответ AI не относится к открытой проверке доказательств.");
+          return;
+        }
+        setAiAnalysis(created);
+        aiIdempotencyAttemptRef.current = clearMedicationAiIdempotencyAttempt(
+          aiIdempotencyAttemptRef.current,
+          patientId,
+          nextReviewId,
+          attempt.key,
+        );
+      },
+      () => {
+        if (epoch === aiRequestEpochRef.current) setAiLoading(false);
+      },
+    );
   };
 
   const createReview = async (fingerprint: string) => {
@@ -1201,33 +1191,12 @@ export function MedicationEvidenceReviewPanel({
     pendingFingerprintRef.current = fingerprint;
     setOperation("creating");
     setOperationError(null);
+    let created: MedicationEvidenceReview;
     try {
-      const created = await createMedicationEvidenceReview(patientId, {
+      created = await createMedicationEvidenceReview(patientId, {
         intelligence_fingerprint: fingerprint,
         idempotency_key: idempotencyKey,
       });
-      if (epoch !== requestEpochRef.current) return;
-      idempotencyKeyRef.current = null;
-      pendingFingerprintRef.current = null;
-      setOperation("idle");
-      if (created.permissions.can_read_review) {
-        aiRequestEpochRef.current += 1;
-        aiLoadRunner.clear();
-        setAiLoading(false);
-        setReview(created);
-        setReviewId(created.review.id);
-        activeReviewIdRef.current = created.review.id;
-        setReviewError(null);
-        dialogOpenRef.current = true;
-        setDialogOpen(true);
-        setAiAnalysis(null);
-        setAiError(null);
-        const aiProvider = currentPreview.data?.ai_provider;
-        if (aiProvider?.status === "ready" && aiProvider.external_calls_enabled) {
-          void createAiDraftForReview(created.review.id);
-        }
-      }
-      setReloadToken((token) => token + 1);
     } catch (createError) {
       if (epoch !== requestEpochRef.current) return;
       const nextOperation = medicationEvidenceOperationForError(createError);
@@ -1242,7 +1211,30 @@ export function MedicationEvidenceReviewPanel({
             : "Не удалось подготовить AI-анализ.",
         );
       }
+      return;
     }
+    if (epoch !== requestEpochRef.current) return;
+    idempotencyKeyRef.current = null;
+    pendingFingerprintRef.current = null;
+    setOperation("idle");
+    if (created.permissions.can_read_review) {
+      aiRequestEpochRef.current += 1;
+      aiLoadRunner.clear();
+      setAiLoading(false);
+      setReview(created);
+      setReviewId(created.review.id);
+      activeReviewIdRef.current = created.review.id;
+      setReviewError(null);
+      dialogOpenRef.current = true;
+      setDialogOpen(true);
+      setAiAnalysis(null);
+      setAiError(null);
+      const aiProvider = currentPreview.data?.ai_provider;
+      if (aiProvider?.status === "ready" && aiProvider.external_calls_enabled) {
+        void createAiDraftForReview(created.review.id);
+      }
+    }
+    setReloadToken((token) => token + 1);
   };
 
   const openReview = async (nextReviewId: string) => {
@@ -1260,21 +1252,26 @@ export function MedicationEvidenceReviewPanel({
     setDialogTab("ai");
     dialogOpenRef.current = true;
     setDialogOpen(true);
-    try {
-      const loaded = await fetchMedicationEvidenceReview(patientId, nextReviewId);
-      if (epoch !== requestEpochRef.current) return;
-      setReview(loaded);
-      setReviewLoading(false);
-      void loadExistingAiAnalysis(nextReviewId);
-    } catch {
-      if (epoch !== requestEpochRef.current) return;
-      setReviewLoading(false);
-      setReviewError(
-        lang === "de"
-          ? "Das Analyseergebnis konnte nicht geladen werden."
-          : "Не удалось загрузить результат анализа.",
-      );
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const loaded = await fetchMedicationEvidenceReview(patientId, nextReviewId);
+          if (epoch !== requestEpochRef.current) return;
+          setReview(loaded);
+          void loadExistingAiAnalysis(nextReviewId);
+        } catch {
+          if (epoch !== requestEpochRef.current) return;
+          setReviewError(
+            lang === "de"
+              ? "Das Analyseergebnis konnte nicht geladen werden."
+              : "Не удалось загрузить результат анализа.",
+          );
+        }
+      },
+      () => {
+        if (epoch === requestEpochRef.current) setReviewLoading(false);
+      },
+    );
   };
 
   const createAiDraft = async () => {
@@ -1288,40 +1285,47 @@ export function MedicationEvidenceReviewPanel({
     aiLoadRunner.clear();
     setAiLoading(true);
     setAiError(null);
-    try {
-      const retried = await retryMedicationAiAnalysis(patientId, reviewId);
-      if (epoch !== aiRequestEpochRef.current) return;
-      if (!medicationAiAnalysisBelongsToReview(retried, reviewId)) {
-        setAiAnalysis(null);
-        setAiError(lang === "de"
-          ? "Die KI-Antwort gehört nicht zur geöffneten Evidenzprüfung."
-          : "Ответ AI не относится к открытой проверке доказательств.");
-        return;
-      }
-      setAiAnalysis(retried);
-      aiIdempotencyAttemptRef.current = clearMedicationAiIdempotencyAttempt(
-        aiIdempotencyAttemptRef.current,
-        patientId,
-        reviewId,
-      );
-    } catch (retryError) {
-      if (epoch !== aiRequestEpochRef.current) return;
-      if (retryError instanceof ApiRequestError && retryError.status === 409) {
-        setAiAnalysis(null);
+    await runWithFinally(
+      async () => {
+        let retried: MedicationAiAnalysis;
+        try {
+          retried = await retryMedicationAiAnalysis(patientId, reviewId);
+        } catch (retryError) {
+          if (epoch !== aiRequestEpochRef.current) return;
+          if (retryError instanceof ApiRequestError && retryError.status === 409) {
+            setAiAnalysis(null);
+            aiIdempotencyAttemptRef.current = clearMedicationAiIdempotencyAttempt(
+              aiIdempotencyAttemptRef.current,
+              patientId,
+              reviewId,
+            );
+            setAiError(lang === "de"
+              ? "Die KI-Konfiguration wurde geändert. Starten Sie die KI-Analyse erneut."
+              : "Конфигурация AI изменилась. Запустите AI-анализ повторно.");
+          } else {
+            setAiError(lang === "de" ? "Die KI-Analyse konnte nicht erneut gestartet werden." : "Не удалось повторно запустить AI-анализ.");
+          }
+          return;
+        }
+        if (epoch !== aiRequestEpochRef.current) return;
+        if (!medicationAiAnalysisBelongsToReview(retried, reviewId)) {
+          setAiAnalysis(null);
+          setAiError(lang === "de"
+            ? "Die KI-Antwort gehört nicht zur geöffneten Evidenzprüfung."
+            : "Ответ AI не относится к открытой проверке доказательств.");
+          return;
+        }
+        setAiAnalysis(retried);
         aiIdempotencyAttemptRef.current = clearMedicationAiIdempotencyAttempt(
           aiIdempotencyAttemptRef.current,
           patientId,
           reviewId,
         );
-        setAiError(lang === "de"
-          ? "Die KI-Konfiguration wurde geändert. Starten Sie die KI-Analyse erneut."
-          : "Конфигурация AI изменилась. Запустите AI-анализ повторно.");
-      } else {
-        setAiError(lang === "de" ? "Die KI-Analyse konnte nicht erneut gestartet werden." : "Не удалось повторно запустить AI-анализ.");
-      }
-    } finally {
-      if (epoch === aiRequestEpochRef.current) setAiLoading(false);
-    }
+      },
+      () => {
+        if (epoch === aiRequestEpochRef.current) setAiLoading(false);
+      },
+    );
   };
 
   const refreshStalePreview = () => {
@@ -1357,92 +1361,104 @@ export function MedicationEvidenceReviewPanel({
         onViewLatest={(nextReviewId) => void openReview(nextReviewId)}
       />
 
-      <Dialog
-        open={dialogOpen}
-        onOpenChange={(open) => {
-          if (open) return;
-          dialogOpenRef.current = false;
-          activeReviewIdRef.current = null;
-          requestEpochRef.current += 1;
-          aiRequestEpochRef.current += 1;
-          aiLoadRunner.clear();
-          setDialogOpen(false);
-          setReviewLoading(false);
-          setReviewError(null);
-          setAiLoading(false);
-        }}
-      >
-        <DialogContent className="max-h-[calc(100dvh-1rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-h-[min(88dvh,760px)] sm:max-w-5xl">
-          <DialogHeader className="border-b border-border/60 px-4 py-3.5 pr-12">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <DialogTitle className="flex items-center gap-2">
-                <SectionHeading icon={AiMark}>{lang === "de" ? "KI-Medikationsanalyse" : "AI-анализ медикаментов"}</SectionHeading>
-              </DialogTitle>
-              {review ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-foreground">
-                    <span className={cn("size-1.5 rounded-full", reviewStatusDot(review.review.status))} />
-                    {reviewStatusLabel(review.review.status, (ru, de) => (lang === "de" ? de : ru))}
-                  </span>
-                  <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[9px] font-medium text-sky-700">
-                    {formatTimestamp(review.review.created_at) || review.review.id}
-                  </span>
-                </div>
-              ) : null}
-            </div>
-            <DialogDescription className="sr-only">
-              {lang === "de"
-                ? "Quellen, Evidenz und KI-Ergebnis."
-                : "Источники, доказательства и AI-результат."}
-            </DialogDescription>
-          </DialogHeader>
-          <Tabs
-            value={dialogTab}
-            onValueChange={(value) => setDialogTab(value as "ai" | "evidence")}
-            className="min-h-0 max-h-[calc(100dvh-5rem)] gap-0 overflow-hidden sm:max-h-[calc(88dvh-4rem)]"
-          >
-            <div className="flex flex-col gap-2 border-b border-border/60 bg-muted/10 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-              <TabsList className="h-8" aria-label={lang === "de" ? "Analysebereiche" : "Разделы анализа"}>
-                <TabsTrigger
-                  value="ai"
-                  className="px-3 text-xs"
-                >
-                  <AiMark className="size-3.5" />
-                  {lang === "de" ? "KI-Ergebnis" : "AI-результат"}
-                </TabsTrigger>
-                <TabsTrigger
-                  value="evidence"
-                  className="px-3 text-xs"
-                >
-                  {lang === "de" ? "Evidenzpaket" : "Доказательства"}
-                </TabsTrigger>
-              </TabsList>
-              {review ? (
-                <SummaryStrip
-                  summary={review.bundle.summary}
-                  tx={(ru, de) => (lang === "de" ? de : ru)}
-                />
-              ) : null}
-            </div>
-            <TabsContent value="ai" className="min-h-0 overflow-y-auto p-4">
-              {review ? (
-                <MedicationAiAnalysisSection
-                  review={review}
-                  provider={currentPreview.data?.ai_provider ?? {
-                    kind: "none",
-                    status: "not_configured",
-                    external_calls_enabled: false,
-                    reason_code: "external_provider_not_configured",
-                    model: null,
-                  }}
-                  analysis={aiAnalysis}
-                  loading={aiLoading}
-                  error={aiError}
-                  lang={lang}
-                  onCreate={() => void createAiDraft()}
-                  onRetry={() => void retryAiDraft()}
-                />
-              ) : (
+      {dialogOpen ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (open) return;
+            dialogOpenRef.current = false;
+            activeReviewIdRef.current = null;
+            requestEpochRef.current += 1;
+            aiRequestEpochRef.current += 1;
+            aiLoadRunner.clear();
+            setDialogOpen(false);
+            setReviewLoading(false);
+            setReviewError(null);
+            setAiLoading(false);
+          }}
+        >
+          <DialogContent className="max-h-[calc(100dvh-1rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-h-[min(88dvh,760px)] sm:max-w-5xl">
+            <DialogHeader className="border-b border-border/60 px-4 py-3.5 pr-12">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <DialogTitle className="flex items-center gap-2">
+                  <SectionHeading icon={AiMark}>{lang === "de" ? "KI-Medikationsanalyse" : "AI-анализ медикаментов"}</SectionHeading>
+                </DialogTitle>
+                {review ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-foreground">
+                      <span className={cn("size-1.5 rounded-full", reviewStatusDot(review.review.status))} />
+                      {reviewStatusLabel(review.review.status, (ru, de) => (lang === "de" ? de : ru))}
+                    </span>
+                    <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[9px] font-medium text-sky-700">
+                      {formatTimestamp(review.review.created_at) || review.review.id}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+              <DialogDescription className="sr-only">
+                {lang === "de"
+                  ? "Quellen, Evidenz und KI-Ergebnis."
+                  : "Источники, доказательства и AI-результат."}
+              </DialogDescription>
+            </DialogHeader>
+            <Tabs
+              value={dialogTab}
+              onValueChange={(value) => setDialogTab(value as "ai" | "evidence")}
+              className="min-h-0 max-h-[calc(100dvh-5rem)] gap-0 overflow-hidden sm:max-h-[calc(88dvh-4rem)]"
+            >
+              <div className="flex flex-col gap-2 border-b border-border/60 bg-muted/10 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <TabsList className="h-8" aria-label={lang === "de" ? "Analysebereiche" : "Разделы анализа"}>
+                  <TabsTrigger
+                    value="ai"
+                    className="px-3 text-xs"
+                  >
+                    <AiMark className="size-3.5" />
+                    {lang === "de" ? "KI-Ergebnis" : "AI-результат"}
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="evidence"
+                    className="px-3 text-xs"
+                  >
+                    {lang === "de" ? "Evidenzpaket" : "Доказательства"}
+                  </TabsTrigger>
+                </TabsList>
+                {review ? (
+                  <SummaryStrip
+                    summary={review.bundle.summary}
+                    tx={(ru, de) => (lang === "de" ? de : ru)}
+                  />
+                ) : null}
+              </div>
+              <TabsContent value="ai" className="min-h-0 overflow-y-auto p-4">
+                {review ? (
+                  <MedicationAiAnalysisSection
+                    review={review}
+                    provider={currentPreview.data?.ai_provider ?? {
+                      kind: "none",
+                      status: "not_configured",
+                      external_calls_enabled: false,
+                      reason_code: "external_provider_not_configured",
+                      model: null,
+                    }}
+                    analysis={aiAnalysis}
+                    loading={aiLoading}
+                    error={aiError}
+                    lang={lang}
+                    onCreate={() => void createAiDraft()}
+                    onRetry={() => void retryAiDraft()}
+                  />
+                ) : (
+                  <MedicationEvidenceReviewContent
+                    review={review}
+                    loading={reviewLoading}
+                    error={reviewError}
+                    language={lang}
+                    showOverview={false}
+                    onRetry={reviewId ? () => void openReview(reviewId) : undefined}
+                  />
+                )}
+              </TabsContent>
+              <TabsContent value="evidence" className="min-h-0 overflow-y-auto p-4">
                 <MedicationEvidenceReviewContent
                   review={review}
                   loading={reviewLoading}
@@ -1451,21 +1467,11 @@ export function MedicationEvidenceReviewPanel({
                   showOverview={false}
                   onRetry={reviewId ? () => void openReview(reviewId) : undefined}
                 />
-              )}
-            </TabsContent>
-            <TabsContent value="evidence" className="min-h-0 overflow-y-auto p-4">
-              <MedicationEvidenceReviewContent
-                review={review}
-                loading={reviewLoading}
-                error={reviewError}
-                language={lang}
-                showOverview={false}
-                onRetry={reviewId ? () => void openReview(reviewId) : undefined}
-              />
-            </TabsContent>
-          </Tabs>
-        </DialogContent>
-      </Dialog>
+              </TabsContent>
+            </Tabs>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </>
   );
 }

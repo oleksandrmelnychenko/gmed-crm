@@ -7,6 +7,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
+import { runWithFinally } from "../../model/async-task";
 import { PatientConsentEmbeddedEditor, printsConsentChoice, type ConsentEditorHandle } from "../sections/patient-consent-embedded-editor";
 
 import { Button } from "@/components/ui/button";
@@ -76,32 +77,54 @@ type PatientDocumentGenerateDialogProps = {
   onGenerated?: (created: { id: string; title: string }) => void;
 };
 
-export function PatientDocumentGenerateDialog({
-  open,
-  patientId,
-  patient,
-  initialTemplateId = null,
-  onOpenChange,
-  onGenerated,
-}: PatientDocumentGenerateDialogProps) {
+export function PatientDocumentGenerateDialog(props: PatientDocumentGenerateDialogProps) {
+  return (
+    <PatientDocumentGenerateDialogContent
+      key={`${props.open ? "open" : "closed"}:${props.patientId ?? ""}:${props.initialTemplateId ?? ""}`}
+      {...props}
+    />
+  );
+}
+
+function PatientDocumentGenerateDialogContent(props: PatientDocumentGenerateDialogProps) {
+  const { open, patientId, patient, onOpenChange, onGenerated } = props;
+  const initialTemplateId = props.initialTemplateId ?? null;
   const { lang } = useLang();
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
 
-  const [templates, setTemplates] = useState<DocumentTemplate[]>([]);
-  const [templatesLoaded, setTemplatesLoaded] = useState(false);
-  const [templatesError, setTemplatesError] = useState(false);
+  const [templatesState, setTemplatesState] = useState<{
+    loaded: boolean;
+    error: boolean;
+    items: DocumentTemplate[];
+  }>({ loaded: false, error: false, items: [] });
+  const templates = templatesState.items;
+  const templatesLoaded = templatesState.loaded;
+  const templatesError = templatesState.error;
   const [reloadKey, setReloadKey] = useState(0);
   const [form, setForm] = useState<GenerateFormState>(() =>
     emptyGenerateForm(patientId ?? ""),
   );
-  const [orders, setOrders] = useState<OrderOption[]>([]);
-  const [appointments, setAppointments] = useState<AppointmentOption[]>([]);
-  const [frameworkContracts, setFrameworkContracts] = useState<
-    FrameworkContractOption[] | null
-  >(null);
-  const [patientProfile, setPatientProfile] =
-    useState<PatientDocumentProfile | null>(null);
-  const [relations, setRelations] = useState<DocumentRelationSource[]>([]);
+  const [contextState, setContextState] = useState<{
+    patientId: string;
+    orders: OrderOption[];
+    appointments: AppointmentOption[];
+    frameworkContracts: FrameworkContractOption[] | null;
+    patientProfile: PatientDocumentProfile | null;
+    relations: DocumentRelationSource[];
+  }>({
+    patientId: "",
+    orders: [],
+    appointments: [],
+    frameworkContracts: null,
+    patientProfile: null,
+    relations: [],
+  });
+  const activeContext = open && patientId && contextState.patientId === patientId ? contextState : null;
+  const orders = activeContext?.orders ?? [];
+  const appointments = activeContext?.appointments ?? [];
+  const frameworkContracts = activeContext?.frameworkContracts ?? null;
+  const patientProfile = activeContext?.patientProfile ?? null;
+  const relations = activeContext?.relations ?? [];
   const [busy, setBusy] = useState(false);
   const consentEditor = useRef<ConsentEditorHandle>(null);
   const [validationError, setValidationError] = useState("");
@@ -110,61 +133,153 @@ export function PatientDocumentGenerateDialog({
     [patient, patientId],
   );
 
+  const templateBindingDefaults = useCallback(
+    (
+      templateId: string,
+      orderId: string,
+      profile: PatientDocumentProfile | null,
+      patientRelations: DocumentRelationSource[],
+    ) => {
+      const option = patientOptions[0];
+      const childName = option
+        ? [option.first_name, option.last_name].filter(Boolean).join(" ")
+        : "";
+      return {
+        ...(templateId === "cost_coverage_declaration" && !orderId
+          ? defaultPayerBindings(patientRelations)
+          : {}),
+        ...childConsentBindingDefaults(
+          templateId,
+          profile ? { ...profile, name: childName } : { name: childName },
+          patientRelations,
+        ),
+      };
+    },
+    [patientOptions],
+  );
+
+  function buildFormForTemplate(
+    template: DocumentTemplate,
+    profileOverride?: PatientDocumentProfile | null,
+    relationsOverride?: DocumentRelationSource[],
+  ) {
+    const effectiveProfile =
+      profileOverride === undefined ? patientProfile : profileOverride;
+    const effectiveRelations =
+      relationsOverride === undefined ? relations : relationsOverride;
+    const nextForm = emptyGenerateForm(patientId ?? "");
+    const nextLanguage = resolveTemplateLanguage(
+      patientId ?? "",
+      template,
+      patientOptions,
+    );
+    const patientAddressee = patientDocumentAddresseeLabel(
+      patientId ?? "",
+      patientOptions,
+    );
+    const formWithTemplate: GenerateFormState = {
+      ...nextForm,
+      templateId: template.id,
+      autoName: template.default_auto_name,
+      status: template.default_status,
+      visibility: template.default_visibility,
+      language: nextLanguage,
+      documentLanguage: nextLanguage,
+      accessCategory: resolveGeneratedDocumentAccessCategory(
+        template,
+        nextForm.accessCategory,
+      ),
+      addresseePerson: patientAddressee,
+      bindings: {
+        ...patientPartyBindingDefaults(effectiveProfile),
+        ...(template.id === "enhanced_due_diligence"
+          ? enhancedDueDiligenceBindingDefaults()
+          : {}),
+        ...templateBindingDefaults(
+          template.id,
+          "",
+          effectiveProfile,
+          effectiveRelations,
+        ),
+      },
+    };
+    return {
+      ...formWithTemplate,
+      autoName:
+        buildGenerateDocumentAutoName({
+          template,
+          form: formWithTemplate,
+          patients: patientOptions,
+        }) || template.default_auto_name,
+    };
+  }
+
+  const buildFormForTemplateRef = useRef(buildFormForTemplate);
+  const templateBindingDefaultsRef = useRef(templateBindingDefaults);
+  const langRef = useRef(lang);
   useEffect(() => {
-    if (!open) {
-      setForm(emptyGenerateForm(patientId ?? ""));
-      setValidationError("");
-    }
-  }, [open, patientId]);
+    buildFormForTemplateRef.current = buildFormForTemplate;
+    templateBindingDefaultsRef.current = templateBindingDefaults;
+    langRef.current = lang;
+  });
 
   useEffect(() => {
     if (!open || templatesLoaded) return;
     let active = true;
-    setTemplatesError(false);
-    apiFetch<TemplateCatalogResponse>("/documents/templates")
+    const controller = new AbortController();
+    void apiFetch<TemplateCatalogResponse>("/documents/templates", {
+      cacheTtlMs: 300_000,
+      ...(reloadKey > 0 ? { forceFresh: true } : {}),
+      signal: controller.signal,
+    })
       .then((res) => {
-        if (!active) return;
-        setTemplates(
-          (res.templates ?? []).filter((template) => !isLeadOnlyDocumentTemplate(template)),
+        if (!active || controller.signal.aborted) return;
+        const filteredTemplates = (res.templates ?? []).filter(
+          (template) => !isLeadOnlyDocumentTemplate(template),
         );
-        setTemplatesLoaded(true);
+        setTemplatesState({ loaded: true, error: false, items: filteredTemplates });
+        if (initialTemplateId) {
+          const initialTemplate = filteredTemplates.find((item) => item.id === initialTemplateId);
+          if (initialTemplate) {
+            setForm((current) =>
+              current.templateId ? current : buildFormForTemplateRef.current(initialTemplate),
+            );
+          }
+        }
       })
       .catch(() => {
-        if (!active) return;
-        setTemplatesError(true);
+        if (!active || controller.signal.aborted) return;
+        setTemplatesState((current) => ({ ...current, error: true }));
         toast.error(
-          lang === "de"
+          langRef.current === "de"
             ? "Vorlagen konnten nicht geladen werden"
             : "Не удалось загрузить шаблоны",
         );
       });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [open, templatesLoaded, reloadKey, lang]);
+  }, [initialTemplateId, open, reloadKey, templatesLoaded]);
 
   useEffect(() => {
-    if (!open || !patientId) {
-      setOrders([]);
-      setAppointments([]);
-      setFrameworkContracts(null);
-      setPatientProfile(null);
-      setRelations([]);
-      return;
-    }
+    if (!open || !patientId) return;
     let active = true;
     void fetchPatientDocumentContext(patientId).then((context) => {
       if (!active) return;
-      setOrders(context.orders);
-      setAppointments(context.appointments);
-      setFrameworkContracts(context.frameworkContracts);
-      setPatientProfile(context.profile);
-      setRelations(context.relations);
+      setContextState({
+        patientId,
+        orders: context.orders,
+        appointments: context.appointments,
+        frameworkContracts: context.frameworkContracts,
+        patientProfile: context.profile,
+        relations: context.relations,
+      });
       setForm((current) => ({
         ...current,
         bindings: {
           ...patientPartyBindingDefaults(context.profile),
-          ...templateBindingDefaults(
+          ...templateBindingDefaultsRef.current(
             current.templateId,
             current.orderId,
             context.profile,
@@ -178,89 +293,6 @@ export function PatientDocumentGenerateDialog({
       active = false;
     };
   }, [open, patientId]);
-
-  function templateBindingDefaults(
-    templateId: string,
-    orderId: string,
-    profile: PatientDocumentProfile | null,
-    patientRelations: DocumentRelationSource[],
-  ) {
-    const option = patientOptions[0];
-    const childName = option
-      ? [option.first_name, option.last_name].filter(Boolean).join(" ")
-      : "";
-    return {
-      ...(templateId === "cost_coverage_declaration" && !orderId
-        ? defaultPayerBindings(patientRelations)
-        : {}),
-      ...childConsentBindingDefaults(
-        templateId,
-        profile ? { ...profile, name: childName } : { name: childName },
-        patientRelations,
-      ),
-    };
-  }
-
-  const buildFormForTemplate = useCallback(
-    (template: DocumentTemplate) => {
-      const nextForm = emptyGenerateForm(patientId ?? "");
-      const nextLanguage = resolveTemplateLanguage(
-        patientId ?? "",
-        template,
-        patientOptions,
-      );
-      const patientAddressee = patientDocumentAddresseeLabel(
-        patientId ?? "",
-        patientOptions,
-      );
-      const formWithTemplate: GenerateFormState = {
-        ...nextForm,
-        templateId: template.id,
-        autoName: template.default_auto_name,
-        status: template.default_status,
-        visibility: template.default_visibility,
-        language: nextLanguage,
-        documentLanguage: nextLanguage,
-        accessCategory: resolveGeneratedDocumentAccessCategory(
-          template,
-          nextForm.accessCategory,
-        ),
-        addresseePerson: patientAddressee,
-        bindings: {
-          ...patientPartyBindingDefaults(patientProfile),
-          ...(template.id === "enhanced_due_diligence"
-            ? enhancedDueDiligenceBindingDefaults()
-            : {}),
-          ...templateBindingDefaults(template.id, "", patientProfile, relations),
-        },
-      };
-      return {
-        ...formWithTemplate,
-        autoName:
-          buildGenerateDocumentAutoName({
-            template,
-            form: formWithTemplate,
-            patients: patientOptions,
-          }) || template.default_auto_name,
-      };
-    },
-    [patientId, patientOptions, patientProfile, relations],
-  );
-
-  useEffect(() => {
-    if (!open || !templatesLoaded || !initialTemplateId || form.templateId) {
-      return;
-    }
-    const template = templates.find((item) => item.id === initialTemplateId);
-    if (template) setForm(buildFormForTemplate(template));
-  }, [
-    buildFormForTemplate,
-    form.templateId,
-    initialTemplateId,
-    open,
-    templates,
-    templatesLoaded,
-  ]);
 
   const selectedTemplate = templates.find((t) => t.id === form.templateId) ?? null;
   const isFreeTextDocument = isFreeTextDocumentTemplate(selectedTemplate?.id);
@@ -350,37 +382,62 @@ export function PatientDocumentGenerateDialog({
         return;
       }
     }
+    const editorToCommit = printsConsentChoice(selectedTemplate.id)
+      ? consentEditor.current
+      : null;
+    const generatePayload = buildGenerateDocumentPayload({
+      template: selectedTemplate,
+      form,
+      patients: patientOptions,
+      displayedManualText: displayedGeneratedManualText,
+    });
     setValidationError("");
     setBusy(true);
-    try {
-      if (printsConsentChoice(selectedTemplate.id) && consentEditor.current && !(await consentEditor.current.commit())) {
-        return;
-      }
-      const response = await generateDocument(
-        buildGenerateDocumentPayload({
-          template: selectedTemplate,
-          form,
-          patients: patientOptions,
-          displayedManualText: displayedGeneratedManualText,
-        }),
-      );
-      toast.success(
-        tx(
-          `Документ создан: ${response.auto_name}`,
-          `Dokument erstellt: ${response.auto_name}`,
-        ),
-      );
-      onGenerated?.({
-        id: response.id,
-        title: response.original_filename || response.auto_name || selectedTemplate.label,
-      });
-      onOpenChange(false);
-    } catch (error) {
-      toast.error(formatDocumentGenerationError(error, lang));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        if (editorToCommit) {
+          let committed: boolean;
+          try {
+            committed = await editorToCommit.commit();
+          } catch (error) {
+            toast.error(formatDocumentGenerationError(error, lang));
+            return;
+          }
+          if (!committed) return;
+        }
+        let response: Awaited<ReturnType<typeof generateDocument>>;
+        try {
+          response = await generateDocument(generatePayload);
+        } catch (error) {
+          toast.error(formatDocumentGenerationError(error, lang));
+          return;
+        }
+        toast.success(
+          tx(
+            `Документ создан: ${response.auto_name}`,
+            `Dokument erstellt: ${response.auto_name}`,
+          ),
+        );
+        onGenerated?.({
+          id: response.id,
+          title: response.original_filename || response.auto_name || selectedTemplate.label,
+        });
+        onOpenChange(false);
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
+
+  const availableTemplates = useMemo(() => {
+    const today = appDateKey();
+    return templates.filter(
+      (template) =>
+        template.id === form.templateId ||
+        isTemplateForPatientAge(template.id, patientProfile?.birth_date, today),
+    );
+  }, [form.templateId, patientProfile?.birth_date, templates]);
 
   return (
     <PatientSheetScaffold
@@ -440,13 +497,7 @@ export function PatientDocumentGenerateDialog({
                 ? tx("Выберите шаблон", "Vorlage wählen")
                 : tx("Загрузка…", "Laden…")}
           </option>
-          {templates
-            .filter(
-              (template) =>
-                template.id === form.templateId ||
-                isTemplateForPatientAge(template.id, patientProfile?.birth_date, appDateKey()),
-            )
-            .map((template) => (
+          {availableTemplates.map((template) => (
             <option key={template.id} value={template.id}>
               {template.provider_name ? `${template.label} · ${template.provider_name}` : template.label}
             </option>

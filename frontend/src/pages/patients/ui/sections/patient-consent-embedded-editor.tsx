@@ -28,8 +28,23 @@ export function PatientConsentEmbeddedEditor({ patientId, handle }: { patientId:
   const { lang } = useLang();
   const text = consentText(lang);
   const formText = consentFormText(lang);
-  const [state, setState] = useState<PatientConsentState | null>(null);
-  const [draft, setDraft] = useState<PatientConsentDraft | null>(null);
+  const requestKey = `${patientId}:${lang}`;
+  const [loadedState, setLoadedState] = useState<{
+    key: string;
+    state: PatientConsentState | null;
+    draft: PatientConsentDraft | null;
+  }>({ key: "", state: null, draft: null });
+  const state = loadedState.key === requestKey ? loadedState.state : null;
+  const draft = loadedState.key === requestKey ? loadedState.draft : null;
+  const setDraft = (
+    updater: (current: PatientConsentDraft | null) => PatientConsentDraft | null,
+  ) => {
+    setLoadedState((current) =>
+      current.key === requestKey
+        ? { ...current, draft: updater(current.draft) }
+        : current,
+    );
+  };
   const [how, setHow] = useState<StaffConsentChannel | "">("");
   const [note, setNote] = useState("");
   const [howMissing, setHowMissing] = useState(false);
@@ -38,13 +53,23 @@ export function PatientConsentEmbeddedEditor({ patientId, handle }: { patientId:
 
   useEffect(() => {
     let active = true;
-    setState(null);
-    setDraft(null);
     fetchPatientConsentState(patientId, lang)
-      .then((loaded) => { if (active) { setState(loaded); setDraft(consentDraftOf(loaded)); } })
-      .catch(() => { if (active) setState(null); });
+      .then((loaded) => {
+        if (active) {
+          setLoadedState({
+            key: requestKey,
+            state: loaded,
+            draft: consentDraftOf(loaded),
+          });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setLoadedState({ key: requestKey, state: null, draft: null });
+        }
+      });
     return () => { active = false; };
-  }, [patientId, lang]);
+  }, [patientId, lang, requestKey]);
 
   const changed = Boolean(state && draft && draftChanged(draft, state));
   const coreMissing = Boolean(state && coreConsentsMissing(state));
@@ -72,8 +97,7 @@ export function PatientConsentEmbeddedEditor({ patientId, handle }: { patientId:
       }
       try {
         const saved = await savePatientConsentChange(patientId, changeToSend(draft, state, lang, { how, note }));
-        setState(saved);
-        setDraft(consentDraftOf(saved));
+        setLoadedState({ key: requestKey, state: saved, draft: consentDraftOf(saved) });
         setError("");
         return true;
       } catch (cause) {
@@ -87,7 +111,7 @@ export function PatientConsentEmbeddedEditor({ patientId, handle }: { patientId:
         return false;
       }
     },
-  }), [state, draft, changed, coreMissing, needsConsent, how, note, patientId, lang, text]);
+  }), [state, draft, changed, coreMissing, needsConsent, how, note, patientId, lang, requestKey, text]);
 
   if (!state || !draft || !state.can_edit) return null;
   const toggle = (key: keyof ConsentFormChoices) => setDraft((current) => current && ({ ...current, choices: { ...current.choices, [key]: !current.choices[key] } }));

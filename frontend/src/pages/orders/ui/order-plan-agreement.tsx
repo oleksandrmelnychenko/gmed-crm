@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { useEffect, useId, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useId, useRef, useState } from "react";
 import { CalendarCheck2, Check, Eye, FileCheck2, FileSearch, LoaderCircle, PencilLine, RefreshCw, Send } from "lucide-react";
 import { PdfFileIcon } from "@/components/pdf-file-icon";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -17,11 +17,10 @@ import {
   revokeDocumentPreviewObjectUrl,
   type DocumentPreviewObjectUrl,
 } from "@/pages/documents/data/document-api";
-import { DocumentPreviewSurface } from "@/pages/documents/ui/document-preview-surface";
-import { DetachDocumentButton } from "@/pages/documents/ui/floating-viewer/detach-document-button";
 import type { DocumentItem } from "@/pages/documents/model/types";
 
 import { updateOrderPlanningPreparation } from "../data/order-api";
+import { runWithFinally } from "../model/async-task";
 import {
   PLAN_AGREEMENT_STATUS,
   planAgreementSteps,
@@ -29,6 +28,17 @@ import {
   planNotePayload,
 } from "../model/order-plan-agreement";
 import type { TreatmentPlanStatus } from "../model/types";
+
+const DocumentPreviewSurface = lazy(() =>
+  import("@/pages/documents/ui/document-preview-surface").then((module) => ({
+    default: module.DocumentPreviewSurface,
+  })),
+);
+const DetachDocumentButton = lazy(() =>
+  import("@/pages/documents/ui/floating-viewer/detach-document-button").then((module) => ({
+    default: module.DetachDocumentButton,
+  })),
+);
 
 type OrderPlanAgreementProps = {
   orderId: string;
@@ -111,35 +121,50 @@ export function OrderPlanAgreement({
 }: OrderPlanAgreementProps) {
   const de = lang === "de";
   const tx = (ru: string, german: string) => (de ? german : ru);
-  const [planDocument, setPlanDocument] = useState<DocumentItem | null>(null);
-  const [noteDraft, setNoteDraft] = useState(note ?? "");
+  const docKey = `${orderId}:${patientId ?? ""}:${reloadNonce}`;
+  const [planDocumentState, setPlanDocumentState] = useState<{
+    key: string;
+    doc: DocumentItem | null;
+  } | null>(null);
+  const planDocument =
+    patientId && planDocumentState?.key === docKey ? planDocumentState.doc : null;
+  const serverNote = note ?? "";
+  const [noteDraftState, setNoteDraftState] = useState<{
+    orderId: string;
+    serverNote: string;
+    value: string;
+  } | null>(null);
+  const noteDraft =
+    noteDraftState &&
+    noteDraftState.orderId === orderId &&
+    noteDraftState.serverNote === serverNote
+      ? noteDraftState.value
+      : serverNote;
   const [busy, setBusy] = useState<"pdf" | "step" | "note" | null>(null);
   const [confirmRevertFinalized, setConfirmRevertFinalized] = useState(false);
   const busyRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ key: string; message: string } | null>(null);
+  const error = errorState?.key === docKey ? errorState.message : null;
   const noteId = useId();
 
-  useEffect(() => setNoteDraft(note ?? ""), [note, orderId]);
-
   useEffect(() => {
-    setError(null);
-    if (!patientId) {
-      setPlanDocument(null);
-      return;
-    }
+    if (!patientId) return;
     let cancelled = false;
-    setPlanDocument(null);
     fetchDocuments(`/documents?order_id=${encodeURIComponent(orderId)}`)
       .then((documents) => {
-        if (!cancelled) setPlanDocument(latestPlanDocument(documents, orderId));
+        if (!cancelled) {
+          setPlanDocumentState({ key: docKey, doc: latestPlanDocument(documents, orderId) });
+        }
       })
       .catch(() => {
-        if (!cancelled) setPlanDocument(null);
+        if (!cancelled) {
+          setPlanDocumentState({ key: docKey, doc: null });
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [orderId, patientId, reloadNonce]);
+  }, [docKey, orderId, patientId]);
 
   const [planPreview, setPlanPreview] = useState<DocumentPreviewObjectUrl | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -169,26 +194,34 @@ export function OrderPlanAgreement({
   const openPlanPreview = async () => {
     if (!planDocument?.id || previewLoading) return;
     setPreviewLoading(true);
-    setError(null);
-    try {
-      const preview = await createDocumentPreviewObjectUrl(planDocument.id);
-      if (!mountedRef.current) {
-        revokeDocumentPreviewObjectUrl(preview.url);
-        return;
-      }
-      setPlanPreview((current) => {
-        if (current) revokeDocumentPreviewObjectUrl(current.url);
-        return preview;
-      });
-    } catch (cause) {
-      if (mountedRef.current) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-      }
-    } finally {
-      if (mountedRef.current) {
-        setPreviewLoading(false);
-      }
-    }
+    setErrorState(null);
+    await runWithFinally(
+      async () => {
+        try {
+          const preview = await createDocumentPreviewObjectUrl(planDocument.id);
+          if (!mountedRef.current) {
+            revokeDocumentPreviewObjectUrl(preview.url);
+            return;
+          }
+          setPlanPreview((current) => {
+            if (current) revokeDocumentPreviewObjectUrl(current.url);
+            return preview;
+          });
+        } catch (cause) {
+          if (mountedRef.current) {
+            setErrorState({
+              key: docKey,
+              message: cause instanceof Error ? cause.message : String(cause),
+            });
+          }
+        }
+      },
+      () => {
+        if (mountedRef.current) {
+          setPreviewLoading(false);
+        }
+      },
+    );
   };
   const planTitle = tx("Программа обследований", "Untersuchungsplan");
 
@@ -204,42 +237,55 @@ export function OrderPlanAgreement({
     if (!patientId || busyRef.current) return;
     busyRef.current = true;
     setBusy("pdf");
-    setError(null);
-    try {
-      const created = await generateDocument({
-        template_id: "treatment_plan",
-        order_id: orderId,
-        patient_id: patientId,
-        language: "de",
-        replace_document_id: planDocument?.id,
-      });
-      const refreshed = await fetchDocuments(`/documents?order_id=${encodeURIComponent(orderId)}`)
-        .then((documents) => latestPlanDocument(documents, orderId))
-        .catch(() => null);
-      setPlanDocument(
-        refreshed ?? ({
-          ...(planDocument ?? {}),
-          id: created.id,
-          order_id: orderId,
-          appointment_id: null,
-          generated_template_id: "treatment_plan",
-          is_latest_version: true,
-          status: "draft",
-          created_at: new Date().toISOString(),
-        } as DocumentItem),
-      );
-      onChanged();
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      setError(
-        message.includes("Treatment plan template requires at least one appointment")
-          ? noVisitsText
-          : message,
-      );
-    } finally {
-      busyRef.current = false;
-      setBusy(null);
-    }
+    setErrorState(null);
+    await runWithFinally(
+      async () => {
+        try {
+          const created = await generateDocument({
+            template_id: "treatment_plan",
+            order_id: orderId,
+            patient_id: patientId,
+            language: "de",
+            replace_document_id: planDocument?.id,
+          });
+          const refreshed = await fetchDocuments(
+            `/documents?order_id=${encodeURIComponent(orderId)}`,
+          )
+            .then((documents) => latestPlanDocument(documents, orderId))
+            .catch(() => null);
+          setPlanDocumentState({
+            key: docKey,
+            doc:
+              refreshed ??
+              ({
+                ...(planDocument ?? {}),
+                id: created.id,
+                order_id: orderId,
+                appointment_id: null,
+                generated_template_id: "treatment_plan",
+                is_latest_version: true,
+                status: "draft",
+                created_at: new Date().toISOString(),
+              } as DocumentItem),
+          });
+          onChanged();
+        } catch (cause) {
+          const message = cause instanceof Error ? cause.message : String(cause);
+          setErrorState({
+            key: docKey,
+            message: message.includes(
+              "Treatment plan template requires at least one appointment",
+            )
+              ? noVisitsText
+              : message,
+          });
+        }
+      },
+      () => {
+        busyRef.current = false;
+        setBusy(null);
+      },
+    );
   };
 
   const pendingNote = planNotePayload(noteDraft, note);
@@ -249,38 +295,54 @@ export function OrderPlanAgreement({
     if (busyRef.current || pendingNote === undefined) return;
     busyRef.current = true;
     setBusy("note");
-    setError(null);
-    try {
-      await updateOrderPlanningPreparation(orderId, {
-        treatment_plan_note: pendingNote,
-      });
-      onChanged();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      busyRef.current = false;
-      setBusy(null);
-    }
+    setErrorState(null);
+    await runWithFinally(
+      async () => {
+        try {
+          await updateOrderPlanningPreparation(orderId, {
+            treatment_plan_note: pendingNote,
+          });
+          onChanged();
+        } catch (cause) {
+          setErrorState({
+            key: docKey,
+            message: cause instanceof Error ? cause.message : String(cause),
+          });
+        }
+      },
+      () => {
+        busyRef.current = false;
+        setBusy(null);
+      },
+    );
   };
 
   const recordStep = async (next: TreatmentPlanStatus) => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy("step");
-    setError(null);
-    try {
-      const notePayload = planNotePayload(noteDraft, note);
-      await updateOrderPlanningPreparation(orderId, {
-        treatment_plan_status: next,
-        ...(notePayload === undefined ? {} : { treatment_plan_note: notePayload }),
-      });
-      onChanged();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      busyRef.current = false;
-      setBusy(null);
-    }
+    setErrorState(null);
+    await runWithFinally(
+      async () => {
+        try {
+          const notePayload = planNotePayload(noteDraft, note);
+          await updateOrderPlanningPreparation(orderId, {
+            treatment_plan_status: next,
+            ...(notePayload === undefined ? {} : { treatment_plan_note: notePayload }),
+          });
+          onChanged();
+        } catch (cause) {
+          setErrorState({
+            key: docKey,
+            message: cause instanceof Error ? cause.message : String(cause),
+          });
+        }
+      },
+      () => {
+        busyRef.current = false;
+        setBusy(null);
+      },
+    );
   };
 
   const handleStep = (next: TreatmentPlanStatus) => {
@@ -406,7 +468,9 @@ export function OrderPlanAgreement({
                 type="text"
                 data-testid="order-plan-note"
                 value={noteDraft}
-                onChange={(event) => setNoteDraft(event.target.value)}
+                onChange={(event) =>
+                  setNoteDraftState({ orderId, serverNote, value: event.target.value })
+                }
                 className="h-9 w-full rounded-lg border border-input bg-field px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 pointer-coarse:text-base lg:text-sm"
                 placeholder={tx(
                   "Ответ пациента или необходимые изменения",
@@ -443,48 +507,61 @@ export function OrderPlanAgreement({
         ) : null}
       </div>
 
-      <DirtyDismissConfirmDialog
-        open={confirmRevertFinalized}
-        title={tx("Снять финализацию плана?", "Plan-Finalisierung zurücksetzen?")}
-        message={tx(
-          "Статус плана изменится с «Финализировано» на «Запрошена корректировка». Заказ снова потребует согласования плана.",
-          "Der Planstatus ändert sich von „Finalisiert“ auf „Korrektur angefragt“. Der Plan muss danach erneut abgestimmt werden.",
-        )}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        confirmLabel={tx("Запросить корректировку", "Korrektur anfragen")}
-        confirmDisabled={busy !== null}
-        onCancel={() => setConfirmRevertFinalized(false)}
-        onConfirm={() => {
-          setConfirmRevertFinalized(false);
-          void recordStep("correction_requested");
-        }}
-      />
+      {confirmRevertFinalized ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={tx("Снять финализацию плана?", "Plan-Finalisierung zurücksetzen?")}
+          message={tx(
+            "Статус плана изменится с «Финализировано» на «Запрошена корректировка». Заказ снова потребует согласования плана.",
+            "Der Planstatus ändert sich von „Finalisiert“ auf „Korrektur angefragt“. Der Plan muss danach erneut abgestimmt werden.",
+          )}
+          cancelLabel={tx("Отмена", "Abbrechen")}
+          confirmLabel={tx("Запросить корректировку", "Korrektur anfragen")}
+          confirmDisabled={busy !== null}
+          onCancel={() => setConfirmRevertFinalized(false)}
+          onConfirm={() => {
+            setConfirmRevertFinalized(false);
+            void recordStep("correction_requested");
+          }}
+        />
+      ) : null}
 
-      <Dialog open={Boolean(planPreview)} onOpenChange={(nextOpen) => !nextOpen && closePlanPreview()}>
-        <DialogContent className="flex h-[calc(var(--vvh,100dvh)-1.5rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem)] max-w-none flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[min(92vw,1500px)] sm:max-w-[1500px]">
-          <DialogHeader className="shrink-0 border-b border-border/70 px-5 py-4 pr-14">
-            <DialogTitle className="truncate text-base">
-              <SectionHeading icon={FileSearch}>{planTitle}</SectionHeading>
-            </DialogTitle>
-            <DialogDescription className="sr-only">{planTitle}</DialogDescription>
-            {planDocument ? (
-              <div className="flex flex-wrap items-center gap-2 pt-2">
-                <DetachDocumentButton
-                  className="size-9 rounded-lg pointer-coarse:size-11 lg:pointer-fine:size-8"
-                  documentId={planDocument.id}
-                  title={planTitle}
-                  onDetached={closePlanPreview}
-                />
-              </div>
-            ) : null}
-          </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]" data-testid="order-plan-preview">
-            {planPreview ? (
-              <DocumentPreviewSurface preview={planPreview} title={planTitle} className="h-full min-h-0 w-full" />
-            ) : null}
-          </div>
-        </DialogContent>
-      </Dialog>
+      {planPreview ? (
+        <Dialog open onOpenChange={(nextOpen) => !nextOpen && closePlanPreview()}>
+          <DialogContent className="flex h-[calc(var(--vvh,100dvh)-1.5rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-1rem)] max-w-none flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[min(92vw,1500px)] sm:max-w-[1500px]">
+            <DialogHeader className="shrink-0 border-b border-border/70 px-5 py-4 pr-14">
+              <DialogTitle className="truncate text-base">
+                <SectionHeading icon={FileSearch}>{planTitle}</SectionHeading>
+              </DialogTitle>
+              <DialogDescription className="sr-only">{planTitle}</DialogDescription>
+              {planDocument ? (
+                <div className="flex flex-wrap items-center gap-2 pt-2">
+                  <Suspense fallback={null}>
+                    <DetachDocumentButton
+                      className="size-9 rounded-lg pointer-coarse:size-11 lg:pointer-fine:size-8"
+                      documentId={planDocument.id}
+                      title={planTitle}
+                      onDetached={closePlanPreview}
+                    />
+                  </Suspense>
+                </div>
+              ) : null}
+            </DialogHeader>
+            <div className="min-h-0 flex-1 overflow-auto overscroll-contain [-webkit-overflow-scrolling:touch] bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]" data-testid="order-plan-preview">
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+                    <LoaderCircle className="size-4 animate-spin" />
+                    {tx("Загружаем предпросмотр…", "Vorschau wird geladen…")}
+                  </div>
+                }
+              >
+                <DocumentPreviewSurface preview={planPreview} title={planTitle} className="h-full min-h-0 w-full" />
+              </Suspense>
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </section>
   );
 }

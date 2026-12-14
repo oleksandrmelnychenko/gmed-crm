@@ -18,6 +18,7 @@ import { formatMoneyAmount } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
 import { cancelOrder, fetchOrderCancellationPreview } from "../data/order-cancellation-api";
+import { runWithFinally } from "../model/async-task";
 import {
   ORDER_CANCEL_REASON_MAX,
   isValidOrderCancelReason,
@@ -117,17 +118,25 @@ export function OrderCancellationBasis({
       ) : null}
       {settlement.lines.length > 0 ? (
         <ul className="grid gap-1">
-          {settlement.lines.map((line, index) => (
-            <li
-              key={`${line.description}-${index}`}
-              className="flex min-w-0 items-baseline justify-between gap-3 border-t border-border/50 pt-1"
-            >
-              <span className="min-w-0 break-words text-muted-foreground">{line.description}</span>
-              <span className="shrink-0 font-mono tabular-nums text-foreground">
-                {money(line.gross)}
-              </span>
-            </li>
-          ))}
+          {(() => {
+            const seen = new Map<string, number>();
+            return settlement.lines.map((line) => {
+              const base = `${line.description}\u0000${line.gross}`;
+              const count = (seen.get(base) ?? 0) + 1;
+              seen.set(base, count);
+              return (
+                <li
+                  key={`${base}\u0000${count}`}
+                  className="flex min-w-0 items-baseline justify-between gap-3 border-t border-border/50 pt-1"
+                >
+                  <span className="min-w-0 break-words text-muted-foreground">{line.description}</span>
+                  <span className="shrink-0 font-mono tabular-nums text-foreground">
+                    {money(line.gross)}
+                  </span>
+                </li>
+              );
+            });
+          })()}
         </ul>
       ) : null}
     </div>
@@ -174,38 +183,65 @@ export function OrderCancellationDialog({
   onClose: () => void;
   onCancelled: (summary: OrderCancellationSummary) => void;
 }) {
+  if (!open || !orderId) return null;
+  return (
+    <OrderCancellationDialogOpen
+      key={orderId}
+      orderId={orderId}
+      lang={lang}
+      onClose={onClose}
+      onCancelled={onCancelled}
+    />
+  );
+}
+
+function OrderCancellationDialogOpen({
+  orderId,
+  lang,
+  onClose,
+  onCancelled,
+}: {
+  orderId: string;
+  lang: Lang;
+  onClose: () => void;
+  onCancelled: (summary: OrderCancellationSummary) => void;
+}) {
   const tx = bilingual(lang);
   const reasonId = useId();
   const [reason, setReason] = useState("");
-  const [preview, setPreview] = useState<OrderCancellationSummary | null>(null);
-  const [previewError, setPreviewError] = useState("");
+  const [previewState, setPreviewState] = useState<{
+    orderId: string;
+    summary: OrderCancellationSummary | null;
+    cause: unknown;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!open || !orderId) return;
     let active = true;
-    setReason("");
-    setError("");
-    setPreview(null);
-    setPreviewError("");
     fetchOrderCancellationPreview(orderId)
       .then((value) => {
-        if (active) setPreview(value);
+        if (active) setPreviewState({ orderId, summary: value, cause: null });
       })
       .catch((cause: unknown) => {
-        if (active) setPreviewError(orderCancellationErrorMessage(cause, bilingual(lang)));
+        if (active) setPreviewState({ orderId, summary: null, cause });
       });
     return () => {
       active = false;
     };
-  }, [open, orderId, lang]);
+  }, [orderId]);
+
+  const preview = previewState?.orderId === orderId ? previewState.summary : null;
+  const previewError =
+    previewState?.orderId === orderId && previewState.cause !== null
+      ? orderCancellationErrorMessage(previewState.cause, tx)
+      : "";
 
   const reasonValid = isValidOrderCancelReason(reason);
   const draftInvoices = preview?.draft_invoices ?? [];
 
   async function submit() {
-    if (!orderId || busy || !preview || draftInvoices.length > 0) return;
+    if (busy || !preview || draftInvoices.length > 0) return;
     if (!reasonValid) {
       setError(
         tx(
@@ -217,16 +253,21 @@ export function OrderCancellationDialog({
     }
     setBusy(true);
     setError("");
-    try {
-      const summary = await cancelOrder(orderId, reason.trim());
-      toast.success(tx("Заказ отменён.", "Auftrag storniert."));
-      onClose();
-      onCancelled(summary);
-    } catch (cause) {
-      setError(orderCancellationErrorMessage(cause, tx));
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const summary = await cancelOrder(orderId, reason.trim());
+          toast.success(tx("Заказ отменён.", "Auftrag storniert."));
+          onClose();
+          onCancelled(summary);
+        } catch (cause) {
+          setError(orderCancellationErrorMessage(cause, tx));
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   const money = (value: number) =>
@@ -235,13 +276,12 @@ export function OrderCancellationDialog({
   return (
     <Dialog
       dirty={reason.trim().length > 0 && !busy}
-      open={open}
+      open
       onOpenChange={(next) => {
         if (!next && !busy) onClose();
       }}
     >
-      {open ? (
-        <DialogContent className="sm:max-w-[560px]">
+      <DialogContent className="sm:max-w-[560px]">
           <DialogHeader>
             <DialogTitle><SectionHeading icon={Ban}>{tx("Отменить заказ", "Auftrag stornieren")}</SectionHeading></DialogTitle>
             <DialogDescription>
@@ -395,8 +435,7 @@ export function OrderCancellationDialog({
               </Button>
             </DialogFooter>
           </form>
-        </DialogContent>
-      ) : null}
+      </DialogContent>
     </Dialog>
   );
 }

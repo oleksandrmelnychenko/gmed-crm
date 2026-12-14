@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ChevronRight, Plus, RotateCcw } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +21,8 @@ import {
   type ConstructorDraftState,
   type ExistingClinicalImportItems,
 } from "./constants-and-helpers";
+
+const EMPTY_TARGET_CANDIDATES: ClinicalDocumentImportCandidate[] = [];
 
 export function ImportCandidatesView({
   lang,
@@ -57,6 +59,23 @@ export function ImportCandidatesView({
   renderConstructorForm: (anchor: "source" | ClinicalDocumentImportTarget) => ReactNode;
   renderCandidateCard: (candidate: ClinicalDocumentImportCandidate) => ReactNode;
 }) {
+  const [openExistingTargets, setOpenExistingTargets] = useState<
+    Partial<Record<ClinicalDocumentImportTarget, boolean>>
+  >({});
+
+  const candidatesByTarget = useMemo(() => {
+    const grouped = new Map<ClinicalDocumentImportTarget, ClinicalDocumentImportCandidate[]>();
+    for (const candidate of visibleCandidates) {
+      const bucket = grouped.get(candidate.target);
+      if (bucket) {
+        bucket.push(candidate);
+      } else {
+        grouped.set(candidate.target, [candidate]);
+      }
+    }
+    return grouped;
+  }, [visibleCandidates]);
+
   return (
     <>
       {activeTab === "all" ? (
@@ -153,7 +172,7 @@ export function ImportCandidatesView({
       {activeTab !== "source" && !(activeTab === "all" && candidateGrouping === "page")
         ? (activeTab === "all" ? targetOrder : [activeTab]).map((target) => {
             const currentItems = existingItems[target];
-            const proposedItems = visibleCandidates.filter((item) => item.target === target);
+            const proposedItems = candidatesByTarget.get(target) ?? EMPTY_TARGET_CANDIDATES;
             if (activeTab === "all" && proposedItems.length === 0 && constructorDraft?.anchor !== target) return null;
             return (
               <section key={target} className="mb-8 space-y-4">
@@ -189,38 +208,48 @@ export function ImportCandidatesView({
                 {renderConstructorForm(target)}
 
                 {currentItems.length > 0 ? (
-                  <details className="rounded-xl border border-border/60 bg-muted/15">
+                  <details
+                    className="rounded-xl border border-border/60 bg-muted/15"
+                    onToggle={(event) => {
+                      const isOpen = event.currentTarget.open;
+                      setOpenExistingTargets((current) =>
+                        current[target] === isOpen ? current : { ...current, [target]: isOpen },
+                      );
+                    }}
+                  >
                     <summary className="cursor-pointer px-3 py-2.5 text-xs font-medium text-muted-foreground">
                       {tx("Текущие данные пациента", "Aktuelle Patientendaten")} ({currentItems.length})
                     </summary>
-                    <div className="space-y-3 border-t border-border/50 p-3">
-                      {currentItems.map((item) => (
-                        <div
-                          key={item.id}
-                          className={cn("rounded-lg border px-4 py-3.5", targetCardTone[target])}
-                        >
-                          <p className="whitespace-pre-wrap break-words text-sm font-medium leading-relaxed text-foreground">
-                            {item.primary}
-                          </p>
-                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                            <Badge variant="outline" className={cn("rounded-full text-[10px]", targetTone[target])}>
-                              {targetLabels[target][lang === "de" ? "de" : "ru"]}
-                            </Badge>
-                            <Badge
-                              variant="outline"
-                              className="rounded-full border-border/60 bg-card/80 text-[10px] font-medium text-muted-foreground"
-                            >
-                              {tx("Уже в карте", "Bereits in der Akte")}
-                            </Badge>
-                          </div>
-                          {item.secondary ? (
-                            <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
-                              {item.secondary}
+                    {openExistingTargets[target] ? (
+                      <div className="space-y-3 border-t border-border/50 p-3">
+                        {currentItems.map((item) => (
+                          <div
+                            key={item.id}
+                            className={cn("rounded-lg border px-4 py-3.5", targetCardTone[target])}
+                          >
+                            <p className="whitespace-pre-wrap break-words text-sm font-medium leading-relaxed text-foreground">
+                              {item.primary}
                             </p>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              <Badge variant="outline" className={cn("rounded-full text-[10px]", targetTone[target])}>
+                                {targetLabels[target][lang === "de" ? "de" : "ru"]}
+                              </Badge>
+                              <Badge
+                                variant="outline"
+                                className="rounded-full border-border/60 bg-card/80 text-[10px] font-medium text-muted-foreground"
+                              >
+                                {tx("Уже в карте", "Bereits in der Akte")}
+                              </Badge>
+                            </div>
+                            {item.secondary ? (
+                              <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+                                {item.secondary}
+                              </p>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
                   </details>
                 ) : null}
 

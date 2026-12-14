@@ -55,14 +55,10 @@ type UsePatientsListDataArgs = {
   birthdayToday?: boolean;
 };
 
-export function usePatientsListData({
-  canViewPage,
-  commonFailedLoad,
-  filters,
-  listVersion,
-  openRequestsOnly = false,
-  birthdayToday = false,
-}: UsePatientsListDataArgs) {
+export function usePatientsListData(args: UsePatientsListDataArgs) {
+  const { canViewPage, commonFailedLoad, filters, listVersion } = args;
+  const openRequestsOnly = Boolean(args.openRequestsOnly);
+  const birthdayToday = Boolean(args.birthdayToday);
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [doctorOptions, setDoctorOptions] = useState<DoctorOption[]>([]);
   const [listState, dispatchListState] = useReducer(

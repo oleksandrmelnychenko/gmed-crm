@@ -1,6 +1,5 @@
 import { doctorNameWithTitle } from "@/lib/doctor-name";
-import { mainDiagnosesFirst } from "@/pages/patients/model/diagnosis-order";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Activity, ArrowUpRight, ClipboardCheck, FlaskConical, Gauge, RefreshCw, ShieldAlert, TestTubes, Flower2, Pill, Stethoscope, Syringe, UsersRound, type LucideIcon } from "lucide-react";
 
 import { ScreenTranslateButton, ScreenTranslationDisclaimer, useScreenTranslation } from "@/components/screen-translation";
@@ -15,6 +14,10 @@ import { appDateKeyOf, appWallClock, parseDateKey } from "@/lib/app-time-zone";
 import { formatCount, type PluralWords } from "@/lib/i18n/plural";
 import { portalText, usePortalLang, type PortalLang } from "@/lib/portal-i18n";
 import { portalRecommendationDoctor, type PortalRecommendationItem } from "./model/portal-shared";
+import {
+  buildPortalDiagnosisTree,
+  withPortalVitalRowKeys,
+} from "./model/portal-medical-record-model";
 import {
   buildLabCategoryGroups,
   formatLabDate,
@@ -219,26 +222,50 @@ function clinicalDate(value: Text): string {
   return text;
 }
 
-/** A sub-diagnosis follows the diagnosis it belongs to, as in the staff card's tree. */
-function diagnosisTree(entered: Diagnosis[]): Diagnosis[] {
-  const items = mainDiagnosesFirst(entered);
-  const ids = new Set(items.map((item) => item.id));
-  const out: Diagnosis[] = [];
-  const add = (parent: string | null) => {
-    for (const item of items) {
-      const own = item.parent_id && ids.has(item.parent_id) ? item.parent_id : null;
-      if (own === parent && !out.includes(item)) {
-        out.push(item);
-        add(item.id);
-      }
-    }
-  };
-  add(null);
-  return out;
-}
-
 function doctorLine(item: { provider_name: Text; doctor_name: Text; doctor_title: Text }): string {
   return [doctorNameWithTitle(item.doctor_title, item.doctor_name), item.provider_name].filter(Boolean).join(" · ");
+}
+
+// The layout of the staff patient card (owner 2026-11-28): a framed section
+// with a header line and a counter, compact rows, the medication as a table.
+function renderMedicalRecordSection(
+  icon: LucideIcon,
+  heading: string,
+  testId: string,
+  count: number | null,
+  body: ReactNode,
+) {
+  return (
+    <section data-testid={testId} className="min-w-0 rounded-xl border border-border/70 bg-card">
+      <header className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-3 sm:px-4">
+        <h2 className="min-w-0 text-sm font-semibold text-foreground"><SectionHeading icon={icon}>{heading}</SectionHeading></h2>
+        {count === null ? null : <Badge variant="outline" className="rounded-full text-xs sm:text-[11px]">{count}</Badge>}
+      </header>
+      {body}
+    </section>
+  );
+}
+
+function renderMedicalRecordRows<T extends { id: string }>(
+  items: T[],
+  render: (item: T) => ReactNode,
+  rowClass = "border-border/50 bg-background",
+) {
+  return (
+    <div className="space-y-1.5 p-3">
+      {items.map((item) => (
+        <div
+          key={item.id}
+          className={cn(
+            "min-w-0 rounded-lg border px-3 py-2 [overflow-wrap:anywhere] [content-visibility:auto] [contain-intrinsic-size:auto_56px]",
+            rowClass,
+          )}
+        >
+          {render(item)}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function PatientMedicalRecordPage() {
@@ -252,10 +279,13 @@ export function PatientMedicalRecordPage() {
 
   useEffect(() => {
     let cancelled = false;
-    setRefreshing(version > 0);
-    setError("");
     const clinicalRequest = apiFetch<MedicalRecord>("/me/clinical", { cache: "no-store" })
-      .then((value) => { if (!cancelled) setRecord(value); })
+      .then((value) => {
+        if (!cancelled) {
+          setRecord(value);
+          setError("");
+        }
+      })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : copy.loadError);
       });
@@ -268,7 +298,7 @@ export function PatientMedicalRecordPage() {
     return () => { cancelled = true; };
   }, [copy.loadError, version]);
 
-  const diagnoses = record ? diagnosisTree(record.diagnoses) : [];
+  const diagnoses = record ? buildPortalDiagnosisTree(record.diagnoses) : [];
   const medicationList: MedicationState[] = record?.medication_list
     ?? (record?.medications ?? []).map((item) => ({ ...item, category: null, status: "aktiv", on_hold: false, hold_from: null, hold_until: null }));
   const activeRecommendations = recommendations.filter((item) => !["completed", "declined", "cancelled", "superseded"].includes(item.status));
@@ -298,28 +328,6 @@ export function PatientMedicalRecordPage() {
     resolved: ptx({ ru: "Завершён", de: "Abgeschlossen", en: "Resolved", es: "Resuelto" }),
   };
 
-  // The layout of the staff patient card (owner 2026-11-28): a framed section
-  // with a header line and a counter, compact rows, the medication as a table.
-  function section(icon: LucideIcon, heading: string, testId: string, count: number | null, body: React.ReactNode) {
-    return (
-      <section data-testid={testId} className="min-w-0 rounded-xl border border-border/70 bg-card">
-        <header className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-3 sm:px-4">
-          <h2 className="min-w-0 text-sm font-semibold text-foreground"><SectionHeading icon={icon}>{heading}</SectionHeading></h2>
-          {count === null ? null : <Badge variant="outline" className="rounded-full text-xs sm:text-[11px]">{count}</Badge>}
-        </header>
-        {body}
-      </section>
-    );
-  }
-  function rows<T extends { id: string }>(items: T[], render: (item: T) => React.ReactNode, rowClass = "border-border/50 bg-background") {
-    return (
-      <div className="space-y-1.5 p-3">
-        {items.map((item) => (
-          <div key={item.id} className={cn("min-w-0 rounded-lg border px-3 py-2 [overflow-wrap:anywhere]", rowClass)}>{render(item)}</div>
-        ))}
-      </div>
-    );
-  }
   const rowTitle = "text-sm font-medium text-foreground";
   const rowMeta = "text-xs text-muted-foreground";
   const headCell = "px-2.5 py-2 text-xs font-medium text-muted-foreground";
@@ -395,7 +403,7 @@ export function PatientMedicalRecordPage() {
     return !latest || key > latest ? key : latest;
   }, null);
   const vaccinations = record?.vaccination_overview ?? [];
-  const vitals = [...(record?.vitals_history ?? [])].reverse();
+  const vitalsWithKeys = withPortalVitalRowKeys(record?.vitals_history ?? []);
   const hasClinicalEntries = Boolean(
     record && (
       record.allergies.length > 0 ||
@@ -406,7 +414,7 @@ export function PatientMedicalRecordPage() {
       record.procedures.length > 0 ||
       record.examinations.length > 0 ||
       labs.length > 0 ||
-      vitals.length > 0 ||
+      vitalsWithKeys.length > 0 ||
       vaccinations.length > 0
     ),
   );
@@ -448,6 +456,8 @@ export function PatientMedicalRecordPage() {
                 clearApiCache("/me/medical-record");
                 clearApiCache("/me/clinical");
                 clearApiCache("/me/recommendations");
+                setRefreshing(true);
+                setError("");
                 setVersion((current) => current + 1);
               }}
             >
@@ -819,7 +829,7 @@ export function PatientMedicalRecordPage() {
 
           {!hasClinicalEntries ? <EmptyCell>{copy.empty}</EmptyCell> : null}
 
-          {record.procedures.length > 0 ? section(Activity, copy.procedures, "portal-medical-procedures", record.procedures.length, rows(record.procedures, (item) => (
+          {record.procedures.length > 0 ? renderMedicalRecordSection(Activity, copy.procedures, "portal-medical-procedures", record.procedures.length, renderMedicalRecordRows(record.procedures, (item) => (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className={rowTitle}>{tr(item.label)}</span>
               {item.performed_on ? <span className={rowMeta}>{clinicalDate(item.performed_on)}</span> : null}
@@ -827,7 +837,7 @@ export function PatientMedicalRecordPage() {
             </div>
           ))) : null}
 
-          {record.examinations.length > 0 ? section(FlaskConical, copy.examinations, "portal-medical-examinations", record.examinations.length, rows(record.examinations, (item) => (
+          {record.examinations.length > 0 ? renderMedicalRecordSection(FlaskConical, copy.examinations, "portal-medical-examinations", record.examinations.length, renderMedicalRecordRows(record.examinations, (item) => (
             <>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className={rowTitle}>{tr(item.title)}</span>
@@ -839,7 +849,7 @@ export function PatientMedicalRecordPage() {
             </>
           ))) : null}
 
-          {labs.length > 0 ? section(TestTubes, copy.labs, "portal-medical-labs", labs.length, (
+          {labs.length > 0 ? renderMedicalRecordSection(TestTubes, copy.labs, "portal-medical-labs", labs.length, (
             <div className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3.5">
               <div className="min-w-0 flex-1 space-y-2">
                 <p className="text-xs leading-relaxed text-muted-foreground">
@@ -893,10 +903,10 @@ export function PatientMedicalRecordPage() {
             </div>
           )) : null}
 
-          {vitals.length > 0 ? section(Gauge, copy.vitals, "portal-medical-vitals", vitals.length, (
+          {vitalsWithKeys.length > 0 ? renderMedicalRecordSection(Gauge, copy.vitals, "portal-medical-vitals", vitalsWithKeys.length, (
             <div className="@container min-w-0">
               <div className="space-y-2 p-3 @2xl:hidden" data-testid="portal-medical-vitals-mobile">
-                {vitals.map((item, index) => {
+                {vitalsWithKeys.map(({ item, rowKey }) => {
                   const bpValue = item.bp_systolic != null || item.bp_diastolic != null
                     ? `${item.bp_systolic ?? "—"}/${item.bp_diastolic ?? "—"}`
                     : null;
@@ -909,7 +919,7 @@ export function PatientMedicalRecordPage() {
                     { label: ptx({ ru: "ИМТ", de: "BMI", en: "BMI", es: "IMC" }), value: item.bmi != null && item.bmi !== "" ? String(item.bmi) : null },
                   ].filter((entry) => entry.value !== null);
                   return (
-                    <article key={`${item.measured_at}-${index}`} className="min-w-0 space-y-2 rounded-xl border border-border/50 bg-background p-3">
+                    <article key={rowKey} className="min-w-0 space-y-2 rounded-xl border border-border/50 bg-background p-3">
                       <p className="text-xs font-semibold text-muted-foreground">{clinicalDate(appDateKeyOf(item.measured_at))}</p>
                       <dl className="grid grid-cols-2 gap-x-4 gap-y-2">
                         {(entries.length > 0 ? entries : [{ label: copy.vitals, value: "—" }]).map((entry) => (
@@ -937,8 +947,8 @@ export function PatientMedicalRecordPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/30">
-                    {vitals.map((item, index) => (
-                      <tr key={`${item.measured_at}-${index}`} className="even:bg-muted/20">
+                    {vitalsWithKeys.map(({ item, rowKey }) => (
+                      <tr key={rowKey} className="even:bg-muted/20">
                         <td className={cn(bodyCell, "whitespace-nowrap")}>{clinicalDate(appDateKeyOf(item.measured_at))}</td>
                         <td className={cn(bodyCell, "font-mono")}>
                           {item.bp_systolic != null || item.bp_diastolic != null
@@ -958,14 +968,14 @@ export function PatientMedicalRecordPage() {
             </div>
           )) : null}
 
-          {vaccinations.length > 0 ? section(Syringe, copy.vaccination, "portal-medical-vaccination", vaccinations.length, (
+          {vaccinations.length > 0 ? renderMedicalRecordSection(Syringe, copy.vaccination, "portal-medical-vaccination", vaccinations.length, (
             <>
               {record.vaccination_updated_at ? (
                 <p className="px-4 pt-3 text-xs text-muted-foreground" data-testid="portal-vaccination-updated">
                   {ptx({ ru: "Обновлено", de: "Aktualisiert", en: "Updated", es: "Actualizado" })}: {clinicalDate(appDateKeyOf(record.vaccination_updated_at))}
                 </p>
               ) : null}
-              {vaccinations.length > 0 ? rows(vaccinations.map((item) => ({ ...item, id: `${item.disease}:${item.disease_other ?? ""}` })), (item) => {
+              {vaccinations.length > 0 ? renderMedicalRecordRows(vaccinations.map((item) => ({ ...item, id: `${item.disease}:${item.disease_other ?? ""}` })), (item) => {
                 const facts = [
                   [ptx({ ru: "Дозы", de: "Dosen", en: "Doses", es: "Dosis" }), vaccinationDoseProgress(item, portalLang)],
                   [ptx({ ru: "Последняя прививка", de: "Letzte Impfung", en: "Last dose", es: "Última dosis" }), item.last_vaccinated_on ? clinicalDate(item.last_vaccinated_on) : null],

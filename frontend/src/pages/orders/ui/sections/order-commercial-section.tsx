@@ -22,7 +22,7 @@ import type { OrderCommercialSubTab } from "../../sections";
 import type { CancelLeistungTarget } from "../cancel-leistung-dialog";
 import type { DeliverLeistungTarget } from "../deliver-leistung-dialog";
 import type { BasketOutlayDraft } from "../order-basket-panel";
-import { OrderCommercialSubNav } from "../order-commercial-panels";
+import { OrderCommercialSubNav } from "../order-commercial-subnav";
 import { OrderSectionLoadingFallback } from "../shared/orders-primitives";
 import type { PlannedCostEditorTarget } from "../sheets/order-planned-cost-sheet";
 

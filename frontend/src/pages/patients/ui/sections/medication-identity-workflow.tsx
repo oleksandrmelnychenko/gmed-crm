@@ -9,13 +9,12 @@ import type {
   MedicationIdentityCandidateSet,
   MedicationIdentityConfirmationInput,
   MedicationIdentityMatchBasis,
-  MedicationIdentityPermissions,
-  MedicationIdentitySubject,
-  MedicationIntelligenceIdentityStatus,
 } from "@/lib/api/medication-intelligence";
 import { useLang, type Lang } from "@/lib/i18n";
 import { formatAppDateTime } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
+
+export { MedicationIdentityAction } from "./medication-identity-action";
 
 type Bilingual = (ru: string, de: string) => string;
 
@@ -26,15 +25,6 @@ export type MedicationIdentityWorkflowStatus =
   | "success"
   | "stale"
   | "error";
-
-type MedicationIdentityActionProps = {
-  medication: Pick<MedicationIdentitySubject, "name" | "identity_status">;
-  permissions: MedicationIdentityPermissions;
-  busy?: boolean;
-  compact?: boolean;
-  onIdentify?: () => void;
-  language?: Lang;
-};
 
 type MedicationIdentityWorkflowProps = {
   candidateSet: MedicationIdentityCandidateSet | null;
@@ -65,18 +55,6 @@ function safeExternalUrl(value: string | null) {
   }
 }
 
-function identityStatusLabel(status: MedicationIntelligenceIdentityStatus, tx: Bilingual) {
-  if (status === "verified") return tx("Идентифицирован", "Identifiziert");
-  if (status === "candidate") return tx("Требует проверки", "Prüfung erforderlich");
-  return tx("Не идентифицирован", "Nicht identifiziert");
-}
-
-function identityStatusDot(status: MedicationIntelligenceIdentityStatus) {
-  if (status === "verified") return "bg-emerald-500";
-  if (status === "candidate") return "bg-amber-500";
-  return "bg-rose-500";
-}
-
 function matchBasisLabel(value: MedicationIdentityMatchBasis, tx: Bilingual) {
   if (value === "exact_pzn") return tx("Точное совпадение PZN", "Exakte PZN-Übereinstimmung");
   if (value === "exact_substance") return tx("Совпадает ACT-значение", "ACT-Bedeutung stimmt überein");
@@ -84,24 +62,25 @@ function matchBasisLabel(value: MedicationIdentityMatchBasis, tx: Bilingual) {
   return tx("Совпадает форма", "Darreichungsform stimmt überein");
 }
 
+const BLOCKING_REASON_LABELS: Record<string, [string, string]> = {
+  candidate_expired: ["Набор кандидатов устарел", "Kandidatensatz ist abgelaufen"],
+  missing_required_identity: ["Не хватает идентификационных данных", "Erforderliche Identitätsdaten fehlen"],
+  exact_brand_required: ["Торговое название не совпадает точно", "Der Handelsname stimmt nicht exakt überein"],
+  substance_mismatch: ["ACT-значение не совпадает", "Die ACT-Bedeutung stimmt nicht überein"],
+  strength_contradiction: ["Дозировка противоречит записи пациента", "Die Stärke widerspricht dem Patienteneintrag"],
+  form_contradiction: ["Лекарственная форма противоречит записи пациента", "Die Darreichungsform widerspricht dem Patienteneintrag"],
+  substance_only_not_identity: ["Совпадения только по ACT-значению недостаточно", "Eine Übereinstimmung nur bei der ACT-Bedeutung reicht nicht aus"],
+  atc_only_not_identity: ["Совпадения только по ATC недостаточно", "Eine Übereinstimmung nur beim ATC-Code reicht nicht aus"],
+  insufficient_identity_evidence: ["Недостаточно точных признаков для идентификации", "Für die Identifikation fehlen ausreichende exakte Merkmale"],
+  source_not_internal_curated: ["Источник не допущен к подтверждению", "Die Quelle ist nicht zur Bestätigung freigegeben"],
+  medication_version_stale: ["Запись медикамента изменилась", "Der Medikamenteneintrag wurde geändert"],
+  not_permitted: ["Недостаточно прав для подтверждения", "Keine Berechtigung zur Bestätigung"],
+  source_snapshot_stale: ["Снимок источника устарел", "Quellen-Snapshot ist veraltet"],
+  source_unavailable: ["Источник недоступен", "Quelle ist nicht verfügbar"],
+};
+
 function blockingReasonLabel(value: string, tx: Bilingual) {
-  const labels: Record<string, [string, string]> = {
-    candidate_expired: ["Набор кандидатов устарел", "Kandidatensatz ist abgelaufen"],
-    missing_required_identity: ["Не хватает идентификационных данных", "Erforderliche Identitätsdaten fehlen"],
-    exact_brand_required: ["Торговое название не совпадает точно", "Der Handelsname stimmt nicht exakt überein"],
-    substance_mismatch: ["ACT-значение не совпадает", "Die ACT-Bedeutung stimmt nicht überein"],
-    strength_contradiction: ["Дозировка противоречит записи пациента", "Die Stärke widerspricht dem Patienteneintrag"],
-    form_contradiction: ["Лекарственная форма противоречит записи пациента", "Die Darreichungsform widerspricht dem Patienteneintrag"],
-    substance_only_not_identity: ["Совпадения только по ACT-значению недостаточно", "Eine Übereinstimmung nur bei der ACT-Bedeutung reicht nicht aus"],
-    atc_only_not_identity: ["Совпадения только по ATC недостаточно", "Eine Übereinstimmung nur beim ATC-Code reicht nicht aus"],
-    insufficient_identity_evidence: ["Недостаточно точных признаков для идентификации", "Für die Identifikation fehlen ausreichende exakte Merkmale"],
-    source_not_internal_curated: ["Источник не допущен к подтверждению", "Die Quelle ist nicht zur Bestätigung freigegeben"],
-    medication_version_stale: ["Запись медикамента изменилась", "Der Medikamenteneintrag wurde geändert"],
-    not_permitted: ["Недостаточно прав для подтверждения", "Keine Berechtigung zur Bestätigung"],
-    source_snapshot_stale: ["Снимок источника устарел", "Quellen-Snapshot ist veraltet"],
-    source_unavailable: ["Источник недоступен", "Quelle ist nicht verfügbar"],
-  };
-  const label = labels[value];
+  const label = BLOCKING_REASON_LABELS[value];
   return label ? tx(label[0], label[1]) : tx("Кандидат нельзя подтвердить", "Kandidat kann nicht bestätigt werden");
 }
 
@@ -112,7 +91,10 @@ function permissionReasonLabel(value: string | null, tx: Bilingual) {
   if (value === "clinical_access_required") {
     return tx("Требуется доступ к медицинским данным.", "Zugriff auf medizinische Daten ist erforderlich.");
   }
-  return tx("Идентификация доступна только уполномоченным сотрудникам.", "Die Identifikation ist nur für autorisierte Mitarbeitende verfügbar.");
+  return tx(
+    "Идентификация доступна только уполномоченным сотрудникам.",
+    "Die Identifikation ist nur für autorisierte Mitarbeitende verfügbar.",
+  );
 }
 
 export function buildMedicationIdentityConfirmationInput(
@@ -134,71 +116,6 @@ export function buildMedicationIdentityConfirmationInput(
     source_snapshot_id: candidate.provenance.snapshot_id,
     staff_acknowledged: true,
   };
-}
-
-export function MedicationIdentityAction({
-  medication,
-  permissions,
-  busy = false,
-  compact = false,
-  onIdentify,
-  language,
-}: MedicationIdentityActionProps) {
-  const { lang: activeLanguage } = useLang();
-  const lang = language ?? activeLanguage;
-  const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
-  const canOpen = medication.identity_status !== "verified"
-    && permissions.can_search_candidates
-    && Boolean(onIdentify);
-
-  if (compact) {
-    return (
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-foreground">
-          <span className={cn("size-1.5 shrink-0 rounded-full", identityStatusDot(medication.identity_status))} />
-          {identityStatusLabel(medication.identity_status, tx)}
-        </span>
-        {canOpen ? (
-          <Button
-            type="button"
-            size="sm"
-            className="min-h-9 rounded-lg px-2.5 text-[11px] sm:min-h-8"
-            disabled={busy}
-            onClick={onIdentify}
-          >
-            {busy ? tx("Загрузка…", "Laden…") : tx("Идентифицировать", "Identifizieren")}
-          </Button>
-        ) : null}
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-card px-3 py-2.5">
-      <div className="min-w-0">
-        <p className="truncate text-xs font-semibold text-foreground">{medication.name || "—"}</p>
-        <p className="mt-0.5 inline-flex items-center gap-1.5 text-[10px] text-muted-foreground">
-          <span className={cn("size-1.5 rounded-full", identityStatusDot(medication.identity_status))} />
-          {identityStatusLabel(medication.identity_status, tx)}
-        </p>
-      </div>
-      {canOpen ? (
-        <Button
-          type="button"
-          size="sm"
-          className="min-h-11 rounded-lg px-3 text-xs sm:min-h-8"
-          disabled={busy}
-          onClick={onIdentify}
-        >
-          {busy ? tx("Загрузка…", "Laden…") : tx("Идентифицировать", "Identifizieren")}
-        </Button>
-      ) : medication.identity_status !== "verified" && !permissions.can_search_candidates ? (
-        <span className="max-w-64 text-right text-[10px] leading-relaxed text-muted-foreground">
-          {permissionReasonLabel(permissions.reason_code, tx)}
-        </span>
-      ) : null}
-    </div>
-  );
 }
 
 function CandidateFact({ label, value }: { label: string; value: ReactNode }) {

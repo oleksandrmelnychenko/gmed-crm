@@ -8,6 +8,7 @@ import {
   type ClinicalMedication,
 } from "@/pages/patients/data/patient-clinical";
 
+import { runWithFinally } from "../../../model/async-task";
 import { Field } from "./clinical-primitives";
 import { inputClass, type Bilingual } from "./helpers";
 
@@ -43,21 +44,26 @@ export function PatientMedicationEquivalentsBlock({
     if (!selected) return;
     setLoading(true);
     setError("");
-    try {
-      const payload = await fetchPatientMedicationEquivalents(patientId, selected.id, include);
-      setCandidates(payload.candidates);
-      setSearchCompleted(true);
-    } catch (findError) {
-      setCandidates([]);
-      setSearchCompleted(false);
-      setError(
-        findError instanceof Error
-          ? findError.message
-          : tx("Не удалось загрузить эквиваленты.", "Äquivalente konnten nicht geladen werden."),
-      );
-    } finally {
-      setLoading(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const payload = await fetchPatientMedicationEquivalents(patientId, selected.id, include);
+          setCandidates(payload.candidates);
+          setSearchCompleted(true);
+        } catch (findError) {
+          setCandidates([]);
+          setSearchCompleted(false);
+          setError(
+            findError instanceof Error
+              ? findError.message
+              : tx("Не удалось загрузить эквиваленты.", "Äquivalente konnten nicht geladen werden."),
+          );
+        }
+      },
+      () => {
+        setLoading(false);
+      },
+    );
   };
 
   return (

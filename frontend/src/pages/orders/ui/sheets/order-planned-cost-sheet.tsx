@@ -12,6 +12,7 @@ import {
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { updateOrderLeistungPlannedCost } from "../../data/order-api";
+import { runWithFinally } from "../../model/async-task";
 import {
   editPartnerCostAmounts,
   partnerCostAmountsError,
@@ -74,22 +75,27 @@ export function OrderPlannedCostSheet({
     saveInFlightRef.current = true;
     setSaving(true);
     setError(null);
-    try {
-      await updateOrderLeistungPlannedCost(orderId, target.leistungId, {
-        request_id: target.requestId,
-        amount_net: parsedAmounts.net.toFixed(2),
-        amount_vat: parsedAmounts.vat.toFixed(2),
-        amount_gross: parsedAmounts.gross.toFixed(2),
-        reason: reason.trim(),
-      });
-      onClose();
-      onSaved();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      saveInFlightRef.current = false;
-      setSaving(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await updateOrderLeistungPlannedCost(orderId, target.leistungId, {
+            request_id: target.requestId,
+            amount_net: parsedAmounts.net.toFixed(2),
+            amount_vat: parsedAmounts.vat.toFixed(2),
+            amount_gross: parsedAmounts.gross.toFixed(2),
+            reason: reason.trim(),
+          });
+          onClose();
+          onSaved();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      },
+      () => {
+        saveInFlightRef.current = false;
+        setSaving(false);
+      },
+    );
   }
 
   return (

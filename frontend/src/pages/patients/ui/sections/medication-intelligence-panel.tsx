@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   ExternalLink,
   FileSearch,
@@ -40,11 +40,14 @@ import { formatAppDateTime } from "@/lib/app-time-zone";
 import { cn } from "@/lib/utils";
 
 import { officialSourceLabel } from "../../data/official-medication-source-label";
-import {
-  MedicationIdentityAction,
-  MedicationIdentityWorkflow,
-  type MedicationIdentityWorkflowStatus,
-} from "./medication-identity-workflow";
+import { runWithFinally } from "../../model/async-task";
+import { MedicationIdentityAction } from "./medication-identity-action";
+import type { MedicationIdentityWorkflowStatus } from "./medication-identity-workflow";
+
+const LazyMedicationIdentityWorkflow = lazy(async () => {
+  const mod = await import("./medication-identity-workflow");
+  return { default: mod.MedicationIdentityWorkflow };
+});
 
 type Bilingual = (ru: string, de: string) => string;
 
@@ -339,6 +342,15 @@ function FindingsSection({
     () => new Map(data.sources.map((source) => [source.id, source])),
     [data.sources],
   );
+  const findingsBySeverity = useMemo(() => {
+    const grouped = new Map<MedicationIntelligenceSeverity, MedicationIntelligenceFinding[]>();
+    for (const finding of data.findings) {
+      const list = grouped.get(finding.severity);
+      if (list) list.push(finding);
+      else grouped.set(finding.severity, [finding]);
+    }
+    return grouped;
+  }, [data.findings]);
 
   if (data.findings.length === 0) {
     return (
@@ -354,7 +366,7 @@ function FindingsSection({
   return (
     <div className="divide-y divide-border/60">
       {SEVERITY_ORDER.map((severity) => {
-        const findings = data.findings.filter((finding) => finding.severity === severity);
+        const findings = findingsBySeverity.get(severity) ?? [];
         if (findings.length === 0) return null;
         return (
           <div key={severity}>
@@ -581,8 +593,8 @@ function MissingDataSection({
   }
   return (
     <div className="divide-y divide-border/60">
-      {data.missing_data.map((item, index) => (
-        <div key={`${item.code}:${item.label_ru}:${item.reason_ru}:${index}`} className="grid gap-1 px-3.5 py-2.5 sm:grid-cols-[minmax(10rem,0.35fr)_minmax(0,1fr)] sm:gap-4">
+      {data.missing_data.map((item) => (
+        <div key={`${item.code}:${item.label_ru}:${item.reason_ru}:${item.label_de}`} className="grid gap-1 px-3.5 py-2.5 sm:grid-cols-[minmax(10rem,0.35fr)_minmax(0,1fr)] sm:gap-4">
           <p className="text-xs font-semibold text-foreground">
             {lang === "de" ? item.label_de : item.label_ru}
           </p>
@@ -842,15 +854,16 @@ function Disclaimer({
   );
 }
 
-export function MedicationIntelligencePanelContent({
-  data = null,
-  loading = false,
-  error = null,
-  onRetry,
-  onIdentifyMedication,
-  onOpenBenefitEvidence,
-  language,
-}: MedicationIntelligencePanelContentProps) {
+export function MedicationIntelligencePanelContent(props: MedicationIntelligencePanelContentProps) {
+  const {
+    onRetry,
+    onIdentifyMedication,
+    onOpenBenefitEvidence,
+    language,
+  } = props;
+  const data = props.data ?? null;
+  const loading = props.loading ?? false;
+  const error = props.error ?? null;
   const { lang: activeLanguage } = useLang();
   const lang = language ?? activeLanguage;
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
@@ -962,11 +975,13 @@ export function resolveMedicationIdentityIdempotencyKey(
   return current || create();
 }
 
-export function MedicationIntelligencePanel({
-  patientId,
-  refreshKey,
-  fetcher = fetchMedicationIntelligence,
-}: MedicationIntelligencePanelProps) {
+export function MedicationIntelligencePanel(props: MedicationIntelligencePanelProps) {
+  return <MedicationIntelligencePanelInner key={props.patientId} {...props} />;
+}
+
+function MedicationIntelligencePanelInner(props: MedicationIntelligencePanelProps) {
+  const { patientId, refreshKey } = props;
+  const fetcher = props.fetcher ?? fetchMedicationIntelligence;
   const { lang } = useLang();
   const [reloadToken, setReloadToken] = useState(0);
   const [benefitDialogOpen, setBenefitDialogOpen] = useState(false);
@@ -984,24 +999,24 @@ export function MedicationIntelligencePanel({
   const identityRequestRef = useRef(0);
   const identityIdempotencyKeyRef = useRef<string | null>(null);
   const pendingIdentityConfirmationRef = useRef<MedicationIdentityConfirmationInput | null>(null);
+  const requestKey = `${patientId}|${String(refreshKey ?? "")}|${reloadToken}`;
   const [state, setState] = useState<{
-    patientId: string;
+    key: string;
     data: MedicationIntelligenceResponse | null;
     loading: boolean;
     error: boolean;
-  }>({ patientId, data: null, loading: true, error: false });
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
-    setState({ patientId, data: null, loading: true, error: false });
     void fetcher(patientId)
       .then((data) => {
-        if (active) setState({ patientId, data, loading: false, error: false });
+        if (active) setState({ key: requestKey, data, loading: false, error: false });
       })
       .catch(() => {
         if (!active) return;
         setState({
-          patientId,
+          key: requestKey,
           data: null,
           loading: false,
           error: true,
@@ -1010,23 +1025,11 @@ export function MedicationIntelligencePanel({
     return () => {
       active = false;
     };
-  }, [fetcher, patientId, refreshKey, reloadToken]);
+  }, [fetcher, patientId, requestKey]);
 
-  useEffect(() => {
-    identityRequestRef.current += 1;
-    setIdentityDialogOpen(false);
-    setIdentityMedicationId(null);
-    setIdentityCandidateSet(null);
-    setIdentitySelectedCandidateId(null);
-    setIdentityAcknowledged(false);
-    setIdentityError(null);
-    identityIdempotencyKeyRef.current = null;
-    pendingIdentityConfirmationRef.current = null;
-    setBenefitDialogOpen(false);
-    setBenefitMedicationId(null);
-    setBenefitEvidence(null);
-    setBenefitError(false);
-  }, [patientId]);
+  const currentState = state?.key === requestKey
+    ? state
+    : { key: requestKey, data: null, loading: true, error: false };
 
   const openBenefitEvidence = async (medicationId: string) => {
     const medication = currentState.data?.medications.find((item) => item.id === medicationId);
@@ -1036,23 +1039,29 @@ export function MedicationIntelligencePanel({
     setBenefitLoading(true);
     setBenefitError(false);
     setBenefitEvidence(null);
-    try {
-      const result = medication.pzn
-        ? await fetchMedicationBenefitEvidence({ pzn: medication.pzn })
-        : medication.atc_code
-          ? await fetchMedicationBenefitEvidence({ atc: medication.atc_code })
-          : null;
-      setBenefitEvidence(result);
-    } catch {
-      setBenefitError(true);
-    } finally {
-      setBenefitLoading(false);
-    }
+    const benefitQuery = medication.pzn
+      ? { pzn: medication.pzn }
+      : medication.atc_code
+        ? { atc: medication.atc_code }
+        : null;
+    await runWithFinally(
+      async () => {
+        let result: MedicationBenefitEvidenceResponse | null = null;
+        if (benefitQuery) {
+          try {
+            result = await fetchMedicationBenefitEvidence(benefitQuery);
+          } catch {
+            setBenefitError(true);
+            return;
+          }
+        }
+        setBenefitEvidence(result);
+      },
+      () => {
+        setBenefitLoading(false);
+      },
+    );
   };
-
-  const currentState = state.patientId === patientId
-    ? state
-    : { patientId, data: null, loading: true, error: false };
 
   const loadIdentityCandidates = async (medicationId: string) => {
     const requestId = ++identityRequestRef.current;
@@ -1169,125 +1178,131 @@ export function MedicationIntelligencePanel({
         language={lang}
       />
 
-      <Dialog
-        open={identityDialogOpen}
-        dirty={identityStatus !== "success"
-          && (identitySelectedCandidateId !== null || identityAcknowledged)}
-        onOpenChange={(open) => {
-          if (!open) closeIdentityWorkflow();
-        }}
-      >
-        <DialogContent className="sm:max-w-5xl">
-          <DialogHeader className="border-b border-border/60 pb-3">
-            <DialogTitle>
-              <SectionHeading icon={Pill}>{lang === "de" ? "Medikament identifizieren" : "Идентифицировать медикамент"}</SectionHeading>
-            </DialogTitle>
-            <DialogDescription>
-              {identityMedicationName}
-            </DialogDescription>
-          </DialogHeader>
-          <MedicationIdentityWorkflow
-            candidateSet={identityCandidateSet}
-            status={identityStatus}
-            selectedCandidateId={identitySelectedCandidateId}
-            acknowledged={identityAcknowledged}
-            errorMessage={identityError}
-            language={lang}
-            onSelectCandidate={(candidateId) => {
-              resetPendingIdentityConfirmation();
-              setIdentitySelectedCandidateId(candidateId);
-              setIdentityAcknowledged(false);
-            }}
-            onAcknowledgedChange={(acknowledged) => {
-              resetPendingIdentityConfirmation();
-              setIdentityAcknowledged(acknowledged);
-            }}
-            onConfirm={(input) => void confirmIdentity(input)}
-            onReload={() => {
-              if (identityMedicationId) void loadIdentityCandidates(identityMedicationId);
-            }}
-            onRetry={retryIdentityAction}
-          />
-        </DialogContent>
-      </Dialog>
+      {identityDialogOpen ? (
+        <Dialog
+          open
+          dirty={identityStatus !== "success"
+            && (identitySelectedCandidateId !== null || identityAcknowledged)}
+          onOpenChange={(open) => {
+            if (!open) closeIdentityWorkflow();
+          }}
+        >
+          <DialogContent className="sm:max-w-5xl">
+            <DialogHeader className="border-b border-border/60 pb-3">
+              <DialogTitle>
+                <SectionHeading icon={Pill}>{lang === "de" ? "Medikament identifizieren" : "Идентифицировать медикамент"}</SectionHeading>
+              </DialogTitle>
+              <DialogDescription>
+                {identityMedicationName}
+              </DialogDescription>
+            </DialogHeader>
+            <Suspense fallback={null}>
+              <LazyMedicationIdentityWorkflow
+                candidateSet={identityCandidateSet}
+                status={identityStatus}
+                selectedCandidateId={identitySelectedCandidateId}
+                acknowledged={identityAcknowledged}
+                errorMessage={identityError}
+                language={lang}
+                onSelectCandidate={(candidateId) => {
+                  resetPendingIdentityConfirmation();
+                  setIdentitySelectedCandidateId(candidateId);
+                  setIdentityAcknowledged(false);
+                }}
+                onAcknowledgedChange={(acknowledged) => {
+                  resetPendingIdentityConfirmation();
+                  setIdentityAcknowledged(acknowledged);
+                }}
+                onConfirm={(input) => void confirmIdentity(input)}
+                onReload={() => {
+                  if (identityMedicationId) void loadIdentityCandidates(identityMedicationId);
+                }}
+                onRetry={retryIdentityAction}
+              />
+            </Suspense>
+          </DialogContent>
+        </Dialog>
+      ) : null}
 
-      <Dialog open={benefitDialogOpen} onOpenChange={setBenefitDialogOpen}>
-        <DialogContent className="sm:max-w-4xl">
-          <DialogHeader className="border-b border-border/60 pb-3">
-            <DialogTitle className="flex items-center gap-2">
-              <SectionHeading icon={FileSearch}>{lang === "de" ? "Amtliche G-BA-Nutzenbewertung" : "Официальная оценка пользы G-BA"}</SectionHeading>
-            </DialogTitle>
-            <DialogDescription>
-              {currentState.data?.medications.find((item) => item.id === benefitMedicationId)?.name || "—"}
-            </DialogDescription>
-          </DialogHeader>
-          {benefitLoading ? (
-            <div role="status" className="py-10 text-center text-xs text-muted-foreground">
-              {lang === "de" ? "Exakte Evidenz wird geladen…" : "Загружаем точные данные…"}
-            </div>
-          ) : benefitError ? (
-            <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-4 text-xs text-rose-800">
-              {lang === "de" ? "Die G-BA-Evidenz konnte nicht geladen werden." : "Не удалось загрузить данные G-BA."}
-            </div>
-          ) : benefitEvidence ? (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                <Badge variant="outline" className="rounded-full font-mono text-[10px]">
-                  {benefitEvidence.matching.identifier_type.toUpperCase()} · {benefitEvidence.matching.identifier}
-                </Badge>
-                <span>
-                  {lang === "de" ? "Nur exakte Übereinstimmung" : "Только точное совпадение"}
-                </span>
-                <span className="font-mono">{benefitEvidence.pagination.total_count}</span>
+      {benefitDialogOpen ? (
+        <Dialog open onOpenChange={setBenefitDialogOpen}>
+          <DialogContent className="sm:max-w-4xl">
+            <DialogHeader className="border-b border-border/60 pb-3">
+              <DialogTitle className="flex items-center gap-2">
+                <SectionHeading icon={FileSearch}>{lang === "de" ? "Amtliche G-BA-Nutzenbewertung" : "Официальная оценка пользы G-BA"}</SectionHeading>
+              </DialogTitle>
+              <DialogDescription>
+                {currentState.data?.medications.find((item) => item.id === benefitMedicationId)?.name || "—"}
+              </DialogDescription>
+            </DialogHeader>
+            {benefitLoading ? (
+              <div role="status" className="py-10 text-center text-xs text-muted-foreground">
+                {lang === "de" ? "Exakte Evidenz wird geladen…" : "Загружаем точные данные…"}
               </div>
-              <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-[11px] leading-relaxed text-amber-950">
-                {lang === "de" ? benefitEvidence.limitations.de : benefitEvidence.limitations.ru}
+            ) : benefitError ? (
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-4 text-xs text-rose-800">
+                {lang === "de" ? "Die G-BA-Evidenz konnte nicht geladen werden." : "Не удалось загрузить данные G-BA."}
               </div>
-              {benefitEvidence.lookup_status === "source_unavailable" ? (
-                <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-xs text-muted-foreground">
-                  {lang === "de" ? "Der amtliche Snapshot ist noch nicht verfügbar." : "Официальный снимок данных пока недоступен."}
+            ) : benefitEvidence ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                  <Badge variant="outline" className="rounded-full font-mono text-[10px]">
+                    {benefitEvidence.matching.identifier_type.toUpperCase()} · {benefitEvidence.matching.identifier}
+                  </Badge>
+                  <span>
+                    {lang === "de" ? "Nur exakte Übereinstimmung" : "Только точное совпадение"}
+                  </span>
+                  <span className="font-mono">{benefitEvidence.pagination.total_count}</span>
                 </div>
-              ) : benefitEvidence.evidence.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-xs text-muted-foreground">
-                  {lang === "de" ? "Keine exakte Zuordnung gefunden; die Suche wurde nicht erweitert." : "Точного совпадения нет; поиск автоматически не расширялся."}
+                <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-[11px] leading-relaxed text-amber-950">
+                  {lang === "de" ? benefitEvidence.limitations.de : benefitEvidence.limitations.ru}
                 </div>
-              ) : (
-                <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70 bg-card">
-                  {benefitEvidence.evidence.map((item) => {
-                    const officialHref = safeExternalUrl(item.official_url);
-                    return (
-                    <article key={item.evidence_ref} className="space-y-2 px-3.5 py-3">
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="min-w-0">
-                          <p className="text-[13px] font-semibold text-foreground">{item.patient_group}</p>
-                          <p className="mt-0.5 text-xs text-muted-foreground">{item.indication_short}</p>
+                {benefitEvidence.lookup_status === "source_unavailable" ? (
+                  <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-xs text-muted-foreground">
+                    {lang === "de" ? "Der amtliche Snapshot ist noch nicht verfügbar." : "Официальный снимок данных пока недоступен."}
+                  </div>
+                ) : benefitEvidence.evidence.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-xs text-muted-foreground">
+                    {lang === "de" ? "Keine exakte Zuordnung gefunden; die Suche wurde nicht erweitert." : "Точного совпадения нет; поиск автоматически не расширялся."}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70 bg-card">
+                    {benefitEvidence.evidence.map((item) => {
+                      const officialHref = safeExternalUrl(item.official_url);
+                      return (
+                      <article key={item.evidence_ref} className="space-y-2 px-3.5 py-3">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-semibold text-foreground">{item.patient_group}</p>
+                            <p className="mt-0.5 text-xs text-muted-foreground">{item.indication_short}</p>
+                          </div>
+                          {officialHref ? (
+                            <a
+                              href={officialHref}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-[11px] font-medium"
+                            >
+                              {lang === "de" ? "Original" : "Оригинал"}
+                              <ExternalLink aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
+                            </a>
+                          ) : null}
                         </div>
-                        {officialHref ? (
-                          <a
-                            href={officialHref}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-[11px] font-medium"
-                          >
-                            {lang === "de" ? "Original" : "Оригинал"}
-                            <ExternalLink aria-hidden="true" className="size-3.5" strokeWidth={1.7} />
-                          </a>
-                        ) : null}
-                      </div>
-                      <dl className="grid gap-2 text-[11px] sm:grid-cols-3">
-                        <div><dt className="text-muted-foreground">{lang === "de" ? "Zusatznutzen" : "Дополнительная польза"}</dt><dd className="font-medium text-foreground">{item.benefit_extent || "—"}</dd></div>
-                        <div><dt className="text-muted-foreground">{lang === "de" ? "Wahrscheinlichkeit" : "Вероятность"}</dt><dd className="font-medium text-foreground">{item.benefit_probability || "—"}</dd></div>
-                        <div><dt className="text-muted-foreground">{lang === "de" ? "Beschluss" : "Решение"}</dt><dd className="font-mono text-foreground">{item.decision_date || "—"}</dd></div>
-                      </dl>
-                    </article>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+                        <dl className="grid gap-2 text-[11px] sm:grid-cols-3">
+                          <div><dt className="text-muted-foreground">{lang === "de" ? "Zusatznutzen" : "Дополнительная польза"}</dt><dd className="font-medium text-foreground">{item.benefit_extent || "—"}</dd></div>
+                          <div><dt className="text-muted-foreground">{lang === "de" ? "Wahrscheinlichkeit" : "Вероятность"}</dt><dd className="font-medium text-foreground">{item.benefit_probability || "—"}</dd></div>
+                          <div><dt className="text-muted-foreground">{lang === "de" ? "Beschluss" : "Решение"}</dt><dd className="font-mono text-foreground">{item.decision_date || "—"}</dd></div>
+                        </dl>
+                      </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </>
   );
 }

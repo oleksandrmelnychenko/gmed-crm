@@ -8,13 +8,17 @@ import type {
   PortalConciergeServiceItem,
   PortalDocumentAlertsSummary,
   PortalDocumentItem,
+  PortalDunningLetter,
   PortalDunningLetterResponse,
   PortalFeedbackItem,
   PortalFollowupMilestoneItem,
   PortalInvoiceCreditNoteHistoryResponse,
+  PortalInvoiceCreditNoteTransaction,
   PortalInvoiceItem,
   PortalInvoicePaymentHistoryResponse,
+  PortalInvoicePaymentTransaction,
   PortalInvoiceRefundHistoryResponse,
+  PortalInvoiceRefundTransaction,
   PortalNextActionItem,
   PortalNextActionsResponse,
   PortalPrivacyRequest,
@@ -27,6 +31,39 @@ import type {
 type JsonPayload = Record<string, unknown>;
 
 const PORTAL_CACHE_TTL_MS = 15_000;
+
+/**
+ * Runs an async task and always invokes `onFinally` when it settles.
+ * Kept outside React components/hooks so React Compiler does not bail out
+ * on inline `try ... finally` blocks inside component bodies.
+ */
+export async function runWithFinally<T>(
+  task: () => Promise<T>,
+  onFinally: () => void,
+): Promise<T> {
+  try {
+    return await task();
+  } finally {
+    onFinally();
+  }
+}
+
+export function isPortalAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
+type PortalRequestOptions = {
+  signal?: AbortSignal;
+};
+
+type PortalApiInit = NonNullable<Parameters<typeof apiFetch>[1]>;
+
+function withSignal<T extends PortalApiInit>(init: T, options?: PortalRequestOptions): T {
+  return options?.signal ? { ...init, signal: options.signal } : init;
+}
 
 function normalizeNextActions(response: PortalNextActionsResponse | PortalNextActionItem[] | null | undefined) {
   if (Array.isArray(response)) return response;
@@ -216,17 +253,19 @@ export function cancelPortalService(serviceId: string) {
   return postJson(`/me/concierge-services/${serviceId}/cancel`);
 }
 
-export function fetchPortalInvoices() {
-  return apiFetch<PortalInvoiceItem[]>("/me/invoices", {
-    cacheTtlMs: PORTAL_CACHE_TTL_MS,
-  });
+export function fetchPortalInvoices(options?: PortalRequestOptions) {
+  return apiFetch<PortalInvoiceItem[]>(
+    "/me/invoices",
+    withSignal({ cacheTtlMs: PORTAL_CACHE_TTL_MS }, options),
+  );
 }
 
-export function fetchPortalAccountStatement(currency?: string) {
+export function fetchPortalAccountStatement(currency?: string, options?: PortalRequestOptions) {
   const query = currency ? `?currency=${encodeURIComponent(currency)}` : "";
-  return apiFetch<PortalAccountStatement>(`/me/account-statement${query}`, {
-    cacheTtlMs: PORTAL_CACHE_TTL_MS,
-  });
+  return apiFetch<PortalAccountStatement>(
+    `/me/account-statement${query}`,
+    withSignal({ cacheTtlMs: PORTAL_CACHE_TTL_MS }, options),
+  );
 }
 
 export function fetchPortalSubscriptions() {
@@ -235,8 +274,11 @@ export function fetchPortalSubscriptions() {
   });
 }
 
-export function fetchPortalInvoiceDetail(invoiceId: string) {
-  return apiFetch<PortalInvoiceItem>(`/me/invoices/${invoiceId}`);
+export function fetchPortalInvoiceDetail(invoiceId: string, options?: PortalRequestOptions) {
+  return apiFetch<PortalInvoiceItem>(
+    `/me/invoices/${invoiceId}`,
+    options?.signal ? { signal: options.signal } : undefined,
+  );
 }
 
 export function startPortalMolliePayment(invoiceId: string) {
@@ -256,26 +298,136 @@ export function fetchPortalMolliePaymentStatus(invoiceId: string, paymentId: str
   );
 }
 
-export function fetchPortalInvoicePayments(invoiceId: string) {
+export function fetchPortalInvoicePayments(invoiceId: string, options?: PortalRequestOptions) {
   return apiFetch<PortalInvoicePaymentHistoryResponse>(
     `/me/invoices/${invoiceId}/payments`,
+    options?.signal ? { signal: options.signal } : undefined,
   );
 }
 
-export function fetchPortalInvoiceCreditNotes(invoiceId: string) {
+export function fetchPortalInvoiceCreditNotes(invoiceId: string, options?: PortalRequestOptions) {
   return apiFetch<PortalInvoiceCreditNoteHistoryResponse>(
     `/me/invoices/${invoiceId}/credit-notes`,
+    options?.signal ? { signal: options.signal } : undefined,
   );
 }
 
-export function fetchPortalInvoiceRefunds(invoiceId: string) {
+export function fetchPortalInvoiceRefunds(invoiceId: string, options?: PortalRequestOptions) {
   return apiFetch<PortalInvoiceRefundHistoryResponse>(
     `/me/invoices/${invoiceId}/refunds`,
+    options?.signal ? { signal: options.signal } : undefined,
   );
 }
 
-export function fetchPortalInvoiceDunningLetters(invoiceId: string) {
-  return apiFetch<PortalDunningLetterResponse>(`/me/invoices/${invoiceId}/dunning`);
+export function fetchPortalInvoiceDunningLetters(invoiceId: string, options?: PortalRequestOptions) {
+  return apiFetch<PortalDunningLetterResponse>(
+    `/me/invoices/${invoiceId}/dunning`,
+    options?.signal ? { signal: options.signal } : undefined,
+  );
+}
+
+type SettledBox<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+function capturePromise<T>(promise: Promise<T>): Promise<SettledBox<T>> {
+  return promise.then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+}
+
+function unwrapSettled<T>(result: SettledBox<T>): T {
+  if (result.ok) return result.value;
+  throw result.error;
+}
+
+export type PortalInvoiceDetailBundle = {
+  invoice: PortalInvoiceItem;
+  payments: PortalInvoicePaymentTransaction[];
+  creditNotes: PortalInvoiceCreditNoteTransaction[];
+  refunds: PortalInvoiceRefundTransaction[];
+  dunningLetters: PortalDunningLetter[];
+};
+
+export type PortalInvoiceDetailBundleLoaders = {
+  fetchDetail?: typeof fetchPortalInvoiceDetail;
+  fetchPayments?: typeof fetchPortalInvoicePayments;
+  fetchCreditNotes?: typeof fetchPortalInvoiceCreditNotes;
+  fetchRefunds?: typeof fetchPortalInvoiceRefunds;
+  fetchDunningLetters?: typeof fetchPortalInvoiceDunningLetters;
+};
+
+/**
+ * Loads an invoice detail and its sub-resources in parallel to avoid a 2-RTT waterfall.
+ * Credit notes always start alongside the detail request; payments, refunds, and dunning
+ * letters also start immediately when the already-loaded list item exposes their visibility.
+ */
+export async function fetchPortalInvoiceDetailBundle(
+  invoiceId: string,
+  options: {
+    knownInvoice?: Pick<PortalInvoiceItem, "portal_visibility"> | null;
+    signal?: AbortSignal;
+    loaders?: PortalInvoiceDetailBundleLoaders;
+  } = {},
+): Promise<PortalInvoiceDetailBundle> {
+  const { knownInvoice = null, signal, loaders } = options;
+  const loadDetail = loaders?.fetchDetail ?? fetchPortalInvoiceDetail;
+  const loadPayments = loaders?.fetchPayments ?? fetchPortalInvoicePayments;
+  const loadCreditNotes = loaders?.fetchCreditNotes ?? fetchPortalInvoiceCreditNotes;
+  const loadRefunds = loaders?.fetchRefunds ?? fetchPortalInvoiceRefunds;
+  const loadDunningLetters = loaders?.fetchDunningLetters ?? fetchPortalInvoiceDunningLetters;
+  const reqOpts = signal ? { signal } : undefined;
+
+  const prefetchAmounts = Boolean(
+    knownInvoice && (knownInvoice.portal_visibility?.amounts_visible_to_patient ?? true),
+  );
+  const prefetchPdf = Boolean(
+    knownInvoice && (knownInvoice.portal_visibility?.pdf_visible_to_patient ?? true),
+  );
+
+  const detailBox = capturePromise(loadDetail(invoiceId, reqOpts));
+  const creditNotesBox = capturePromise(
+    loadCreditNotes(invoiceId, reqOpts).then((response) => response.items),
+  );
+  const paymentsBox = prefetchAmounts
+    ? capturePromise(loadPayments(invoiceId, reqOpts).then((response) => response.items))
+    : null;
+  const refundsBox = prefetchAmounts
+    ? capturePromise(loadRefunds(invoiceId, reqOpts).then((response) => response.items))
+    : null;
+  const dunningBox = prefetchPdf
+    ? capturePromise(
+        loadDunningLetters(invoiceId, reqOpts)
+          .then((response) => (Array.isArray(response?.items) ? response.items : []))
+          .catch(() => []),
+      )
+    : null;
+
+  const invoice = unwrapSettled(await detailBox);
+  const amountsVisible = invoice.portal_visibility?.amounts_visible_to_patient ?? true;
+  const pdfVisible = invoice.portal_visibility?.pdf_visible_to_patient ?? true;
+
+  const [payments, creditNotes, refunds, dunningLetters] = await Promise.all([
+    amountsVisible
+      ? paymentsBox
+        ? paymentsBox.then(unwrapSettled)
+        : loadPayments(invoiceId, reqOpts).then((response) => response.items)
+      : Promise.resolve([]),
+    creditNotesBox.then(unwrapSettled),
+    amountsVisible
+      ? refundsBox
+        ? refundsBox.then(unwrapSettled)
+        : loadRefunds(invoiceId, reqOpts).then((response) => response.items)
+      : Promise.resolve([]),
+    pdfVisible
+      ? dunningBox
+        ? dunningBox.then(unwrapSettled)
+        : loadDunningLetters(invoiceId, reqOpts)
+            .then((response) => (Array.isArray(response?.items) ? response.items : []))
+            .catch(() => [])
+      : Promise.resolve([]),
+  ]);
+
+  return { invoice, payments, creditNotes, refunds, dunningLetters };
 }
 
 export function uploadPortalPaymentProof(formData: FormData) {

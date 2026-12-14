@@ -32,6 +32,7 @@ import { DocumentSourceInstitutionField } from "@/pages/documents/ui/document-so
 import { useCanRenewOutdatedDocuments } from "@/pages/documents/ui/outdated-document-renewal";
 import { cn } from "@/lib/utils";
 import { uploadPatientDocument } from "../../data/patient-detail-mutations";
+import { runWithFinally } from "../../model/async-task";
 import {
   canOfferImmediatePortalRelease,
   formatPortalReleaseWarning,
@@ -120,7 +121,32 @@ function documentRecognitionCopy(lang: string): RecognitionCopy {
   };
 }
 
-function PatientDocumentUploadDialog({
+const EMPTY_UPLOAD_PROVIDERS: ProviderOption[] = [];
+
+function documentUploadDialogResetKey(props: PatientDocumentUploadDialogProps): string {
+  const init = props.initialForm;
+  return [
+    props.patientId,
+    props.open ? "open" : "closed",
+    init?.replacesDocumentId ?? "",
+    init?.art ?? "",
+    init?.orderId ?? "",
+    init?.appointmentId ?? "",
+    init?.category ?? "",
+    init?.visibility ?? "",
+  ].join("|");
+}
+
+function PatientDocumentUploadDialog(props: PatientDocumentUploadDialogProps) {
+  return (
+    <PatientDocumentUploadDialogContent
+      key={documentUploadDialogResetKey(props)}
+      {...props}
+    />
+  );
+}
+
+function PatientDocumentUploadDialogContent({
   open,
   patientId,
   orders,
@@ -138,11 +164,22 @@ function PatientDocumentUploadDialog({
 }: PatientDocumentUploadDialogProps) {
   const { user } = useAuth();
   const canViewProviders = hasCapability(user, "providers.view");
-  const [form, setForm] = useState<DocumentUploadFormState>(() => initialForm ?? blankDocumentUploadForm());
+  const [form, setForm] = useState<DocumentUploadFormState>(() =>
+    open && initialForm ? initialForm : blankDocumentUploadForm(),
+  );
   const [sourceProviderId, setSourceProviderId] = useState("");
   const [sourceInstitution, setSourceInstitution] = useState("");
-  const [providers, setProviders] = useState<ProviderOption[]>([]);
-  const [loadingProviders, setLoadingProviders] = useState(false);
+  const providersRequestKey = open && canViewProviders ? "providers" : "";
+  const [providersState, setProvidersState] = useState<{
+    key: string;
+    rows: ProviderOption[];
+  }>({ key: "", rows: EMPTY_UPLOAD_PROVIDERS });
+  const providers =
+    providersRequestKey && providersState.key === providersRequestKey
+      ? providersState.rows
+      : EMPTY_UPLOAD_PROVIDERS;
+  const loadingProviders =
+    Boolean(providersRequestKey) && providersState.key !== providersRequestKey;
   const [releaseToPortalNow, setReleaseToPortalNow] = useState(false);
   const [busy, setBusy] = useState(false);
   const submitInFlightRef = useRef(false);
@@ -151,44 +188,26 @@ function PatientDocumentUploadDialog({
   const replacing = Boolean(form.replacesDocumentId);
 
   useEffect(() => {
-    if (!open) {
-      setForm(blankDocumentUploadForm());
-      setSourceProviderId("");
-      setSourceInstitution("");
-      setReleaseToPortalNow(false);
-      setBusy(false);
-    } else if (initialForm) {
-      setForm(initialForm);
-      setSourceProviderId("");
-      setSourceInstitution("");
-      setReleaseToPortalNow(false);
-    }
-  }, [open, initialForm]);
-
-  useEffect(() => {
-    if (!open || !canViewProviders) {
-      setProviders([]);
-      setLoadingProviders(false);
-      return;
-    }
+    if (!providersRequestKey) return;
     let cancelled = false;
-    setLoadingProviders(true);
     void apiFetch<ProviderOption[]>("/providers?active_only=true", {
       cacheTtlMs: 60_000,
     })
       .then((rows) => {
-        if (!cancelled) setProviders(rows);
+        if (!cancelled) setProvidersState({ key: providersRequestKey, rows });
       })
       .catch(() => {
-        if (!cancelled) setProviders([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingProviders(false);
+        if (!cancelled) {
+          setProvidersState({
+            key: providersRequestKey,
+            rows: EMPTY_UPLOAD_PROVIDERS,
+          });
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [open, canViewProviders]);
+  }, [providersRequestKey]);
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     setForm((current) => ({
@@ -206,54 +225,61 @@ function PatientDocumentUploadDialog({
         return;
       }
 
+      const formData = buildPatientDocumentUploadFormData(form, patientId, form.file!);
+      if (sourceProviderId.trim()) {
+        formData.append("source_provider_id", sourceProviderId.trim());
+      }
+      if (sourceInstitution.trim()) {
+        formData.append("source_institution", sourceInstitution.trim());
+      }
+      const releaseEligible =
+        releaseToPortalNow &&
+        canReleaseToPortal &&
+        canOfferImmediatePortalRelease({
+          visibility: form.visibility,
+          status: form.status,
+        });
+      const releasedToastMessage =
+        lang === "de"
+          ? "Dokument hochgeladen und im Patientenportal freigegeben."
+          : "Документ загружен и выпущен в портал пациента.";
       submitInFlightRef.current = true;
       setBusy(true);
       onError("");
-      try {
-        const formData = buildPatientDocumentUploadFormData(form, patientId, form.file);
-        if (sourceProviderId.trim()) {
-          formData.append("source_provider_id", sourceProviderId.trim());
-        }
-        if (sourceInstitution.trim()) {
-          formData.append("source_institution", sourceInstitution.trim());
-        }
-        const created = await uploadPatientDocument(formData);
-        const shouldReleaseNow =
-          releaseToPortalNow &&
-          canReleaseToPortal &&
-          canOfferImmediatePortalRelease({
-            visibility: form.visibility,
-            status: form.status,
-          }) &&
-          Boolean(created?.id);
-        if (shouldReleaseNow && created?.id) {
+      await runWithFinally(
+        async () => {
+          let created: Awaited<ReturnType<typeof uploadPatientDocument>>;
           try {
-            await releaseDocumentToPortal(created.id);
-            clearApiCache("/documents");
-            clearApiCache("/patients");
-            toast.success(
-              lang === "de"
-                ? "Dokument hochgeladen und im Patientenportal freigegeben."
-                : "Документ загружен и выпущен в портал пациента.",
+            created = await uploadPatientDocument(formData);
+          } catch (error) {
+            onError(
+              error instanceof Error ? error.message : dictionary.common_failed_create,
             );
-          } catch (releaseError) {
-            toast.warning(formatPortalReleaseWarning(releaseError, lang), 6500);
+            return;
           }
-        } else {
-          toast.success(dictionary.common_active);
-        }
-        onOpenChange(false);
-        onSaved();
-        window.setTimeout(onSaved, 3_500);
-        window.setTimeout(onSaved, 10_000);
-      } catch (error) {
-        onError(
-          error instanceof Error ? error.message : dictionary.common_failed_create
-        );
-      } finally {
-        submitInFlightRef.current = false;
-        setBusy(false);
-      }
+          const createdId = created?.id;
+          if (releaseEligible && createdId) {
+            try {
+              await releaseDocumentToPortal(createdId);
+              clearApiCache("/documents");
+              clearApiCache("/patients");
+              toast.success(releasedToastMessage);
+            } catch (releaseError) {
+              toast.warning(formatPortalReleaseWarning(releaseError, lang), 6500);
+            }
+          } else {
+            toast.success(dictionary.common_active);
+          }
+          onOpenChange(false);
+          onSaved();
+          window.setTimeout(onSaved, 3_500);
+          window.setTimeout(onSaved, 10_000);
+        },
+        () => {
+          submitInFlightRef.current = false;
+          setBusy(false);
+        },
+      );
     },
     [
       busy,

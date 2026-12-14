@@ -5,8 +5,19 @@ import type { RelationItem } from "../model/detail-tab-types";
 
 export const PATIENT_RELATIONS_UPDATED_EVENT = "gmed:patient-relations-updated";
 
-export function fetchPatientRelations(patientId: string) {
-  return apiFetch<RelationItem[]>(`/patients/${patientId}/relations`);
+type PatientRelationsReadOptions = {
+  signal?: AbortSignal;
+  cacheTtlMs?: number;
+  forceFresh?: boolean;
+};
+
+export function fetchPatientRelations(
+  patientId: string,
+  options?: PatientRelationsReadOptions,
+) {
+  return options
+    ? apiFetch<RelationItem[]>(`/patients/${patientId}/relations`, options)
+    : apiFetch<RelationItem[]>(`/patients/${patientId}/relations`);
 }
 
 export async function upsertPatientRelation(

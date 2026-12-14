@@ -1,8 +1,8 @@
 import {
   lazy,
+  memo,
   Suspense,
   useCallback,
-  useEffect,
   useMemo,
   useState,
 } from "react";
@@ -16,6 +16,7 @@ import {
   DEFAULT_PATIENT_FROZEN_COLUMNS,
   DEFAULT_PATIENT_HIDDEN_COLUMNS,
   MAX_PATIENT_FROZEN_COLUMNS,
+  PatientRowExpandedIdsContext,
   patientColumnGroupLabels,
 } from "./ui/patients-columns";
 
@@ -33,15 +34,12 @@ import { PORTAL_REQUEST_CHANGED_EVENT } from "@/lib/portal-requests";
 import { useSearchParams } from "react-router-dom";
 
 import {
-  canAssignTarget,
   PATIENT_INSURANCE_TYPE_OPTIONS,
   filterPatientsByInsuranceType,
   patientPermissions,
   type PatientSummary,
 } from "./model/list-model";
-import { usePatientDetailSheetData } from "./data/use-patient-detail-sheet-data";
 import { usePatientsListData } from "./data/use-patients-list-data";
-import { usePatientDetailSheetSession } from "./ui/hooks/use-patient-detail-sheet-session";
 import { usePatientsListTableModel } from "./ui/hooks/use-patients-list-table-model";
 import { usePatientsListViewState } from "./ui/hooks/use-patients-list-view-state";
 import { PatientsBirthdayFilterBar, usePatientsBirthdayFilter } from "./ui/list/patients-birthday-filter";
@@ -76,6 +74,7 @@ const PATIENT_REALTIME_EVENTS = [
 ] as const;
 
 const PATIENT_PAGE_SIZE = 50;
+const EMPTY_EXPANDED_PATIENT_IDS: ReadonlySet<string> = new Set();
 
 type PatientsPageHeaderProps = {
   canCreate: boolean;
@@ -84,7 +83,7 @@ type PatientsPageHeaderProps = {
   onCreate: () => void;
 };
 
-function PatientsPageHeader({
+const PatientsPageHeader = memo(function PatientsPageHeader({
   canCreate,
   createLabel,
   title,
@@ -103,9 +102,9 @@ function PatientsPageHeader({
       }
     />
   );
-}
+});
 
-function PatientsPager({
+const PatientsPager = memo(function PatientsPager({
   pageIndex,
   totalPages,
   totalRows,
@@ -160,7 +159,7 @@ function PatientsPager({
       </div>
     </div>
   );
-}
+});
 
 type PatientsPageSheetsProps = {
   closeLabel: string;
@@ -248,8 +247,20 @@ function PatientsPageContent() {
   } = usePatientsListViewState();
 
   const effectiveFilters = useMemo(
-    () => ({ ...filters, search: deferredSearch || filters.search }),
-    [deferredSearch, filters]
+    () => ({
+      activeOnly: filters.activeOnly,
+      doctorId: filters.doctorId,
+      insuranceProvider: filters.insuranceProvider,
+      providerId: filters.providerId,
+      search: deferredSearch,
+    }),
+    [
+      deferredSearch,
+      filters.activeOnly,
+      filters.doctorId,
+      filters.insuranceProvider,
+      filters.providerId,
+    ],
   );
   const [searchParams, setSearchParams] = useSearchParams();
   const openRequestsOnly = searchParams.get("requests") === "open";
@@ -274,50 +285,61 @@ function PatientsPageContent() {
     openRequestsOnly,
     birthdayToday,
   });
-  const {
-    assignments,
-    detail,
-    detailBusy,
-    detailError,
-    staff,
-  } = usePatientDetailSheetData({
-    commonFailedLoad,
-    detailOpen,
-    detailVersion,
-    permissions: {
-      canManageAssignments: permissions.canManageAssignments,
-      canViewAssignments: permissions.canViewAssignments,
-    },
-    selectedId,
-  });
-  const assignableStaff = useMemo(
-    () => staff.filter((member) => canAssignTarget(user?.role, member.role)),
-    [staff, user?.role]
-  );
-  const [expandedPatientIds, setExpandedPatientIds] = useState<ReadonlySet<string>>(() => new Set());
-  const togglePatientExpanded = useCallback((patientId: string) => {
-    setExpandedPatientIds((current) => {
-      const next = new Set(current);
-      if (next.has(patientId)) next.delete(patientId);
-      else next.add(patientId);
+  const [expandedState, setExpandedState] = useState<{
+    openRequestsOnly: boolean;
+    accessSeq: number;
+    ids: ReadonlySet<string>;
+  }>(() => ({
+    openRequestsOnly,
+    accessSeq: accessTarget?.seq ?? 0,
+    ids: EMPTY_EXPANDED_PATIENT_IDS,
+  }));
+  const currentAccessSeq = accessTarget?.seq ?? 0;
+  const expandedPatientIds = useMemo(() => {
+    const base =
+      expandedState.openRequestsOnly !== openRequestsOnly && openRequestsOnly
+        ? EMPTY_EXPANDED_PATIENT_IDS
+        : expandedState.ids;
+    if (
+      accessTarget &&
+      expandedState.accessSeq !== currentAccessSeq &&
+      !base.has(accessTarget.id)
+    ) {
+      const next = new Set(base);
+      next.add(accessTarget.id);
       return next;
-    });
-  }, []);
-  useEffect(() => {
-    if (!accessTarget) return;
-    setExpandedPatientIds((current) => new Set(current).add(accessTarget.id));
-  }, [accessTarget]);
-  useEffect(() => {
-    if (openRequestsOnly) setExpandedPatientIds(new Set());
-  }, [openRequestsOnly]);
+    }
+    return base;
+  }, [accessTarget, currentAccessSeq, expandedState, openRequestsOnly]);
+  const togglePatientExpanded = useCallback(
+    (patientId: string) => {
+      setExpandedState((current) => {
+        const base =
+          current.openRequestsOnly !== openRequestsOnly && openRequestsOnly
+            ? EMPTY_EXPANDED_PATIENT_IDS
+            : current.ids;
+        const next = new Set(base);
+        if (accessTarget && current.accessSeq !== currentAccessSeq) {
+          next.add(accessTarget.id);
+        }
+        if (next.has(patientId)) next.delete(patientId);
+        else next.add(patientId);
+        return {
+          openRequestsOnly,
+          accessSeq: currentAccessSeq,
+          ids: next,
+        };
+      });
+    },
+    [accessTarget, currentAccessSeq, openRequestsOnly],
+  );
   const rowExpansion = useMemo(
     () => ({
-      isExpanded: (patientId: string) => expandedPatientIds.has(patientId),
       toggle: togglePatientExpanded,
       lang,
       role: user?.role,
     }),
-    [expandedPatientIds, lang, togglePatientExpanded, user?.role],
+    [lang, togglePatientExpanded, user?.role],
   );
   const canIssuePortalPassword = canIssueLeadPortalPassword(user?.role);
   const renderPatientRowDetail = useCallback(
@@ -347,11 +369,15 @@ function PatientsPageContent() {
     () => filterPatientsByInsuranceType(sortedAndFilteredPatients, filters.insuranceProvider),
     [sortedAndFilteredPatients, filters.insuranceProvider],
   );
-  const patientPaginationResetKey = JSON.stringify({
-    filterPredicates,
-    filters,
-    sortStack,
-  });
+  const patientPaginationResetKey = useMemo(
+    () =>
+      JSON.stringify({
+        filterPredicates,
+        filters: effectiveFilters,
+        sortStack,
+      }),
+    [effectiveFilters, filterPredicates, sortStack],
+  );
   const [patientPaginationState, setPatientPaginationState] = useState(() => ({
     pageIndex: 0,
     resetKey: patientPaginationResetKey,
@@ -369,33 +395,135 @@ function PatientsPageContent() {
     return displayedPatients.slice(start, start + PATIENT_PAGE_SIZE);
   }, [displayedPatients, safePatientPageIndex]);
 
-  function handlePatientPageChange(pageIndex: number) {
-    setPatientPaginationState({
-      pageIndex,
-      resetKey: patientPaginationResetKey,
-    });
-  }
-  const {
-    assignmentBusy,
-    assignmentError,
-    handleAssignPatient,
-    selectedAssignee,
-    setSelectedAssignee,
-  } = usePatientDetailSheetSession({
-    detailId: detail?.id,
-    detailOpen,
-    failedAssignMessage: t.common_failed_assign,
-    refreshDetail,
-  });
+  const handlePatientPageChange = useCallback(
+    (pageIndex: number) => {
+      setPatientPaginationState({
+        pageIndex,
+        resetKey: patientPaginationResetKey,
+      });
+    },
+    [patientPaginationResetKey],
+  );
 
-  function handlePatientCreated(patientId: string) {
-    staffGo(`/patients/${patientId}`);
-  }
+  const handlePatientCreated = useCallback(
+    (patientId: string) => {
+      staffGo(`/patients/${patientId}`);
+    },
+    [staffGo],
+  );
 
-  function handleDetailSaved() {
+  const handleDetailSaved = useCallback(() => {
     refreshList();
     refreshDetail();
-  }
+  }, [refreshDetail, refreshList]);
+
+  const handleCloseDetail = useCallback(() => {
+    handleDetailOpenChange(false);
+  }, [handleDetailOpenChange]);
+
+  const openCreateSheet = useCallback(() => {
+    void loadCreatePatientSheet();
+    handleCreateOpenChange(true);
+  }, [handleCreateOpenChange]);
+
+  const handleOpenPatient = useCallback(
+    (patientId: string) => {
+      staffGo(`/patients/${patientId}`);
+    },
+    [staffGo],
+  );
+
+  const openShortcutsDialog = useCallback(() => {
+    void loadPatientsShortcutsDialog();
+    setHelpOpen(true);
+  }, [setHelpOpen]);
+
+  const handleHelpClose = useCallback(() => {
+    setHelpOpen(false);
+  }, [setHelpOpen]);
+
+  const handleActiveFilterChange = useCallback(
+    (value: string) => {
+      setFilters((current) => ({ ...current, activeOnly: value }));
+      syncQuery({ active: value === "true" ? null : value });
+    },
+    [setFilters, syncQuery],
+  );
+
+  const handleDoctorFilterChange = useCallback(
+    (value: string) => {
+      setFilters((current) => ({ ...current, doctorId: value }));
+      syncQuery({ doctor: value || null });
+    },
+    [setFilters, syncQuery],
+  );
+
+  const handleInsuranceFilterChange = useCallback(
+    (value: string) => {
+      setFilters((current) => ({ ...current, insuranceProvider: value }));
+    },
+    [setFilters],
+  );
+
+  const handleProviderFilterChange = useCallback(
+    (value: string) => {
+      setFilters((current) => ({ ...current, providerId: value, doctorId: "" }));
+      syncQuery({ provider: value || null, doctor: null });
+    },
+    [setFilters, syncQuery],
+  );
+
+  const handleSearchChange = useCallback(
+    (value: string) => {
+      setFilters((current) => ({ ...current, search: value }));
+      syncQuery({ q: value.trim() ? value : null });
+    },
+    [setFilters, syncQuery],
+  );
+
+  const handleSearchEscape = useCallback(
+    (input: HTMLInputElement) => {
+      setFilters((current) => ({ ...current, search: "" }));
+      syncQuery({ q: null });
+      input.blur();
+    },
+    [setFilters, syncQuery],
+  );
+
+  const detailPaneConfig = useMemo(
+    () => ({
+      canCreateEdit: permissions.canCreateEdit,
+      canManageAssignments: permissions.canManageAssignments,
+      canViewAssignments: permissions.canViewAssignments,
+      commonFailedLoad,
+      detailVersion,
+      dictionary: tr,
+      failedAssignMessage: t.common_failed_assign,
+      onDetailOpenChange: handleDetailOpenChange,
+      onDetailSaved: handleDetailSaved,
+      onRefreshDetail: refreshDetail,
+      selectedId,
+      staffGo,
+      userRole: user?.role,
+      viewMode,
+    }),
+    [
+      commonFailedLoad,
+      detailVersion,
+      handleDetailOpenChange,
+      handleDetailSaved,
+      permissions.canCreateEdit,
+      permissions.canManageAssignments,
+      permissions.canViewAssignments,
+      refreshDetail,
+      selectedId,
+      staffGo,
+      t.common_failed_assign,
+      tr,
+      user?.role,
+      viewMode,
+    ],
+  );
 
   useDebouncedRealtimeSubscription(PATIENT_REALTIME_EVENTS, (_event, events) => {
     clearApiCache("/patients");
@@ -430,20 +558,6 @@ function PatientsPageContent() {
     filters.insuranceProvider !== "" ||
     filterPredicates.length > 0;
 
-  function openCreateSheet() {
-    void loadCreatePatientSheet();
-    handleCreateOpenChange(true);
-  }
-
-  function handleOpenPatient(patientId: string) {
-    staffGo(`/patients/${patientId}`);
-  }
-
-  function openShortcutsDialog() {
-    void loadPatientsShortcutsDialog();
-    setHelpOpen(true);
-  }
-
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -470,34 +584,16 @@ function PatientsPageContent() {
           hiddenColumns={hiddenColumns}
           insuranceOptions={insuranceOptions}
           maxFrozenColumns={MAX_PATIENT_FROZEN_COLUMNS}
-          onActiveFilterChange={(value) => {
-            setFilters((current) => ({ ...current, activeOnly: value }));
-            syncQuery({ active: value === "true" ? null : value });
-          }}
+          onActiveFilterChange={handleActiveFilterChange}
           onClearAll={clearAllFilters}
-          onDoctorFilterChange={(value) => {
-            setFilters((current) => ({ ...current, doctorId: value }));
-            syncQuery({ doctor: value || null });
-          }}
+          onDoctorFilterChange={handleDoctorFilterChange}
           onFiltersChange={setFilterPredicates}
           onFrozenColumnsChange={setFrozenColumns}
           onHiddenColumnsChange={setHiddenColumns}
-          onInsuranceFilterChange={(value) => {
-            setFilters((current) => ({ ...current, insuranceProvider: value }));
-          }}
-          onProviderFilterChange={(value) => {
-            setFilters((current) => ({ ...current, providerId: value, doctorId: "" }));
-            syncQuery({ provider: value || null, doctor: null });
-          }}
-          onSearchChange={(value) => {
-            setFilters((current) => ({ ...current, search: value }));
-            syncQuery({ q: value.trim() ? value : null });
-          }}
-          onSearchEscape={(input) => {
-            setFilters((current) => ({ ...current, search: "" }));
-            syncQuery({ q: null });
-            input.blur();
-          }}
+          onInsuranceFilterChange={handleInsuranceFilterChange}
+          onProviderFilterChange={handleProviderFilterChange}
+          onSearchChange={handleSearchChange}
+          onSearchEscape={handleSearchEscape}
           onShortcutsOpen={openShortcutsDialog}
           onSortChange={setSortStack}
           providers={providers}
@@ -541,56 +637,33 @@ function PatientsPageContent() {
           </div>
         ) : null}
 
-        <PatientsTableSurface
-          columns={columns}
-          renderRowDetail={renderPatientRowDetail}
-          density={density}
-          detailOpen={detailOpen}
-          detailPaneProps={{
-            open: detailOpen,
-            detail,
-            detailBusy,
-            detailError,
-            dictionary: tr,
-            detailControls: {
-              canCreateEdit: permissions.canCreateEdit,
-              canViewAssignments: permissions.canViewAssignments,
-              canManageAssignments: permissions.canManageAssignments,
-              hideWorkspaceActions: viewMode === "split",
-            },
-            assignments,
-            assignableStaff,
-            selectedAssignee,
-            assignmentBusy,
-            assignmentError,
-            onAssigneeChange: setSelectedAssignee,
-            onAssign: handleAssignPatient,
-            onOpenChange: handleDetailOpenChange,
-            onRefresh: handleDetailSaved,
-            onOpenOrders: () => detail ? staffGo(`/orders?patient=${detail.id}`) : undefined,
-            onOpenAppointments: () => detail ? staffGo(`/appointments?patient=${detail.id}`) : undefined,
-            onOpenContracts: () => detail ? staffGo(`/contracts?patient=${detail.id}`) : undefined,
-            onOpenDocuments: () => detail ? staffGo(`/documents?patient=${detail.id}`) : undefined,
-          }}
-          emptyLabel={t.patients_no_match}
-          filteredCount={displayedPatients.length}
-          frozenColumns={frozenColumns}
-          hiddenColumns={hiddenColumns}
-          lang={lang}
-          loading={listBusy && patients.length === 0}
-          maxFrozenColumns={MAX_PATIENT_FROZEN_COLUMNS}
-          onCloseDetail={() => handleDetailOpenChange(false)}
-          onOpenPatient={handleOpenPatient}
-          onFrozenColumnsChange={setFrozenColumns}
-          onSortChange={setSortStack}
-          rows={pagedPatients}
-          selectedId={selectedId}
-          sortStack={sortStack}
-          t={tr}
-          totalCount={patients.length}
-          tr={tr}
-          viewMode={viewMode}
-        />
+        <PatientRowExpandedIdsContext.Provider value={expandedPatientIds}>
+          <PatientsTableSurface
+            columns={columns}
+            renderRowDetail={renderPatientRowDetail}
+            density={density}
+            detailOpen={detailOpen}
+            detailPaneConfig={detailPaneConfig}
+            emptyLabel={t.patients_no_match}
+            filteredCount={displayedPatients.length}
+            frozenColumns={frozenColumns}
+            hiddenColumns={hiddenColumns}
+            lang={lang}
+            loading={listBusy && patients.length === 0}
+            maxFrozenColumns={MAX_PATIENT_FROZEN_COLUMNS}
+            onCloseDetail={handleCloseDetail}
+            onOpenPatient={handleOpenPatient}
+            onFrozenColumnsChange={setFrozenColumns}
+            onSortChange={setSortStack}
+            rows={pagedPatients}
+            selectedId={selectedId}
+            sortStack={sortStack}
+            t={tr}
+            totalCount={patients.length}
+            tr={tr}
+            viewMode={viewMode}
+          />
+        </PatientRowExpandedIdsContext.Provider>
         </div>
       </div>
 
@@ -600,7 +673,7 @@ function PatientsPageContent() {
         dictionary={tr}
         helpOpen={helpOpen}
         onCreateOpenChange={handleCreateOpenChange}
-        onHelpClose={() => setHelpOpen(false)}
+        onHelpClose={handleHelpClose}
         onPatientCreated={handlePatientCreated}
       />
     </>

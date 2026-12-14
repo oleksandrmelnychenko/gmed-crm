@@ -50,9 +50,6 @@ export interface PatientInvoicesState {
   detailActionError: string;
   uploadOpen: boolean;
   uploadBusy: boolean;
-  uploadError: string;
-  uploadNote: string;
-  uploadFile: File | null;
 }
 
 export type PatientInvoicesAction =
@@ -78,9 +75,6 @@ export const INITIAL_PATIENT_INVOICES_STATE: PatientInvoicesState = {
   detailActionError: "",
   uploadOpen: false,
   uploadBusy: false,
-  uploadError: "",
-  uploadNote: "",
-  uploadFile: null,
 };
 
 export function patientInvoicesReducer(

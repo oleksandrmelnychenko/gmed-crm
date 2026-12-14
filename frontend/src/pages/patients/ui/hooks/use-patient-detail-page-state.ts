@@ -1,10 +1,12 @@
 import {
+  startTransition,
   useCallback,
   useEffect,
   useReducer,
+  useState,
   type SetStateAction,
 } from "react";
-import type { SetURLSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 
 import {
   normalizePatientDetailTab,
@@ -42,22 +44,85 @@ type PatientDetailTabCapabilities = {
 
 type UsePatientDetailPageStateParams = {
   id: string | undefined;
-  searchParams: URLSearchParams;
-  setSearchParams: SetURLSearchParams;
   capabilities: PatientDetailTabCapabilities;
 };
 
 export function usePatientDetailPageState({
   id,
-  searchParams,
-  setSearchParams,
   capabilities,
 }: UsePatientDetailPageStateParams) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [pageState, dispatchPageState] = useReducer(
     patientDetailPageReducer,
     searchParams,
     createInitialPatientDetailPageState,
   );
+  const [tabActionErrorState, setTabActionErrorState] = useState<{
+    tab: string;
+    message: string;
+  }>({ tab: "", message: "" });
+  const [timelineSearchDraft, setTimelineSearchDraft] = useState<{
+    urlSearch: string;
+    raw: string;
+  }>({ urlSearch: "", raw: "" });
+
+  const {
+    canViewOperationalSurface,
+    canViewCareHistory,
+    canViewAppointments,
+    canViewAssignments,
+    canViewClinical,
+    canUseMedicationAi,
+    canViewDocuments,
+    canViewContracts,
+    canViewInvoices,
+    canViewFinance,
+  } = capabilities;
+
+  const requestedTab = searchParams.get("tab");
+  const activeTab = normalizePatientDetailTab(requestedTab, {
+    canViewOperationalSurface,
+    canViewCareHistory,
+    canViewAppointments,
+    canViewAssignments,
+    canViewClinical,
+    canUseMedicationAi,
+    canViewDocuments,
+    canViewContracts,
+    canViewInvoices,
+    canViewFinance,
+  });
+
+  const needsTabUrlNormalization = (requestedTab ?? "profile") !== activeTab;
+
+  useEffect(() => {
+    if (!needsTabUrlNormalization) return;
+    setSearchParams(
+      (previous) => {
+        const nextParams = new URLSearchParams(previous);
+        if (activeTab === "profile") {
+          nextParams.delete("tab");
+        } else {
+          nextParams.set("tab", activeTab);
+        }
+        return nextParams.toString() === previous.toString() ? previous : nextParams;
+      },
+      { replace: true },
+    );
+  }, [activeTab, needsTabUrlNormalization, setSearchParams]);
+
+  const urlTimelineEntityFilter = normalizeTimelineQueryValue(searchParams.get("entity_type"));
+  const urlTimelineCategoryFilter = normalizeTimelineQueryValue(searchParams.get("category"));
+  const urlTimelineSourceFilter = normalizeTimelineQueryValue(searchParams.get("source"));
+  const urlTimelineRangeFilter = normalizeTimelineRangeFilterValue(searchParams.get("range"));
+  const urlTimelineSearch = normalizeTimelineSearchValue(searchParams.get("search"));
+  const urlTimelineOffset = normalizeTimelineOffsetValue(searchParams.get("offset"));
+  const timelineSearch =
+    timelineSearchDraft.urlSearch === urlTimelineSearch
+      ? timelineSearchDraft.raw
+      : urlTimelineSearch;
+  const tabActionError =
+    tabActionErrorState.tab === activeTab ? tabActionErrorState.message : "";
 
   const setActionErrorState = useCallback(
     (value: SetStateAction<PatientDetailPageState["actionErrorState"]>) =>
@@ -74,11 +139,6 @@ export function usePatientDetailPageState({
       dispatchPageState(createPatientDetailPageFieldPatch("assignBusy", value)),
     [],
   );
-  const setActiveTab = useCallback(
-    (value: SetStateAction<string>) =>
-      dispatchPageState(createPatientDetailPageFieldPatch("activeTab", value)),
-    [],
-  );
   const setVersion = useCallback(
     (value: SetStateAction<number>) =>
       dispatchPageState(createPatientDetailPageFieldPatch("version", value)),
@@ -90,9 +150,15 @@ export function usePatientDetailPageState({
     [],
   );
   const setTabActionError = useCallback(
-    (value: SetStateAction<string>) =>
-      dispatchPageState(createPatientDetailPageFieldPatch("tabActionError", value)),
-    [],
+    (value: SetStateAction<string>) => {
+      setTabActionErrorState((current) => {
+        const currentMessage = current.tab === activeTab ? current.message : "";
+        const nextMessage = typeof value === "function" ? value(currentMessage) : value;
+        if (current.tab === activeTab && current.message === nextMessage) return current;
+        return { tab: activeTab, message: nextMessage };
+      });
+    },
+    [activeTab],
   );
   const setProfileEditorOpen = useCallback(
     (value: SetStateAction<boolean>) =>
@@ -209,35 +275,80 @@ export function usePatientDetailPageState({
       dispatchPageState(createPatientDetailPageFieldPatch("documentCategoryFilter", value)),
     [],
   );
+
+  const updateTimelineParam = useCallback(
+    (key: string, nextValue: string, resetOffset: boolean) => {
+      startTransition(() => {
+        setSearchParams(
+          (previous) => {
+            const nextParams = new URLSearchParams(previous);
+            if (!nextValue || nextValue === "all") {
+              nextParams.delete(key);
+            } else {
+              nextParams.set(key, nextValue);
+            }
+            if (resetOffset) {
+              nextParams.delete("offset");
+            }
+            return nextParams.toString() === previous.toString() ? previous : nextParams;
+          },
+          { replace: true },
+        );
+      });
+    },
+    [setSearchParams],
+  );
+
   const setTimelineEntityFilter = useCallback(
-    (value: SetStateAction<string>) =>
-      dispatchPageState(createPatientDetailPageFieldPatch("timelineEntityFilter", value)),
-    [],
+    (value: string) => updateTimelineParam("entity_type", value, true),
+    [updateTimelineParam],
   );
   const setTimelineCategoryFilter = useCallback(
-    (value: SetStateAction<string>) =>
-      dispatchPageState(createPatientDetailPageFieldPatch("timelineCategoryFilter", value)),
-    [],
+    (value: string) => updateTimelineParam("category", value, true),
+    [updateTimelineParam],
   );
   const setTimelineSourceFilter = useCallback(
-    (value: SetStateAction<string>) =>
-      dispatchPageState(createPatientDetailPageFieldPatch("timelineSourceFilter", value)),
-    [],
+    (value: string) => updateTimelineParam("source", value, true),
+    [updateTimelineParam],
   );
   const setTimelineRangeFilter = useCallback(
-    (value: SetStateAction<PatientTimelineRangeFilter>) =>
-      dispatchPageState(createPatientDetailPageFieldPatch("timelineRangeFilter", value)),
-    [],
+    (value: PatientTimelineRangeFilter) => updateTimelineParam("range", value, true),
+    [updateTimelineParam],
   );
   const setTimelineSearch = useCallback(
-    (value: SetStateAction<string>) =>
-      dispatchPageState(createPatientDetailPageFieldPatch("timelineSearch", value)),
-    [],
+    (value: string) => {
+      const trimmed = value.trim();
+      setTimelineSearchDraft({ urlSearch: trimmed, raw: value });
+      startTransition(() => {
+        setSearchParams(
+          (previous) => {
+            const nextParams = new URLSearchParams(previous);
+            if (!trimmed) nextParams.delete("search");
+            else nextParams.set("search", trimmed);
+            nextParams.delete("offset");
+            return nextParams.toString() === previous.toString() ? previous : nextParams;
+          },
+          { replace: true },
+        );
+      });
+    },
+    [setSearchParams],
   );
   const setTimelineOffset = useCallback(
-    (value: SetStateAction<number>) =>
-      dispatchPageState(createPatientDetailPageFieldPatch("timelineOffset", value)),
-    [],
+    (value: number) => {
+      startTransition(() => {
+        setSearchParams(
+          (previous) => {
+            const nextParams = new URLSearchParams(previous);
+            if (value <= 0) nextParams.delete("offset");
+            else nextParams.set("offset", String(Math.floor(value)));
+            return nextParams.toString() === previous.toString() ? previous : nextParams;
+          },
+          { replace: true },
+        );
+      });
+    },
+    [setSearchParams],
   );
 
   const reload = useCallback(() => {
@@ -248,214 +359,65 @@ export function usePatientDetailPageState({
     setTabVersion((v) => v + 1);
   }, [id, setActionErrorState, setTabVersion, setVersion]);
 
-  const applyActiveTab = useCallback(
-    (nextTab: string) => {
-      setActiveTab(nextTab);
-      setTabActionError("");
-    },
-    [setActiveTab, setTabActionError],
-  );
-
   const handleTabChange = useCallback(
     (nextTab: string) => {
-      applyActiveTab(nextTab);
-      const nextParams = new URLSearchParams(searchParams);
-      if (nextTab === "profile") {
-        nextParams.delete("tab");
-      } else {
-        nextParams.set("tab", nextTab);
-      }
-      setSearchParams(nextParams, { replace: true });
+      setTabActionErrorState({ tab: nextTab, message: "" });
+      startTransition(() => {
+        setSearchParams(
+          (previous) => {
+            const nextParams = new URLSearchParams(previous);
+            if (nextTab === "profile") {
+              nextParams.delete("tab");
+            } else {
+              nextParams.set("tab", nextTab);
+            }
+            return nextParams.toString() === previous.toString() ? previous : nextParams;
+          },
+          { replace: true },
+        );
+      });
     },
-    [applyActiveTab, searchParams, setSearchParams],
+    [setSearchParams],
   );
-
-  const isTimelineTabActive = pageState.activeTab === "timeline";
-  const {
-    timelineEntityFilter,
-    timelineCategoryFilter,
-    timelineSourceFilter,
-    timelineRangeFilter,
-    timelineSearch,
-    timelineOffset,
-  } = pageState;
-
-  const applyTimelineFiltersFromQuery = useCallback(
-    ({
-      category,
-      entity,
-      offset,
-      range,
-      search,
-      source,
-    }: {
-      category: string;
-      entity: string;
-      offset: number;
-      range: PatientTimelineRangeFilter;
-      search: string;
-      source: string;
-    }) => {
-      if (timelineEntityFilter !== entity) setTimelineEntityFilter(entity);
-      if (timelineCategoryFilter !== category) setTimelineCategoryFilter(category);
-      if (timelineSourceFilter !== source) setTimelineSourceFilter(source);
-      if (timelineRangeFilter !== range) setTimelineRangeFilter(range);
-      if (timelineSearch !== search) setTimelineSearch(search);
-      if (timelineOffset !== offset) setTimelineOffset(offset);
-    },
-    [
-      setTimelineCategoryFilter,
-      setTimelineEntityFilter,
-      setTimelineOffset,
-      setTimelineRangeFilter,
-      setTimelineSearch,
-      setTimelineSourceFilter,
-      timelineCategoryFilter,
-      timelineEntityFilter,
-      timelineOffset,
-      timelineRangeFilter,
-      timelineSearch,
-      timelineSourceFilter,
-    ],
-  );
-
-  useEffect(() => {
-    if (!isTimelineTabActive) return;
-    const nextEntityFilter = normalizeTimelineQueryValue(searchParams.get("entity_type"));
-    const nextCategoryFilter = normalizeTimelineQueryValue(searchParams.get("category"));
-    const nextSourceFilter = normalizeTimelineQueryValue(searchParams.get("source"));
-    const nextRangeFilter = normalizeTimelineRangeFilterValue(searchParams.get("range"));
-    const nextSearch = normalizeTimelineSearchValue(searchParams.get("search"));
-    const nextOffset = normalizeTimelineOffsetValue(searchParams.get("offset"));
-
-    applyTimelineFiltersFromQuery({
-      category: nextCategoryFilter,
-      entity: nextEntityFilter,
-      offset: nextOffset,
-      range: nextRangeFilter,
-      search: nextSearch,
-      source: nextSourceFilter,
-    });
-  }, [applyTimelineFiltersFromQuery, isTimelineTabActive, searchParams]);
-
-  useEffect(() => {
-    if (!isTimelineTabActive) return;
-    const nextParams = new URLSearchParams(searchParams);
-
-    if (timelineEntityFilter === "all") nextParams.delete("entity_type");
-    else nextParams.set("entity_type", timelineEntityFilter);
-
-    if (timelineCategoryFilter === "all") nextParams.delete("category");
-    else nextParams.set("category", timelineCategoryFilter);
-
-    if (timelineSourceFilter === "all") nextParams.delete("source");
-    else nextParams.set("source", timelineSourceFilter);
-
-    if (timelineRangeFilter === "all") nextParams.delete("range");
-    else nextParams.set("range", timelineRangeFilter);
-
-    if (!timelineSearch.trim()) nextParams.delete("search");
-    else nextParams.set("search", timelineSearch.trim());
-
-    if (timelineOffset <= 0) nextParams.delete("offset");
-    else nextParams.set("offset", String(timelineOffset));
-
-    if (nextParams.toString() !== searchParams.toString()) {
-      setSearchParams(nextParams, { replace: true });
-    }
-  }, [
-    isTimelineTabActive,
-    searchParams,
-    setSearchParams,
-    timelineCategoryFilter,
-    timelineEntityFilter,
-    timelineOffset,
-    timelineRangeFilter,
-    timelineSearch,
-    timelineSourceFilter,
-  ]);
-
-  const {
-    canViewOperationalSurface,
-    canViewCareHistory,
-    canViewAppointments,
-    canViewAssignments,
-    canViewClinical,
-    canUseMedicationAi,
-    canViewDocuments,
-    canViewContracts,
-    canViewInvoices,
-    canViewFinance,
-  } = capabilities;
-
-  useEffect(() => {
-    const requestedTab = searchParams.get("tab");
-    const normalizedTab = normalizePatientDetailTab(requestedTab, {
-      canViewOperationalSurface,
-      canViewCareHistory,
-      canViewAppointments,
-      canViewAssignments,
-      canViewClinical,
-      canUseMedicationAi,
-      canViewDocuments,
-      canViewContracts,
-      canViewInvoices,
-      canViewFinance,
-    });
-
-    if (pageState.activeTab !== normalizedTab) {
-      applyActiveTab(normalizedTab);
-    }
-
-    if ((requestedTab ?? "profile") !== normalizedTab) {
-      const nextParams = new URLSearchParams(searchParams);
-      if (normalizedTab === "profile") {
-        nextParams.delete("tab");
-      } else {
-        nextParams.set("tab", normalizedTab);
-      }
-      setSearchParams(nextParams, { replace: true });
-    }
-  }, [
-    applyActiveTab,
-    canUseMedicationAi,
-    canViewAppointments,
-    canViewAssignments,
-    canViewCareHistory,
-    canViewClinical,
-    canViewContracts,
-    canViewDocuments,
-    canViewFinance,
-    canViewInvoices,
-    canViewOperationalSurface,
-    pageState.activeTab,
-    searchParams,
-    setSearchParams,
-  ]);
 
   const handleResetDocumentFilters = useCallback(() => {
-    setDocumentStatusFilter("all");
-    setDocumentCategoryFilter("all");
-  }, [setDocumentCategoryFilter, setDocumentStatusFilter]);
+    dispatchPageState({
+      documentStatusFilter: "all",
+      documentCategoryFilter: "all",
+    });
+  }, []);
 
   const handleResetTimelineFilters = useCallback(() => {
-    setTimelineEntityFilter("all");
-    setTimelineCategoryFilter("all");
-    setTimelineSourceFilter("all");
-    setTimelineRangeFilter("all");
-    setTimelineSearch("");
-    setTimelineOffset(0);
-  }, [
-    setTimelineCategoryFilter,
-    setTimelineEntityFilter,
-    setTimelineOffset,
-    setTimelineRangeFilter,
-    setTimelineSearch,
-    setTimelineSourceFilter,
-  ]);
+    setTimelineSearchDraft({ urlSearch: "", raw: "" });
+    startTransition(() => {
+      setSearchParams(
+        (previous) => {
+          const nextParams = new URLSearchParams(previous);
+          nextParams.delete("entity_type");
+          nextParams.delete("category");
+          nextParams.delete("source");
+          nextParams.delete("range");
+          nextParams.delete("search");
+          nextParams.delete("offset");
+          return nextParams.toString() === previous.toString() ? previous : nextParams;
+        },
+        { replace: true },
+      );
+    });
+  }, [setSearchParams]);
 
   return {
-    pageState,
+    pageState: {
+      ...pageState,
+      activeTab,
+      tabActionError,
+      timelineEntityFilter: urlTimelineEntityFilter,
+      timelineCategoryFilter: urlTimelineCategoryFilter,
+      timelineSourceFilter: urlTimelineSourceFilter,
+      timelineRangeFilter: urlTimelineRangeFilter,
+      timelineSearch,
+      timelineOffset: urlTimelineOffset,
+    },
     setActionErrorState,
     setSelectedAssignee,
     setAssignBusy,

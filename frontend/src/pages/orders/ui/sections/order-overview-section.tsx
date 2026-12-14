@@ -1,4 +1,4 @@
-import { useMemo, type Dispatch, type SetStateAction } from "react";
+import { Suspense, lazy, useMemo, type Dispatch, type SetStateAction } from "react";
 import {
   ChevronRight,
   ClipboardList,
@@ -50,12 +50,30 @@ import { OrderNextStepsCard } from "../order-next-steps-card";
 import { OrderPeriodCard } from "../order-period-card";
 import { OrderPrepaymentCard } from "../order-prepayment-card";
 import { OrderReadinessGatesCard } from "../order-readiness-gates-card";
-import { OrderResignAction } from "../order-resign-action";
 import { OrderSubscriptionCard } from "../order-subscription-card";
 import {
   OrderFinancialMetric,
   SectionCard,
 } from "../shared/orders-primitives";
+
+const LazyOrderResignAction = lazy(() =>
+  import("../order-resign-action").then((module) => ({
+    default: module.OrderResignAction,
+  })),
+);
+
+function buildKeyedOccurrences<T>(
+  items: readonly T[],
+  keyOf: (item: T) => string,
+): Array<{ key: string; item: T; position: number }> {
+  const counts = new Map<string, number>();
+  return items.map((item, position) => {
+    const base = keyOf(item);
+    const seen = (counts.get(base) ?? 0) + 1;
+    counts.set(base, seen);
+    return { key: `${base}\u0000${seen}`, item, position };
+  });
+}
 
 export type OrderOverviewSectionProps = {
   orderDetail: OrderDetail;
@@ -147,6 +165,27 @@ export function OrderOverviewSection({
     () => summarizeOrderNeeds(orderDetail.needs_description),
     [orderDetail.needs_description],
   );
+  const keyedServices = useMemo(
+    () =>
+      buildKeyedOccurrences(
+        orderNeedSummary.services,
+        (service) => `${service.name}\u0000${service.note ?? ""}`,
+      ),
+    [orderNeedSummary.services],
+  );
+  const keyedAdditionalNotes = useMemo(
+    () => buildKeyedOccurrences(orderNeedSummary.additionalNotes, (note) => note),
+    [orderNeedSummary.additionalNotes],
+  );
+  const notYetBilledGross = useMemo(() => {
+    if (!orderEconomics) return 0;
+    return orderNotYetBilledGross(
+      orderDetail.total_estimated,
+      orderEconomics.actual.billed_to_patient_gross,
+      orderEconomics.actual.final_invoice_issued,
+      billedOutsideOrderTotalGross(orderEconomics.services),
+    );
+  }, [orderDetail.total_estimated, orderEconomics]);
 
   return (
     <>
@@ -209,11 +248,11 @@ export function OrderOverviewSection({
         >
           {orderNeedSummary.primaryNeed || tx.common_not_set}
         </OrderKeyValueRow>
-        {orderNeedSummary.services.map((service, index) => (
+        {keyedServices.map(({ key, item: service, position }) => (
           <OrderKeyValueRow
-            key={`${service.name}-${index}`}
+            key={key}
             label={
-              index === 0
+              position === 0
                 ? lang === "de"
                   ? "Gewünschte Leistungen"
                   : "Запрошенные услуги"
@@ -222,7 +261,7 @@ export function OrderOverviewSection({
           >
             <span className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-1">
               <span className="pt-px font-mono text-[11px] text-muted-foreground">
-                {index + 1}
+                {position + 1}
               </span>
               <span className="min-w-0">
                 <span className="block">
@@ -245,11 +284,11 @@ export function OrderOverviewSection({
             {fact.value}
           </OrderKeyValueRow>
         ))}
-        {orderNeedSummary.additionalNotes.map((note, index) => (
+        {keyedAdditionalNotes.map(({ key, item: note, position }) => (
           <OrderKeyValueRow
-            key={`${note}-${index}`}
+            key={key}
             label={
-              index === 0 ? (lang === "de" ? "Hinweise" : "Примечания") : ""
+              position === 0 ? (lang === "de" ? "Hinweise" : "Примечания") : ""
             }
           >
             <span className="whitespace-pre-line font-normal">{note}</span>
@@ -298,12 +337,14 @@ export function OrderOverviewSection({
                 {note.text}
               </p>
               {note.tone === "warning" ? (
-                <OrderResignAction
-                  orderId={orderDetail.id}
-                  patientId={orderDetail.patient_id}
-                  leadId={orderDetail.source_lead_id}
-                  lang={lang}
-                />
+                <Suspense fallback={null}>
+                  <LazyOrderResignAction
+                    orderId={orderDetail.id}
+                    patientId={orderDetail.patient_id}
+                    leadId={orderDetail.source_lead_id}
+                    lang={lang}
+                  />
+                </Suspense>
               ) : null}
             </div>
           ) : null;
@@ -471,12 +512,7 @@ export function OrderOverviewSection({
                 )}
               />
             </dl>
-            {orderNotYetBilledGross(
-              orderDetail.total_estimated,
-              orderEconomics.actual.billed_to_patient_gross,
-              orderEconomics.actual.final_invoice_issued,
-              billedOutsideOrderTotalGross(orderEconomics.services),
-            ) > 0 ? (
+            {notYetBilledGross > 0 ? (
               <StatusChip
                 tone="warning"
                 className="w-fit whitespace-normal"
@@ -488,15 +524,7 @@ export function OrderOverviewSection({
                     ? "Noch nicht in Rechnung gestellt:"
                     : "Ещё не выставлено счётом:"}{" "}
                   <span className="money">
-                    {formatMoney(
-                      orderNotYetBilledGross(
-                        orderDetail.total_estimated,
-                        orderEconomics.actual.billed_to_patient_gross,
-                        orderEconomics.actual.final_invoice_issued,
-                        billedOutsideOrderTotalGross(orderEconomics.services),
-                      ),
-                      orderEconomics.currency,
-                    )}
+                    {formatMoney(notYetBilledGross, orderEconomics.currency)}
                   </span>
                 </span>
               </StatusChip>

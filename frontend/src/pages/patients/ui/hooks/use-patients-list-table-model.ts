@@ -4,8 +4,14 @@ import { applyFilters } from "@/components/data-table/filter-logic";
 import { buildSearchIndex, searchWithIndex } from "@/components/data-table/search";
 import { applySort } from "@/components/data-table/sort-logic";
 import type { ColumnDef, FilterPredicate, SortStack } from "@/components/data-table/types";
+import { useLang } from "@/lib/i18n";
 
-import { type PatientRowExpansion, usePatientColumnLabels } from "../patients-columns";
+import {
+  derivePatientDynamicOptions,
+  getPatientColumnAccessors,
+  type PatientRowExpansion,
+  usePatientColumnLabels,
+} from "../patients-columns";
 import type { PatientSummary } from "../../model/list-model";
 
 type UsePatientsListTableModelArgs = {
@@ -19,13 +25,6 @@ type UsePatientsListTableModelArgs = {
   tr: Record<string, string>;
 };
 
-type PatientsMetrics = {
-  active: number;
-  privateCount: number;
-  selfPay: number;
-  total: number;
-};
-
 export function usePatientsListTableModel({
   canViewFinancialBalance,
   deferredSearch,
@@ -36,23 +35,23 @@ export function usePatientsListTableModel({
   sortStack,
   tr,
 }: UsePatientsListTableModelArgs) {
+  const { lang } = useLang();
   const { buildPatientColumns } = usePatientColumnLabels();
-  const metrics = useMemo<PatientsMetrics>(() => {
-    return patients.reduce(
-      (acc, patient) => {
-        acc.total += 1;
-        if (patient.is_active) acc.active += 1;
-        if (patient.insurance_type === "private") acc.privateCount += 1;
-        if (patient.insurance_type === "self_pay") acc.selfPay += 1;
-        return acc;
-      },
-      { total: 0, active: 0, privateCount: 0, selfPay: 0 },
-    );
-  }, [patients]);
+
+  const dynamicOptions = useMemo(
+    () => derivePatientDynamicOptions(patients, lang),
+    [lang, patients],
+  );
 
   const baseColumns = useMemo(
-    () => buildPatientColumns(tr, patients, { showBalance: canViewFinancialBalance, expansion }),
-    [canViewFinancialBalance, expansion, tr, patients],
+    () =>
+      buildPatientColumns(tr, patients, {
+        showBalance: canViewFinancialBalance,
+        expansion,
+        dynamicOptions,
+        lang,
+      }),
+    [buildPatientColumns, canViewFinancialBalance, dynamicOptions, expansion, lang, patients, tr],
   );
 
   const columns = useMemo(() => {
@@ -68,44 +67,39 @@ export function usePatientsListTableModel({
     });
   }, [baseColumns, frozenColumns]);
 
-  const accessors = useMemo(() => {
-    const map: Record<string, ColumnDef<PatientSummary>["accessor"]> = {};
-    for (const column of columns) {
-      map[column.id] = column.accessor;
-    }
-    return map;
-  }, [columns]);
+  const { accessors, sortAccessors, searchAccessors } = useMemo(
+    () => getPatientColumnAccessors(canViewFinancialBalance, lang),
+    [canViewFinancialBalance, lang],
+  );
 
-  const sortAccessors = useMemo(() => {
-    const map: Record<string, ColumnDef<PatientSummary>["accessor"]> = {};
-    for (const column of columns) {
-      map[column.id] = column.sortAccessor ?? column.accessor;
-    }
-    return map;
-  }, [columns]);
+  const filteredPatients = useMemo(
+    () =>
+      filterPredicates.length > 0
+        ? applyFilters(patients, filterPredicates, { accessors })
+        : patients,
+    [accessors, filterPredicates, patients],
+  );
 
-  const searchAccessors = useMemo(() => {
-    const searchableAccessors: Array<ColumnDef<PatientSummary>["accessor"]> = [];
-    for (const column of columns) {
-      if (column.searchable) {
-        searchableAccessors.push(column.accessor);
-      }
-    }
-    return searchableAccessors;
-  }, [columns]);
+  const trimmedSearch = deferredSearch.trim();
+  const hasSearch = trimmedSearch.length > 0;
 
-  const sortedAndFilteredPatients = useMemo(() => {
-    const filtered = applyFilters(patients, filterPredicates, { accessors });
-    const searched = deferredSearch.trim()
-      ? searchWithIndex(buildSearchIndex(filtered, { fields: searchAccessors }), deferredSearch)
-      : filtered;
+  const searchIndex = useMemo(
+    () => (hasSearch ? buildSearchIndex(filteredPatients, { fields: searchAccessors }) : null),
+    [filteredPatients, hasSearch, searchAccessors],
+  );
 
-    return applySort(searched, sortStack, { accessors: sortAccessors });
-  }, [accessors, deferredSearch, filterPredicates, patients, searchAccessors, sortAccessors, sortStack]);
+  const searchedPatients = useMemo(
+    () => (searchIndex ? searchWithIndex(searchIndex, trimmedSearch) : filteredPatients),
+    [filteredPatients, searchIndex, trimmedSearch],
+  );
+
+  const sortedAndFilteredPatients = useMemo(
+    () => applySort(searchedPatients, sortStack, { accessors: sortAccessors }),
+    [searchedPatients, sortAccessors, sortStack],
+  );
 
   return {
     columns,
-    metrics,
     sortedAndFilteredPatients,
   };
 }

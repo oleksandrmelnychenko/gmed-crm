@@ -18,14 +18,12 @@ import { useAppointmentErrorMessages } from "@/pages/appointments/model/error-me
 import { updateDocument, uploadDocument } from "@/pages/documents/data/document-api";
 
 import {
-  documentsOf,
+  buildNextVisitById,
   hoursLabel,
+  indexAfterVisitDocuments,
+  indexAfterVisitInvoices,
   interpreterState,
-  invoicesOf,
   missingAfterVisit,
-  nextVisitAfter,
-  unsortedDocuments,
-  unsortedInvoices,
   visitsToCollect,
   type AfterVisitDocument,
   type InterpreterState,
@@ -166,8 +164,13 @@ export function portalBadgeMeta(
   return null;
 }
 
+const FILE_EXT_RE = /\.[^.]+$/;
+const WHITESPACE_RE = /\s+/g;
+const EMPTY_AFTER_VISIT_DOCUMENTS: AfterVisitDocumentWithPortal[] = [];
+const EMPTY_VISIT_INVOICES: VisitInvoice[] = [];
+
 function fileBaseName(name: string) {
-  return name.replace(/\.[^.]+$/, "");
+  return name.replace(FILE_EXT_RE, "");
 }
 
 export function OrderAfterVisits({
@@ -188,7 +191,15 @@ export function OrderAfterVisits({
   const { appointmentActionErrorMessage } = useAppointmentErrorMessages();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [localNonce, setLocalNonce] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const loadKey = `${orderId}:${reloadNonce}:${localNonce}`;
+  const [loadErrorState, setLoadErrorState] = useState<{ key: string; message: string } | null>(null);
+  const [actionErrorState, setActionErrorState] = useState<{
+    orderId: string;
+    message: string;
+  } | null>(null);
+  const error =
+    (actionErrorState?.orderId === orderId ? actionErrorState.message : null) ??
+    (loadErrorState?.key === loadKey ? loadErrorState.message : null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [scope, setScope] = useState<"all" | "collect">("all");
   const fileInput = useRef<HTMLInputElement | null>(null);
@@ -196,16 +207,20 @@ export function OrderAfterVisits({
 
   useEffect(() => {
     let cancelled = false;
-    setError(null);
+    const controller = new AbortController();
     Promise.all([
-      apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`),
-      apiFetch<AfterVisitDocumentWithPortal[]>(`/documents?order_id=${orderId}`).catch(() => []),
-      apiFetch<{ items: VisitInvoice[] }>(`/orders/${orderId}/visit-invoices`)
+      apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`, { signal: controller.signal }),
+      apiFetch<AfterVisitDocumentWithPortal[]>(`/documents?order_id=${orderId}`, {
+        signal: controller.signal,
+      }).catch(() => []),
+      apiFetch<{ items: VisitInvoice[] }>(`/orders/${orderId}/visit-invoices`, {
+        signal: controller.signal,
+      })
         .then((result) => (Array.isArray(result?.items) ? result.items : []))
         .catch(() => []),
     ])
       .then(([pipeline, documents, invoices]) => {
-        if (cancelled) return;
+        if (cancelled || controller.signal.aborted) return;
         setLoaded({
           orderId,
           appointments: localizePipelineAppointments(pipeline).appointments,
@@ -214,12 +229,17 @@ export function OrderAfterVisits({
         });
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+        if (cancelled || controller.signal.aborted) return;
+        setLoadErrorState({
+          key: loadKey,
+          message: reason instanceof Error ? reason.message : String(reason),
+        });
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [orderId, reloadNonce, localNonce]);
+  }, [loadKey, orderId]);
 
   const current = loaded?.orderId === orderId ? loaded : null;
   const collectVisits = useMemo(
@@ -242,8 +262,20 @@ export function OrderAfterVisits({
       ? collectVisits
       : allActiveVisits
     : collectVisits;
-  const looseDocuments = current ? unsortedDocuments(current.documents) : [];
-  const looseInvoices = current ? unsortedInvoices(current.invoices) : [];
+  const docIndex = useMemo(
+    () => (current ? indexAfterVisitDocuments(current.documents) : null),
+    [current],
+  );
+  const invoiceIndex = useMemo(
+    () => (current ? indexAfterVisitInvoices(current.invoices) : null),
+    [current],
+  );
+  const looseDocuments = docIndex?.unsorted ?? EMPTY_AFTER_VISIT_DOCUMENTS;
+  const looseInvoices = invoiceIndex?.unsorted ?? EMPTY_VISIT_INVOICES;
+  const nextVisitById = useMemo(
+    () => (current ? buildNextVisitById(current.appointments) : new Map<string, OrderPipelineAppointment>()),
+    [current],
+  );
 
   if (!current) {
     return error ? <Banner tone="error">{error}</Banner> : null;
@@ -260,20 +292,21 @@ export function OrderAfterVisits({
   const run = (key: string, action: () => Promise<unknown>, fallbackError?: string) => {
     if (busyKey) return;
     setBusyKey(key);
-    setError(null);
+    setActionErrorState(null);
     action()
       .then(() => {
         setLocalNonce((value) => value + 1);
         onChanged?.();
       })
       .catch((reason: unknown) =>
-        setError(
-          fallbackError
+        setActionErrorState({
+          orderId,
+          message: fallbackError
             ? appointmentActionErrorMessage(reason, fallbackError)
             : reason instanceof Error
               ? reason.message
               : String(reason),
-        ),
+        }),
       )
       .finally(() => setBusyKey(null));
   };
@@ -294,19 +327,21 @@ export function OrderAfterVisits({
     uploadTarget.current = null;
     if (!files || files.length === 0 || !appointmentId) return;
     const chosen = [...files];
-    run(`upload:${appointmentId}`, async () => {
-      for (const file of chosen) {
-        const form = new FormData();
-        form.append("file", file);
-        form.append("patient_id", patientId);
-        form.append("order_id", orderId);
-        form.append("appointment_id", appointmentId);
-        form.append("auto_name", fileBaseName(file.name));
-        form.append("category", "medical");
-        form.append("is_medical", "true");
-        await uploadDocument(form);
-      }
-    });
+    run(`upload:${appointmentId}`, () =>
+      Promise.all(
+        chosen.map((file) => {
+          const form = new FormData();
+          form.append("file", file);
+          form.append("patient_id", patientId);
+          form.append("order_id", orderId);
+          form.append("appointment_id", appointmentId);
+          form.append("auto_name", fileBaseName(file.name));
+          form.append("category", "medical");
+          form.append("is_medical", "true");
+          return uploadDocument(form);
+        }),
+      ),
+    );
   };
   const linkInvoice = (invoice: VisitInvoice, appointmentId: string) =>
     run(`invoice:${invoice.id}`, () =>
@@ -320,7 +355,7 @@ export function OrderAfterVisits({
 
   const visitLabel = (visit: OrderPipelineAppointment) =>
     `${plannedDayLabel(visit.date, lang)} ${plannedTimeLabel(visit)} ${visit.doctor_name ?? visit.provider_name ?? visit.title}`.replace(
-      /\s+/g,
+      WHITESPACE_RE,
       " ",
     );
   const interpreterText = (state: InterpreterState) => {
@@ -412,14 +447,17 @@ export function OrderAfterVisits({
           </p>
         ) : null}
         {visits.map((visit) => {
-          const papers = documentsOf(current.documents, visit.id);
-          const invoices = invoicesOf(current.invoices, visit.id);
+          const papers = docIndex?.byAppointmentId.get(visit.id) ?? EMPTY_AFTER_VISIT_DOCUMENTS;
+          const invoices = invoiceIndex?.byAppointmentId.get(visit.id) ?? EMPTY_VISIT_INVOICES;
           const interpreter = interpreterState(visit, orderRequiresInterpreter);
           const missing = missingAfterVisit(papers, interpreter, visit.appointment_type);
-          const next = nextVisitAfter(visit, current.appointments);
-          const addable = current.invoices.filter(
-            (invoice) => invoice.status !== "cancelled" && !invoice.appointment_ids.includes(visit.id),
-          );
+          const next = nextVisitById.get(visit.id) ?? null;
+          const addable =
+            canEdit && invoiceIndex
+              ? invoiceIndex.active
+                  .filter(({ appointmentIdSet }) => !appointmentIdSet.has(visit.id))
+                  .map(({ invoice }) => invoice)
+              : EMPTY_VISIT_INVOICES;
           const interp = interpreterText(interpreter);
           const missingLabels = missing.map((item) =>
             item === "documents" ? tx("документы", "Dokumente") : tx("отчёт переводчика", "Dolmetscherbericht"),
@@ -433,7 +471,11 @@ export function OrderAfterVisits({
             visit.status !== "cancelled" &&
             !isAppointmentCompletionTooEarly(appointmentLastDay(visit));
           return (
-            <article key={visit.id} data-testid="order-after-visit-row" className="min-w-0 overflow-hidden rounded-lg border border-border">
+            <article
+              key={visit.id}
+              data-testid="order-after-visit-row"
+              className="min-w-0 overflow-hidden rounded-lg border border-border [content-visibility:auto] [contain-intrinsic-size:auto_220px]"
+            >
               <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-border/70 bg-muted/20 px-3 py-2.5">
                 <div className="min-w-0 flex-1 basis-64 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">

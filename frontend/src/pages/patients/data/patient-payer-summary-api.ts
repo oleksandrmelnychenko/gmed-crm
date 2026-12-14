@@ -2,7 +2,10 @@ import { apiFetch } from "@/lib/api";
 
 export function fetchPatientPayerSummary(
   patientId: string,
-  { forceFresh = true }: { forceFresh?: boolean } = {},
+  { forceFresh = true, signal }: { forceFresh?: boolean; signal?: AbortSignal } = {},
 ) {
-  return apiFetch<unknown>(`/patients/${patientId}/payer-summary`, { forceFresh });
+  return apiFetch<unknown>(
+    `/patients/${patientId}/payer-summary`,
+    signal ? { forceFresh, signal } : { forceFresh },
+  );
 }

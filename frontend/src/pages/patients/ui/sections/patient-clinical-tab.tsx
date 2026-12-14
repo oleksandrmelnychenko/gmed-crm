@@ -41,6 +41,7 @@ import {
 import { fetchProviders, fetchSpecializations } from "@/pages/providers/data/provider-api";
 import { specializationLabelForItem } from "@/pages/providers/model/specialization-labels";
 import type { ProviderSummary, SpecializationItem } from "@/pages/providers/model/types";
+import { runWithFinally } from "../../model/async-task";
 import type {
   PatientLabResult,
   PatientRiskScore,
@@ -59,7 +60,6 @@ import {
   patientSpecializationRecords,
 } from "./clinical-specialization-filter";
 import { DiagnosisTreeSection } from "./diagnosis-tree";
-import { MedicationBmpImportAction } from "./medication-bmp-import-sheet";
 import { MEDICATION_EDITOR_CLASS_NAME, MedicationEditorFields } from "./medication-editor-fields";
 import { PatientAllergySection } from "./patient-clinical-entry-sections";
 import { PatientSymptomsPainSections } from "./patient-symptoms-pain-sections";
@@ -82,6 +82,7 @@ import {
   type MedicationHoldDraft,
   type MedicationHoldEditor,
 } from "./clinical-tab/helpers";
+import { MedicationBmpImportAction } from "./clinical-tab/medication-bmp-import-trigger";
 import { MedicationHistoryTree } from "./clinical-tab/medication-history-tree";
 import { PatientExaminationsSection } from "./clinical-tab/patient-examinations-section";
 import { PatientLabHistorySection } from "./clinical-tab/patient-lab-history-section";
@@ -130,18 +131,7 @@ const LazyMedicationHoldDialog = lazy(async () => {
   return { default: mod.MedicationHoldDialog };
 });
 
-export function PatientClinicalTab({
-  patientId,
-  patientIdentity,
-  canManage,
-  canImportDocuments = false,
-  documentImportOpen,
-  onDocumentImportOpenChange,
-  initialDocumentImport = null,
-  onInitialDocumentImportConsumed,
-  embedded = false,
-  onOpenDocument,
-}: {
+export function PatientClinicalTab(props: {
   patientId: string;
   patientIdentity: {
     firstName?: string | null;
@@ -158,6 +148,18 @@ export function PatientClinicalTab({
   embedded?: boolean;
   onOpenDocument?: (documentId: string) => void;
 }) {
+  const {
+    patientId,
+    patientIdentity,
+    canManage,
+    documentImportOpen,
+    onDocumentImportOpenChange,
+    onInitialDocumentImportConsumed,
+    onOpenDocument,
+  } = props;
+  const canImportDocuments = Boolean(props.canImportDocuments);
+  const initialDocumentImport = props.initialDocumentImport ?? null;
+  const embedded = Boolean(props.embedded);
   const { lang } = useLang();
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
 
@@ -183,16 +185,23 @@ export function PatientClinicalTab({
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [allDoctors, setAllDoctors] = useState<AllDoctorOption[]>([]);
   const [specializations, setSpecializations] = useState<SpecializationItem[]>([]);
-  const [selectedSpecializationId, setSelectedSpecializationId] = useState<string | null>(null);
+  const [selectedSpecializationState, setSelectedSpecializationState] = useState<{
+    patientId: string;
+    id: string | null;
+  }>({ patientId, id: null });
+  const selectedSpecializationId =
+    selectedSpecializationState.patientId === patientId ? selectedSpecializationState.id : null;
+  const setSelectedSpecializationId = (nextId: string | null) =>
+    setSelectedSpecializationState({ patientId, id: nextId });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
   const [medicationHoldEditor, setMedicationHoldEditor] = useState<MedicationHoldEditor | null>(null);
   const [medicationHoldBusy, setMedicationHoldBusy] = useState(false);
-
+  const langRef = useRef(lang);
   useEffect(() => {
-    setSelectedSpecializationId(null);
-  }, [patientId]);
+    langRef.current = lang;
+  }, [lang]);
 
   useDebouncedRealtimeSubscription(["patient.clinical_updated"], (_event, events) => {
     if (events.some((event) => event.patient_id === patientId)) {
@@ -202,27 +211,43 @@ export function PatientClinicalTab({
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      fetchPatientClinical(patientId),
-      fetchPatientRecommendations(patientId).catch(() => [] as PatientRecommendation[]),
+    void Promise.all([
       fetchProviders(CLINICAL_PROVIDER_QUERY).catch(() => [] as ProviderSummary[]),
       fetchAllDoctors().catch(() => [] as AllDoctorOption[]),
       fetchSpecializations().catch(() => [] as SpecializationItem[]),
-      apiFetch<{ items: PatientVitalMeasurement[] }>(`/patients/${patientId}/vitals`).catch(() => ({
+    ]).then(([providerRows, doctorRows, specializationRows]) => {
+      if (!active) return;
+      setProviders(clinicalMedicalProviderRows(providerRows ?? []));
+      setAllDoctors(doctorRows ?? []);
+      setSpecializations(specializationRows ?? []);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let active = true;
+    Promise.all([
+      fetchPatientClinical(patientId),
+      fetchPatientRecommendations(patientId).catch(() => [] as PatientRecommendation[]),
+      apiFetch<{ items: PatientVitalMeasurement[] }>(`/patients/${patientId}/vitals`, { signal }).catch(() => ({
         items: [] as PatientVitalMeasurement[],
       })),
-      apiFetch<{ items: PatientLabResult[] }>(`/patients/${patientId}/lab-results`).catch(() => ({
+      apiFetch<{ items: PatientLabResult[] }>(`/patients/${patientId}/lab-results`, { signal }).catch(() => ({
         items: [] as PatientLabResult[],
       })),
-      apiFetch<{ items: PatientRiskScore[] }>(`/patients/${patientId}/risk-scores`).catch(() => ({
+      apiFetch<{ items: PatientRiskScore[] }>(`/patients/${patientId}/risk-scores`, { signal }).catch(() => ({
         items: [] as PatientRiskScore[],
       })),
       canImportDocuments
         ? fetchPatientMedicationImportHistory(patientId).catch(() => emptyMedicationImportHistoryPage())
         : Promise.resolve(emptyMedicationImportHistoryPage()),
     ])
-      .then(([clinical, recs, providerRows, doctorRows, specializationRows, vitals, labs, scores, medicationHistory]) => {
-        if (!active) return;
+      .then(([clinical, recs, vitals, labs, scores, medicationHistory]) => {
+        if (!active || signal.aborted) return;
         setAllergien(clinical.allergien ?? []);
         setCave(clinical.cave ?? []);
         setCaveNote(caveNoteLines(clinical.cave_note));
@@ -233,9 +258,6 @@ export function PatientClinicalTab({
         setVerlauf((current) => mergeVerlaufDoctorAttribution(clinical.verlauf ?? [], current));
         setNarrative(clinical.narrative ?? null);
         setRecommendations(recs ?? []);
-        setProviders(clinicalMedicalProviderRows(providerRows ?? []));
-        setAllDoctors(doctorRows ?? []);
-        setSpecializations(specializationRows ?? []);
         setVitalsHistory(Array.isArray(vitals?.items) ? vitals.items : []);
         const nextLabResults = Array.isArray(labs?.items) ? labs.items : [];
         setLabResults(nextLabResults);
@@ -251,13 +273,22 @@ export function PatientClinicalTab({
         setError("");
       })
       .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : tx("Не удалось загрузить", "Laden fehlgeschlagen"));
+        if (active && !signal.aborted) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : langRef.current === "de"
+                ? "Laden fehlgeschlagen"
+                : "Не удалось загрузить",
+          );
+        }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active && !signal.aborted) setLoading(false);
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [canImportDocuments, patientId, version]);
 
@@ -269,25 +300,30 @@ export function PatientClinicalTab({
   async function loadMoreMedicationHistory() {
     if (medicationHistoryLoadingMore || medicationImportHistory.length >= medicationHistoryTotal) return;
     setMedicationHistoryLoadingMore(true);
-    try {
-      const page = await fetchPatientMedicationImportHistory(patientId, {
-        limit: 200,
-        offset: medicationImportHistory.length,
-      });
-      setMedicationImportHistory((current) => {
-        const existing = new Set(current.map((item) => item.id));
-        return [...current, ...page.items.filter((item) => !existing.has(item.id))];
-      });
-      setMedicationHistoryTotal(page.total);
-    } catch (historyError) {
-      toast.error(
-        historyError instanceof Error
-          ? historyError.message
-          : tx("Не вдалося завантажити історію медикаментів", "Medikationsverlauf konnte nicht geladen werden"),
-      );
-    } finally {
-      setMedicationHistoryLoadingMore(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const page = await fetchPatientMedicationImportHistory(patientId, {
+            limit: 200,
+            offset: medicationImportHistory.length,
+          });
+          setMedicationImportHistory((current) => {
+            const existing = new Set(current.map((item) => item.id));
+            return [...current, ...page.items.filter((item) => !existing.has(item.id))];
+          });
+          setMedicationHistoryTotal(page.total);
+        } catch (historyError) {
+          toast.error(
+            historyError instanceof Error
+              ? historyError.message
+              : tx("Не вдалося завантажити історію медикаментів", "Medikationsverlauf konnte nicht geladen werden"),
+          );
+        }
+      },
+      () => {
+        setMedicationHistoryLoadingMore(false);
+      },
+    );
   }
 
   function openMedicationHoldEditor(index: number, medication: ClinicalMedication) {
@@ -332,15 +368,20 @@ export function PatientClinicalTab({
     );
 
     setMedicationHoldBusy(true);
-    try {
-      await savePatientMedications(patientId, next);
-      setMedications(next);
-      setMedicationHoldEditor(null);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
-    } finally {
-      setMedicationHoldBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await savePatientMedications(patientId, next);
+          setMedications(next);
+          setMedicationHoldEditor(null);
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : tx("Не удалось сохранить", "Speichern fehlgeschlagen"));
+        }
+      },
+      () => {
+        setMedicationHoldBusy(false);
+      },
+    );
   }
 
   async function handleApplyClinicalDocumentCandidates(
@@ -388,18 +429,59 @@ export function PatientClinicalTab({
       .catch(() => setVersion((current) => current + 1));
   }
 
-  const attachedSpecializations = collectAttachedClinicalSpecializations(
-    patientSpecializationRecords({ diagnoses, examinations, narrative }),
-    specializations,
+  const attachedSpecializations = useMemo(
+    () =>
+      collectAttachedClinicalSpecializations(
+        patientSpecializationRecords({ diagnoses, examinations, narrative }),
+        specializations,
+      ),
+    [diagnoses, examinations, narrative, specializations],
   );
   const activeSpecializationId = attachedSpecializations.some(
     (item) => item.id === selectedSpecializationId,
   )
     ? selectedSpecializationId
     : null;
-  const visibleDiagnoses = filterClinicalDiagnosisTree(diagnoses, activeSpecializationId);
-  const visibleExaminations = filterClinicalRecords(examinations, activeSpecializationId);
-  const visibleNarrative = filterClinicalNarrative(narrative, activeSpecializationId);
+  const visibleDiagnoses = useMemo(
+    () => filterClinicalDiagnosisTree(diagnoses, activeSpecializationId),
+    [activeSpecializationId, diagnoses],
+  );
+  const visibleExaminations = useMemo(
+    () => filterClinicalRecords(examinations, activeSpecializationId),
+    [activeSpecializationId, examinations],
+  );
+  const visibleNarrative = useMemo(
+    () => filterClinicalNarrative(narrative, activeSpecializationId),
+    [activeSpecializationId, narrative],
+  );
+  const importSheetOpen = canImportDocuments && (documentImportOpen || Boolean(initialDocumentImport));
+  const clinicalDocumentExistingItems = useMemo(
+    () =>
+      importSheetOpen
+        ? buildClinicalDocumentExistingItems({
+            diagnoses,
+            narrative,
+            medications,
+            examinations,
+            vitalsHistory,
+            labResults,
+            recommendations,
+            lang,
+            tx: (ru, de) => (lang === "de" ? de : ru),
+          })
+        : null,
+    [
+      diagnoses,
+      examinations,
+      importSheetOpen,
+      labResults,
+      lang,
+      medications,
+      narrative,
+      recommendations,
+      vitalsHistory,
+    ],
+  );
 
   if (loading) {
     return (
@@ -502,7 +584,7 @@ export function PatientClinicalTab({
         }}
       />
 
-      {canImportDocuments && (documentImportOpen || Boolean(initialDocumentImport)) ? (
+      {importSheetOpen && clinicalDocumentExistingItems ? (
         <Suspense fallback={null}>
           <LazyClinicalDocumentImportSheet
             key={patientId}
@@ -513,17 +595,7 @@ export function PatientClinicalTab({
             patientId={patientId}
             patientIdentity={patientIdentity}
             lang={lang}
-            existingItems={buildClinicalDocumentExistingItems({
-              diagnoses,
-              narrative,
-              medications,
-              examinations,
-              vitalsHistory,
-              labResults,
-              recommendations,
-              lang,
-              tx,
-            })}
+            existingItems={clinicalDocumentExistingItems}
             onApply={handleApplyClinicalDocumentCandidates}
           />
         </Suspense>

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Check, TriangleAlert } from "lucide-react";
 
 import { plannedDayLabel } from "../../model/order-planned-appointments";
@@ -9,16 +10,16 @@ type PlannerDraftListProps = {
   sortedDrafts: readonly DraftVisit[];
   hasOrderVisits: boolean;
   interpreterNameById: ReadonlyMap<string, string>;
-  conflictText: (draft: DraftVisit) => ConflictDisplay | null;
+  conflictByDraftKey: ReadonlyMap<string, ConflictDisplay>;
   onSelectDraft: (draft: DraftVisit) => void;
 };
 
-export function PlannerDraftList({
+export const PlannerDraftList = memo(function PlannerDraftList({
   lang,
   sortedDrafts,
   hasOrderVisits,
   interpreterNameById,
-  conflictText,
+  conflictByDraftKey,
   onSelectDraft,
 }: PlannerDraftListProps) {
   if (sortedDrafts.length === 0 && hasOrderVisits) return null;
@@ -35,7 +36,7 @@ export function PlannerDraftList({
         <>
           <ul className="divide-y divide-border/60 md:hidden">
             {sortedDrafts.map((draft) => {
-              const problem = conflictText(draft);
+              const problem = conflictByDraftKey.get(draft.key) ?? null;
               const interpreterText = draft.interpreterNeeded
                 ? (draft.interpreterId ? interpreterNameById.get(draft.interpreterId) : null) ||
                   tx("нужен", "benötigt")
@@ -92,7 +93,7 @@ export function PlannerDraftList({
               </thead>
               <tbody>
                 {sortedDrafts.map((draft) => {
-                  const problem = conflictText(draft);
+                  const problem = conflictByDraftKey.get(draft.key) ?? null;
                   return (
                     <tr
                       key={draft.key}
@@ -137,4 +138,4 @@ export function PlannerDraftList({
       )}
     </div>
   );
-}
+});

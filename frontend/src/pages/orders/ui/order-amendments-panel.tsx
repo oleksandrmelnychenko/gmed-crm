@@ -18,7 +18,10 @@ import {
   type OrderAmendment,
   type OrderAmendmentVatTreatment,
 } from "../data/order-api";
+import { runWithFinally } from "../model/async-task";
 import { formatCurrency, formatDateOnly } from "../model/order-model";
+
+const AMENDMENT_DELTA_RE = /^\d+(?:\.\d{1,2})?$/;
 
 type Bilingual = (ru: string, de: string) => string;
 
@@ -56,7 +59,7 @@ export function formatAmendmentDelta(amount: string, currency: string): string {
 
 export function parseAmendmentDelta(value: string): string | null {
   const normalized = normalizeMoneyInput(value) ?? "";
-  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
+  if (!AMENDMENT_DELTA_RE.test(normalized)) return null;
   const amount = Number(normalized);
   return Number.isFinite(amount) && amount > 0 ? normalized : null;
 }
@@ -274,7 +277,9 @@ export function OrderAmendmentsPanel({
   const tx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
 
   const [amendments, setAmendments] = useState<OrderAmendment[] | null>(null);
-  const [loadError, setLoadError] = useState("");
+  const [loadErrorState, setLoadErrorState] = useState<
+    { kind: "raw"; message: string } | { kind: "load_failed" } | null
+  >(null);
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -290,13 +295,13 @@ export function OrderAmendmentsPanel({
     return fetchOrderAmendments(orderId)
       .then((rows) => {
         setAmendments(rows);
-        setLoadError("");
+        setLoadErrorState(null);
       })
       .catch((nextError: unknown) => {
-        setLoadError(
+        setLoadErrorState(
           nextError instanceof Error
-            ? localizedAmendmentError(nextError.message, tx)
-            : tx("Не удалось загрузить", "Konnte nicht laden"),
+            ? { kind: "raw", message: nextError.message }
+            : { kind: "load_failed" },
         );
       });
   }
@@ -307,27 +312,33 @@ export function OrderAmendmentsPanel({
       .then((rows) => {
         if (active) {
           setAmendments(rows);
-          setLoadError("");
+          setLoadErrorState(null);
         }
       })
       .catch((nextError: unknown) => {
         if (active) {
-          const effectTx: Bilingual = (ru, de) => (lang === "de" ? de : ru);
           setAmendments((current) => current ?? []);
-          setLoadError(
+          setLoadErrorState(
             nextError instanceof Error
-              ? localizedAmendmentError(nextError.message, effectTx)
-              : effectTx("Не удалось загрузить", "Konnte nicht laden"),
+              ? { kind: "raw", message: nextError.message }
+              : { kind: "load_failed" },
           );
         }
       });
     return () => {
       active = false;
     };
-  }, [orderId, refreshKey, lang]);
+  }, [orderId, refreshKey]);
+
+  const loadError =
+    loadErrorState === null
+      ? ""
+      : loadErrorState.kind === "raw"
+        ? localizedAmendmentError(loadErrorState.message, tx)
+        : tx("Не удалось загрузить", "Konnte nicht laden");
 
   const needsAttention =
-    Boolean(loadError) || amendmentsNeedAttention(amendments ?? [], currentUserId, canManage);
+    Boolean(loadErrorState) || amendmentsNeedAttention(amendments ?? [], currentUserId, canManage);
   useEffect(() => {
     if (needsAttention) onNeedsAttention?.();
   }, [needsAttention, onNeedsAttention]);
@@ -337,20 +348,25 @@ export function OrderAmendmentsPanel({
     setBusy(true);
     setActionError("");
     setActionNotice("");
-    try {
-      await action();
-      await load();
-      setActionNotice(notice);
-      onChanged?.();
-    } catch (nextError) {
-      setActionError(
-        nextError instanceof Error
-          ? localizedAmendmentError(nextError.message, tx)
-          : tx("Действие не удалось", "Aktion fehlgeschlagen"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await action();
+          await load();
+          setActionNotice(notice);
+          onChanged?.();
+        } catch (nextError) {
+          setActionError(
+            nextError instanceof Error
+              ? localizedAmendmentError(nextError.message, tx)
+              : tx("Действие не удалось", "Aktion fehlgeschlagen"),
+          );
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   if (!amendments) {

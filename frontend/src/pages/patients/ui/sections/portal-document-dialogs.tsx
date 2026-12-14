@@ -1,4 +1,4 @@
-import type { FormEvent, RefObject } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { FileUp, Languages, LoaderCircle, Upload } from "lucide-react";
 
 import { AdminDialogScaffold } from "@/components/admin-dialog-scaffold";
@@ -7,8 +7,13 @@ import { NativeComboboxSelect } from "@/components/ui/combobox-select";
 import { Dialog } from "@/components/ui/dialog";
 import { FilePicker } from "@/components/ui/file-picker";
 import { Banner, Field, inputClass, selectClass, textareaClass } from "@/components/ui-shell";
+import { clearApiCache } from "@/lib/api";
 import type { Translations } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import {
+  requestPortalDocumentTranslation,
+  uploadPortalDocument,
+} from "@/pages/patients/data/portal-api";
 import type { PortalDocumentItem } from "@/pages/patients/model/portal-shared";
 
 import { IDENTITY_UPLOAD_KIND } from "../../model/portal-documents-model";
@@ -24,41 +29,80 @@ import {
 
 export function PortalDocumentUploadDialog({
   open,
-  uploadBusy,
-  uploadKind,
-  uploadName,
-  uploadFile,
-  uploadNotes,
-  uploadError,
-  uploadFileInputRef,
+  initialUploadKind,
   t,
   l,
   onOpenChange,
-  onKindChange,
-  onNameChange,
-  onFileSelect,
-  onNotesChange,
-  onSubmit,
+  onUploaded,
 }: {
   open: boolean;
-  uploadBusy: boolean;
-  uploadKind: string;
-  uploadName: string;
-  uploadFile: File | null;
-  uploadNotes: string;
-  uploadError: string;
-  uploadFileInputRef: RefObject<HTMLInputElement | null>;
+  initialUploadKind: string;
   t: Translations;
   l: (key: string) => string;
   onOpenChange: (open: boolean) => void;
-  onKindChange: (kind: string) => void;
-  onNameChange: (name: string) => void;
-  onFileSelect: (file: File | null, error: string) => void;
-  onNotesChange: (notes: string) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void | Promise<void>;
+  onUploaded: () => void | Promise<void>;
 }) {
+  const uploadFileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadKind, setUploadKind] = useState(initialUploadKind);
+  const [uploadName, setUploadName] = useState("");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadNotes, setUploadNotes] = useState("");
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+
+  useEffect(() => {
+    if (!open || initialUploadKind !== IDENTITY_UPLOAD_KIND) return;
+    const frame = requestAnimationFrame(() => uploadFileInputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open, initialUploadKind]);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (uploadBusy) return;
+    if (!uploadFile) {
+      setUploadError(t.portal_documents_choose_a_file_first);
+      return;
+    }
+    const problem = portalUploadProblem(uploadFile);
+    if (problem) {
+      setUploadError(l(PORTAL_UPLOAD_PROBLEM_KEYS[problem]));
+      return;
+    }
+
+    setUploadBusy(true);
+    setUploadError("");
+
+    try {
+      const formData = new FormData();
+      formData.set("file", uploadFile);
+      formData.set("upload_kind", uploadKind);
+      if (uploadName.trim()) {
+        formData.set("auto_name", uploadName.trim());
+      }
+      if (uploadNotes.trim()) {
+        formData.set("notes", uploadNotes.trim());
+      }
+
+      await uploadPortalDocument(formData);
+      if (uploadFileInputRef.current) uploadFileInputRef.current.value = "";
+      setUploadBusy(false);
+      void onUploaded();
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : t.portal_documents_failed_to_upload_document,
+      );
+      setUploadBusy(false);
+    }
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (uploadBusy) return;
+        onOpenChange(nextOpen);
+      }}
+    >
       <AdminDialogScaffold
         icon={FileUp}
         title={t.portal_documents_upload_documents}
@@ -66,7 +110,7 @@ export function PortalDocumentUploadDialog({
           t.portal_documents_send_files_to_the_care_team_payment_proofs_stay_internal_and_can
         }
         bodyClassName="bg-card [&_label]:font-mono [&_label]:text-xs"
-        onSubmit={(event) => void onSubmit(event)}
+        onSubmit={(event) => void handleSubmit(event)}
         footer={
           <div className="flex justify-end px-4 py-3">
             <Button
@@ -89,7 +133,7 @@ export function PortalDocumentUploadDialog({
             <NativeComboboxSelect
               id="portal-document-upload-kind"
               value={uploadKind}
-              onChange={(event) => onKindChange(event.target.value)}
+              onChange={(event) => setUploadKind(event.target.value)}
               className={cn(
                 selectClass,
                 "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base",
@@ -109,7 +153,7 @@ export function PortalDocumentUploadDialog({
             <input
               id="portal-document-upload-title"
               value={uploadName}
-              onChange={(event) => onNameChange(event.target.value)}
+              onChange={(event) => setUploadName(event.target.value)}
               placeholder={t.portal_documents_optional_title}
               className={cn(
                 inputClass,
@@ -127,7 +171,8 @@ export function PortalDocumentUploadDialog({
             onChange={(event) => {
               const file = event.target.files?.[0] ?? null;
               const problem = file ? portalUploadProblem(file) : null;
-              onFileSelect(file, problem ? l(PORTAL_UPLOAD_PROBLEM_KEYS[problem]) : "");
+              setUploadFile(file);
+              setUploadError(problem ? l(PORTAL_UPLOAD_PROBLEM_KEYS[problem]) : "");
             }}
           />
           <span className="font-sans text-xs font-normal text-muted-foreground">
@@ -138,7 +183,7 @@ export function PortalDocumentUploadDialog({
           <textarea
             id="portal-document-upload-note"
             value={uploadNotes}
-            onChange={(event) => onNotesChange(event.target.value)}
+            onChange={(event) => setUploadNotes(event.target.value)}
             placeholder={t.portal_documents_optional_context_for_the_care_team}
             className={cn(textareaClass, "min-h-24 text-base md:text-sm pointer-coarse:text-base")}
           />
@@ -151,32 +196,51 @@ export function PortalDocumentUploadDialog({
 
 export function PortalDocumentTranslationDialog({
   translationDocument,
-  translationLanguage,
-  translationNote,
-  translationBusy,
-  translationError,
+  defaultLanguage,
   t,
   l,
   onClose,
-  onLanguageChange,
-  onNoteChange,
-  onSubmit,
+  onSubmitted,
 }: {
-  translationDocument: PortalDocumentItem | null;
-  translationLanguage: string;
-  translationNote: string;
-  translationBusy: boolean;
-  translationError: string;
+  translationDocument: PortalDocumentItem;
+  defaultLanguage: string;
   t: Translations;
   l: (key: string) => string;
   onClose: () => void;
-  onLanguageChange: (language: string) => void;
-  onNoteChange: (note: string) => void;
-  onSubmit: () => void;
+  onSubmitted: () => void;
 }) {
+  const [translationLanguage, setTranslationLanguage] = useState(defaultLanguage);
+  const [translationNote, setTranslationNote] = useState("");
+  const [translationBusy, setTranslationBusy] = useState(false);
+  const [translationError, setTranslationError] = useState("");
+
+  async function handleSubmit() {
+    if (translationBusy) return;
+    setTranslationBusy(true);
+    setTranslationError("");
+
+    const trimmedNote = translationNote.trim();
+    const translationPayload = {
+      requested_language: translationLanguage,
+      note: trimmedNote || undefined,
+    };
+
+    try {
+      await requestPortalDocumentTranslation(translationDocument.id, translationPayload);
+      clearApiCache("/me/translation-requests");
+      setTranslationBusy(false);
+      onSubmitted();
+    } catch (err) {
+      setTranslationError(
+        err instanceof Error ? err.message : t.portal_documents_failed_to_request_translation,
+      );
+      setTranslationBusy(false);
+    }
+  }
+
   return (
     <Dialog
-      open={Boolean(translationDocument)}
+      open
       onOpenChange={(open) => {
         if (!open && !translationBusy) onClose();
       }}
@@ -186,7 +250,7 @@ export function PortalDocumentTranslationDialog({
         title={t.portal_documents_request_translation}
         description={
           <span className="[overflow-wrap:anywhere]">
-            {translationDocument?.auto_name ?? t.portal_documents_select_document}
+            {translationDocument.auto_name ?? t.portal_documents_select_document}
           </span>
         }
         maxWidthClassName="sm:max-w-lg"
@@ -206,7 +270,7 @@ export function PortalDocumentTranslationDialog({
               type="button"
               className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto pointer-coarse:min-h-11"
               disabled={translationBusy}
-              onClick={onSubmit}
+              onClick={() => void handleSubmit()}
             >
               {translationBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
               {t.portal_documents_send_request}
@@ -218,7 +282,7 @@ export function PortalDocumentTranslationDialog({
           <NativeComboboxSelect
             id="portal-translation-language"
             value={translationLanguage}
-            onChange={(event) => onLanguageChange(event.target.value)}
+            onChange={(event) => setTranslationLanguage(event.target.value)}
             className={cn(
               selectClass,
               "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base",
@@ -235,7 +299,7 @@ export function PortalDocumentTranslationDialog({
           <textarea
             id="portal-translation-note"
             value={translationNote}
-            onChange={(event) => onNoteChange(event.target.value)}
+            onChange={(event) => setTranslationNote(event.target.value)}
             placeholder={t.portal_documents_optional_context_for_the_care_team}
             className={cn(textareaClass, "min-h-24 text-base md:text-sm pointer-coarse:text-base")}
           />

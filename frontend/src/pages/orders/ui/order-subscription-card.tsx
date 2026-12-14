@@ -15,6 +15,7 @@ import {
   setOrderSubscription,
   type OrderSubscription,
 } from "../data/order-subscription-api";
+import { runWithFinally } from "../model/async-task";
 
 export function OrderSubscriptionCard({
   orderId,
@@ -26,36 +27,44 @@ export function OrderSubscriptionCard({
   lang: string;
 }) {
   const de = lang === "de";
-  const [data, setData] = useState<OrderSubscription | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
-  const [choice, setChoice] = useState("");
+  const loadKey = `${orderId}:${orderStatus ?? ""}`;
+  const [subState, setSubState] = useState<{
+    key: string;
+    data: OrderSubscription | null;
+    unavailable: boolean;
+  } | null>(null);
+  const [choiceState, setChoiceState] = useState<{ key: string; value: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [feedback, setFeedback] = useState<{
+    key: string;
+    error: string;
+    notice: string;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setUnavailable(false);
-    setError("");
-    setNotice("");
     fetchOrderSubscription(orderId)
       .then((value) => {
         if (cancelled) return;
-        setUnavailable(false);
-        setData(value);
-        setChoice(value.current?.package_id ?? "");
+        setSubState({ key: loadKey, data: value, unavailable: false });
+        setChoiceState({ key: loadKey, value: value.current?.package_id ?? "" });
       })
       .catch(() => {
-        if (!cancelled) setUnavailable(true);
+        if (!cancelled) setSubState({ key: loadKey, data: null, unavailable: true });
       });
     return () => {
       cancelled = true;
     };
-  }, [orderId, orderStatus]);
+  }, [loadKey, orderId]);
 
+  const data = subState?.key === loadKey ? subState.data : null;
+  const unavailable = subState?.key === loadKey ? subState.unavailable : false;
   if (unavailable || !data) return null;
 
   const current = data.current;
+  const choice = choiceState?.key === loadKey ? choiceState.value : (current?.package_id ?? "");
+  const error = feedback?.key === loadKey ? feedback.error : "";
+  const notice = feedback?.key === loadKey ? feedback.notice : "";
   const dirty = choice !== (current?.package_id ?? "");
   const resetsConsumption = dirty && Boolean(current?.has_consumption);
   const optionLabels = orderTariffOptionLabels(
@@ -66,26 +75,36 @@ export function OrderSubscriptionCard({
 
   async function save() {
     setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const next = await setOrderSubscription(orderId, { package_id: choice || null });
-      setData(next);
-      setChoice(next.current?.package_id ?? "");
-      setNotice(
-        next.current
-          ? de
-            ? "Tarif gespeichert: Er ist jetzt der Kontotyp des Patienten."
-            : "Тариф сохранён: теперь это тип аккаунта пациента."
-          : de
-            ? "Tarif entfernt."
-            : "Тариф снят.",
-      );
-    } catch {
-      setError(de ? "Der Tarif konnte nicht gespeichert werden." : "Не удалось сохранить тариф.");
-    } finally {
-      setBusy(false);
-    }
+    setFeedback(null);
+    await runWithFinally(
+      async () => {
+        try {
+          const next = await setOrderSubscription(orderId, { package_id: choice || null });
+          setSubState({ key: loadKey, data: next, unavailable: false });
+          setChoiceState({ key: loadKey, value: next.current?.package_id ?? "" });
+          setFeedback({
+            key: loadKey,
+            error: "",
+            notice: next.current
+              ? de
+                ? "Tarif gespeichert: Er ist jetzt der Kontotyp des Patienten."
+                : "Тариф сохранён: теперь это тип аккаунта пациента."
+              : de
+                ? "Tarif entfernt."
+                : "Тариф снят.",
+          });
+        } catch {
+          setFeedback({
+            key: loadKey,
+            error: de ? "Der Tarif konnte nicht gespeichert werden." : "Не удалось сохранить тариф.",
+            notice: "",
+          });
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (
@@ -126,7 +145,7 @@ export function OrderSubscriptionCard({
               className="h-9 min-w-0 flex-1 bg-field text-[13px]"
               value={choice}
               aria-label={de ? "Tarif wählen" : "Выбрать тариф"}
-              onChange={(event) => setChoice(event.target.value)}
+              onChange={(event) => setChoiceState({ key: loadKey, value: event.target.value })}
               data-testid="order-subscription-select"
             >
               <option value="">{de ? "Kein Tarif" : "Без тарифа"}</option>

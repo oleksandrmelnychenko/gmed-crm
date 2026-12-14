@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Check, ClipboardList, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -12,7 +13,7 @@ type PlannerEstimateBarProps = {
   onSelectEstimateKey: (key: string | null) => void;
 };
 
-export function PlannerEstimateBar({
+export const PlannerEstimateBar = memo(function PlannerEstimateBar({
   lang,
   estimateItems,
   selectedEstimateItem,
@@ -168,4 +169,4 @@ export function PlannerEstimateBar({
       </div>
     </div>
   );
-}
+});

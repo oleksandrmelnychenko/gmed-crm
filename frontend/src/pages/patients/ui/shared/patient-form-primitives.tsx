@@ -51,19 +51,15 @@ export function PatientFormSection({
 export const formInputClassName = inputClass;
 export const textareaClassName = textareaClass;
 
-export function CountrySelect({
-  value,
-  onChange,
-  placeholder,
-  required,
-  disabled = false,
-}: {
+export function CountrySelect(props: {
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
   required?: boolean;
   disabled?: boolean;
 }) {
+  const { value, onChange, placeholder, required } = props;
+  const disabled = props.disabled ?? false;
   const { lang } = useLang();
   return (
     <ComprehensiveCountrySelect
@@ -78,17 +74,14 @@ export function CountrySelect({
   );
 }
 
-export function NationalitySelect({
-  value,
-  onChange,
-  placeholder,
-  disabled = false,
-}: {
+export function NationalitySelect(props: {
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
   disabled?: boolean;
 }) {
+  const { value, onChange, placeholder } = props;
+  const disabled = props.disabled ?? false;
   const { lang } = useLang();
   return (
     <ComprehensiveCountrySelect
@@ -102,17 +95,14 @@ export function NationalitySelect({
   );
 }
 
-export function LanguageChips({
-  value,
-  onChange,
-  placeholder,
-  disabled = false,
-}: {
+export function LanguageChips(props: {
   value: string;
   onChange: (next: string) => void;
   placeholder: string;
   disabled?: boolean;
 }) {
+  const { value, onChange, placeholder } = props;
+  const disabled = props.disabled ?? false;
   return (
     <LanguageMultiSelect
       value={value}
@@ -191,15 +181,13 @@ function functionalLabelOptions(lang: FunctionalLabelLang): { value: string; lab
   }));
 }
 
-export function FunctionalLabelChips({
-  value,
-  onChange,
-  disabled = false,
-}: {
+export function FunctionalLabelChips(props: {
   value: string;
   onChange: (next: string) => void;
   disabled?: boolean;
 }) {
+  const { value, onChange } = props;
+  const disabled = props.disabled ?? false;
   const { lang } = useLang();
   const options = functionalLabelOptions(lang);
   const selected = parseFunctionalLabels(value);

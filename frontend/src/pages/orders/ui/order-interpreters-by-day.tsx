@@ -1,5 +1,5 @@
 import { SectionHeading } from "@/components/ui/section-heading";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, type FormEvent, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Clock3, LoaderCircle, Languages, UserRoundPlus, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -20,10 +20,10 @@ import {
   type ConflictSummary,
   type InterpreterOption,
 } from "@/pages/appointments/model/types";
-import { InterpreterSuggestionsPanel } from "@/pages/appointments/ui/sections/interpreter-suggestions-panel";
 import { InterpreterComment } from "@/pages/appointments/ui/shared/interpreter-comment";
 import { AppointmentEditorSheet, Field } from "@/pages/appointments/ui/shared/workspace-primitives";
 
+import { runWithFinally } from "../model/async-task";
 import {
   batchFailureMessage,
   batchFailures,
@@ -37,7 +37,14 @@ import { localizePipelineAppointments, type OrderPipeline, type OrderPipelineApp
 import { plannedDayLabel, plannedTimeLabel } from "../model/order-planned-appointments";
 import { multiDaySpanLabel } from "../model/visit-span-label";
 
+const InterpreterSuggestionsPanel = lazy(() =>
+  import("@/pages/appointments/ui/sections/interpreter-suggestions-panel").then((module) => ({
+    default: module.InterpreterSuggestionsPanel,
+  })),
+);
+
 const INTERPRETER_META_TTL_MS = 60_000;
+const EMPTY_CONFLICT_HINTS: Record<string, string> = {};
 
 const RESPONSE_LABELS: Record<string, { ru: string; de: string; tone: "neutral" | "info" | "warning" | "success" }> = {
   pending: { ru: "Ждёт ответа", de: "Antwort offen", tone: "warning" },
@@ -79,9 +86,12 @@ export function OrderInterpretersByDay({
   const enabled = canAssign && Boolean(patientId);
 
   const [localNonce, setLocalNonce] = useState(0);
+  const loadKey = `${orderId}:${reloadNonce}:${localNonce}`;
   const [loaded, setLoaded] = useState<{ orderId: string; items: OrderPipelineAppointment[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ key: string; message: string } | null>(null);
+  const error = errorState?.key === loadKey ? errorState.message : null;
   const [interpreters, setInterpreters] = useState<InterpreterOption[]>([]);
+  const interpretersLoadedRef = useRef(false);
   const [sheet, setSheet] = useState<DaySheet | null>(null);
   const { conflictItemTitle, formatScheduleConflictError } = useScheduleWarnings();
   const [busy, setBusy] = useState(false);
@@ -91,22 +101,31 @@ export function OrderInterpretersByDay({
   const canAnswerForInterpreter = user?.role === "ceo";
   const [answerBusy, setAnswerBusy] = useState("");
   const [answerError, setAnswerError] = useState<string | null>(null);
+  const onEmptyChangeRef = useRef(onEmptyChange);
+  useEffect(() => {
+    onEmptyChangeRef.current = onEmptyChange;
+  }, [onEmptyChange]);
   const answerForInterpreter = async (appointmentId: string, response: "accepted" | "declined") => {
     if (answerBusy) return;
     setAnswerBusy(`${appointmentId}:${response}`);
     setAnswerError(null);
-    try {
-      await apiFetch(`/appointments/${appointmentId}/interpreter-response`, {
-        method: "POST",
-        body: JSON.stringify({ response }),
-      });
-      setLocalNonce((value) => value + 1);
-      onChanged?.();
-    } catch (reason) {
-      setAnswerError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setAnswerBusy("");
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(`/appointments/${appointmentId}/interpreter-response`, {
+            method: "POST",
+            body: JSON.stringify({ response }),
+          });
+          setLocalNonce((value) => value + 1);
+          onChanged?.();
+        } catch (reason) {
+          setAnswerError(reason instanceof Error ? reason.message : String(reason));
+        }
+      },
+      () => {
+        setAnswerBusy("");
+      },
+    );
   };
   const [failures, setFailures] = useState<Record<string, string>>({});
   const [conflictState, setConflicts] = useState<{
@@ -121,35 +140,46 @@ export function OrderInterpretersByDay({
 
   useEffect(() => {
     if (!enabled) return;
-    let cancelled = false;
-    setError(null);
-    apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`)
+    const controller = new AbortController();
+    apiFetch<OrderPipeline>(`/orders/${orderId}/pipeline`, { signal: controller.signal })
       .then((pipeline) => {
-        if (!cancelled) setLoaded({ orderId, items: localizePipelineAppointments(pipeline).appointments });
+        if (controller.signal.aborted) return;
+        const items = localizePipelineAppointments(pipeline).appointments;
+        setLoaded({ orderId, items });
+        onEmptyChangeRef.current?.(interpreterDays(items).length === 0);
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+        if (!controller.signal.aborted) {
+          setErrorState({
+            key: loadKey,
+            message: reason instanceof Error ? reason.message : String(reason),
+          });
+        }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [enabled, orderId, reloadNonce, localNonce]);
+  }, [enabled, loadKey, orderId]);
 
+  const sheetOpen = sheet !== null;
   useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
+    if (!enabled || !sheetOpen || interpretersLoadedRef.current) return;
+    const controller = new AbortController();
     apiFetch<InterpreterOption[]>("/appointments/meta/interpreters", {
       cacheTtlMs: INTERPRETER_META_TTL_MS,
+      signal: controller.signal,
     })
       .then((rows) => {
-        if (!cancelled) setInterpreters(rows);
+        if (controller.signal.aborted) return;
+        interpretersLoadedRef.current = true;
+        setInterpreters(rows);
       })
       .catch(() => {
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [enabled]);
+  }, [enabled, sheetOpen]);
 
   const appointments = useMemo(
     () => (loaded?.orderId === orderId ? loaded.items : null),
@@ -157,9 +187,6 @@ export function OrderInterpretersByDay({
   );
   const days = useMemo(() => (appointments ? interpreterDays(appointments) : []), [appointments]);
   const noDays = Boolean(appointments) && days.length === 0;
-  useEffect(() => {
-    onEmptyChange?.(noDays);
-  }, [noDays, onEmptyChange]);
   const sheetDay = sheet ? days.find((day) => day.key === sheet.key) ?? null : null;
   const selectedAppointmentIds = useMemo(() => new Set(sheet?.selected ?? []), [sheet]);
   const selectedDayAppointments = useMemo(
@@ -227,10 +254,10 @@ export function OrderInterpretersByDay({
     : "";
   useEffect(() => {
     if (!sheet?.interpreterId || !patientId || conflictTargets.length === 0) {
-      setConflicts(null);
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     const key = conflictKey;
     const interpreterId = sheet.interpreterId;
     Promise.all(
@@ -246,12 +273,13 @@ export function OrderInterpretersByDay({
             "",
             appointment.end_date ?? "",
           ),
+          { signal: controller.signal },
         )
           .then((summary) => [appointment.id, conflictHint(summary, conflictItemTitle)] as const)
           .catch(() => [appointment.id, ""] as const),
       ),
     ).then((entries) => {
-      if (cancelled) return;
+      if (cancelled || controller.signal.aborted) return;
       setConflicts({
         key,
         hints: Object.fromEntries(entries.filter(([, hint]) => hint)),
@@ -259,8 +287,31 @@ export function OrderInterpretersByDay({
     });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [conflictItemTitle, conflictKey, conflictTargets, patientId, sheet?.interpreterId]);
+
+  const sheetInterpreterId = sheet?.interpreterId;
+  const sheetInterpreterOptions = useMemo(() => {
+    const base = assignableInterpreterOptions(interpreters, sheetInterpreterId);
+    if (!sheetInterpreterId || base.some((member) => member.id === sheetInterpreterId)) {
+      return base;
+    }
+    const booked = sheetDay?.appointments.find(
+      (appointment) =>
+        appointment.interpreter_id === sheetInterpreterId && appointment.interpreter_name,
+    );
+    if (!booked?.interpreter_id || !booked.interpreter_name) return base;
+    return [
+      ...base,
+      {
+        id: booked.interpreter_id,
+        name: booked.interpreter_name,
+        role: "ceo",
+        assignable: false,
+      },
+    ];
+  }, [interpreters, sheetDay, sheetInterpreterId]);
 
   if (!enabled || noDays) return null;
 
@@ -313,39 +364,44 @@ export function OrderInterpretersByDay({
     setBusy(true);
     setSaveError(null);
     setFailures({});
-    try {
-      await apiFetch(`/orders/${orderId}/appointments/assign-interpreter`, {
-        method: "POST",
-        body: JSON.stringify({ interpreter_id: interpreterId, appointment_ids: sheet.selected }),
-      });
-      setSheet(null);
-      setLocalNonce((value) => value + 1);
-      onChanged?.();
-    } catch (reason) {
-      const body = reason instanceof ApiRequestError ? reason.body : null;
-      const listed = batchFailures(body);
-      setFailures(
-        Object.fromEntries(
-          listed.map((item) => [
-            item.appointment_id,
-            batchFailureMessage(item, lang, formatScheduleConflictError),
-          ]),
-        ),
-      );
-      setSaveError(
-        listed.length > 0
-          ? tx(
-              "Ни один приём не изменён: исправьте отмеченные строки или снимите их.",
-              "Kein Termin geändert: markierte Zeilen korrigieren oder abwählen.",
-            )
-          : reason instanceof Error
-            ? reason.message
-            : String(reason),
-      );
-    } finally {
-      savingRef.current = false;
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(`/orders/${orderId}/appointments/assign-interpreter`, {
+            method: "POST",
+            body: JSON.stringify({ interpreter_id: interpreterId, appointment_ids: sheet.selected }),
+          });
+          setSheet(null);
+          setLocalNonce((value) => value + 1);
+          onChanged?.();
+        } catch (reason) {
+          const body = reason instanceof ApiRequestError ? reason.body : null;
+          const listed = batchFailures(body);
+          setFailures(
+            Object.fromEntries(
+              listed.map((item) => [
+                item.appointment_id,
+                batchFailureMessage(item, lang, formatScheduleConflictError),
+              ]),
+            ),
+          );
+          setSaveError(
+            listed.length > 0
+              ? tx(
+                  "Ни один приём не изменён: исправьте отмеченные строки или снимите их.",
+                  "Kein Termin geändert: markierte Zeilen korrigieren oder abwählen.",
+                )
+              : reason instanceof Error
+                ? reason.message
+                : String(reason),
+          );
+        }
+      },
+      () => {
+        savingRef.current = false;
+        setBusy(false);
+      },
+    );
   };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -356,32 +412,12 @@ export function OrderInterpretersByDay({
   const conflicts =
     conflictKey && conflictState?.key === conflictKey
       ? conflictState.hints
-      : {};
+      : EMPTY_CONFLICT_HINTS;
   const suggestionItems =
     suggestions && suggestionKey && suggestions.key === suggestionKey ? suggestions : null;
   const hasAssignedSelected = selectedDayAppointments.some(
     (appointment) => Boolean(appointment.interpreter_id),
   );
-  const sheetInterpreterOptions = (() => {
-    const base = assignableInterpreterOptions(interpreters, sheet?.interpreterId);
-    if (!sheet?.interpreterId || base.some((member) => member.id === sheet.interpreterId)) {
-      return base;
-    }
-    const booked = sheetDay?.appointments.find(
-      (appointment) =>
-        appointment.interpreter_id === sheet.interpreterId && appointment.interpreter_name,
-    );
-    if (!booked?.interpreter_id || !booked.interpreter_name) return base;
-    return [
-      ...base,
-      {
-        id: booked.interpreter_id,
-        name: booked.interpreter_name,
-        role: "ceo",
-        assignable: false,
-      },
-    ];
-  })();
 
   return (
     <div data-testid="order-interpreters-by-day" className="overflow-hidden rounded-xl border border-border bg-card">
@@ -407,129 +443,135 @@ export function OrderInterpretersByDay({
         ) : null}
       </div>
 
-      <AppointmentEditorSheet
-        icon={Languages}
-        open={sheet !== null}
-        onOpenChange={(open) => {
-          if (!open && !busy) setSheet(null);
-        }}
-        allowImplicitDismissal
-        title={tx("Назначить переводчика на день", "Dolmetscher für den Tag zuweisen")}
-        description={sheet?.date ? plannedDayLabel(sheet.date, lang) : undefined}
-        maxWidthClassName="sm:max-w-[760px]"
-        onSubmit={onSubmit}
-        footerError={saveError}
-        footer={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 rounded-lg"
-              disabled={busy || !sheet || sheet.selected.length === 0 || !hasAssignedSelected}
-              onClick={() => setConfirmRemove(true)}
-            >
-              {tx("Снять переводчика", "Dolmetscher entfernen")}
-            </Button>
-            <Button
-              type="submit"
-              size="sm"
-              className="h-8 gap-1.5 rounded-lg"
-              disabled={busy || !sheet?.interpreterId || sheet.selected.length === 0}
-            >
-              {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
-              {tx("Назначить", "Zuweisen")}
-            </Button>
-          </>
-        }
-      >
-        {sheet && sheetDay ? (
-          <div className="space-y-4">
-            <Field compact label={tx("Переводчик", "Dolmetscher")}>
-              <NativeComboboxSelect
-                value={sheet.interpreterId}
-                onChange={(event) => chooseInterpreter(event.target.value)}
-                className={appointmentSelectControlClassName}
+      {sheet !== null ? (
+        <AppointmentEditorSheet
+          icon={Languages}
+          open
+          onOpenChange={(open) => {
+            if (!open && !busy) setSheet(null);
+          }}
+          allowImplicitDismissal
+          title={tx("Назначить переводчика на день", "Dolmetscher für den Tag zuweisen")}
+          description={sheet.date ? plannedDayLabel(sheet.date, lang) : undefined}
+          maxWidthClassName="sm:max-w-[760px]"
+          onSubmit={onSubmit}
+          footerError={saveError}
+          footer={
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 rounded-lg"
+                disabled={busy || sheet.selected.length === 0 || !hasAssignedSelected}
+                onClick={() => setConfirmRemove(true)}
               >
-                <option value="">{tx("Не выбран", "Nicht gewählt")}</option>
-                {sheetInterpreterOptions.map((member) => (
-                  <option key={member.id} value={member.id}>
-                    {member.name}
-                  </option>
-                ))}
-              </NativeComboboxSelect>
-            </Field>
+                {tx("Снять переводчика", "Dolmetscher entfernen")}
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="h-8 gap-1.5 rounded-lg"
+                disabled={busy || !sheet.interpreterId || sheet.selected.length === 0}
+              >
+                {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+                {tx("Назначить", "Zuweisen")}
+              </Button>
+            </>
+          }
+        >
+          {sheetDay ? (
+            <div className="space-y-4">
+              <Field compact label={tx("Переводчик", "Dolmetscher")}>
+                <NativeComboboxSelect
+                  value={sheet.interpreterId}
+                  onChange={(event) => chooseInterpreter(event.target.value)}
+                  className={appointmentSelectControlClassName}
+                >
+                  <option value="">{tx("Не выбран", "Nicht gewählt")}</option>
+                  {sheetInterpreterOptions.map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.name}
+                    </option>
+                  ))}
+                </NativeComboboxSelect>
+              </Field>
 
-            <ul className="divide-y divide-border/60 rounded-md border border-border/60">
-              {sheetDay.appointments.map((appointment) => {
-                const open = canTakeInterpreter(appointment);
-                const hint = failures[appointment.id] || conflicts[appointment.id];
-                return (
-                  <li key={appointment.id} className="flex items-start gap-2 px-3 py-2 text-sm">
-                    <input
-                      type="checkbox"
-                      className="mt-1"
-                      aria-label={appointment.title}
-                      disabled={!open || busy}
-                      checked={selectedAppointmentIds.has(appointment.id)}
-                      onChange={() => toggle(appointment.id)}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium text-foreground">
-                        {[plannedTimeLabel(appointment), appointment.title].filter(Boolean).join(" · ")}
+              <ul className="divide-y divide-border/60 rounded-md border border-border/60">
+                {sheetDay.appointments.map((appointment) => {
+                  const open = canTakeInterpreter(appointment);
+                  const hint = failures[appointment.id] || conflicts[appointment.id];
+                  return (
+                    <li key={appointment.id} className="flex items-start gap-2 px-3 py-2 text-sm">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        aria-label={appointment.title}
+                        disabled={!open || busy}
+                        checked={selectedAppointmentIds.has(appointment.id)}
+                        onChange={() => toggle(appointment.id)}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium text-foreground">
+                          {[plannedTimeLabel(appointment), appointment.title].filter(Boolean).join(" · ")}
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          {appointment.interpreter_name
+                            ? `${tx("Сейчас", "Jetzt")}: ${appointment.interpreter_name}`
+                            : tx("Без переводчика", "Ohne Dolmetscher")}
+                        </div>
                       </div>
-                      <div className="text-xs text-muted-foreground">
-                        {appointment.interpreter_name
-                          ? `${tx("Сейчас", "Jetzt")}: ${appointment.interpreter_name}`
-                          : tx("Без переводчика", "Ohne Dolmetscher")}
-                      </div>
-                    </div>
-                    {hint ? (
-                      <span
-                        data-testid="order-interpreter-row-hint"
-                        className={cn(
-                          "max-w-[45%] text-xs",
-                          failures[appointment.id] ? "text-destructive" : "text-amber-700",
-                        )}
-                      >
-                        {failures[appointment.id]
-                          ? hint
-                          : `${tx("Конфликт", "Konflikt")}: ${hint}`}
-                      </span>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
+                      {hint ? (
+                        <span
+                          data-testid="order-interpreter-row-hint"
+                          className={cn(
+                            "max-w-[45%] text-xs",
+                            failures[appointment.id] ? "text-destructive" : "text-amber-700",
+                          )}
+                        >
+                          {failures[appointment.id]
+                            ? hint
+                            : `${tx("Конфликт", "Konflikt")}: ${hint}`}
+                        </span>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
 
-            <InterpreterSuggestionsPanel
-              suggestions={suggestionItems?.items ?? []}
-              selectedInterpreterId={sheet.interpreterId}
-              loading={Boolean(suggestionKey) && !suggestionItems}
-              error={suggestionItems?.error}
-              onSelect={chooseInterpreter}
-            />
-          </div>
-        ) : null}
-      </AppointmentEditorSheet>
+              <Suspense fallback={null}>
+                <InterpreterSuggestionsPanel
+                  suggestions={suggestionItems?.items ?? []}
+                  selectedInterpreterId={sheet.interpreterId}
+                  loading={Boolean(suggestionKey) && !suggestionItems}
+                  error={suggestionItems?.error}
+                  onSelect={chooseInterpreter}
+                />
+              </Suspense>
+            </div>
+          ) : null}
+        </AppointmentEditorSheet>
+      ) : null}
 
-      <DirtyDismissConfirmDialog
-        open={confirmRemove && sheet !== null}
-        title={tx("Снять переводчика?", "Dolmetscher entfernen?")}
-        message={tx(
-          `Переводчик будет снят с отмеченных приёмов (${sheet?.selected.length ?? 0}); он получит уведомление.`,
-          `Der Dolmetscher wird von den markierten Terminen (${sheet?.selected.length ?? 0}) entfernt und benachrichtigt.`,
-        )}
-        cancelLabel={tx("Отмена", "Abbrechen")}
-        confirmLabel={tx("Снять", "Entfernen")}
-        destructive
-        confirmDisabled={busy}
-        onCancel={() => setConfirmRemove(false)}
-        onConfirm={() => {
-          setConfirmRemove(false);
-          void save(null);
-        }}
-      />
+      {confirmRemove && sheet !== null ? (
+        <DirtyDismissConfirmDialog
+          open
+          title={tx("Снять переводчика?", "Dolmetscher entfernen?")}
+          message={tx(
+            `Переводчик будет снят с отмеченных приёмов (${sheet.selected.length}); он получит уведомление.`,
+            `Der Dolmetscher wird von den markierten Terminen (${sheet.selected.length}) entfernt und benachrichtigt.`,
+          )}
+          cancelLabel={tx("Отмена", "Abbrechen")}
+          confirmLabel={tx("Снять", "Entfernen")}
+          destructive
+          confirmDisabled={busy}
+          onCancel={() => setConfirmRemove(false)}
+          onConfirm={() => {
+            setConfirmRemove(false);
+            void save(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -170,6 +170,7 @@ export function PatientProfileNotesSections({
     <>
       <FormSection icon={TriangleAlert} title={dictionary.patient_profile_editor_cave_warnings}>
         <textarea
+          aria-label={dictionary.patient_profile_editor_cave_warnings}
           className={formTextareaClassName}
           value={form.clinicalWarnings}
           onChange={(event) => updateField("clinicalWarnings", event.target.value)}
@@ -181,6 +182,7 @@ export function PatientProfileNotesSections({
 
       <FormSection icon={NotebookPen} title={dictionary.patient_profile_editor_notes}>
         <textarea
+          aria-label={dictionary.patient_profile_editor_notes}
           className={formTextareaClassName}
           value={form.notes}
           onChange={(event) => updateField("notes", event.target.value)}

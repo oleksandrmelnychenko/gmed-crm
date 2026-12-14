@@ -1,4 +1,4 @@
-import { useState, type FocusEvent, type ReactNode } from "react";
+import { useCallback, useState, type FocusEvent, type ReactNode } from "react";
 
 import { APPOINTMENT_MAX_EXTRA_DAYS } from "@/pages/appointments/model/appointment-span";
 
@@ -19,30 +19,38 @@ export function endDateRefusalText(reason: string | null, lang: string): string 
 export function useEndDateRefusal(lang: string) {
   const [reason, setReason] = useState<string | null>(null);
   const [left, setLeft] = useState(false);
-  const onBlur = (event: FocusEvent<HTMLElement>) => {
+  const onBlur = useCallback((event: FocusEvent<HTMLElement>) => {
     const next = event.relatedTarget;
     if (next instanceof Element && event.currentTarget.contains(next) && next.closest('[role="spinbutton"]')) {
       return;
     }
     setLeft(true);
-  };
-  return {
-    refused: reason !== null,
-    text: endDateRefusalText(reason, lang),
-    message: left ? endDateRefusalText(reason, lang) : null,
-    onPickerValidation: (next: string | null) => {
-      setReason(next);
-      if (next === null) setLeft(false);
-    },
-    show: () => setLeft(true),
-    reset: () => {
-      setReason(null);
-      setLeft(false);
-    },
-    wrap: (input: ReactNode) => (
+  }, []);
+  const onPickerValidation = useCallback((next: string | null) => {
+    setReason(next);
+    if (next === null) setLeft(false);
+  }, []);
+  const show = useCallback(() => setLeft(true), []);
+  const reset = useCallback(() => {
+    setReason(null);
+    setLeft(false);
+  }, []);
+  const wrap = useCallback(
+    (input: ReactNode) => (
       <span className="contents" onBlur={onBlur}>
         {input}
       </span>
     ),
+    [onBlur],
+  );
+  const text = endDateRefusalText(reason, lang);
+  return {
+    refused: reason !== null,
+    text,
+    message: left ? text : null,
+    onPickerValidation,
+    show,
+    reset,
+    wrap,
   };
 }

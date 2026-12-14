@@ -653,20 +653,21 @@ export function usePatientDetailLabels() {
   return useLanguageBound(PATIENT_DETAIL_LANGUAGE_HELPERS);
 }
 
+const WORKFLOW_COMPLETE_ROLES = new Set([
+  "ceo",
+  "patient_manager",
+  "billing",
+  "teamlead_interpreter",
+  "interpreter",
+  "concierge",
+]);
+
 export function canCompletePatientChecklistItem(
   actor: { role: string; id?: string } | null | undefined,
   item: { owner_user_id?: string | null; owner_role: string },
 ) {
   if (!actor) return false;
-  const workflowRoles = [
-    "ceo",
-    "patient_manager",
-    "billing",
-    "teamlead_interpreter",
-    "interpreter",
-    "concierge",
-  ];
-  if (!workflowRoles.includes(actor.role)) return false;
+  if (!WORKFLOW_COMPLETE_ROLES.has(actor.role)) return false;
   if (actor.role === "ceo" || actor.role === "patient_manager") return true;
   if (actor.id && item.owner_user_id === actor.id) return true;
   return actor.role === "concierge" && item.owner_role === "concierge";

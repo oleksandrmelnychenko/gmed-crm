@@ -1,5 +1,5 @@
 import { ArrowLeft, Lock } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 
 import { StaffLink } from "@/components/staff-link";
@@ -40,6 +40,10 @@ const ORDER_PHASE_ORDER = [
 
 type OrderPhase = (typeof ORDER_PHASE_ORDER)[number];
 
+const ORDER_PHASE_INDEX = new Map<string, number>(
+  ORDER_PHASE_ORDER.map((phase, index) => [phase, index]),
+);
+
 const PHASE_LABEL_KEY: Record<OrderPhase, string> = {
   discovery: "orders_bedarfsklarung",
   intake: "orders_aufnahme",
@@ -50,6 +54,37 @@ const PHASE_LABEL_KEY: Record<OrderPhase, string> = {
 
 const SECTION_PHASE: Partial<Record<OrderSectionKey, OrderPhase>> = {};
 
+type GroupedOrderSection = {
+  group: OrderSectionGroup;
+  items: Array<(typeof ORDER_WORKSPACE_SECTIONS)[number]>;
+};
+
+function groupOrderSections(
+  sections: ReadonlyArray<(typeof ORDER_WORKSPACE_SECTIONS)[number]>,
+): GroupedOrderSection[] {
+  const byGroup = new Map<OrderSectionGroup, Array<(typeof ORDER_WORKSPACE_SECTIONS)[number]>>();
+  for (const item of sections) {
+    const bucket = byGroup.get(item.group);
+    if (bucket) bucket.push(item);
+    else byGroup.set(item.group, [item]);
+  }
+  const grouped: GroupedOrderSection[] = [];
+  for (const group of GROUP_ORDER) {
+    const items = byGroup.get(group);
+    if (items && items.length > 0) {
+      grouped.push({ group, items });
+    }
+  }
+  return grouped;
+}
+
+const GROUPED_ALL_SECTIONS = groupOrderSections(ORDER_WORKSPACE_SECTIONS);
+const FLAT_ALL_SECTIONS = GROUPED_ALL_SECTIONS.flatMap((group) => group.items);
+const GROUPED_PARTIAL_SECTIONS = groupOrderSections(
+  ORDER_WORKSPACE_SECTIONS.filter((item) => item.key === "overview"),
+);
+const FLAT_PARTIAL_SECTIONS = GROUPED_PARTIAL_SECTIONS.flatMap((group) => group.items);
+
 export type OrderWorkspaceNavContext = {
   patient?: string | null;
   provider?: string | null;
@@ -57,28 +92,59 @@ export type OrderWorkspaceNavContext = {
   taxonomy?: string | null;
 };
 
+type OrderNavState = {
+  orderId: string;
+  phase: string | null;
+  partialRead: boolean;
+};
+
+const EMPTY_ORDER_NAV_STATE: OrderNavState = {
+  orderId: "",
+  phase: null,
+  partialRead: false,
+};
+
 export function OrderWorkspaceNav({ mobile = false }: { mobile?: boolean }) {
   const { orderId } = useParams<{ orderId: string }>();
   const [searchParams] = useSearchParams();
   const currentSection = normalizeOrderSectionKey(searchParams.get("section"));
-  const [orderPhase, setOrderPhase] = useState<string | null>(null);
-  const [partialRead, setPartialRead] = useState(false);
+  const patient = searchParams.get("patient");
+  const provider = searchParams.get("provider");
+  const doctor = searchParams.get("doctor");
+  const taxonomy = searchParams.get("taxonomy");
+  const [navState, setNavState] = useState<OrderNavState>(EMPTY_ORDER_NAV_STATE);
 
   useEffect(() => {
     if (!orderId) return;
-    setOrderPhase(null);
-    setPartialRead(false);
 
     const handleLoaded = (event: Event) => {
       const detail = (event as CustomEvent<OrderLoadedDetail>).detail;
       if (detail?.orderId !== orderId) return;
-      setOrderPhase(detail.phase);
-      setPartialRead(detail.partialRead);
+      setNavState((current) =>
+        current.orderId === orderId &&
+        current.phase === detail.phase &&
+        current.partialRead === detail.partialRead
+          ? current
+          : {
+              orderId,
+              phase: detail.phase,
+              partialRead: detail.partialRead,
+            },
+      );
     };
     const handlePhaseChange = (event: Event) => {
       const detail = (event as CustomEvent<{ orderId?: string; phase?: string }>).detail;
       if (detail?.orderId === orderId && detail.phase) {
-        setOrderPhase(detail.phase);
+        const nextPhase = detail.phase;
+        setNavState((current) =>
+          current.orderId === orderId && current.phase === nextPhase
+            ? current
+            : {
+                orderId,
+                phase: nextPhase,
+                partialRead: current.orderId === orderId ? current.partialRead : false,
+              },
+        );
       }
     };
     window.addEventListener(ORDER_LOADED_EVENT, handleLoaded);
@@ -93,26 +159,29 @@ export function OrderWorkspaceNav({ mobile = false }: { mobile?: boolean }) {
     };
   }, [orderId]);
 
+  const context = useMemo<OrderWorkspaceNavContext>(
+    () => ({ patient, provider, doctor, taxonomy }),
+    [doctor, patient, provider, taxonomy],
+  );
+
   if (!orderId) return null;
+
+  const orderPhase = navState.orderId === orderId ? navState.phase : null;
+  const partialRead = navState.orderId === orderId ? navState.partialRead : false;
 
   return (
     <OrderWorkspaceNavView
       orderId={orderId}
       mobile={mobile}
       currentSection={currentSection}
-      context={{
-        patient: searchParams.get("patient"),
-        provider: searchParams.get("provider"),
-        doctor: searchParams.get("doctor"),
-        taxonomy: searchParams.get("taxonomy"),
-      }}
+      context={context}
       orderPhase={orderPhase}
       partialRead={partialRead}
     />
   );
 }
 
-export function OrderWorkspaceNavView({
+export const OrderWorkspaceNavView = memo(function OrderWorkspaceNavView({
   orderId,
   mobile = false,
   currentSection,
@@ -159,15 +228,23 @@ export function OrderWorkspaceNavView({
     };
   }, [mobile, currentSection]);
 
-  function buildSectionLink(sectionKey: string) {
+  const baseParams = useMemo(() => {
     const params = new URLSearchParams();
     if (context.patient) params.set("patient", context.patient);
     if (context.provider) params.set("provider", context.provider);
     if (context.doctor) params.set("doctor", context.doctor);
     if (context.taxonomy) params.set("taxonomy", context.taxonomy);
-    if (sectionKey !== "overview") params.set("section", sectionKey);
-    const query = params.toString();
-    return query ? `/orders/${orderId}?${query}` : `/orders/${orderId}`;
+    return params.toString();
+  }, [context.doctor, context.patient, context.provider, context.taxonomy]);
+
+  function buildSectionLink(sectionKey: string) {
+    if (sectionKey === "overview") {
+      return baseParams ? `/orders/${orderId}?${baseParams}` : `/orders/${orderId}`;
+    }
+    const sectionParam = `section=${encodeURIComponent(sectionKey)}`;
+    return baseParams
+      ? `/orders/${orderId}?${baseParams}&${sectionParam}`
+      : `/orders/${orderId}?${sectionParam}`;
   }
 
   const backHref = context.patient
@@ -175,34 +252,20 @@ export function OrderWorkspaceNavView({
     : "/orders";
   const backLabel = context.patient ? t.patients_col_patient : t.orders_title;
 
-  const phaseIndex = orderPhase
-    ? ORDER_PHASE_ORDER.indexOf(orderPhase as OrderPhase)
-    : -1;
+  const phaseIndex = orderPhase ? (ORDER_PHASE_INDEX.get(orderPhase) ?? -1) : -1;
   const phaseTitle = (phase: OrderPhase) => t.uiText[PHASE_LABEL_KEY[phase]] ?? phase;
   const notReachedPhase = (sectionKey: OrderSectionKey): OrderPhase | null => {
     const phase = SECTION_PHASE[sectionKey];
     if (!phase || phaseIndex < 0) return null;
-    return phaseIndex >= ORDER_PHASE_ORDER.indexOf(phase) ? null : phase;
+    return phaseIndex >= (ORDER_PHASE_INDEX.get(phase) ?? -1) ? null : phase;
   };
   const notReachedTitle = (phase: OrderPhase) =>
     lang === "de"
       ? `Öffnet sich in der Phase „${phaseTitle(phase)}“`
       : `Откроется на этапе «${phaseTitle(phase)}»`;
 
-  const sections = partialRead
-    ? ORDER_WORKSPACE_SECTIONS.filter((item) => item.key === "overview")
-    : ORDER_WORKSPACE_SECTIONS;
-
-  const groupedSections = GROUP_ORDER.reduce<Array<{
-    group: OrderSectionGroup;
-    items: Array<(typeof ORDER_WORKSPACE_SECTIONS)[number]>;
-  }>>((acc, group) => {
-    const items = sections.filter((item) => item.group === group);
-    if (items.length > 0) {
-      acc.push({ group, items });
-    }
-    return acc;
-  }, []);
+  const groupedSections = partialRead ? GROUPED_PARTIAL_SECTIONS : GROUPED_ALL_SECTIONS;
+  const flatSections = partialRead ? FLAT_PARTIAL_SECTIONS : FLAT_ALL_SECTIONS;
 
   if (mobile) {
     return (
@@ -211,7 +274,7 @@ export function OrderWorkspaceNavView({
           <ArrowLeft aria-hidden className="size-3.5" />{backLabel}
         </StaffLink>
         <div ref={mobileStripRef} className="flex gap-1 overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch] pb-1">
-          {groupedSections.flatMap(group => group.items).map(item => {
+          {flatSections.map(item => {
             const isActive = currentSection === item.key;
             const lockedPhase = notReachedPhase(item.key);
             const Icon = item.icon;
@@ -308,4 +371,4 @@ export function OrderWorkspaceNavView({
       </nav>
     </aside>
   );
-}
+});

@@ -122,11 +122,20 @@ export function useOrdersPageDerived({
     () => summarizeLeistungMetrics(estimateLeistungen),
     [estimateLeistungen],
   );
-  const completeOrderBillingWarnings = buildCompleteOrderBillingWarnings(
-    orderDetail?.followup_flow?.billing_closure_reasons,
-    leistungMetrics.awaitingApproval,
-    lang,
-    labels.localizedBlockingReason,
+  const completeOrderBillingWarnings = useMemo(
+    () =>
+      buildCompleteOrderBillingWarnings(
+        orderDetail?.followup_flow?.billing_closure_reasons,
+        leistungMetrics.awaitingApproval,
+        lang,
+        labels.localizedBlockingReason,
+      ),
+    [
+      labels.localizedBlockingReason,
+      lang,
+      leistungMetrics.awaitingApproval,
+      orderDetail?.followup_flow?.billing_closure_reasons,
+    ],
   );
   const externalInvoiceMetrics = useMemo(
     () => summarizeExternalInvoiceMetrics(orderDetail?.external_invoices),
@@ -149,13 +158,16 @@ export function useOrdersPageDerived({
   const signatureResetPending = Boolean(
     orderDetail?.process_gates?.blocking_reasons?.includes(SIGNATURE_RESET_REASON),
   );
-  const orderNextStepReasons =
-    orderNextStep?.kind === "phase" || orderNextStep?.kind === "completion"
-      ? withStandingBlockingReasons(
-          orderNextStep.reasons,
-          orderDetail?.process_gates?.blocking_reasons,
-        )
-      : [];
+  const orderNextStepReasons = useMemo(
+    () =>
+      orderNextStep?.kind === "phase" || orderNextStep?.kind === "completion"
+        ? withStandingBlockingReasons(
+            orderNextStep.reasons,
+            orderDetail?.process_gates?.blocking_reasons,
+          )
+        : [],
+    [orderDetail?.process_gates?.blocking_reasons, orderNextStep],
+  );
   const orderNextStepBlocked =
     (orderNextStep?.kind === "phase" || orderNextStep?.kind === "completion") &&
     (orderNextStep.blocked || signatureResetPending);

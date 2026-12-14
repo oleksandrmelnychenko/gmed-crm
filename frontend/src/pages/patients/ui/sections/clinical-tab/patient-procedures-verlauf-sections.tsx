@@ -272,7 +272,11 @@ export function PatientVerlaufSection({
         await savePatientVerlauf(patientId, next);
         try {
           const clinical = await fetchPatientClinical(patientId);
-          const saved = mergeVerlaufDoctorAttribution(clinical.verlauf ?? [], next);
+          let serverVerlauf: ClinicalVerlaufEntry[] = [];
+          if (clinical.verlauf) {
+            serverVerlauf = clinical.verlauf;
+          }
+          const saved = mergeVerlaufDoctorAttribution(serverVerlauf, next);
           onVerlaufChange(saved);
           return saved;
         } catch {

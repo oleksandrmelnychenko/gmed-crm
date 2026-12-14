@@ -1,6 +1,6 @@
 import { PortalInfoRow as InfoRow, PortalListItem as ListItem, PortalSection as Section, PortalDateChip } from "./ui/portal-page-layout";
 import { NativeComboboxSelect } from "@/components/ui/combobox-select";
-import { startTransition, useEffect, useMemo, useReducer, useRef, type FormEvent } from "react";
+import { startTransition, useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import { Download, History, LoaderCircle, RefreshCw, Shield } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ import {
   createPortalPrivacyRequest,
   downloadPatientPortalExport,
   fetchPortalPrivacyRequests,
+  runWithFinally,
 } from "@/pages/patients/data/portal-api";
 import {
   privacyRequestSourceLabel as sharedPrivacyRequestSourceLabel,
@@ -68,11 +69,8 @@ const PORTAL_PRIVACY_REALTIME_EVENTS = [
 
 interface PatientPrivacyState {
   requests: PortalPrivacyRequest[];
-  requestType: RequestType | "";
-  reason: string;
   loading: boolean;
   refreshing: boolean;
-  submitting: boolean;
   exportBusy: boolean;
   notice: string;
   error: string;
@@ -85,11 +83,8 @@ type PatientPrivacyAction =
 
 const INITIAL_PATIENT_PRIVACY_STATE: PatientPrivacyState = {
   requests: [],
-  requestType: "",
-  reason: "",
   loading: true,
   refreshing: false,
-  submitting: false,
   exportBusy: false,
   notice: "",
   error: "",
@@ -113,6 +108,100 @@ function privacyRequestSourceLabel(
   return sharedPrivacyRequestSourceLabel(value);
 }
 
+function PrivacyNewRequestSection({
+  onSubmitted,
+  onError,
+  onClearFeedback,
+}: {
+  onSubmitted: () => void;
+  onError: (message: string) => void;
+  onClearFeedback: () => void;
+}) {
+  const { lang, t } = useLang();
+  const [requestType, setRequestType] = useState<RequestType | "">("");
+  const [reason, setReason] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const submitInFlightRef = useRef(false);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting || submitInFlightRef.current) return;
+    if (!requestType) return;
+    submitInFlightRef.current = true;
+    setSubmitting(true);
+    onClearFeedback();
+
+    const trimmedReason = reason.trim();
+    const reasonPayload = trimmedReason.length > 0 ? trimmedReason : null;
+
+    await runWithFinally(
+      async () => {
+        try {
+          await createPortalPrivacyRequest({
+            request_type: requestType,
+            reason: reasonPayload,
+          });
+          clearApiCache("/me/privacy-requests");
+          setReason("");
+          setRequestType("");
+          onSubmitted();
+        } catch (err) {
+          onError(err instanceof Error ? err.message : t.portal_privacy_failed_to_submit_request);
+        }
+      },
+      () => {
+        submitInFlightRef.current = false;
+        setSubmitting(false);
+      },
+    );
+  }
+
+  return (
+    <Section title={t.portal_privacy_new_request} icon={Shield}>
+      <p className="mb-3 text-sm leading-5 text-muted-foreground" data-testid="portal-privacy-review-hint">
+        {t.portal_privacy_manager_review_hint}
+      </p>
+
+      <form onSubmit={handleSubmit} className="space-y-3 [&_label]:font-mono [&_label]:text-xs">
+        <Field label={t.portal_privacy_request_type} htmlFor="privacy-type">
+          <NativeComboboxSelect
+            id="privacy-type"
+            value={requestType}
+            onChange={(event) => setRequestType(event.target.value as RequestType | "")}
+            className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")}
+          >
+            <option value="">{uiText("portal_privacy_request_type_choose", lang)}</option>
+            <option value="restriction">{t.portal_privacy_request_restriction}</option>
+            <option value="erasure">{t.portal_privacy_request_erasure}</option>
+            <option value="third_party_revoke">{t.portal_privacy_request_third_party_revoke}</option>
+            <option value="access">{t.portal_privacy_request_access}</option>
+            <option value="rectification">{t.portal_privacy_request_rectification}</option>
+            <option value="portability">{t.portal_privacy_request_portability}</option>
+            <option value="objection">{t.portal_privacy_request_objection}</option>
+          </NativeComboboxSelect>
+        </Field>
+        <Field label={t.portal_privacy_reason} htmlFor="privacy-reason">
+          <textarea
+            id="privacy-reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder={t.portal_privacy_reason_placeholder}
+            className={cn(textareaClass, "min-h-24 text-base md:text-sm pointer-coarse:text-base")}
+          />
+        </Field>
+        <Button
+          type="submit"
+          className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto"
+          disabled={submitting || !requestType}
+        >
+          {submitting ? <LoaderCircle className="size-4 animate-spin" /> : null}
+          {t.portal_privacy_submit_request}
+        </Button>
+      </form>
+    </Section>
+  );
+}
+
 export function PatientPrivacyPage() {
   const {
     formatPortalDate,
@@ -130,11 +219,8 @@ export function PatientPrivacyPage() {
     exportBusy,
     loading,
     notice,
-    reason,
     refreshing,
-    requestType,
     requests,
-    submitting,
     version,
   } = privacyState;
 
@@ -184,49 +270,22 @@ export function PatientPrivacyPage() {
     [requests],
   );
 
-  const submitInFlightRef = useRef(false);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (submitting || submitInFlightRef.current) return;
-    if (!requestType) return;
-    submitInFlightRef.current = true;
-    dispatchPrivacyState({ submitting: true, notice: "", error: "" });
-
-    try {
-      await createPortalPrivacyRequest({
-        request_type: requestType,
-        reason: reason.trim() || null,
-      });
-      clearApiCache("/me/privacy-requests");
-      dispatchPrivacyState((current) => ({
-        reason: "",
-        requestType: "",
-        notice: t.portal_privacy_request_submitted,
-        submitting: false,
-        version: current.version + 1,
-      }));
-    } catch (err) {
-      dispatchPrivacyState({
-        error: err instanceof Error ? err.message : t.portal_privacy_failed_to_submit_request,
-        submitting: false,
-      });
-    } finally {
-      submitInFlightRef.current = false;
-    }
-  }
-
   async function handleExport() {
     dispatchPrivacyState({ exportBusy: true, error: "" });
-    try {
-      await downloadPatientPortalExport();
-    } catch (err) {
-      dispatchPrivacyState({
-        error: err instanceof Error ? err.message : t.portal_dashboard_failed_to_export_patient_data,
-      });
-    } finally {
-      dispatchPrivacyState({ exportBusy: false });
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await downloadPatientPortalExport();
+        } catch (err) {
+          dispatchPrivacyState({
+            error: err instanceof Error ? err.message : t.portal_dashboard_failed_to_export_patient_data,
+          });
+        }
+      },
+      () => {
+        dispatchPrivacyState({ exportBusy: false });
+      },
+    );
   }
 
   if (loading) {
@@ -269,53 +328,16 @@ export function PatientPrivacyPage() {
       <PortalConsentChoicesSection />
 
       <section className="grid items-start gap-3 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.25fr)]">
-        <Section
-          title={t.portal_privacy_new_request}
-          icon={Shield}
-        >
-          <p className="mb-3 text-sm leading-5 text-muted-foreground" data-testid="portal-privacy-review-hint">
-            {t.portal_privacy_manager_review_hint}
-          </p>
-
-          <form onSubmit={handleSubmit} className="space-y-3 [&_label]:font-mono [&_label]:text-xs">
-            <Field label={t.portal_privacy_request_type} htmlFor="privacy-type">
-              <NativeComboboxSelect
-                id="privacy-type"
-                value={requestType}
-                onChange={(event) =>
-                  dispatchPrivacyState({ requestType: event.target.value as RequestType | "" })
-                }
-                className={cn(selectClass, "min-h-11 text-base md:min-h-9 md:text-sm pointer-coarse:min-h-11 pointer-coarse:text-base")}
-              >
-                <option value="">{uiText("portal_privacy_request_type_choose", lang)}</option>
-                <option value="restriction">{t.portal_privacy_request_restriction}</option>
-                <option value="erasure">{t.portal_privacy_request_erasure}</option>
-                <option value="third_party_revoke">{t.portal_privacy_request_third_party_revoke}</option>
-                <option value="access">{t.portal_privacy_request_access}</option>
-                <option value="rectification">{t.portal_privacy_request_rectification}</option>
-                <option value="portability">{t.portal_privacy_request_portability}</option>
-                <option value="objection">{t.portal_privacy_request_objection}</option>
-              </NativeComboboxSelect>
-            </Field>
-            <Field label={t.portal_privacy_reason} htmlFor="privacy-reason">
-              <textarea
-                id="privacy-reason"
-                value={reason}
-                onChange={(event) => dispatchPrivacyState({ reason: event.target.value })}
-                placeholder={t.portal_privacy_reason_placeholder}
-                className={cn(textareaClass, "min-h-24 text-base md:text-sm pointer-coarse:text-base")}
-              />
-            </Field>
-            <Button
-              type="submit"
-              className="h-auto min-h-11 w-full max-w-full whitespace-normal sm:min-h-9 sm:w-auto"
-              disabled={submitting || !requestType}
-            >
-              {submitting ? <LoaderCircle className="size-4 animate-spin" /> : null}
-              {t.portal_privacy_submit_request}
-            </Button>
-          </form>
-        </Section>
+        <PrivacyNewRequestSection
+          onClearFeedback={() => dispatchPrivacyState({ notice: "", error: "" })}
+          onSubmitted={() =>
+            dispatchPrivacyState((current) => ({
+              notice: t.portal_privacy_request_submitted,
+              version: current.version + 1,
+            }))
+          }
+          onError={(message) => dispatchPrivacyState({ error: message })}
+        />
 
         <Section icon={History} title={t.portal_privacy_request_history} accessory={<CountBadge>{requests.length}</CountBadge>}>
           {requests.length === 0 ? (

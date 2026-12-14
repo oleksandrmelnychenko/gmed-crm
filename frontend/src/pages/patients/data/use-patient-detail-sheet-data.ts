@@ -20,10 +20,13 @@ type UsePatientDetailSheetDataArgs = {
 };
 
 const PATIENT_DETAIL_SHEET_META_CACHE_TTL_MS = 60_000;
+const EMPTY_SHEET_ASSIGNMENTS: PatientAssignment[] = [];
+const EMPTY_SHEET_STAFF: StaffOption[] = [];
 
 type PatientDetailSheetDataState = {
   detail: PatientDetail | null;
   detailError: string;
+  detailErrorFallback: boolean;
   assignments: PatientAssignment[];
   settledKey: string;
   staff: StaffOption[];
@@ -37,14 +40,15 @@ type PatientDetailSheetDataAction =
       requestKey: string;
       staff: StaffOption[];
     }
-  | { type: "error"; message: string; requestKey: string };
+  | { type: "error"; message: string; fallback: boolean; requestKey: string };
 
 const EMPTY_PATIENT_DETAIL_SHEET_DATA_STATE: PatientDetailSheetDataState = {
   detail: null,
   detailError: "",
-  assignments: [],
+  detailErrorFallback: false,
+  assignments: EMPTY_SHEET_ASSIGNMENTS,
   settledKey: "",
-  staff: [],
+  staff: EMPTY_SHEET_STAFF,
 };
 
 function patientDetailSheetDataReducer(
@@ -56,6 +60,7 @@ function patientDetailSheetDataReducer(
       return {
         detail: action.detail,
         detailError: "",
+        detailErrorFallback: false,
         assignments: action.assignments,
         settledKey: action.requestKey,
         staff: action.staff,
@@ -64,9 +69,10 @@ function patientDetailSheetDataReducer(
       return {
         detail: null,
         detailError: action.message,
-        assignments: [],
+        detailErrorFallback: action.fallback,
+        assignments: EMPTY_SHEET_ASSIGNMENTS,
         settledKey: action.requestKey,
-        staff: [],
+        staff: EMPTY_SHEET_STAFF,
       };
     default:
       return state;
@@ -80,11 +86,13 @@ export function usePatientDetailSheetData({
   permissions,
   selectedId,
 }: UsePatientDetailSheetDataArgs) {
-  const [{ detail, detailError, assignments, settledKey, staff }, dispatchSheetData] =
-    useReducer(
-      patientDetailSheetDataReducer,
-      EMPTY_PATIENT_DETAIL_SHEET_DATA_STATE,
-    );
+  const [
+    { detail, detailError, detailErrorFallback, assignments, settledKey, staff },
+    dispatchSheetData,
+  ] = useReducer(
+    patientDetailSheetDataReducer,
+    EMPTY_PATIENT_DETAIL_SHEET_DATA_STATE,
+  );
   const requestKey =
     detailOpen && selectedId
       ? `${selectedId}:${detailVersion}:${Number(permissions.canViewAssignments)}:${Number(
@@ -95,21 +103,23 @@ export function usePatientDetailSheetData({
   useEffect(() => {
     if (!requestKey) return;
 
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
 
-    const detailPromise = apiFetch<PatientDetail>(`/patients/${selectedId}`);
+    const detailPromise = apiFetch<PatientDetail>(`/patients/${selectedId}`, { signal });
     const assignmentsPromise = permissions.canViewAssignments
-      ? apiFetch<PatientAssignment[]>(`/patients/${selectedId}/assignments`).catch(() => [])
-      : Promise.resolve([] as PatientAssignment[]);
+      ? apiFetch<PatientAssignment[]>(`/patients/${selectedId}/assignments`, { signal }).catch(() => [])
+      : Promise.resolve(EMPTY_SHEET_ASSIGNMENTS);
     const staffPromise = permissions.canManageAssignments
       ? apiFetch<StaffOption[]>("/appointments/meta/staff", {
           cacheTtlMs: PATIENT_DETAIL_SHEET_META_CACHE_TTL_MS,
+          signal,
         }).catch(() => [])
-      : Promise.resolve([] as StaffOption[]);
+      : Promise.resolve(EMPTY_SHEET_STAFF);
 
     void Promise.all([detailPromise, assignmentsPromise, staffPromise])
       .then(([patientDetail, assignmentItems, staffItems]) => {
-        if (cancelled) return;
+        if (signal.aborted) return;
         startTransition(() => {
           dispatchSheetData({
             type: "success",
@@ -121,11 +131,13 @@ export function usePatientDetailSheetData({
         });
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
+        if (!signal.aborted) {
+          const isError = error instanceof Error && Boolean(error.message);
           startTransition(() => {
             dispatchSheetData({
               type: "error",
-              message: error instanceof Error ? error.message : commonFailedLoad,
+              message: isError ? error.message : "",
+              fallback: !isError,
               requestKey,
             });
           });
@@ -133,21 +145,24 @@ export function usePatientDetailSheetData({
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [
-    commonFailedLoad,
     permissions.canManageAssignments,
     permissions.canViewAssignments,
     requestKey,
     selectedId,
   ]);
 
+  const isSettled = Boolean(requestKey) && settledKey === requestKey;
+
   return {
-    assignments: requestKey && settledKey === requestKey ? assignments : [],
-    detail: requestKey && settledKey === requestKey ? detail : null,
+    assignments: isSettled ? assignments : EMPTY_SHEET_ASSIGNMENTS,
+    detail: isSettled ? detail : null,
     detailBusy: Boolean(requestKey) && settledKey !== requestKey,
-    detailError: requestKey && settledKey === requestKey ? detailError : "",
-    staff: requestKey && settledKey === requestKey ? staff : [],
+    detailError: isSettled
+      ? (detailErrorFallback ? commonFailedLoad : detailError)
+      : "",
+    staff: isSettled ? staff : EMPTY_SHEET_STAFF,
   };
 }

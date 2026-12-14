@@ -8,7 +8,8 @@ import type { LinkedRecordsSheetProps } from "@/pages/appointments/ui/sheets/lin
 import { useAppointmentLabels } from "@/pages/appointments/model/labels";
 import { AppointmentPreviewSheetLoadingState } from "@/pages/appointments/ui/shared/workspace-primitives";
 
-const loadPatientDetailSheet = () => import("@/pages/patients");
+const loadPatientDetailSheet = () =>
+  import("@/pages/patients/ui/sheets/patient-list-detail-sheet");
 const loadLinkedProviderSheet = () =>
   import("@/pages/appointments/ui/sheets/linked-provider-sheet");
 const loadLinkedDocumentsSheet = () =>

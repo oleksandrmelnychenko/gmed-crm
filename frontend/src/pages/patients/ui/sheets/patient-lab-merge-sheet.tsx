@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { LoaderCircle, Merge } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { mergePatientLabResults } from "@/pages/patients/data/patient-lab-results";
 import type { PatientLabResult } from "@/pages/patients/model/detail-resource-types";
+import { runWithFinally } from "../../model/async-task";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
 type Bilingual = (ru: string, de: string) => string;
@@ -26,7 +27,22 @@ export function defaultLabMergeTarget(names: readonly string[]): string {
   );
 }
 
-export function PatientLabMergeSheet({
+export function PatientLabMergeSheet(props: {
+  patientId: string;
+  groups: readonly PatientLabMergeGroup[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onMerged: () => void;
+}) {
+  return (
+    <PatientLabMergeSheetContent
+      key={`${props.patientId}:${props.open ? "open" : "closed"}`}
+      {...props}
+    />
+  );
+}
+
+function PatientLabMergeSheetContent({
   patientId,
   groups,
   open,
@@ -46,14 +62,6 @@ export function PatientLabMergeSheet({
   const [target, setTarget] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setSearch("");
-    setSelected([]);
-    setTarget("");
-    setError("");
-  }, [open]);
 
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const groupsByKey = useMemo(() => {
@@ -106,26 +114,31 @@ export function PatientLabMergeSheet({
     if (busy || selectedNames.length < 2 || !effectiveTarget) return;
     setBusy(true);
     setError("");
-    try {
-      const renamed = await mergePatientLabResults(patientId, selectedNames, effectiveTarget);
-      onMerged();
-      onOpenChange(false);
-      toast.success(
-        tx(
-          `Объединено в «${effectiveTarget}»: ${renamed} знач.`,
-          `Zusammengeführt zu „${effectiveTarget}“: ${renamed} Werte`,
-        ),
-      );
-    } catch (submitError) {
-      const message =
-        submitError instanceof Error
-          ? submitError.message
-          : tx("Не удалось объединить показатели", "Laborwerte konnten nicht zusammengeführt werden");
-      setError(message);
-      toast.error(message);
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const renamed = await mergePatientLabResults(patientId, selectedNames, effectiveTarget);
+          onMerged();
+          onOpenChange(false);
+          toast.success(
+            tx(
+              `Объединено в «${effectiveTarget}»: ${renamed} знач.`,
+              `Zusammengeführt zu „${effectiveTarget}“: ${renamed} Werte`,
+            ),
+          );
+        } catch (submitError) {
+          const message =
+            submitError instanceof Error
+              ? submitError.message
+              : tx("Не удалось объединить показатели", "Laborwerte konnten nicht zusammengeführt werden");
+          setError(message);
+          toast.error(message);
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

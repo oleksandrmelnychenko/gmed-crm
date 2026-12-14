@@ -14,6 +14,7 @@ import { apiFetch } from "@/lib/api";
 import { berlinLocalInputToIso, isoToBerlinLocalInput } from "@/lib/app-time-zone";
 import { formatUnknownValue, useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { runWithFinally } from "../../model/async-task";
 import { FormSection } from "../shared/patient-form-primitives";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
@@ -121,25 +122,31 @@ function PatientCardEntrySheetContent({
       return;
     }
 
+    const cardEntryBody = JSON.stringify({
+      entry_date: entryDate,
+      category: form.category,
+      source: form.source.trim() || null,
+      content: form.content.trim(),
+    });
     setBusy(true);
-    try {
-      await apiFetch(`/patients/${patientId}/card-entries`, {
-        method: "POST",
-        body: JSON.stringify({
-          entry_date: entryDate,
-          category: form.category,
-          source: form.source.trim() || null,
-          content: form.content.trim(),
-        }),
-      });
-      toast.success(l("patients_entry_saved"));
-      onOpenChange(false);
-      onSaved();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t.common_failed_create);
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(`/patients/${patientId}/card-entries`, {
+            method: "POST",
+            body: cardEntryBody,
+          });
+          toast.success(l("patients_entry_saved"));
+          onOpenChange(false);
+          onSaved();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : t.common_failed_create);
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

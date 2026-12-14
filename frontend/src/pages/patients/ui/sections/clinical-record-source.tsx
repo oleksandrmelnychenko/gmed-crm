@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Download, Eye, FileSearch, FileWarning, LoaderCircle } from "lucide-react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
@@ -11,14 +11,28 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { DocumentSignatureAction } from "@/pages/documents/ui/document-signature-action";
-import { DocumentPreviewSurface } from "@/pages/documents/ui/document-preview-surface";
-import { DetachDocumentButton } from "@/pages/documents/ui/floating-viewer/detach-document-button";
 import {
   createDocumentPreviewObjectUrl,
   downloadDocumentFile,
   revokeDocumentPreviewObjectUrl,
 } from "@/pages/documents/data/document-api";
+
+import { runWithFinally } from "../../model/async-task";
+
+const LazyDocumentSignatureAction = lazy(async () => {
+  const mod = await import("@/pages/documents/ui/document-signature-action");
+  return { default: mod.DocumentSignatureAction };
+});
+
+const LazyDocumentPreviewSurface = lazy(async () => {
+  const mod = await import("@/pages/documents/ui/document-preview-surface");
+  return { default: mod.DocumentPreviewSurface };
+});
+
+const LazyDetachDocumentButton = lazy(async () => {
+  const mod = await import("@/pages/documents/ui/floating-viewer/detach-document-button");
+  return { default: mod.DetachDocumentButton };
+});
 
 type Bilingual = (ru: string, de: string) => string;
 
@@ -106,29 +120,36 @@ export function ClinicalRecordSource({
       revokeDocumentPreviewObjectUrl(previewUrlRef.current);
       previewUrlRef.current = null;
     }
-    setPreview({ title: item.source_document_name || tx("Документ", "Dokument") });
+    const previewTitle = item.source_document_name || tx("Документ", "Dokument");
+    const previewErrorLabel = tx("Не удалось открыть документ", "Dokument konnte nicht geöffnet werden");
+    setPreview({ title: previewTitle });
     setPreviewBusy(true);
     setPreviewError("");
-    try {
-      const result = await createDocumentPreviewObjectUrl(item.source_document_id);
-      if (previewRequestRef.current !== requestId) {
-        revokeDocumentPreviewObjectUrl(result.url);
-        return;
-      }
-      previewUrlRef.current = result.url;
-      setPreview({
-        title: item.source_document_name || tx("Документ", "Dokument"),
-        contentType: result.contentType,
-        url: result.url,
-        pdfData: result.pdfData,
-      });
-    } catch {
-      if (previewRequestRef.current === requestId) {
-        setPreviewError(tx("Не удалось открыть документ", "Dokument konnte nicht geöffnet werden"));
-      }
-    } finally {
-      if (previewRequestRef.current === requestId) setPreviewBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          const result = await createDocumentPreviewObjectUrl(item.source_document_id!);
+          if (previewRequestRef.current !== requestId) {
+            revokeDocumentPreviewObjectUrl(result.url);
+            return;
+          }
+          previewUrlRef.current = result.url;
+          setPreview({
+            title: previewTitle,
+            contentType: result.contentType,
+            url: result.url,
+            pdfData: result.pdfData,
+          });
+        } catch {
+          if (previewRequestRef.current === requestId) {
+            setPreviewError(previewErrorLabel);
+          }
+        }
+      },
+      () => {
+        if (previewRequestRef.current === requestId) setPreviewBusy(false);
+      },
+    );
   }
 
   return (
@@ -175,79 +196,92 @@ export function ClinicalRecordSource({
         )}
       </div>
 
-      <Dialog open={Boolean(preview)} onOpenChange={(open) => { if (!open) closePreview(); }}>
-        <DialogContent
-          className="flex h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] w-auto max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1500px]"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <DialogHeader className="border-b border-border/70 px-5 py-4">
-            <div className="flex min-w-0 flex-wrap items-start justify-between gap-4 pr-10">
-              <div className="min-w-0">
-                <DialogTitle className="truncate text-base">
-                  <SectionHeading icon={FileSearch}>{preview?.title ?? tx("Предпросмотр документа", "Dokumentvorschau")}</SectionHeading>
-                </DialogTitle>
-                <DialogDescription className="truncate">
-                  {previewBusy
-                    ? tx("Загрузка документа…", "Dokument wird geladen…")
-                    : preview?.contentType || tx("Предпросмотр документа", "Dokumentvorschau")}
-                </DialogDescription>
+      {preview ? (
+        <Dialog open onOpenChange={(open) => { if (!open) closePreview(); }}>
+          <DialogContent
+            className="flex h-[calc(var(--vvh,100dvh)-2rem-var(--safe-area-top)-var(--safe-area-bottom))] w-auto max-w-[calc(100vw-1rem-var(--safe-area-left)-var(--safe-area-right))] flex-col overflow-hidden rounded-xl p-0 duration-0 data-closed:animate-none data-open:animate-none sm:w-[78vw] sm:max-w-[1500px]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <DialogHeader className="border-b border-border/70 px-5 py-4">
+              <div className="flex min-w-0 flex-wrap items-start justify-between gap-4 pr-10">
+                <div className="min-w-0">
+                  <DialogTitle className="truncate text-base">
+                    <SectionHeading icon={FileSearch}>{preview.title}</SectionHeading>
+                  </DialogTitle>
+                  <DialogDescription className="truncate">
+                    {previewBusy
+                      ? tx("Загрузка документа…", "Dokument wird geladen…")
+                      : preview.contentType || tx("Предпросмотр документа", "Dokumentvorschau")}
+                  </DialogDescription>
+                </div>
+                {item.source_document_id ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                  <Suspense fallback={null}>
+                    <LazyDocumentSignatureAction documentId={item.source_document_id} title={item.source_document_name || tx("Документ", "Dokument")} />
+                    <LazyDetachDocumentButton
+                      className="size-8 rounded-lg"
+                      documentId={item.source_document_id}
+                      title={item.source_document_name || tx("Документ", "Dokument")}
+                      onDetached={closePreview}
+                    />
+                  </Suspense>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 shrink-0 gap-1.5 rounded-lg"
+                    onClick={() => void downloadDocumentFile(
+                      item.source_document_id!,
+                      item.source_document_name || tx("Документ", "Dokument"),
+                    )}
+                  >
+                    <Download className="size-3.5" />
+                    {tx("Скачать", "Herunterladen")}
+                  </Button>
+                  </div>
+                ) : null}
               </div>
-              {item.source_document_id ? (
-                <div className="flex flex-wrap items-center gap-2">
-                <DocumentSignatureAction documentId={item.source_document_id} title={item.source_document_name || tx("Документ", "Dokument")} />
-                <DetachDocumentButton
-                  className="size-8 rounded-lg"
-                  documentId={item.source_document_id}
-                  title={item.source_document_name || tx("Документ", "Dokument")}
-                  onDetached={closePreview}
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-8 shrink-0 gap-1.5 rounded-lg"
-                  onClick={() => void downloadDocumentFile(
-                    item.source_document_id!,
-                    item.source_document_name || tx("Документ", "Dokument"),
-                  )}
+            </DialogHeader>
+            <div className="min-h-0 flex-1 bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]">
+              {previewBusy ? (
+                <div className="flex h-full min-h-80 items-center justify-center rounded-lg border border-border bg-card text-sm text-muted-foreground">
+                  <LoaderCircle className="mr-2 size-4 animate-spin" />
+                  {tx("Загрузка документа…", "Dokument wird geladen…")}
+                </div>
+              ) : previewError ? (
+                <div className="flex h-full min-h-80 items-center justify-center rounded-lg border border-destructive/30 bg-card p-8 text-center text-sm text-destructive">
+                  {previewError}
+                </div>
+              ) : preview.url && supportsInlinePreview(preview.contentType) ? (
+                <Suspense
+                  fallback={
+                    <div className="flex h-full min-h-80 items-center justify-center rounded-lg border border-border bg-card text-sm text-muted-foreground">
+                      <LoaderCircle className="mr-2 size-4 animate-spin" />
+                      {tx("Загрузка документа…", "Dokument wird geladen…")}
+                    </div>
+                  }
                 >
-                  <Download className="size-3.5" />
-                  {tx("Скачать", "Herunterladen")}
-                </Button>
+                  <LazyDocumentPreviewSurface
+                    preview={preview}
+                    page={item.source_page ?? undefined}
+                    title={preview.title}
+                    className="h-full min-h-0 w-full lg:min-h-[560px]"
+                  />
+                </Suspense>
+              ) : preview.url ? (
+                <div className="flex h-full min-h-80 flex-col items-center justify-center rounded-lg border border-border bg-card p-8 text-center">
+                  <FileWarning className="mb-3 size-8 text-muted-foreground" />
+                  <p className="max-w-md text-sm text-muted-foreground">
+                    {tx(
+                      "Этот формат нельзя показать прямо в браузере. Скачайте файл, чтобы открыть его.",
+                      "Dieses Dateiformat kann nicht direkt im Browser angezeigt werden. Laden Sie die Datei herunter.",
+                    )}
+                  </p>
                 </div>
               ) : null}
             </div>
-          </DialogHeader>
-          <div className="min-h-0 flex-1 bg-muted p-3 pb-[max(0.75rem,var(--safe-area-bottom))]">
-            {previewBusy ? (
-              <div className="flex h-full min-h-80 items-center justify-center rounded-lg border border-border bg-card text-sm text-muted-foreground">
-                <LoaderCircle className="mr-2 size-4 animate-spin" />
-                {tx("Загрузка документа…", "Dokument wird geladen…")}
-              </div>
-            ) : previewError ? (
-              <div className="flex h-full min-h-80 items-center justify-center rounded-lg border border-destructive/30 bg-card p-8 text-center text-sm text-destructive">
-                {previewError}
-              </div>
-            ) : preview?.url && supportsInlinePreview(preview.contentType) ? (
-              <DocumentPreviewSurface
-                preview={preview}
-                page={item.source_page ?? undefined}
-                title={preview.title}
-                className="h-full min-h-0 w-full lg:min-h-[560px]"
-              />
-            ) : preview?.url ? (
-              <div className="flex h-full min-h-80 flex-col items-center justify-center rounded-lg border border-border bg-card p-8 text-center">
-                <FileWarning className="mb-3 size-8 text-muted-foreground" />
-                <p className="max-w-md text-sm text-muted-foreground">
-                  {tx(
-                    "Этот формат нельзя показать прямо в браузере. Скачайте файл, чтобы открыть его.",
-                    "Dieses Dateiformat kann nicht direkt im Browser angezeigt werden. Laden Sie die Datei herunter.",
-                  )}
-                </p>
-              </div>
-            ) : null}
-          </div>
-        </DialogContent>
-      </Dialog>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </>
   );
 }

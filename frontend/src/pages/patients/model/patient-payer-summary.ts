@@ -144,20 +144,26 @@ const stringList = (value: unknown) =>
     ? value.filter((item): item is string => typeof item === "string" && item.trim() !== "")
     : [];
 
+const PAYER_TYPE_SET = new Set<unknown>(PAYER_TYPES);
+const PAYER_RELATIONSHIP_KIND_SET = new Set<unknown>(PAYER_RELATIONSHIP_KINDS);
+const INVOICE_RECIPIENT_SOURCE_SET = new Set<unknown>(INVOICE_RECIPIENT_SOURCES);
+const INVOICE_TO_VALUE_SET = new Set<unknown>(INVOICE_TO_VALUES);
+const NORMALIZE_WHITESPACE_RE = /\s+/g;
+
 function isPayerType(value: unknown): value is PayerType {
-  return (PAYER_TYPES as readonly unknown[]).includes(value);
+  return PAYER_TYPE_SET.has(value);
 }
 
 function isRelationshipKind(value: unknown): value is PayerRelationshipKind {
-  return (PAYER_RELATIONSHIP_KINDS as readonly unknown[]).includes(value);
+  return PAYER_RELATIONSHIP_KIND_SET.has(value);
 }
 
 function isRecipientSource(value: unknown): value is InvoiceRecipientSource {
-  return (INVOICE_RECIPIENT_SOURCES as readonly unknown[]).includes(value);
+  return INVOICE_RECIPIENT_SOURCE_SET.has(value);
 }
 
 function isInvoiceTo(value: unknown): value is InvoiceTo {
-  return (INVOICE_TO_VALUES as readonly unknown[]).includes(value);
+  return INVOICE_TO_VALUE_SET.has(value);
 }
 
 function normalizeSource(value: unknown): PatientPayerSource | null {
@@ -312,7 +318,7 @@ export function isRepresentativePayer(declaration: PatientPayerDeclaration | nul
 export function legacyPayingParent(summary: Pick<PatientPayerSummary, "patient_is_minor" | "declaration" | "contracting_party">): boolean {
   const declaration = summary.declaration;
   if (!summary.patient_is_minor || !isThirdPartyPayer(declaration) || declaration.payer_type !== "person") return false;
-  const key = (value: string | null | undefined) => (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  const key = (value: string | null | undefined) => (value ?? "").trim().replace(NORMALIZE_WHITESPACE_RE, " ").toLowerCase();
   const email = key(declaration.email);
   const name = key(payerDisplayName(declaration));
   return (summary.contracting_party?.representatives ?? []).some((person) =>

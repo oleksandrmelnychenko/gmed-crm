@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { ClipboardPlus, FileText, LoaderCircle, Network } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { apiFetch } from "@/lib/api";
 import { berlinLocalInputToIso, isoToBerlinLocalInput } from "@/lib/app-time-zone";
 import { formatUnknownValue, useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { runWithFinally } from "../../model/async-task";
 import { FormSection } from "../shared/patient-form-primitives";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
@@ -77,7 +78,21 @@ function blankForm(): FormState {
 
 const medicalOrderTextareaClassName = cn(textareaClass, "min-h-[96px]");
 
-export function PatientMedicalOrderSheet({
+export function PatientMedicalOrderSheet(props: {
+  patientId: string;
+  open: boolean;
+  onOpenChange: (value: boolean) => void;
+  onSaved: () => void;
+}) {
+  return (
+    <PatientMedicalOrderSheetContent
+      key={`${props.patientId}:${props.open ? "open" : "closed"}`}
+      {...props}
+    />
+  );
+}
+
+function PatientMedicalOrderSheetContent({
   patientId,
   open,
   onOpenChange,
@@ -92,10 +107,6 @@ export function PatientMedicalOrderSheet({
   const l = (key: string) => t.uiText[key] ?? key;
   const [form, setForm] = useState<FormState>(blankForm);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!open) setForm(blankForm());
-  }, [open]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -113,27 +124,33 @@ export function PatientMedicalOrderSheet({
       return;
     }
 
+    const medicalOrderBody = JSON.stringify({
+      order_date: orderDate,
+      order_type: form.orderType,
+      title: form.title.trim(),
+      instructions: form.instructions.trim(),
+      due_date: form.dueDate || null,
+      source: form.source.trim() || null,
+    });
     setBusy(true);
-    try {
-      await apiFetch(`/patients/${patientId}/medical-orders`, {
-        method: "POST",
-        body: JSON.stringify({
-          order_date: orderDate,
-          order_type: form.orderType,
-          title: form.title.trim(),
-          instructions: form.instructions.trim(),
-          due_date: form.dueDate || null,
-          source: form.source.trim() || null,
-        }),
-      });
-      toast.success(l("patients_order_saved"));
-      onOpenChange(false);
-      onSaved();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t.common_failed_create);
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(`/patients/${patientId}/medical-orders`, {
+            method: "POST",
+            body: medicalOrderBody,
+          });
+          toast.success(l("patients_order_saved"));
+          onOpenChange(false);
+          onSaved();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : t.common_failed_create);
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

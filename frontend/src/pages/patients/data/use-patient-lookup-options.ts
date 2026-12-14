@@ -10,6 +10,7 @@ type UsePatientLookupOptionsArgs = {
 };
 
 const PATIENT_LOOKUP_CACHE_TTL_MS = 60_000;
+const EMPTY_PATIENT_OPTIONS: PatientLookupItem[] = [];
 
 type LookupState = {
   patientOptions: PatientLookupItem[];
@@ -17,7 +18,7 @@ type LookupState = {
 };
 
 const EMPTY_LOOKUP_STATE: LookupState = {
-  patientOptions: [],
+  patientOptions: EMPTY_PATIENT_OPTIONS,
   settledKey: "",
 };
 
@@ -25,10 +26,9 @@ function lookupReducer(_state: LookupState, nextState: LookupState) {
   return nextState;
 }
 
-export function usePatientLookupOptions({
-  enabled,
-  search = "",
-}: UsePatientLookupOptionsArgs) {
+export function usePatientLookupOptions(args: UsePatientLookupOptionsArgs) {
+  const { enabled } = args;
+  const search = args.search ?? "";
   const [lookupState, dispatchLookupState] = useReducer(
     lookupReducer,
     EMPTY_LOOKUP_STATE,
@@ -40,43 +40,40 @@ export function usePatientLookupOptions({
     : "";
 
   useEffect(() => {
-    if (!requestKey) {
-      startTransition(() => {
-        dispatchLookupState(EMPTY_LOOKUP_STATE);
-      });
-      return;
-    }
+    if (!requestKey) return;
 
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     const url = normalizedSearch
       ? `/patients?active_only=true&search=${encodeURIComponent(normalizedSearch)}`
       : "/patients?active_only=true";
 
     apiFetch<PatientLookupItem[]>(url, {
       cacheTtlMs: PATIENT_LOOKUP_CACHE_TTL_MS,
+      signal,
     })
       .then((items) => {
-        if (cancelled) return;
+        if (signal.aborted) return;
         startTransition(() => {
           dispatchLookupState({ patientOptions: items, settledKey: requestKey });
         });
       })
       .catch(() => {
-        if (cancelled) return;
+        if (signal.aborted) return;
         startTransition(() => {
-          dispatchLookupState({ patientOptions: [], settledKey: requestKey });
+          dispatchLookupState({ patientOptions: EMPTY_PATIENT_OPTIONS, settledKey: requestKey });
         });
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [requestKey, normalizedSearch]);
 
   const ready = lookupState.settledKey === requestKey;
 
   return {
-    patientOptions: lookupState.patientOptions,
+    patientOptions: requestKey ? lookupState.patientOptions : EMPTY_PATIENT_OPTIONS,
     patientOptionsLoading: Boolean(requestKey) && !ready,
   };
 }

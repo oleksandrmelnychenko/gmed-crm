@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { Activity, LoaderCircle, NotebookPen, Ruler } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,7 @@ import { berlinLocalInputToIso, isoToBerlinLocalInput } from "@/lib/app-time-zon
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { PatientVitalMeasurement } from "@/pages/patients/model/detail-resource-types";
+import { runWithFinally } from "../../model/async-task";
 import { PatientFormSection as FormSection } from "../shared/patient-form-primitives";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
@@ -129,7 +130,22 @@ export function buildPatientVitalPayload(
   };
 }
 
-export function PatientVitalsSheet({
+export function PatientVitalsSheet(props: {
+  patientId: string;
+  initialMeasurement?: PatientVitalMeasurement | null;
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  onSaved: () => void;
+}) {
+  return (
+    <PatientVitalsSheetContent
+      key={`${props.patientId}:${props.open ? "open" : "closed"}:${props.initialMeasurement?.id ?? "new"}:${props.initialMeasurement?.measured_at ?? ""}`}
+      {...props}
+    />
+  );
+}
+
+function PatientVitalsSheetContent({
   patientId,
   initialMeasurement,
   open,
@@ -145,13 +161,11 @@ export function PatientVitalsSheet({
   const { t, lang } = useLang();
   const l = (key: string) => t.uiText[key] ?? key;
   const tx = (ru: string, de: string) => (lang === "de" ? de : ru);
-  const [form, setForm] = useState<FormState>(blankForm);
+  const [form, setForm] = useState<FormState>(() =>
+    open ? formFromMeasurement(initialMeasurement) : blankForm(),
+  );
   const [busy, setBusy] = useState(false);
   const submitInFlightRef = useRef(false);
-
-  useEffect(() => {
-    setForm(open ? formFromMeasurement(initialMeasurement) : blankForm());
-  }, [initialMeasurement, open]);
 
   const bmiPreview = useMemo(
     () => computeBmi(form.weightKg, form.heightCm),
@@ -167,25 +181,33 @@ export function PatientVitalsSheet({
       return;
     }
 
+    const endpoint = initialMeasurement?.id
+      ? `/patients/${patientId}/vitals/${initialMeasurement.id}/update`
+      : `/patients/${patientId}/vitals`;
+    const vitalBody = JSON.stringify(
+      buildPatientVitalPayload(form, measuredAt, initialMeasurement),
+    );
     submitInFlightRef.current = true;
     setBusy(true);
-    try {
-      const endpoint = initialMeasurement?.id
-        ? `/patients/${patientId}/vitals/${initialMeasurement.id}/update`
-        : `/patients/${patientId}/vitals`;
-      await apiFetch(endpoint, {
-        method: "POST",
-        body: JSON.stringify(buildPatientVitalPayload(form, measuredAt, initialMeasurement)),
-      });
-      toast.success(l("patients_vital_measurement_saved"));
-      onOpenChange(false);
-      onSaved();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t.common_failed_create);
-    } finally {
-      submitInFlightRef.current = false;
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(endpoint, {
+            method: "POST",
+            body: vitalBody,
+          });
+          toast.success(l("patients_vital_measurement_saved"));
+          onOpenChange(false);
+          onSaved();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : t.common_failed_create);
+        }
+      },
+      () => {
+        submitInFlightRef.current = false;
+        setBusy(false);
+      },
+    );
   }
 
   return (

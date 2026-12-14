@@ -32,6 +32,8 @@ import {
   type Bilingual,
 } from "./helpers";
 
+const NON_ID_CHAR_RE = /[^A-Za-z0-9_-]/g;
+
 export function PatientExaminationsSection({
   patientId,
   examinations,
@@ -137,7 +139,7 @@ export function PatientExaminationsSection({
         const key = examinationKey(e);
         const hasDetails = Boolean(e.result?.trim());
         const open = hasDetails && expandedExaminations.has(key);
-        const detailsId = `examination-befund-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+        const detailsId = `examination-befund-${key.replace(NON_ID_CHAR_RE, "-")}`;
         return (
           <div
             className="min-w-0 space-y-1"
@@ -180,10 +182,12 @@ export function PatientExaminationsSection({
             </div>
             {hasDetails ? (
               <div id={detailsId} hidden={!open} data-row-toggle-ignore className="cursor-auto">
-                <ParagraphText
-                  text={e.result}
-                  className="pt-0.5 text-xs leading-relaxed text-foreground"
-                />
+                {open ? (
+                  <ParagraphText
+                    text={e.result}
+                    className="pt-0.5 text-xs leading-relaxed text-foreground"
+                  />
+                ) : null}
               </div>
             ) : null}
             {(e.specializations ?? []).length > 0 ? (

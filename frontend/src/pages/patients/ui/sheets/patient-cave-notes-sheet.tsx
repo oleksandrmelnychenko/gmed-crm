@@ -10,6 +10,7 @@ import {
 import { apiFetch } from "@/lib/api";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { runWithFinally } from "../../model/async-task";
 import { FormSection } from "../shared/patient-form-primitives";
 import { PatientSheetScaffold } from "../shared/patient-sheet-scaffold";
 
@@ -64,22 +65,28 @@ function PatientCaveNotesSheetContent({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || value.trim() === initial.trim()) return;
+    const caveNotesBody = JSON.stringify({
+      clinical_warnings: value.trim() || null,
+    });
     setBusy(true);
-    try {
-      await apiFetch(`/patients/${patientId}/update`, {
-        method: "POST",
-        body: JSON.stringify({
-          clinical_warnings: value.trim() || null,
-        }),
-      });
-      toast.success(l("patients_cave_notes_saved"));
-      onOpenChange(false);
-      onSaved();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t.common_failed_update);
-    } finally {
-      setBusy(false);
-    }
+    await runWithFinally(
+      async () => {
+        try {
+          await apiFetch(`/patients/${patientId}/update`, {
+            method: "POST",
+            body: caveNotesBody,
+          });
+          toast.success(l("patients_cave_notes_saved"));
+          onOpenChange(false);
+          onSaved();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : t.common_failed_update);
+        }
+      },
+      () => {
+        setBusy(false);
+      },
+    );
   }
 
   return (

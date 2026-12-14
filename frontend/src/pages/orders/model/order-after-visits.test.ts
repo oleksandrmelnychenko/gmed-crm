@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildNextVisitById,
   documentsOf,
   hoursLabel,
+  indexAfterVisitDocuments,
+  indexAfterVisitInvoices,
   interpreterReportsTile,
   interpreterState,
   invoicesOf,
@@ -136,6 +139,72 @@ describe("order after visits", () => {
     expect(nextVisitAfter(all[0], all)?.id).toBe("second");
     expect(nextVisitAfter(all[3], all)).toBeNull();
     expect(nextVisitAfter(all[4], all)?.id).toBe("lab-again");
+
+    const nextById = buildNextVisitById([
+      ...all,
+      visit("cancelled-mid", "2026-11-11", { status: "cancelled" }),
+      visit("lab-with-doc", "2026-11-14", { doctor_id: "d9", provider_id: "lab" }),
+    ]);
+    expect(nextById.get("first")?.id).toBe("second");
+    expect(nextById.get("third")).toBeUndefined();
+    // Provider fallback without doctor_id matches next appointment for same provider_id
+    expect(nextById.get("lab")?.id).toBe("lab-with-doc");
+  });
+
+  it("indexes medical documents and active invoices by appointment id in O(N)", () => {
+    const docs = [
+      paper("d1", { appointment_id: "a1" }),
+      paper("d2", { appointment_id: "a1", status: "archived" }),
+      paper("d3", { appointment_id: "a2" }),
+      paper("d4", { appointment_id: "a1", is_medical: false }),
+      paper("d5", { appointment_id: null }),
+    ];
+    const docsIndex = indexAfterVisitDocuments(docs);
+    expect(docsIndex.byAppointmentId.get("a1")?.map((item) => item.id)).toEqual(["d1"]);
+    expect(docsIndex.byAppointmentId.get("a2")?.map((item) => item.id)).toEqual(["d3"]);
+    expect(docsIndex.byAppointmentId.has("missing")).toBe(false);
+    expect(docsIndex.unsorted.map((item) => item.id)).toEqual(["d5"]);
+
+    const invs: VisitInvoice[] = [
+      {
+        id: "inv-1",
+        external_invoice_number: "EXT-1",
+        invoice_date: null,
+        amount_gross: "100",
+        currency: "EUR",
+        status: "received",
+        source_document_id: null,
+        provider_name: null,
+        appointment_ids: ["a1", "a2"],
+      },
+      {
+        id: "inv-loose",
+        external_invoice_number: "EXT-L",
+        invoice_date: null,
+        amount_gross: "25",
+        currency: "EUR",
+        status: "received",
+        source_document_id: null,
+        provider_name: null,
+        appointment_ids: [],
+      },
+      {
+        id: "inv-void",
+        external_invoice_number: "EXT-2",
+        invoice_date: null,
+        amount_gross: "50",
+        currency: "EUR",
+        status: "cancelled",
+        source_document_id: null,
+        provider_name: null,
+        appointment_ids: ["a1"],
+      },
+    ];
+    const invIndex = indexAfterVisitInvoices(invs);
+    expect(invIndex.byAppointmentId.get("a1")?.map((item) => item.id)).toEqual(["inv-1"]);
+    expect(invIndex.byAppointmentId.get("a2")?.map((item) => item.id)).toEqual(["inv-1"]);
+    expect(invIndex.unsorted.map((item) => item.id)).toEqual(["inv-loose"]);
+    expect(invIndex.active.map((entry) => entry.invoice.id)).toEqual(["inv-1", "inv-loose"]);
   });
 
   it("unsorted lists keep medical papers and open invoices without a visit", () => {

@@ -1,4 +1,4 @@
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type * as Recharts from "recharts";
 
 export type PortalVitalsChartSeries = { key: string; label: string; dashed?: boolean };
 export type PortalVitalsChartRow = {
@@ -13,7 +13,8 @@ export type PortalVitalsChartRow = {
   heart_rate: number | null;
 };
 
-type PortalVitalsTrendsChartProps = {
+export type PortalVitalsTrendsChartProps = {
+  recharts: typeof Recharts;
   data: PortalVitalsChartRow[];
   series: PortalVitalsChartSeries[];
   unit: string;
@@ -21,13 +22,15 @@ type PortalVitalsTrendsChartProps = {
   formatValue: (value: number) => string;
 };
 
-export default function PortalVitalsTrendsChart({
+export function PortalVitalsTrendsChart({
+  recharts,
   data,
   series,
   unit,
   rowByKey,
   formatValue,
 }: PortalVitalsTrendsChartProps) {
+  const { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } = recharts;
   return (
     <ResponsiveContainer width="100%" height="100%">
       <LineChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: 0 }} accessibilityLayer>

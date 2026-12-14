@@ -58,11 +58,13 @@ export type OrderInvoiceFileValidation =
   | { ok: true; file: File }
   | { ok: false; reason: "type" | "size"; maxMb: number };
 
+const WHITESPACE_RE = /\s+/g;
+
 function normalizeProviderLookup(value: string): string {
   return value
     .trim()
     .toLowerCase()
-    .replace(/\s+/g, " ");
+    .replace(WHITESPACE_RE, " ");
 }
 
 export function validateOrderInvoiceFile(rawFile: File): OrderInvoiceFileValidation {
@@ -200,6 +202,141 @@ export type OrderExternalInvoiceUploadProps = {
   onClearFile: () => void;
 };
 
+function documentKindWarningText(
+  documentKind: InvoiceImportPreview["document_kind"],
+  tx: (ru: string, german: string) => string,
+): string | null {
+  switch (documentKind) {
+    case "receipt":
+      return tx(
+        "Распознан чек или кассовый документ — проверьте реквизиты.",
+        "Beleg oder Kassendokument erkannt – Angaben bitte prüfen.",
+      );
+    case "cost_estimate":
+      return tx(
+        "Распознана предварительная смета, а не финальный счёт.",
+        "Kostenvoranschlag statt Schlussrechnung erkannt.",
+      );
+    case "fee_agreement":
+      return tx(
+        "Распознано соглашение о гонораре, а не финальный счёт.",
+        "Honorarvereinbarung statt Schlussrechnung erkannt.",
+      );
+    case "booking_confirmation":
+      return tx(
+        "Распознано подтверждение бронирования, а не финальный счёт.",
+        "Buchungsbestätigung statt Schlussrechnung erkannt.",
+      );
+    default:
+      return null;
+  }
+}
+
+function ExternalInvoiceRecognitionSummary({
+  preview,
+  recognizedCount,
+  recognizedSupplierName,
+  matchedProviderName,
+  tx,
+}: {
+  preview: InvoiceImportPreview;
+  recognizedCount: number;
+  recognizedSupplierName: string;
+  matchedProviderName: string | null;
+  tx: (ru: string, german: string) => string;
+}) {
+  const noReadableText = preview.warnings.includes("no_readable_text");
+  const lowConfidence = preview.warnings.includes("low_ocr_confidence");
+  const partialExtraction = !preview.extraction_complete;
+  const documentKindWarning = documentKindWarningText(preview.document_kind, tx);
+  const cleanRecognition =
+    recognizedCount > 0 && !noReadableText && !lowConfidence && !partialExtraction;
+  const trimmedSupplier = recognizedSupplierName.trim();
+
+  return (
+    <div data-testid="order-external-invoice-recognized" className="space-y-2">
+      {preview.structured?.import_allowed === false ? (
+        <Banner tone="error" withIcon>
+          {tx(
+            "Этот XML-файл не прошёл проверку и не может быть сохранён. Выберите другой файл.",
+            "Diese XML-Datei hat die Prüfung nicht bestanden und kann nicht gespeichert werden. Bitte eine andere Datei wählen.",
+          )}
+        </Banner>
+      ) : (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge
+            variant="outline"
+            className={cn(
+              "gap-1 rounded-full text-xs",
+              cleanRecognition
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+                : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200",
+            )}
+          >
+            {cleanRecognition ? (
+              <CheckCircle2 aria-hidden="true" className="size-3" />
+            ) : (
+              <Sparkles aria-hidden="true" className="size-3" />
+            )}
+            {noReadableText || recognizedCount === 0
+              ? tx(
+                  "Текст не распознан — заполните поля вручную",
+                  "Text nicht erkannt – Angaben manuell eintragen",
+                )
+              : tx(
+                  `Распознано полей: ${recognizedCount} — проверьте данные`,
+                  `${recognizedCount} Felder erkannt – Angaben prüfen`,
+                )}
+          </Badge>
+
+          {matchedProviderName ? (
+            <Badge
+              variant="outline"
+              className="gap-1 rounded-full border-emerald-200 bg-emerald-50/70 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"
+            >
+              <Building2 aria-hidden="true" className="size-3" />
+              {tx(
+                `Клиника: ${matchedProviderName}`,
+                `Klinik: ${matchedProviderName}`,
+              )}
+            </Badge>
+          ) : trimmedSupplier ? (
+            <Badge
+              variant="outline"
+              className="gap-1 rounded-full border-border bg-background text-xs text-muted-foreground"
+            >
+              <Building2 aria-hidden="true" className="size-3" />
+              {tx(
+                `Поставщик из файла: ${trimmedSupplier}`,
+                `Lieferant aus Datei: ${trimmedSupplier}`,
+              )}
+            </Badge>
+          ) : null}
+        </div>
+      )}
+
+      {documentKindWarning ? (
+        <p className="text-xs text-amber-800 dark:text-amber-300">
+          {documentKindWarning}
+        </p>
+      ) : null}
+      {lowConfidence || partialExtraction ? (
+        <p className="text-xs text-amber-800 dark:text-amber-300">
+          {partialExtraction
+            ? tx(
+                "Не весь документ удалось прочитать — сверьте суммы и даты с оригиналом.",
+                "Das Dokument konnte nicht vollständig gelesen werden – Beträge und Daten mit dem Original abgleichen.",
+              )
+            : tx(
+                "Часть текста распознана с низкой уверенностью — проверьте суммы и даты.",
+                "Ein Teil des Textes wurde unsicher erkannt – Beträge und Daten bitte prüfen.",
+              )}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function OrderExternalInvoiceUpload({
   lang,
   file,
@@ -223,31 +360,6 @@ export function OrderExternalInvoiceUpload({
   const xmlInvalid = Boolean(
     file && !parsing && (preview?.structured?.import_allowed === false || (isInvoiceXml(file) && !invoiceSourceCanSave(file, preview))),
   );
-  const noReadableText = Boolean(preview?.warnings.includes("no_readable_text"));
-  const lowConfidence = Boolean(preview?.warnings.includes("low_ocr_confidence"));
-  const partialExtraction = Boolean(preview && !preview.extraction_complete);
-
-  const documentKindWarning =
-    preview?.document_kind && preview.document_kind !== "invoice"
-      ? ({
-          receipt: tx(
-            "Распознан чек или кассовый документ — проверьте реквизиты.",
-            "Beleg oder Kassendokument erkannt – Angaben bitte prüfen.",
-          ),
-          cost_estimate: tx(
-            "Распознана предварительная смета, а не финальный счёт.",
-            "Kostenvoranschlag statt Schlussrechnung erkannt.",
-          ),
-          fee_agreement: tx(
-            "Распознано соглашение о гонораре, а не финальный счёт.",
-            "Honorarvereinbarung statt Schlussrechnung erkannt.",
-          ),
-          booking_confirmation: tx(
-            "Распознано подтверждение бронирования, а не финальный счёт.",
-            "Buchungsbestätigung statt Schlussrechnung erkannt.",
-          ),
-        } as const)[preview.document_kind]
-      : null;
 
   const openPicker = () => {
     if (disabled || !inputRef.current) return;
@@ -409,89 +521,13 @@ export function OrderExternalInvoiceUpload({
             ) : null}
 
             {!parsing && !parseError && preview ? (
-              <div
-                data-testid="order-external-invoice-recognized"
-                className="space-y-2"
-              >
-                {preview.structured?.import_allowed === false ? (
-                  <Banner tone="error" withIcon>
-                    {tx(
-                      "Этот XML-файл не прошёл проверку и не может быть сохранён. Выберите другой файл.",
-                      "Diese XML-Datei hat die Prüfung nicht bestanden und kann nicht gespeichert werden. Bitte eine andere Datei wählen.",
-                    )}
-                  </Banner>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge
-                      variant="outline"
-                      className={cn(
-                        "gap-1 rounded-full text-xs",
-                        recognizedCount > 0 && !noReadableText && !lowConfidence && !partialExtraction
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
-                          : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200",
-                      )}
-                    >
-                      {recognizedCount > 0 && !noReadableText && !lowConfidence && !partialExtraction ? (
-                        <CheckCircle2 aria-hidden="true" className="size-3" />
-                      ) : (
-                        <Sparkles aria-hidden="true" className="size-3" />
-                      )}
-                      {noReadableText || recognizedCount === 0
-                        ? tx(
-                            "Текст не распознан — заполните поля вручную",
-                            "Text nicht erkannt – Angaben manuell eintragen",
-                          )
-                        : tx(
-                            `Распознано полей: ${recognizedCount} — проверьте данные`,
-                            `${recognizedCount} Felder erkannt – Angaben prüfen`,
-                          )}
-                    </Badge>
-
-                    {matchedProviderName ? (
-                      <Badge
-                        variant="outline"
-                        className="gap-1 rounded-full border-emerald-200 bg-emerald-50/70 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"
-                      >
-                        <Building2 aria-hidden="true" className="size-3" />
-                        {tx(
-                          `Клиника: ${matchedProviderName}`,
-                          `Klinik: ${matchedProviderName}`,
-                        )}
-                      </Badge>
-                    ) : recognizedSupplierName.trim() ? (
-                      <Badge
-                        variant="outline"
-                        className="gap-1 rounded-full border-border bg-background text-xs text-muted-foreground"
-                      >
-                        <Building2 aria-hidden="true" className="size-3" />
-                        {tx(
-                          `Поставщик из файла: ${recognizedSupplierName.trim()}`,
-                          `Lieferant aus Datei: ${recognizedSupplierName.trim()}`,
-                        )}
-                      </Badge>
-                    ) : null}
-                  </div>
-                )}
-
-                {documentKindWarning ? (
-                  <p className="text-xs text-amber-800 dark:text-amber-300">
-                    {documentKindWarning}
-                  </p>
-                ) : null}
-                {lowConfidence || partialExtraction ? (
-                  <p className="text-xs text-amber-800 dark:text-amber-300">
-                    {partialExtraction
-                      ? tx(
-                          "Не весь документ удалось прочитать — сверьте суммы и даты с оригиналом.",
-                          "Das Dokument konnte nicht vollständig gelesen werden – Beträge und Daten mit dem Original abgleichen.",
-                        )
-                      : tx(
-                          "Часть текста распознана с низкой уверенностью — проверьте суммы и даты.",
-                          "Ein Teil des Textes wurde unsicher erkannt – Beträge und Daten bitte prüfen.",
-                        )}
-                  </p>
-                ) : null}
-              </div>
+              <ExternalInvoiceRecognitionSummary
+                preview={preview}
+                recognizedCount={recognizedCount}
+                recognizedSupplierName={recognizedSupplierName}
+                matchedProviderName={matchedProviderName}
+                tx={tx}
+              />
             ) : null}
           </div>
         )}

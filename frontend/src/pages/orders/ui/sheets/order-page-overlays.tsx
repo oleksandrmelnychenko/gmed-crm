@@ -177,6 +177,308 @@ export type OrderPageOverlaysProps = {
   onReload: () => void;
 };
 
+function SignedTermsConfirmOverlay({
+  lang,
+  signedTermsAsk,
+  onResolveSignedTerms,
+}: {
+  lang: string;
+  signedTermsAsk: SignedTermsAskState;
+  onResolveSignedTerms: (choice: SignedTermsChoice) => void;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <LazyLeadConfirmDialog
+        open
+        testId="order-signed-terms-change-dialog"
+        title={
+          lang === "de"
+            ? "Unterschriebene Auftragsbedingungen ändern?"
+            : "Изменить подписанные условия заказа?"
+        }
+        description={
+          <>
+            <span className="block">{signedTermsAsk.text}</span>
+            {signedTermsAsk.bufferNote ? (
+              <span className="mt-2 block font-medium text-foreground">
+                {signedTermsAsk.bufferNote}
+              </span>
+            ) : null}
+          </>
+        }
+        secondaryLabel={
+          signedTermsAsk.allowKeepSignature
+            ? lang === "de"
+              ? "Im Ablauf hinzufügen (Unterschrift behalten)"
+              : "Добавить без сброса подписи"
+            : undefined
+        }
+        confirmLabel={
+          lang === "de"
+            ? "Ändern, Unterschrift entfällt"
+            : "Изменить, подпись сбросится"
+        }
+        cancelLabel={lang === "de" ? "Abbrechen" : "Отмена"}
+        destructive
+        onSecondary={
+          signedTermsAsk.allowKeepSignature
+            ? () => onResolveSignedTerms("keep_signature")
+            : undefined
+        }
+        onConfirm={() => onResolveSignedTerms("reset_signature")}
+        onCancel={() => onResolveSignedTerms("cancel")}
+      />
+    </Suspense>
+  );
+}
+
+function CompleteOrderConfirmOverlay({
+  lang,
+  orderNumber,
+  openTasks,
+  openServices,
+  billingWarnings,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  lang: string;
+  orderNumber: string;
+  openTasks: string[];
+  openServices: string[];
+  billingWarnings: string[];
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <LazyLeadConfirmDialog
+        open
+        testId="order-complete-dialog"
+        title={lang === "de" ? "Auftrag abschließen?" : "Завершить заказ?"}
+        description={
+          <>
+            <span className="block">
+              {lang === "de"
+                ? `Der Auftrag ${orderNumber} wird als abgeschlossen markiert.`
+                : `Заказ ${orderNumber} будет отмечен как завершённый.`}
+            </span>
+            {openTasks.length > 0 ? (
+              <span className="mt-2 block" data-testid="order-complete-open-tasks">
+                {lang === "de"
+                  ? `Diese Aufgaben bleiben offen und müssen von ihren Verantwortlichen erledigt werden: ${openTasks.join(", ")}.`
+                  : `Эти задачи останутся открытыми, их закрывают ответственные: ${openTasks.join(", ")}.`}
+              </span>
+            ) : null}
+            {openServices.length > 0 ? (
+              <span className="mt-2 block" data-testid="order-complete-open-services">
+                {lang === "de"
+                  ? `Diese Concierge-Buchungen sind noch offen und bleiben bestehen: ${openServices.join(", ")}.`
+                  : `Эти консьерж-бронирования ещё открыты и останутся без изменений: ${openServices.join(", ")}.`}
+              </span>
+            ) : null}
+            {billingWarnings.length > 0 ? (
+              <span
+                className="mt-2 block font-medium text-amber-800 dark:text-amber-300"
+                data-testid="order-complete-billing-open"
+              >
+                <span className="block">
+                  {lang === "de"
+                    ? "Abrechnung noch offen:"
+                    : "Расчёты по заказу не закрыты:"}
+                </span>
+                {billingWarnings.map((warning) => (
+                  <span key={warning} className="block">
+                    {`• ${warning}`}
+                  </span>
+                ))}
+              </span>
+            ) : null}
+          </>
+        }
+        confirmLabel={lang === "de" ? "Abschließen" : "Завершить"}
+        cancelLabel={lang === "de" ? "Abbrechen" : "Отмена"}
+        busy={busy}
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />
+    </Suspense>
+  );
+}
+
+function OrderBillingAndStatusOverlays({
+  selectedOrderId,
+  orderDetail,
+  locale,
+  lang,
+  activeWorkflowAssignments,
+  externalInvoiceAllocationId,
+  providerSettlementTarget,
+  providerSettlementAccounts,
+  debtManagementSheetOpen,
+  plannedCostEditor,
+  deliverLeistungTarget,
+  cancelLeistungTarget,
+  cancelOrderOpen,
+  pauseOrderOpen,
+  onCloseExternalInvoiceAllocation,
+  onCloseProviderSettlement,
+  onCloseDebtManagement,
+  onClosePlannedCostEditor,
+  onCloseDeliverLeistung,
+  onCloseCancelLeistung,
+  onCloseCancelOrder,
+  onClosePauseOrder,
+  onReload,
+}: Pick<
+  OrderPageOverlaysProps,
+  | "selectedOrderId"
+  | "orderDetail"
+  | "locale"
+  | "activeWorkflowAssignments"
+  | "externalInvoiceAllocationId"
+  | "providerSettlementTarget"
+  | "providerSettlementAccounts"
+  | "debtManagementSheetOpen"
+  | "plannedCostEditor"
+  | "deliverLeistungTarget"
+  | "cancelLeistungTarget"
+  | "cancelOrderOpen"
+  | "pauseOrderOpen"
+  | "onCloseExternalInvoiceAllocation"
+  | "onCloseProviderSettlement"
+  | "onCloseDebtManagement"
+  | "onClosePlannedCostEditor"
+  | "onCloseDeliverLeistung"
+  | "onCloseCancelLeistung"
+  | "onCloseCancelOrder"
+  | "onClosePauseOrder"
+  | "onReload"
+> & { lang: "de" | "ru" }) {
+  const unsignedOrder =
+    (orderDetail?.phase === "discovery" || orderDetail?.phase === "intake") &&
+    !(orderDetail.signed_patient && orderDetail.signed_agency);
+
+  return (
+    <>
+      {externalInvoiceAllocationId ? (
+        <Suspense fallback={null}>
+          <LazyExternalInvoiceAllocationSheet
+            key={externalInvoiceAllocationId}
+            open
+            orderId={selectedOrderId ?? ""}
+            externalInvoiceId={externalInvoiceAllocationId}
+            onOpenChange={(open) => {
+              if (!open) onCloseExternalInvoiceAllocation();
+            }}
+            onChanged={onReload}
+          />
+        </Suspense>
+      ) : null}
+
+      {providerSettlementTarget ? (
+        <Suspense fallback={null}>
+          <LazyProviderSettlementDialog
+            liability={providerSettlementTarget}
+            accounts={providerSettlementAccounts}
+            locale={locale}
+            onClose={onCloseProviderSettlement}
+            onChanged={onReload}
+          />
+        </Suspense>
+      ) : null}
+
+      {debtManagementSheetOpen && selectedOrderId ? (
+        <Suspense fallback={null}>
+          <LazyOrderDebtManagementSheet
+            key={selectedOrderId}
+            open
+            orderId={selectedOrderId}
+            processGates={orderDetail?.process_gates}
+            activeWorkflowAssignments={activeWorkflowAssignments}
+            onClose={onCloseDebtManagement}
+            onSaved={onReload}
+          />
+        </Suspense>
+      ) : null}
+
+      {plannedCostEditor && selectedOrderId ? (
+        <Suspense fallback={null}>
+          <LazyOrderPlannedCostSheet
+            key={plannedCostEditor.leistungId}
+            orderId={selectedOrderId}
+            target={plannedCostEditor}
+            onClose={onClosePlannedCostEditor}
+            onSaved={onReload}
+          />
+        </Suspense>
+      ) : null}
+
+      {deliverLeistungTarget ? (
+        <Suspense fallback={null}>
+          <LazyDeliverLeistungDialog
+            key={deliverLeistungTarget.id}
+            orderId={selectedOrderId}
+            leistung={deliverLeistungTarget}
+            lang={lang}
+            unsignedOrder={unsignedOrder}
+            onClose={onCloseDeliverLeistung}
+            onDelivered={onReload}
+          />
+        </Suspense>
+      ) : null}
+
+      {cancelLeistungTarget ? (
+        <Suspense fallback={null}>
+          <LazyCancelLeistungDialog
+            key={cancelLeistungTarget.id}
+            orderId={selectedOrderId}
+            leistung={cancelLeistungTarget}
+            lang={lang}
+            onClose={onCloseCancelLeistung}
+            onCancelled={onReload}
+            onStale={() => {
+              if (selectedOrderId) clearApiCache(`/orders/${selectedOrderId}`);
+              onReload();
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {cancelOrderOpen ? (
+        <Suspense fallback={null}>
+          <LazyOrderCancellationDialog
+            orderId={orderDetail?.id ?? null}
+            open
+            lang={lang}
+            onClose={onCloseCancelOrder}
+            onCancelled={() => {
+              if (orderDetail) clearApiCache(`/orders/${orderDetail.id}`);
+              onReload();
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {pauseOrderOpen ? (
+        <Suspense fallback={null}>
+          <LazyOrderPauseDialog
+            orderId={orderDetail?.id ?? null}
+            open
+            lang={lang}
+            onClose={onClosePauseOrder}
+            onPaused={() => {
+              if (orderDetail) clearApiCache(`/orders/${orderDetail.id}`);
+              onReload();
+            }}
+          />
+        </Suspense>
+      ) : null}
+    </>
+  );
+}
+
 export function OrderPageOverlays({
   selectedOrderId,
   orderDetail,
@@ -244,122 +546,36 @@ export function OrderPageOverlays({
 
   return (
     <>
-      {externalInvoiceAllocationId ? (
-        <Suspense fallback={null}>
-          <LazyExternalInvoiceAllocationSheet
-            open={Boolean(externalInvoiceAllocationId)}
-            orderId={selectedOrderId ?? ""}
-            externalInvoiceId={externalInvoiceAllocationId}
-            onOpenChange={(open) => {
-              if (!open) onCloseExternalInvoiceAllocation();
-            }}
-            onChanged={onReload}
-          />
-        </Suspense>
-      ) : null}
-
-      {providerSettlementTarget ? (
-        <Suspense fallback={null}>
-          <LazyProviderSettlementDialog
-            liability={providerSettlementTarget}
-            accounts={providerSettlementAccounts}
-            locale={locale}
-            onClose={onCloseProviderSettlement}
-            onChanged={onReload}
-          />
-        </Suspense>
-      ) : null}
-
-      {debtManagementSheetOpen && selectedOrderId ? (
-        <Suspense fallback={null}>
-          <LazyOrderDebtManagementSheet
-            open={debtManagementSheetOpen}
-            orderId={selectedOrderId}
-            processGates={orderDetail?.process_gates}
-            activeWorkflowAssignments={activeWorkflowAssignments}
-            onClose={onCloseDebtManagement}
-            onSaved={onReload}
-          />
-        </Suspense>
-      ) : null}
-
-      {plannedCostEditor && selectedOrderId ? (
-        <Suspense fallback={null}>
-          <LazyOrderPlannedCostSheet
-            orderId={selectedOrderId}
-            target={plannedCostEditor}
-            onClose={onClosePlannedCostEditor}
-            onSaved={onReload}
-          />
-        </Suspense>
-      ) : null}
-
-      {deliverLeistungTarget ? (
-        <Suspense fallback={null}>
-          <LazyDeliverLeistungDialog
-            orderId={selectedOrderId}
-            leistung={deliverLeistungTarget}
-            lang={lang}
-            unsignedOrder={
-              (orderDetail?.phase === "discovery" ||
-                orderDetail?.phase === "intake") &&
-              !(orderDetail.signed_patient && orderDetail.signed_agency)
-            }
-            onClose={onCloseDeliverLeistung}
-            onDelivered={onReload}
-          />
-        </Suspense>
-      ) : null}
-
-      {cancelLeistungTarget ? (
-        <Suspense fallback={null}>
-          <LazyCancelLeistungDialog
-            orderId={selectedOrderId}
-            leistung={cancelLeistungTarget}
-            lang={lang}
-            onClose={onCloseCancelLeistung}
-            onCancelled={onReload}
-            onStale={() => {
-              if (selectedOrderId) clearApiCache(`/orders/${selectedOrderId}`);
-              onReload();
-            }}
-          />
-        </Suspense>
-      ) : null}
-
-      {cancelOrderOpen ? (
-        <Suspense fallback={null}>
-          <LazyOrderCancellationDialog
-            orderId={orderDetail?.id ?? null}
-            open={cancelOrderOpen}
-            lang={lang}
-            onClose={onCloseCancelOrder}
-            onCancelled={() => {
-              if (orderDetail) clearApiCache(`/orders/${orderDetail.id}`);
-              onReload();
-            }}
-          />
-        </Suspense>
-      ) : null}
-
-      {pauseOrderOpen ? (
-        <Suspense fallback={null}>
-          <LazyOrderPauseDialog
-            orderId={orderDetail?.id ?? null}
-            open={pauseOrderOpen}
-            lang={lang}
-            onClose={onClosePauseOrder}
-            onPaused={() => {
-              if (orderDetail) clearApiCache(`/orders/${orderDetail.id}`);
-              onReload();
-            }}
-          />
-        </Suspense>
-      ) : null}
+      <OrderBillingAndStatusOverlays
+        selectedOrderId={selectedOrderId}
+        orderDetail={orderDetail}
+        locale={locale}
+        lang={lang}
+        activeWorkflowAssignments={activeWorkflowAssignments}
+        externalInvoiceAllocationId={externalInvoiceAllocationId}
+        providerSettlementTarget={providerSettlementTarget}
+        providerSettlementAccounts={providerSettlementAccounts}
+        debtManagementSheetOpen={debtManagementSheetOpen}
+        plannedCostEditor={plannedCostEditor}
+        deliverLeistungTarget={deliverLeistungTarget}
+        cancelLeistungTarget={cancelLeistungTarget}
+        cancelOrderOpen={cancelOrderOpen}
+        pauseOrderOpen={pauseOrderOpen}
+        onCloseExternalInvoiceAllocation={onCloseExternalInvoiceAllocation}
+        onCloseProviderSettlement={onCloseProviderSettlement}
+        onCloseDebtManagement={onCloseDebtManagement}
+        onClosePlannedCostEditor={onClosePlannedCostEditor}
+        onCloseDeliverLeistung={onCloseDeliverLeistung}
+        onCloseCancelLeistung={onCloseCancelLeistung}
+        onCloseCancelOrder={onCloseCancelOrder}
+        onClosePauseOrder={onClosePauseOrder}
+        onReload={onReload}
+      />
 
       {externalInvoiceSheetState ? (
         <Suspense fallback={null}>
           <LazyOrderExternalInvoiceSheet
+            key={externalInvoiceSheetState.visitTarget?.id ?? "blank"}
             open
             orderId={selectedOrderId}
             orderDetail={orderDetail}
@@ -379,7 +595,7 @@ export function OrderPageOverlays({
       {serviceGroupWizardOpen ? (
         <Suspense fallback={null}>
           <LazyOrderServiceGroupWizardSheet
-            open={serviceGroupWizardOpen}
+            open
             orderId={selectedOrderId}
             orderDate={orderDetail?.date_from}
             orderCurrency={orderDetail?.currency}
@@ -397,7 +613,7 @@ export function OrderPageOverlays({
       {workflowCreateOpen ? (
         <Suspense fallback={null}>
           <LazyOrderWorkflowCreateSheet
-            open={workflowCreateOpen}
+            open
             orderId={selectedOrderId}
             activeWorkflowAssignments={activeWorkflowAssignments}
             currentUserId={currentUserId}
@@ -410,6 +626,7 @@ export function OrderPageOverlays({
       {createSheetState ? (
         <Suspense fallback={null}>
           <LazyCreateOrderSheet
+            key={createSheetState.initialPatientId}
             open
             initialPatientId={createSheetState.initialPatientId}
             requestedAgencyServiceId={requestedAgencyServiceId}
@@ -425,6 +642,7 @@ export function OrderPageOverlays({
       {leistungSheetState ? (
         <Suspense fallback={null}>
           <LazyCreateLeistungSheet
+            key={leistungSheetState.appointmentId ?? "new"}
             open
             orderId={selectedOrderId}
             orderDetail={orderDetail}
@@ -448,111 +666,24 @@ export function OrderPageOverlays({
       ) : null}
 
       {signedTermsAsk ? (
-        <Suspense fallback={null}>
-          <LazyLeadConfirmDialog
-            open
-            testId="order-signed-terms-change-dialog"
-            title={
-              lang === "de"
-                ? "Unterschriebene Auftragsbedingungen ändern?"
-                : "Изменить подписанные условия заказа?"
-            }
-            description={
-              <>
-                <span className="block">{signedTermsAsk.text}</span>
-                {signedTermsAsk.bufferNote ? (
-                  <span className="mt-2 block font-medium text-foreground">
-                    {signedTermsAsk.bufferNote}
-                  </span>
-                ) : null}
-              </>
-            }
-            secondaryLabel={
-              signedTermsAsk.allowKeepSignature
-                ? lang === "de"
-                  ? "Im Ablauf hinzufügen (Unterschrift behalten)"
-                  : "Добавить без сброса подписи"
-                : undefined
-            }
-            confirmLabel={
-              lang === "de"
-                ? "Ändern, Unterschrift entfällt"
-                : "Изменить, подпись сбросится"
-            }
-            cancelLabel={lang === "de" ? "Abbrechen" : "Отмена"}
-            destructive
-            onSecondary={
-              signedTermsAsk.allowKeepSignature
-                ? () => onResolveSignedTerms("keep_signature")
-                : undefined
-            }
-            onConfirm={() => onResolveSignedTerms("reset_signature")}
-            onCancel={() => onResolveSignedTerms("cancel")}
-          />
-        </Suspense>
+        <SignedTermsConfirmOverlay
+          lang={lang}
+          signedTermsAsk={signedTermsAsk}
+          onResolveSignedTerms={onResolveSignedTerms}
+        />
       ) : null}
 
       {completeOrderAsk ? (
-        <Suspense fallback={null}>
-          <LazyLeadConfirmDialog
-            open={completeOrderAsk}
-            testId="order-complete-dialog"
-            title={
-              lang === "de" ? "Auftrag abschließen?" : "Завершить заказ?"
-            }
-            description={
-              <>
-                <span className="block">
-                  {lang === "de"
-                    ? `Der Auftrag ${orderDetail?.order_number ?? ""} wird als abgeschlossen markiert.`
-                    : `Заказ ${orderDetail?.order_number ?? ""} будет отмечен как завершённый.`}
-                </span>
-                {completeOrderOpenTasks.length > 0 ? (
-                  <span
-                    className="mt-2 block"
-                    data-testid="order-complete-open-tasks"
-                  >
-                    {lang === "de"
-                      ? `Diese Aufgaben bleiben offen und müssen von ihren Verantwortlichen erledigt werden: ${completeOrderOpenTasks.join(", ")}.`
-                      : `Эти задачи останутся открытыми, их закрывают ответственные: ${completeOrderOpenTasks.join(", ")}.`}
-                  </span>
-                ) : null}
-                {completeOrderOpenServices.length > 0 ? (
-                  <span
-                    className="mt-2 block"
-                    data-testid="order-complete-open-services"
-                  >
-                    {lang === "de"
-                      ? `Diese Concierge-Buchungen sind noch offen und bleiben bestehen: ${completeOrderOpenServices.join(", ")}.`
-                      : `Эти консьерж-бронирования ещё открыты и останутся без изменений: ${completeOrderOpenServices.join(", ")}.`}
-                  </span>
-                ) : null}
-                {completeOrderBillingWarnings.length > 0 ? (
-                  <span
-                    className="mt-2 block font-medium text-amber-800 dark:text-amber-300"
-                    data-testid="order-complete-billing-open"
-                  >
-                    <span className="block">
-                      {lang === "de"
-                        ? "Abrechnung noch offen:"
-                        : "Расчёты по заказу не закрыты:"}
-                    </span>
-                    {completeOrderBillingWarnings.map((warning) => (
-                      <span key={warning} className="block">
-                        {`• ${warning}`}
-                      </span>
-                    ))}
-                  </span>
-                ) : null}
-              </>
-            }
-            confirmLabel={lang === "de" ? "Abschließen" : "Завершить"}
-            cancelLabel={lang === "de" ? "Abbrechen" : "Отмена"}
-            busy={statusSaving === "completed"}
-            onConfirm={onConfirmCompleteOrder}
-            onCancel={onCancelCompleteOrder}
-          />
-        </Suspense>
+        <CompleteOrderConfirmOverlay
+          lang={lang}
+          orderNumber={orderDetail?.order_number ?? ""}
+          openTasks={completeOrderOpenTasks}
+          openServices={completeOrderOpenServices}
+          billingWarnings={completeOrderBillingWarnings}
+          busy={statusSaving === "completed"}
+          onConfirm={onConfirmCompleteOrder}
+          onCancel={onCancelCompleteOrder}
+        />
       ) : null}
     </>
   );

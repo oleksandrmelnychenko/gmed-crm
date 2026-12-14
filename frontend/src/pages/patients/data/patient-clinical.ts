@@ -379,12 +379,22 @@ export function fetchAllDoctors() {
     .then(deduplicateAllDoctorOptions);
 }
 
-export function fetchPatientClinical(patientId: string) {
-  return apiFetch<PatientClinicalProfile>(`/patients/${patientId}/clinical`);
+type ClinicalReadOptions = {
+  signal?: AbortSignal;
+  cacheTtlMs?: number;
+  forceFresh?: boolean;
+};
+
+export function fetchPatientClinical(patientId: string, options?: ClinicalReadOptions) {
+  return options
+    ? apiFetch<PatientClinicalProfile>(`/patients/${patientId}/clinical`, options)
+    : apiFetch<PatientClinicalProfile>(`/patients/${patientId}/clinical`);
 }
 
-export function fetchPatientRecommendations(patientId: string) {
-  return apiFetch<PatientRecommendation[]>(`/patients/${patientId}/recommendations`);
+export function fetchPatientRecommendations(patientId: string, options?: ClinicalReadOptions) {
+  return options
+    ? apiFetch<PatientRecommendation[]>(`/patients/${patientId}/recommendations`, options)
+    : apiFetch<PatientRecommendation[]>(`/patients/${patientId}/recommendations`);
 }
 
 export function createPatientRecommendation(

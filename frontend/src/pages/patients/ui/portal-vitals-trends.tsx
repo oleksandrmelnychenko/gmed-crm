@@ -4,9 +4,21 @@ import { Activity } from "lucide-react";
 import { appDateKeyOf, formatAppDateTime } from "@/lib/app-time-zone";
 import { useLang } from "@/lib/i18n";
 import { PortalSection as Section } from "./portal-page-layout";
-import type { PortalVitalsChartSeries } from "./portal-vitals-trends-chart";
+import type {
+  PortalVitalsChartSeries,
+  PortalVitalsTrendsChartProps,
+} from "./portal-vitals-trends-chart";
 
-const LazyPortalVitalsTrendsChart = lazy(() => import("./portal-vitals-trends-chart"));
+const LazyPortalVitalsTrendsChart = lazy(async () => {
+  const [{ PortalVitalsTrendsChart }, recharts] = await Promise.all([
+    import("./portal-vitals-trends-chart"),
+    import("recharts"),
+  ]);
+  function BoundPortalVitalsTrendsChart(props: Omit<PortalVitalsTrendsChartProps, "recharts">) {
+    return <PortalVitalsTrendsChart {...props} recharts={recharts} />;
+  }
+  return { default: BoundPortalVitalsTrendsChart };
+});
 
 const DE_NUMBER_FORMAT = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
 const RU_NUMBER_FORMAT = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
@@ -44,6 +56,7 @@ function num(value: unknown): number | null {
 
 export function PortalVitalsTrends({ points }: { points: PortalVitalPoint[] }) {
   const { lang } = useLang();
+  if (points.length === 0) return null;
   const de = lang === "de";
   const metrics: Metric[] = [
     { id: "weight", title: de ? "Gewicht" : "Вес", unit: de ? "kg" : "кг", series: [{ key: "weight_kg", label: de ? "Gewicht" : "Вес" }] },

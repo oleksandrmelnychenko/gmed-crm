@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 
 import { notifyOrderBudgetChanged } from "@/components/order-budget/order-budget";
@@ -17,6 +17,8 @@ import { MemoizedEditAppointmentSection } from "@/pages/appointments/ui/sections
 
 import { confirmationResetNotice } from "../model/order-visit-update";
 import { VISIT_PROVIDER_EXCLUDED_TAXONOMY } from "./order-appointment-entry";
+
+const EMPTY_APPOINTMENTS: never[] = [];
 
 type OrderVisitEditSheetProps = {
   orderId: string;
@@ -48,28 +50,44 @@ export default function OrderVisitEditSheet({
     });
   const [detail, setDetail] = useState<AppointmentDetail | null>(null);
   const permissions = appointmentRecordPermissions(appointmentPermissions(user ?? undefined), detail);
+  const onErrorRef = useRef(onError);
+  const userRef = useRef(user);
+  const deRef = useRef(de);
+  useLayoutEffect(() => {
+    onErrorRef.current = onError;
+    userRef.current = user;
+    deRef.current = de;
+  }, [onError, user, de]);
 
   useEffect(() => {
-    let cancelled = false;
+    let active = true;
+    const controller = new AbortController();
     apiFetch<AppointmentDetail>(`/appointments/${encodeURIComponent(appointmentId)}`, {
       forceFresh: true,
+      signal: controller.signal,
     })
       .then((loaded) => {
-        if (!cancelled) setDetail(loaded);
+        if (!active || controller.signal.aborted) return;
+        const loadedPerms = appointmentRecordPermissions(
+          appointmentPermissions(userRef.current ?? undefined),
+          loaded,
+        );
+        setDetail(loaded);
+        if (!loadedPerms.canEditSchedule) {
+          onErrorRef.current(
+            deRef.current ? "Dieser Termin kann nicht geändert werden." : "Этот приём нельзя изменить.",
+          );
+        }
       })
       .catch((reason: unknown) => {
-        if (!cancelled) onError(reason instanceof Error ? reason.message : String(reason));
+        if (!active || controller.signal.aborted) return;
+        onErrorRef.current(reason instanceof Error ? reason.message : String(reason));
       });
     return () => {
-      cancelled = true;
+      active = false;
+      controller.abort();
     };
   }, [appointmentId]);
-
-  useEffect(() => {
-    if (detail && !permissions.canEditSchedule) {
-      onError(tx("Этот приём нельзя изменить.", "Dieser Termin kann nicht geändert werden."));
-    }
-  }, [detail]);
 
   if (!detail || metadataLoading) {
     return (
@@ -114,7 +132,7 @@ export default function OrderVisitEditSheet({
   return (
     <MemoizedEditAppointmentSection
       detail={detail}
-      appointments={[]}
+      appointments={EMPTY_APPOINTMENTS}
       providers={providers}
       providersError={providersError}
       taxonomyNodes={taxonomyNodes}
